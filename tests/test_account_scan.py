@@ -85,3 +85,10 @@ def test_parse_profile_rapidocr_mixed_case():
     """G1 第 4 轮 11-26（Mac，Vision 坏了换 RapidOCR）：这一行读成「P-Id VrrL6gVW」，原来区分大小写认不出，30 秒超时。"""
     boxes = [(t, 1.0, b) if t != "P-ID QWER5678" else ("P-Id VrrL6gVW", 1.0, b) for t, _, b in PROFILE_BOXES]
     assert account_scan.parse_profile(boxes)["producer_id"] == "QWER5678"
+
+
+def test_parse_profile_ignores_pid_inside_other_text():
+    """#177 review：名字等其他文字里带「pid」（不分大小写后会撞上）不能当成 P-ID 标签。"""
+    noise = [("Rapid 12345678", 1.0, (40, 300, 300, 330))]
+    assert account_scan.parse_profile(noise + list(PROFILE_BOXES))["producer_id"] == "QWER5678"
+    assert account_scan.parse_profile(noise) is None
