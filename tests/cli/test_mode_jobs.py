@@ -209,3 +209,20 @@ def test_cli_accepts_hajime_legend(run_cli):
         "--memory-set", "1",
     )  # fmt: skip
     assert code == 3 and "LEGEND" in env["data"]["pending"]["summary"].upper()
+
+
+def test_user_wait_applies_to_all_waits(hiro_home):
+    """11-28 用户：所有「等你」（未读剧情、选回忆照片、亲自看 LIVE、再挑战前交给你）统一一个时间，设置页设；没设按 60 秒
+    （原来选照片 600 秒，游戏闲置太久保存照片报 FBR_ERR_IDLE_TIMEOUT）。"""
+    import json
+
+    from hiro.cli import play_prefs
+
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    env = Job(hiro_home, KINDS["hajime"], {}).child_env()
+    assert all(env[v] == "60" for v in play_prefs.USER_WAIT_VARS)
+    (hiro_home / "settings.json").write_text(json.dumps({"user_wait": "180"}), encoding="utf-8")
+    env = Job(hiro_home, KINDS["hajime"], {}).child_env()
+    assert all(env[v] == "180" for v in play_prefs.USER_WAIT_VARS)
+    (hiro_home / "settings.json").write_text(json.dumps({"user_wait": "9999"}), encoding="utf-8")
+    assert Job(hiro_home, KINDS["hajime"], {}).child_env()["HIRO_PHOTO_TIMEOUT_S"] == "60"  # 认不出的值按缺省

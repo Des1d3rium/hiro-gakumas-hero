@@ -104,6 +104,7 @@ type Settings struct {
 	Live              string `json:"live,omitempty"`
 	UnreadStory       string `json:"unread_story,omitempty"`
 	RetryMax          string `json:"retry_max,omitempty"`
+	UserWait          string `json:"user_wait,omitempty"` // 所有「等你」的秒数："30" / "60"（空 = 60）/ "120" / "180" / "300"（hiro.cli.play_prefs）
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`

@@ -11,12 +11,25 @@
 | retry_handoff：true / false | HIRO_RETRY_HANDOFF |
 | hif_guides：true / false | HIRO_HIF_GUIDES |
 | exam_schedule_probe：true / false | HIRO_EXAM_SCHEDULE_PROBE |
+| user_wait："30" / "60"（缺省）/ "120" / "180" / "300"（秒） | 所有「等你」的超时：HIRO_UNREAD_TIMEOUT_S（未读剧情）、HIRO_PHOTO_TIMEOUT_S（选回忆照片）、HIRO_LIVE_TIMEOUT_S（亲自看 LIVE）、HIRO_RETRY_HANDOFF_TIMEOUT_S（再挑战前交给你） |
+
+user_wait（11-28 用户）：原来这几处各管各的（剧情 / LIVE / 再挑战 60 秒、选照片 600 秒），选照片等 10 分钟游戏闲置太久，保存照片时报
+「通信エラー（FBR_ERR_IDLE_TIMEOUT）」。统一成一个设置。
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+USER_WAIT_CHOICES = ("30", "60", "120", "180", "300")
+USER_WAIT_DEFAULT = "60"
+USER_WAIT_VARS = (
+    "HIRO_UNREAD_TIMEOUT_S",
+    "HIRO_PHOTO_TIMEOUT_S",
+    "HIRO_LIVE_TIMEOUT_S",
+    "HIRO_RETRY_HANDOFF_TIMEOUT_S",
+)
 
 LIVE = {
     "play": {"HIRO_LIVE": "play", "HIRO_PHOTO_PICK": "auto"},
@@ -49,4 +62,7 @@ def env_from_settings(home: Path) -> dict[str, str]:
         ("exam_schedule_probe", "HIRO_EXAM_SCHEDULE_PROBE"),
     ):
         env[var] = _flag(s.get(key, False))
+    wait = w if (w := str(s.get("user_wait", ""))) in USER_WAIT_CHOICES else USER_WAIT_DEFAULT
+    for var in USER_WAIT_VARS:  # 所有「等你」统一一个时间
+        env[var] = wait
     return env

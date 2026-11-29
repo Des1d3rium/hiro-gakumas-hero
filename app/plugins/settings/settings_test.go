@@ -841,3 +841,25 @@ func TestSettingsTabSwitchAndRoute(t *testing.T) {
 		t.Fatalf("route=env 应直达运行环境 tab：%q", tt.Texts())
 	}
 }
+
+// 11-28：所有「等你」统一一个时间；没设显示 1 分钟，点了存秒数，说明文字跟着变。
+func TestUserWaitSetting(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 3600)
+	tt.Frame()
+	if !tt.HasText("等待时间") || !tt.HasText("1 分钟") {
+		t.Fatal("没有「等待时间」")
+	}
+	if err := tt.Click("3 分钟"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.UserWait != "180" {
+		t.Errorf("存的是 user_wait=%q", f.s.UserWait)
+	}
+	if !tt.HasText("再挑战前等待 3 分钟供手动接管") {
+		t.Error("说明没跟着改")
+	}
+}

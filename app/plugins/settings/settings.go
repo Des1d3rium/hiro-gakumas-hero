@@ -50,6 +50,7 @@ type Settings struct {
 	Live              string `json:"live,omitempty"`
 	UnreadStory       string `json:"unread_story,omitempty"`
 	RetryMax          string `json:"retry_max,omitempty"`
+	UserWait          string `json:"user_wait,omitempty"` // 所有「等你」的秒数："30" / "60"（空 = 60）/ "120" / "180" / "300"（hiro.cli.play_prefs）
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
@@ -1136,6 +1137,9 @@ func (s *S) openInSection(c *ui.Context) {
 	}
 }
 
+// userWaits 是「等你的时间」几档（值存 settings.json 的 user_wait，秒）。
+var userWaits = [][2]string{{"30", "30 秒"}, {"60", "1 分钟"}, {"120", "2 分钟"}, {"180", "3 分钟"}, {"300", "5 分钟"}}
+
 // liveChoices 是「培育结束后的 LIVE」几种（值存 settings.json 的 live，hiro.cli.play_prefs 变成 HIRO_LIVE / HIRO_PHOTO_PICK）。
 var liveChoices = [][2]string{
 	{"play", "播放 LIVE · 默认照片"},
@@ -1151,6 +1155,24 @@ func (s *S) produceSection(c *ui.Context) {
 	st := s.d.Settings()
 	changed := false
 
+	// 等待时间（11-28 用户）：未读剧情、选回忆照片、亲自看 LIVE、再挑战前交给你，统一一个时间
+	kit.Section(c, "等待时间")
+	wi := 1
+	for i, w := range userWaits {
+		if w[0] == st.UserWait {
+			wi = i
+		}
+	}
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Key("user-wait").Children(func() {
+		ui.Text(c, "最长等待").FontSize(kit.FSmall).TextColor(kit.Ink2)
+		ui.Segmented(c, &wi, userWaits[0][1], userWaits[1][1], userWaits[2][1], userWaits[3][1], userWaits[4][1])
+	})
+	kit.Note(c, "未读剧情、选照片、手动观看 LIVE、再挑战前接管共用此时长；超时按默认处理（剧情 / LIVE 关闭游戏，照片用默认）。时间过长游戏可能报通信错误。")
+	if want := userWaits[wi][0]; want != st.UserWait && !(st.UserWait == "" && want == "60") {
+		st.UserWait, changed = want, true
+	}
+	wait := userWaits[wi][1]
+
 	kit.Section(c, "培育结束后的 LIVE")
 	live := st.Live
 	if live == "" {
@@ -1162,7 +1184,7 @@ func (s *S) produceSection(c *ui.Context) {
 				ui.Row(c).Key("live-" + ch[0]).Children(func() { ui.Radio(c, &live, ch[0], ch[1]) })
 			}
 		}).Label("培育结束后的 LIVE")
-	}).Tooltip("需要等待时会发送通知并将 DMM 窗口居中；手动观看 60 秒无操作自动关闭游戏，选照片 10 分钟无操作则采用默认。")
+	}).Tooltip("需要等待时会发送通知并将 DMM 窗口居中；手动观看 " + wait + "无操作自动关闭游戏，选照片 " + wait + "无操作则采用默认。")
 	kit.Note(c, "需要手动操作时会发出通知；超时无操作将按默认处理或关闭游戏。")
 	if live != st.Live && !(st.Live == "" && live == "play") {
 		st.Live, changed = live, true
@@ -1174,7 +1196,7 @@ func (s *S) produceSection(c *ui.Context) {
 		unread = 1
 	}
 	ui.Row(c).Key("unread-story").Children(func() { ui.Segmented(c, &unread, "自动跳过", "暂停等待") })
-	kit.Note(c, "暂停时会发出通知，看完后自动继续（60 秒无操作自动退出）。")
+	kit.Note(c, "暂停时会发出通知，看完后自动继续（"+wait+"无操作自动退出）。")
 	if want := []string{"skip", "stop"}[unread]; want != st.UnreadStory && !(st.UnreadStory == "" && want == "skip") {
 		st.UnreadStory, changed = want, true
 	}
@@ -1193,7 +1215,7 @@ func (s *S) produceSection(c *ui.Context) {
 	}
 	handoff := st.RetryHandoff
 	ui.Row(c).Key("retry-handoff").Children(func() {
-		ui.Checkbox(c, &handoff, "再挑战前等待 60 秒供手动接管")
+		ui.Checkbox(c, &handoff, "再挑战前等待 "+wait+"供手动接管")
 	})
 	if handoff != st.RetryHandoff {
 		st.RetryHandoff, changed = handoff, true
