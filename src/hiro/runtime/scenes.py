@@ -80,7 +80,9 @@ def live_start(rt, frame) -> bool:
         return f.img.shape[1], f.img.shape[0], items(f)
 
     # 曲目页点开始 / HIRO_LIVE=watch 开始前停下等人 / pick·auto 点 SKIP（hiro.runtime.live_mode，用户 11-21）
-    done = live_mode.driver().step(img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, y), shoot)
+    done = live_mode.driver().step(
+        img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, y), shoot, img=img
+    )
     return done is not None and done != "watched"
 
 
@@ -120,7 +122,7 @@ def unread_confirm(rt) -> bool:
 
         return go
 
-    got = unread_story.handle(cancel=tap("キャンセル"), confirm=tap("決定"), texts=lambda: unread_story.read_screen(rt.screen.shot().img),
+    got = unread_story.handle(cancel=tap("キャンセル"), confirm=tap("決定"), texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
                               snap=lambda: rt.screen.shot().img, sleep=rt.sleep)  # fmt: skip
     logger.warning("未读剧情确认框：%s", got)
     if rt.session is not None:

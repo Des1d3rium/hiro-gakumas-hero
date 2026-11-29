@@ -56,7 +56,8 @@ def read_header(boxes) -> dict | None:
         key=lambda x: x[0],
     )
     names = [t for _, t in names if t not in RARITIES and not any(p in t for p in PLANS)]
-    names = [t for t in names if len(t.replace(" ", "")) >= 2]  # 详情页右上角的「L」等单字图标不是卡名
+    # 详情页右上角的「L」等单个英文字母图标不是卡名；单个汉字 / 假名的卡名照收（11-28：【標】有村麻央、【め】篠澤広原来被当成图标漏掉）
+    names = [t for t in names if len(t.replace(" ", "")) >= 2 or not t.strip().isascii()]
     if len(names) < 2:
         return None
     plan_at = _at(boxes, lambda x, y: x > 560 and y < 110)
@@ -78,6 +79,25 @@ def read_header(boxes) -> dict | None:
         "plan": plan,
         "effect": effect,
     }
+
+
+SWIPE_RETRIES = 2  # 滑了列表没动时再滑几次
+MOVE_DIFF = 3.0  # 网格灰度平均差到这个数算动了
+
+
+def _grid(img):
+    """卡片网格那一块的灰度缩略图（比滑动前后有没有动）；不是图片（离线测试的假截图）时 None。"""
+    if img is None or not hasattr(img, "shape"):
+        return None
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
+
+    return cv2.resize(cv2.cvtColor(img[GRID_TOP:GRID_BOTTOM], cv2.COLOR_BGR2GRAY), (90, 46)).astype("float32")
+
+
+def _moved(a, b) -> bool:
+    if a is None or b is None:
+        return True  # 比不了：当动了（照旧按「连续两屏没新卡」判到底）
+    return float(abs(a - b).mean()) >= MOVE_DIFF
 
 
 def card_key(c: dict) -> tuple[str, str]:
@@ -113,8 +133,22 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
         if idle >= 2:
             complete = True
             break
+        before = _grid(shoot())
         swipe(*SWIPE)
         sleep(1.2)
+        # 11-28 DMM：滑动偶尔没生效（列表没动），点的还是同一屏、两屏没新卡就当成到底，99 张只扫了 28 张。
+        # 滑完比一下网格有没有动：没动就再滑，几次都不动才是真到底
+        for _ in range(SWIPE_RETRIES):
+            if _moved(before, _grid(shoot())):
+                break
+            logger.info("偶像卡列表没动，再滑一次")
+            swipe(*SWIPE)
+            sleep(1.2)
+        else:
+            if not _moved(before, _grid(shoot())):
+                logger.info("偶像卡列表滑不动了：到底")
+                complete = True
+                break
     tap(*BACK)
     sleep(1.0)
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": complete, "idols": list(seen.values())}
@@ -145,7 +179,8 @@ def attach_ids(inv: dict) -> dict:
         return inv
     for c in inv["idols"]:
         cid = chars.get(fold(c["character"]))
-        c["idol_card_id"] = index.get((_title_key(c["title"]), cid)) if cid else None
+        # 对不上时留着原来的编号（入库合并上一份时，旧记录里已经对上的不能被清空）
+        c["idol_card_id"] = (index.get((_title_key(c["title"]), cid)) if cid else None) or c.get("idol_card_id")
         if c["idol_card_id"] and not c.get("rarity"):  # 稀有度角标 OCR 常读不到（R 卡几乎全空）：按主数据补
             c["rarity"] = rarity.get(c["idol_card_id"])
     return inv

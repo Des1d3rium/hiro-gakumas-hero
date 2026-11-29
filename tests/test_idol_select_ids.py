@@ -29,6 +29,7 @@ def test_opening_idol_selected_accepts_card_id_with_or_without_skin(monkeypatch,
     from hiro.runtime import opening
 
     monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold: ("i_card-skin-shro-3-007_1.png", 5.0))
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)  # 按图核对的路径（没有游戏原图的环境图库是空的）
     f = SimpleNamespace(img=np.zeros((1280, 720, 3), np.uint8))
     assert opening.idol_selected(f, wanted)
     assert not opening.idol_selected(f, "i_card-shro-3-001")

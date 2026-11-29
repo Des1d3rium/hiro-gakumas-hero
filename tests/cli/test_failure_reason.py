@@ -163,6 +163,13 @@ def test_center_dmm_window_only_for_dmm(monkeypatch):
     monkeypatch.setenv("HIRO_DEVICE", "dmm")
     jobs.center_dmm_window()
     assert calls == [1]
+    # 11-28：初星助手不设 HIRO_DEVICE（auto），Windows 上就是 DMM，也要居中（原来只认字面上的 dmm，从没居中过）
+    monkeypatch.delenv("HIRO_DEVICE")
+    jobs.center_dmm_window()
+    assert calls == [1, 1]
+    monkeypatch.setenv("HIRO_DEVICE", "auto")
+    jobs.center_dmm_window()
+    assert calls == [1, 1, 1]
 
     def boom(*a, **k):
         raise OSError("拒绝访问")

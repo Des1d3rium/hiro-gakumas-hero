@@ -102,9 +102,13 @@ def _write_setup(home, *, mem_scanned, plan_created, produce_ended=None):
         )
 
 
-def test_write_refused_when_a_produce_finished_after_memory_scan(run_cli, hiro_home):
+def test_write_refused_when_a_produce_finished_after_memory_scan(run_cli, hiro_home, monkeypatch):
     """Mac 11-24 16:44：回忆库存 11-23 11:22 扫的，11-23 20:33 那局「初」打完又多了一份回忆、列表位置变了，
-    写编成翻了 28 格没找到方案里的回忆才停。现在写之前就说清楚：先重扫回忆、重出方案。"""
+    写编成翻了 28 格没找到方案里的回忆才停。打的局多到可能挪出搜索范围时，写之前就说清楚：先重扫回忆、重出方案。
+    （11-28 起估计新回忆在 STALE_NEW_OK 份以内不拦：这里把上限调成 0 测拦的那条路）"""
+    from hiro.cli import cmd_run
+
+    monkeypatch.setattr(cmd_run, "STALE_NEW_OK", 0)
     _write_setup(hiro_home, mem_scanned="2026-11-23 11:22:48", plan_created="2026-11-24 16:40:00",
                  produce_ended="2026-11-23 21:23:10")  # fmt: skip
     _code, env = run_cli("run", "start", "write-formation", "--scenario", "hajime")
@@ -184,3 +188,74 @@ def test_write_freshness_uses_slice_scan_time_for_slice_plans(run_cli, hiro_home
     )
     code, env = run_cli("run", "start", "write-formation", "--scenario", "hajime")
     assert code == 3 and env["data"]["pending"], env
+
+
+def test_sliced_inventory_tolerates_a_few_runs(hiro_home, monkeypatch):
+    """用户 11-28：分片库存（入手排序、新的在前）扫完又打了两局，写回忆不要求重扫（新回忆只把旧的往后推几格，写的时候上下找、逐格核对）。
+    估计多出来的回忆超过 STALE_NEW_OK 份才要求重扫（H.I.F 一局按 2 份）。"""
+    from datetime import datetime
+
+    from hiro.cli import cmd_run
+    from hiro.cli.store import Store
+
+    import pytest
+
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    plan = {"created": "2026-11-28 10:00:00", "idol": {"idol_card_id": "i_card-fktn-3-000"}, "support": {"set": 16},
+            "memory": {"set": 9, "chosen": [{"cell": [3, 1], "slice": "logic:hajime"}]}}  # fmt: skip
+    path = hiro_home / "formation-plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    Store(hiro_home / "hiro.db")  # 建库
+    monkeypatch.setattr(Store, "slice_coverage", lambda self: {"logic:hajime": {"scanned_at": "2026-11-28 09:00:00"}})
+    ended = datetime.strptime("2026-11-28 11:00:00", "%Y-%m-%d %H:%M:%S").timestamp()
+
+    def runs(n):
+        for i in range(n):
+            d = hiro_home / "jobs" / f"20261128-1{i:05d}-aaaa"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "job.json").write_text(
+                json.dumps({"kind": "hajime", "state": "done", "ended_at": ended}), encoding="utf-8"
+            )
+
+    runs(2)
+    cmd_run._check_memory_freshness(path, hiro_home)  # 两局：不拦
+    runs(cmd_run.STALE_NEW_OK + 1)
+    with pytest.raises(cmd_run.CliError, match="已完成"):
+        cmd_run._check_memory_freshness(path, hiro_home)
+
+
+def test_whole_table_inventory_tolerates_a_few_runs(hiro_home):
+    """用户 11-28：整表库存（11-20 扫的，方案里没有分片）之后打了两局，同样不拦。"""
+    from hiro.cli import cmd_run
+
+    _write_setup(hiro_home, mem_scanned="2026-11-20 11:35:08", plan_created="2026-11-28 01:00:00",
+                 produce_ended="2026-11-27 23:00:00")  # fmt: skip
+    cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)
+
+
+def test_few_runs_still_check_plan_older_than_scan(hiro_home):
+    """11-28 review：打了几局放行时也要看方案是不是比回忆扫描还早（原来提前 return，跳过了这条）。"""
+    from hiro.cli import cmd_run
+
+    import pytest
+
+    _write_setup(hiro_home, mem_scanned="2026-11-28 09:00:00", plan_created="2026-11-28 08:00:00",
+                 produce_ended="2026-11-28 10:00:00")  # fmt: skip
+    with pytest.raises(cmd_run.CliError) as e:
+        cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)
+    assert e.value.code == "plan_stale"
+
+
+def test_hif_runs_count_two_memories(hiro_home, monkeypatch):
+    from hiro.cli import cmd_run
+
+    monkeypatch.setattr(cmd_run, "STALE_NEW_OK", 1)
+    _write_setup(hiro_home, mem_scanned="2026-11-20 11:35:08", plan_created="2026-11-28 01:00:00",
+                 produce_ended="2026-11-27 23:00:00")  # fmt: skip
+    cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)  # 一局「初」= 1 份：不拦
+    for p in (hiro_home / "jobs").glob("*/job.json"):
+        p.write_text(p.read_text(encoding="utf-8").replace('"hajime"', '"hif"'), encoding="utf-8")
+    import pytest
+
+    with pytest.raises(cmd_run.CliError, match="约新增 2 份"):
+        cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)

@@ -40,7 +40,7 @@ def test_select_card_waits_for_debounce(tmp_path, monkeypatch):
     assert seen and len(seen[-1]) == 3  # 决策时 state 里已经有三张候选
 
 
-def _residual_core(monkeypatch, ids):
+def _residual_core(monkeypatch, ids, last=("a", "b", "c")):
     import time
 
     import hiro.produce.hif as hif
@@ -69,7 +69,7 @@ def _residual_core(monkeypatch, ids):
     core = hif.HifCore.__new__(hif.HifCore)
     core.deciders, core.rec = NS(decide=decide), NS(log=lambda *a, **k: None)
     core.s = NS(recover=lambda k, d: notes.append((k, d)), observe=lambda **k: None, state=NS(page_fields={}))
-    core._last_pick = (("a", "b", "c"), time.monotonic())
+    core._last_pick = (tuple(last), time.monotonic())
     return core, clicks, notes, Stop
 
 
@@ -85,6 +85,42 @@ def test_select_card_different_candidates_still_decides(monkeypatch):
     core, _clicks, _notes, Stop = _residual_core(monkeypatch, ["a", "b", "d"])
     with pytest.raises(Stop):
         core.on_select_card()  # 候选不同：正常决策
+
+
+def test_select_card_residual_with_unknown_card(monkeypatch):
+    """11-28 DMM 初 LEGEND：第 1 张卡认不出（None），拿完 立ち位置チェック+ 后淡出帧又被判成选卡；原来要求候选全认出才算残留，
+    又「选」了一次、序号越界停机。认出的都在刚才那页里就算残留。"""
+    core, clicks, notes, _Stop = _residual_core(monkeypatch, [None, "b", "c"], last=(None, "b", "c"))
+    core.on_select_card()
+    assert clicks == [core.RESIDUAL_TAP] and notes[0][0] == "page_misjudged"
+
+
+def test_select_card_all_unknown_is_not_residual(monkeypatch):
+    core, _clicks, _notes, Stop = _residual_core(monkeypatch, [None, None, None], last=(None, None, None))
+    with pytest.raises(Stop):
+        core.on_select_card()  # 一张都没认出：比不了，照常决策
+
+
+def test_select_card_short_read_out_of_range_reobserves(monkeypatch):
+    """候选只读到 1 张、决策给的序号越界：回主循环重新观测（几次都这样才停），不停机。"""
+    import hiro.produce.hif as hif
+    import hiro.vision.card_select as cs
+
+    core, _clicks, notes, _Stop = _residual_core(monkeypatch, ["x"], last=("q", "r", "s"))
+    monkeypatch.setattr(cs, "select_card_options", lambda img: [NS(card=None, rect=NS(center=NS(x=222, y=937)))])
+    core.deciders = NS(
+        decide=lambda page, state, **kw: Decision(
+            Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [2]}), source="fallback", reason="r"
+        )
+    )
+    core._note_fallback = lambda *a: None
+    core._rerolls_this_page = 0
+    core._pick_index = lambda d, n, default: 2
+    stops = []
+    monkeypatch.setattr(core, "_stop", lambda *a, **k: stops.append(a), raising=False)
+    for _ in range(hif.HifCore.SHORT_READ_RETRIES):
+        core.on_select_card()
+    assert not stops and [n[0] for n in notes] == ["missing_fields"] * hif.HifCore.SHORT_READ_RETRIES
 
 
 ACQUIRE_OVER = Path(__file__).with_name("fixtures") / "pages" / "hajime-acquire-over-select-card.jpg"

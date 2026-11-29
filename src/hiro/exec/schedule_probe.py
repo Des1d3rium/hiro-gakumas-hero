@@ -52,9 +52,18 @@ def back_in_exam(img) -> bool:
     from hiro.vision.tower import is_tower_exam
 
     try:
-        return bool(is_hif_exam(img) or is_tower_exam(img) or in_lesson(img))
+        if is_hif_exam(img) or is_tower_exam(img) or in_lesson(img):
+            return True
+        # 主循环判页（模板）也算：初 LEGEND 的考试页（顶部 6 人名次条）上面三样都认不出，面板关上了也判成没回来，
+        # 接着「再点一次开关」把面板又打开了（11-28 DMM 中間）
+        from hiro.vision.classify import classify
+
+        return getattr(classify(img), "name", None) in EXAM_PAGES
     except Exception:  # noqa: BLE001  识别异常当没回来，交给超时
         return False
+
+
+EXAM_PAGES = ("EXAM", "HIF_EXAM", "TOWER_EXAM", "LESSON")
 
 
 def screen_diff(a: np.ndarray, b: np.ndarray) -> float:
@@ -147,7 +156,16 @@ def probe(
     attempts.append(("retap", BONUS_TAP))
     t_close = clock()
     back = False
-    for how, xy in attempts:
+    for i, (how, xy) in enumerate(attempts):
+        if i > 0:
+            # 第 2 次起每次点之前都先看面板还在不在：上一下其实已经关上、只是考试页没认出时，再点 ✕ 会点在真实考试页的手牌区，
+            # 再点开关会把面板重新打开（11-28 DMM；#211 review：原来只有最后一招查）
+            cur = shoot()
+            if not panel_open(cur):
+                back, img = True, cur
+                out["close_by"] = "panel_gone"
+                logger.info("[%s] 审查日程探测：面板已经不在了（考试页没认出），不再点开关", exam)
+                break
         click(*xy)
         back, img = _wait(lambda im: _closed(im, before, is_exam), CLOSE_WAIT, shoot, clock, sleep)
         if back:

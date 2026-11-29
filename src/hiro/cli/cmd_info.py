@@ -117,6 +117,34 @@ NORMALIZE = {
 }
 
 
+def _merge_idols(st, inv: dict) -> dict:
+    """偶像卡只会多不会少：这次扫描没读到、上次有的卡照留（11-28：一次扫描滑动没生效只读了 28 张，整份盖掉 99 张，编成页只剩这 28 张）。
+    按 idol_card_id（没有时按卡名 + 角色）去重，这次读到的优先。"""
+    prev = st.latest_raw("idols") or {}
+    old = prev.get("idols") if isinstance(prev, dict) else None
+    if not old:
+        return inv
+
+    def keys(c):  # id 和卡名 + 角色都算：旧记录没 id、新的补上了 id 时也认成同一张（CodeRabbit #211）
+        return {k for k in (c.get("idol_card_id"), (c.get("title"), c.get("character"))) if k and k != (None, None)}
+
+    new = list(inv.get("idols") or [])
+    seen = set().union(*(keys(c) for c in new)) if new else set()
+
+    # 旧记录只留像样的：有编号的，或卡名（至少 2 个字）和角色都有的（主数据里还没有的新卡）。没编号又读得像乱码的
+    # （「【rr】LL」、单个字）不再一直留着——以前只影响那一次扫描，「只增不减」以后会永久留在资料库（#211 review）
+    def sane(c) -> bool:
+        if c.get("idol_card_id"):
+            return True
+        title, who = str(c.get("title") or "").strip(), str(c.get("character") or "").strip()
+        return len(title) >= 2 and bool(who)
+
+    kept = [c for c in old if not (keys(c) & seen) and sane(c)]
+    if kept:
+        logger.info("偶像卡：这次没读到、上次有的 %d 张照留", len(kept))
+    return {**inv, "idols": new + kept, "kept_from_previous": len(kept)}
+
+
 def import_inventory(kind: str, inv: dict, source: str) -> dict:
     if kind == "memories" and "slices" in inv:  # 按片扫的回忆（设计 5.1）：每片存进片表，不动整表快照
         st, read, added = open_store(), 0, 0
@@ -133,6 +161,9 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
             "added": added,
             "pending": inv.get("pending") or [],
         }
+    st = open_store()
+    if kind == "idols":
+        inv = _merge_idols(st, inv)
     rows = NORMALIZE[kind](inv)
     complete = inv.get("complete")
     if kind == "game_settings":
@@ -144,7 +175,6 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
         from datetime import datetime
 
         scanned_at = datetime.fromtimestamp(inv["generated"]).strftime("%Y-%m-%d %H:%M:%S")
-    st = open_store()
     out: dict = {}
     if kind == "account" and (pid := inv.get("producer_id")):
         # 默认切换：读到哪个账号，信息库就切到哪个账号（之后的扫描记在它名下、查询只看它的）

@@ -21,6 +21,10 @@ def test_read_header():
     assert m.read_header([("世界一可愛い私", (150, 25, 320, 55))]) is None  # 只有卡名没有角色：不猜
     # 11-25 DMM：扫到最后读出「【rr】LL」：没有プラン也没有稀有度的不是卡的详情
     assert m.read_header([("rr", (150, 25, 320, 55)), ("LL", (150, 60, 320, 88))]) is None
+    # 11-28：卡名只有一个字（【標】有村麻央、【め】篠澤広）也要认，单个英文字母（「L」图标）照旧不算
+    assert m.read_header(head("標", "有村 麻央"))["title"] == "標"
+    assert m.read_header(head("め", "篠澤 広"))["character"] == "篠澤広"
+    assert m.read_header(head("L", "有村 麻央")) is None
     # R 卡稀有度常读不到：有プラン就算
     assert m.read_header(head("学園生活", "篠澤 広", rarity=""))["plan"] == "logic"
 
@@ -153,3 +157,39 @@ def test_close_info_popups_never_touches_jewel_confirm():
     taps = []
     n = m.close_info_popups(lambda: jewel, lambda x, y: taps.append((x, y)), lambda s: s, sleep=lambda s: None)
     assert n == 0 and taps == []
+
+
+def test_scan_retries_swipe_when_list_did_not_move():
+    """11-28 DMM：滑动没生效（列表没动），原来两屏没新卡就当成到底，99 张只扫了 28 张。滑完画面没动要再滑。"""
+    import numpy as np
+
+    pages = [[("A卡", "有村麻央")], [("B卡", "姫崎莉波")]]
+    state = {"page": 0, "last": None, "drops": 1, "swipes": 0}
+
+    def shoot():
+        img = np.zeros((1280, 720, 3), np.uint8)
+        img[m.GRID_TOP : m.GRID_BOTTOM] = 40 * state["page"] + 10
+        return img
+
+    def tap(x, y):
+        if (x, y) != m.BACK:
+            state["last"] = pages[min(state["page"], 1)][0]
+
+    def swipe(*a):
+        state["swipes"] += 1
+        if state["drops"]:  # 第一次滑没生效
+            state["drops"] -= 1
+            return
+        state["page"] = min(state["page"] + 1, 1)
+
+    out = m.scan(shoot, tap, swipe, lambda img: head(*state["last"]) if state["last"] else [], sleep=lambda s: None)
+    assert [c["title"] for c in out["idols"]] == ["A卡", "B卡"] and out["complete"] is True
+
+
+def test_scan_stops_when_list_cannot_move():
+    import numpy as np
+
+    swipes = []
+    out = m.scan(lambda: np.zeros((1280, 720, 3), np.uint8), lambda x, y: None, lambda *a: swipes.append(a),
+                 lambda img: head("A卡", "有村麻央"), sleep=lambda s: None)  # fmt: skip
+    assert out["complete"] is True and len(swipes) == 1 + m.SWIPE_RETRIES  # 滑了又滑都不动：到底

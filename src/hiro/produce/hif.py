@@ -575,6 +575,8 @@ class HifCore:
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
         return True
 
+    SHORT_READ_RETRIES = 3  # 选卡页候选没读全、决策序号越界时，重新观测几次再停
+    _short_reads = 0
     RESIDUAL_PICK_S = 30.0  # 拿卡后这么久内又出现候选完全相同的选卡页：当获得后的残留画面
     RESIDUAL_TAP = (12, 12)  # 同主循环过渡页点的空白处
     SELECT_RETRIES = 4  # 三选一候选为空时重读几次（每次等 SELECT_RETRY_WAIT 秒，约 2–3 秒）
@@ -637,7 +639,17 @@ class HifCore:
         raw = dict(raw or {})
         ids = tuple(o.get("card_id") for o in raw.get("options") or [])
         last = getattr(self, "_last_pick", None)
-        if last and ids and all(ids) and ids == last[0] and time.monotonic() - last[1] < self.RESIDUAL_PICK_S:
+        # 认出的候选都是刚才那页里的（有认不出的卡也算；淡出帧只读到一两张也算）：同样是残留
+        # （11-28 DMM 初 LEGEND：第 1 张卡认不出，原来要求全认出才比，拿完 立ち位置チェック+ 后又「选」了一次，越界停机）
+        known_ids = {x for x in ids if x}
+        residual = (
+            last is not None
+            and bool(known_ids)
+            and len(ids) <= len(last[0])
+            and known_ids <= {x for x in last[0] if x}
+            and time.monotonic() - last[1] < self.RESIDUAL_PICK_S
+        )
+        if residual and last is not None:
             # 刚拿过卡、候选（按 card_id，不看强化）完全相同：是获得后叠在原选卡页上的动画（「スター性獲得」等），不是又一次选卡
             # （mainz3 r3 04:20：又「选」了一次，账本多记一张 イメトレ+）。不选，点空白处等它过去
             self.s.recover(
@@ -700,8 +712,19 @@ class HifCore:
                 return
             d = replace(d, warnings=[*d.warnings, f"カード除去失败（{res.error}），改为拿卡"])
         i = self._pick_index(d, len(options), -1)
+        if not 0 <= i < len(options) and len(options) < 3 and self._short_reads < self.SHORT_READ_RETRIES:
+            # 候选没读全（淡入 / 淡出帧）、决策的序号越界：回主循环重新观测，不停机也不拿别的（几次都这样才停）
+            self._short_reads += 1
+            assert self.s is not None
+            self.s.recover(
+                "missing_fields",
+                f"选卡页只读到 {len(options)} 张候选、决策序号越界，重新观测（第 {self._short_reads} 次）",
+            )
+            sleep(1.0)
+            return
         if not 0 <= i < len(options):  # 决策和社区兜底都没给出可拿的卡：停下，不拿第 0 张（用户规则 3c）
             self._stop("SELECT_CARD", f"决策没给出可拿的候选（{d.action}，来源 {d.source}）", obs=obs, decision=d)
+        self._short_reads = 0
         self._rerolls_this_page = 0
         choice = options[i]
         self.rec.log("select_card", image=img, options=[_card_summary(o.card) for o in options], recommended=_card_summary(recommend.card) if recommend else None,
@@ -736,6 +759,94 @@ class HifCore:
                 if (fp := getattr(self.deciders, "farm_picked", None)) is not None:
                     fp[str(cid)] += 1  # 刷回忆删卡的正向名单（CodeRabbit #198）
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
+
+    LEGEND_PICK_READS = 3  # 「SELECT 獲得」候选没认全时重读几次
+    LEGEND_PICK_WAIT = 5.0  # 点「獲得」后等页面换掉的上限（秒）
+
+    def on_legend_card_pick(self, ctx=None):
+        """初 LEGEND 中間後的「SELECT 獲得」：几张卡（11-28 实机 5 张 SSR「完全無欠」「天下無双」…）里选一张拿。
+        卡格和选中核对同相談删卡弹窗（hiro.vision.deck.read_card_dialog）；选哪张交给选卡决策器（同三选一，只能拿、不能刷新 / 禁用）。
+        候选没认全重读；决策没给出能拿的、点了以后选中的不是那张、「獲得」没找到：都停下交给人，不选第一个（用户规则 3c）。"""
+        from hiro.vision.deck import read_card_dialog
+        from hiro.vision.ocr import screen_texts
+
+        s = self.s
+        assert s is not None
+        t0 = time.monotonic()
+        img = device.screenshot()
+        dlg = read_card_dialog(img)
+        for _ in range(self.LEGEND_PICK_READS):
+            if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
+                break
+            sleep(1.0)
+            img = device.screenshot()
+            dlg = read_card_dialog(img)
+        cards = dlg["cards"]
+        if not cards:
+            s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
+            return
+        raw = {"options": [{"slot": i, "card_id": c.get("card_id"), "upgrade": c.get("upgrade") or 0} for i, c in enumerate(cards)],
+               "recommended": None, "rerolls_left": 0, "excludes_left": 0}  # fmt: skip
+        obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        for _ in range(4):  # 同 on_select_card：等候选进 state（页面防抖）
+            if s.state.page_fields.get("candidates"):
+                break
+            obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        d = self.deciders.decide("SELECT_CARD", s.state, n_options=len(cards))
+        self._note_fallback("SELECT_CARD", d)
+        i = self._pick_index(d, len(cards), -1)
+        if not 0 <= i < len(cards) or not cards[i].get("card_id"):
+            self._stop(
+                "LEGEND_CARD_PICK",
+                f"「SELECT 獲得」决策没给出能拿的卡（{d.action}，来源 {d.source}）",
+                obs=obs,
+                decision=d,
+            )
+        want = cards[i]
+        x, y, w, h = want["rect"]
+        logger.info("「SELECT 獲得」选 %s ← %s：%s（候选 %s）", want.get("name"), d.source, d.reason,
+                    "、".join(str(c.get("name")) for c in cards))  # fmt: skip
+        ok, got = False, {}
+        for _ in range(2):  # 点卡 → 核对选中的就是这张（详情栏 / 角框）
+            device.click(x + w // 2, y + h // 2)
+            sleep(1.0)
+            img = device.screenshot()
+            got = read_card_dialog(img).get("selected_card") or {}
+            if got.get("card_id") == want["card_id"]:
+                ok = True
+                break
+        if not ok:
+            self._stop(
+                "LEGEND_CARD_PICK",
+                f"「SELECT 獲得」点了 {want.get('name')}，选中的读成 {got.get('name')}，不拿",
+                obs=obs,
+                decision=d,
+            )
+        btn = next((t for t in screen_texts(img) if t.text.strip().endswith("獲得") and t.rect.center.y > 1100), None)
+        if btn is None:
+            self._stop("LEGEND_CARD_PICK", "「SELECT 獲得」底部没找到「獲得」按钮", obs=obs, decision=d)
+        bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
+        device.click(bx, by)
+        end, left = time.monotonic() + self.LEGEND_PICK_WAIT, False
+        while time.monotonic() < end:  # 等页面换掉（获得演出等交给主循环）
+            sleep(0.5)
+            after = device.screenshot()
+            # 选中卡读不到不一定是离开了（详情栏和卡格对不上也是 None）：还要底部「獲得」按钮也不在了才算领到（CodeRabbit #211）
+            if read_card_dialog(after).get("selected_card") is None and not any(
+                t.text.strip().endswith("獲得") and t.rect.center.y > 1100 for t in screen_texts(after)
+            ):
+                left = True
+                break
+        res = ExecutionResult(Action.activate_effect(i), ok=left, taps=[[x + w // 2, y + h // 2], [bx, by]],
+                              waited_s=round(time.monotonic() - t0, 2), page_before="LEGEND_CARD_PICK")  # fmt: skip
+        if left:  # 和三选一一样记下这局拿到的卡（刷回忆删卡的正向名单；没领成不记）（CodeRabbit #211）
+            self.deciders.picked_musts.add(str(want["card_id"]))
+            if (fp := getattr(self.deciders, "farm_picked", None)) is not None:
+                fp[str(want["card_id"])] += 1
+        assert self.rec is not None
+        self.rec.log("legend_card_pick", image=img, options=[c.get("name") for c in cards], choice=want.get("name"),
+                     source=d.source, reason=d.reason)  # fmt: skip
+        s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     def _stage(self) -> str:
         mode = "qualify" if self.scenario == "qualify" else "main"

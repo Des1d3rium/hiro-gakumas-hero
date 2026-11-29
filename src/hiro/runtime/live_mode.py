@@ -10,8 +10,9 @@
 - auto（全自动）：跳过 LIVE，照片用默认的第一张（不管 HIRO_PHOTO_PICK）。
 LIVE 里游戏照样自动拍照，跳过不影响选照片（用户 11-21）。
 
-SKIP 按钮：横屏帧右上区域 OCR 认到「SKIP」才点；认不到时每 REVEAL_S 秒点一下屏幕中间（演出中点一下会显示菜单），最多 REVEAL_MAX 次。
-点了 SKIP 弹确认框时点「スキップ」/「はい」/「OK」/「決定」，不点キャンセル。
+SKIP：横屏帧右上区域 OCR 认到「SKIP」字，或认出跳过图标（⏭，find_skip_icon，实机是没有字的图标）就点；都认不到时每 REVEAL_S 秒
+点一下屏幕中间（演出中点一下会显示菜单），最多 REVEAL_MAX 次。
+点了 SKIP 弹确认框（「スキップしますか」或实机的「ライブ終了確認：Pライブを終了しますか?」）时点「スキップ」/「終了する」/「はい」/「OK」/「決定」，不点キャンセル。
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ logger = logging.getLogger(__name__)
 MODES = ("play", "watch", "pick", "auto")
 LIVE_START_TEXT = "TAPTOSTART"
 LIVE_INFO_TEXTS = ("作詞", "作曲", "編曲")
-CONFIRM_BUTTONS = ("スキップする", "スキップ", "はい", "OK", "決定")
+CONFIRM_BUTTONS = ("スキップする", "スキップ", "終了する", "はい", "OK", "決定")
+SKIP_RETAP_S = 3.0  # 点过跳过后这么久内不再点（等确认框出来；11-28 实机 1 秒点了 4 次）
 POLL_S = 3.0
 STARTED_POLLS = 2  # 连续这么多次不在曲目页 = 你点了开始
 REVEAL_S = 8.0
@@ -85,10 +87,62 @@ def find_skip(w: int, h: int, items: Items) -> tuple[int, int] | None:
     return None
 
 
+SKIP_ICON_MIN = (
+    0.65  # 跳过图标（⏭）灰度模板匹配：在画面上 0.75–0.81，不在 0.3–0.54、黑屏 0（11-28 DMM 初 LEGEND 结算 LIVE 120 帧）
+)
+SKIP_ICON_BOX = (0.88, 0.04, 0.98, 0.20)  # 右上角（宽高的比例）
+
+
+def _skip_icon_tpl(scale: float):
+    """跳过图标的形状（空心三角 + 右边竖条，1280×720 下约 22×34），代码画，不用游戏素材。"""
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
+    import numpy as np
+
+    def s(v: float) -> int:
+        return round(v * scale)
+
+    t = np.zeros((s(38), s(26)), np.uint8)
+    o = s(2)
+    cv2.line(t, (o + s(1), o + s(1)), (o + s(1), o + s(32)), 255, max(2, s(4)))
+    cv2.line(t, (o + s(1), o + s(1)), (o + s(18), o + s(17)), 255, max(1, s(3)))
+    cv2.line(t, (o + s(1), o + s(32)), (o + s(18), o + s(17)), 255, max(1, s(3)))
+    cv2.rectangle(t, (o + s(19), o + s(0)), (o + s(21), o + s(33)), 255, -1)
+    return t
+
+
+def find_skip_icon(img) -> tuple[int, int] | None:
+    """横屏 LIVE 右上角的跳过图标（⏭，没有「SKIP」字样）：中心坐标；没有 None。
+    11-28 用户：跳过从来没生效过——原来只按 OCR 找「SKIP」字，这个图标一直在（演出中几乎全程显示），从没点到。"""
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
+
+    if img is None or img.shape[1] < img.shape[0]:
+        return None
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = (
+        int(SKIP_ICON_BOX[0] * w),
+        int(SKIP_ICON_BOX[1] * h),
+        int(SKIP_ICON_BOX[2] * w),
+        int(SKIP_ICON_BOX[3] * h),
+    )
+    roi = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+    t = _skip_icon_tpl(h / 720)
+    if roi.shape[0] < t.shape[0] or roi.shape[1] < t.shape[1]:
+        return None
+    _, mx, _, loc = cv2.minMaxLoc(cv2.matchTemplate(roi, t, cv2.TM_CCOEFF_NORMED))
+    if mx < SKIP_ICON_MIN:
+        return None
+    return x1 + loc[0] + t.shape[1] // 2, y1 + loc[1] + t.shape[0] // 2
+
+
 def find_confirm(items: Items) -> tuple[int, int] | None:
     """跳过确认框：画面上有「スキップ」字样的问句时，点确认按钮（不点キャンセル）。"""
     texts = [_norm(t) for t, _ in items]
-    if not any("スキップ" in t and ("?" in t or "？" in t or "しますか" in t) for t in texts):
+    asks_skip = any("スキップ" in t and ("?" in t or "？" in t or "しますか" in t) for t in texts)
+    # 实机（11-28 DMM）是「ライブ終了確認：Pライブを終了しますか? 撮影可能枚数が残っています」，按钮「キャンセル」「終了する」
+    asks_end = any("ライブ" in t and "終了しますか" in t for t in texts) or (
+        any("終了確認" in t for t in texts) and any("終了しますか" in t for t in texts)
+    )
+    if not (asks_skip or asks_end):
         return None
     for want in CONFIRM_BUTTONS:
         for t, c in items:
@@ -159,11 +213,11 @@ class LiveDriver:
 
     def _reset(self, now: float | None) -> None:
         self.first, self.last, self.watched, self.skip_this = now, now, False, False
-        self.reveal_at, self.reveals, self.skip_taps = now, 0, 0
+        self.reveal_at, self.reveals, self.skip_taps, self.skip_at = now, 0, 0, None
 
     def step(self, w: int, h: int, items: Items, tap: Callable[[int, int], object],
-             shoot: Callable[[], tuple[int, int, Items]]) -> str | None:  # fmt: skip
-        """一张横屏帧（已 OCR）。返回做了什么（start / watched / skip / confirm / reveal）或 None。"""
+             shoot: Callable[[], tuple[int, int, Items]], img=None) -> str | None:  # fmt: skip
+        """一张横屏帧（已 OCR；img 给了就也按图标找跳过）。返回做了什么（start / watched / skip / confirm / reveal）或 None。"""
         now = self.clock()
         if self.last is None or now - self.last > NEW_LIVE_GAP_S:
             self._reset(now)
@@ -175,9 +229,13 @@ class LiveDriver:
                 tap(*c)
                 logger.info("LIVE：跳过确认框，点 %s", c)
                 return "confirm"
-            if (s := find_skip(w, h, items)) is not None and self.skip_taps < REVEAL_MAX:
+            if (
+                (s := find_skip(w, h, items) or find_skip_icon(img)) is not None
+                and self.skip_taps < REVEAL_MAX
+                and (self.skip_at is None or now - self.skip_at >= SKIP_RETAP_S)
+            ):
                 tap(*s)
-                self.skip_taps += 1
+                self.skip_taps, self.skip_at = self.skip_taps + 1, now
                 logger.info("LIVE：点右上角 SKIP %s", s)
                 return "skip"
         p = start_point(w, h, items)

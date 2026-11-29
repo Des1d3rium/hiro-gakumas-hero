@@ -38,16 +38,40 @@ def _cyan(hsv: np.ndarray, left: int, right: int) -> float:
     return float(((b[..., 0] >= 85) & (b[..., 0] <= 105) & (b[..., 1] >= 120) & (b[..., 2] >= 150)).mean())
 
 
-def my_rank(img: np.ndarray) -> tuple[int | None, float]:
-    """自己的名次（1–6）和那一列的青色底比例；哪一列都不够青返回 (None, 最大比例)。"""
+ME_FRAME_MIN = 0.8  # 自己那列白框的左右竖边（白色像素占这一列 30–150 行的比例）：11-28 初 LEGEND 最終 对的位置 0.86–0.96；课程画面（没有名次条）最高 0.73
+ME_FRAME_INSET = 7  # 初 LEGEND：白框左边在版式左缘往里约 7 像素（框宽 121，版式按 127 算），右边和版式右缘对齐
+
+
+def _white_frame(hsv: np.ndarray, left: int, right: int) -> float:
+    """这一列像不像自己那列：白框的左、右两条竖边都在（取两边较弱的一条）。"""
+    wh = (hsv[30:150, :, 1] < 50) & (hsv[30:150, :, 2] > 215)
+    col = wh.mean(axis=0)
+
+    def edge(x0: int, x1: int) -> float:
+        x0, x1 = max(0, x0), min(col.shape[0], x1)
+        return float(col[x0:x1].max()) if x1 > x0 else 0.0
+
+    return min(edge(left + ME_FRAME_INSET - 3, left + ME_FRAME_INSET + 4), edge(right - 3, right + 3))
+
+
+def my_rank(img: np.ndarray, white_frame: bool = False) -> tuple[int | None, float]:
+    """自己的名次（1–6）和那一列的判据分。先看青色底（偶像之路：自己那列是青色）；white_frame 时不够青再看白框
+    （11-28 初 LEGEND：自己那列的底色随偶像变——麻央是粉色，只有白框；原来认不出名次、分数读成 4.96 亿，考试搜索一步没跑）。"""
     hsv = cv2.cvtColor(img[:170], cv2.COLOR_BGR2HSV)
     best = max((_cyan(hsv, *layout(r)[r - 1][1:]), r) for r in range(1, ROWS + 1))
-    return (best[1] if best[0] >= ME_CYAN_MIN else None), best[0]
+    if best[0] >= ME_CYAN_MIN:
+        return best[1], best[0]
+    if not white_frame:  # 判页（is_tower_exam）只认青色：初 LEGEND 的考试页不能被判成偶像之路考试
+        return None, best[0]
+    frames = sorted(((_white_frame(hsv, *layout(r)[r - 1][1:]), r) for r in range(1, ROWS + 1)), reverse=True)
+    if frames[0][0] >= ME_FRAME_MIN and frames[0][0] - frames[1][0] >= 0.2:  # 要明显比别的列像，不猜
+        return frames[0][1], frames[0][0]
+    return None, best[0]
 
 
 def read_tower_ranking(img: np.ndarray) -> dict | None:
     """名次条 → {my_rank, my_score, scores[6]（1st→6th，读不出 / 不可信为 None）, top_score}；不是偶像之路名次条返回 None。"""
-    me, _ = my_rank(img)
+    me, _ = my_rank(img, white_frame=True)
     if me is None:
         return None
     y1, y2 = SCORE_Y

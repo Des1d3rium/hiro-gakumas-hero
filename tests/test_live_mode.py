@@ -130,3 +130,71 @@ def test_new_live_resets(tmp_path):
     assert d.step(W, H, SONG, lambda x, y: taps.append((x, y)), shots) == "start"  # 同一场：不再等第二次
     clk.t += lm.NEW_LIVE_GAP_S + 1
     assert d.step(W, H, SONG, lambda x, y: taps.append((x, y)), shots) == "watched"  # 下一场重新等
+
+
+def _live_frame(icon: bool, bg=(120, 140, 160)):
+    """横屏 LIVE 帧：有噪声的背景，icon=True 时右上角画跳过图标（⏭，和实机同位置 (1194, 79) 附近）。"""
+    import cv2
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    img = np.clip(np.full((720, 1280, 3), bg, np.int16) + rng.integers(-25, 25, (720, 1280, 3)), 0, 255).astype(
+        np.uint8
+    )
+    if icon:
+        x, y = 1183, 62
+        cv2.line(img, (x + 1, y + 1), (x + 1, y + 32), (245, 245, 245), 4)
+        cv2.line(img, (x + 1, y + 1), (x + 18, y + 17), (245, 245, 245), 3)
+        cv2.line(img, (x + 1, y + 32), (x + 18, y + 17), (245, 245, 245), 3)
+        cv2.rectangle(img, (x + 19, y), (x + 21, y + 33), (245, 245, 245), -1)
+    return img
+
+
+def test_find_skip_icon():
+    """11-28 用户：LIVE 跳过从没生效过。实机右上角是没有字的 ⏭ 图标，原来只认「SKIP」字。"""
+    p = lm.find_skip_icon(_live_frame(True))
+    assert p is not None and abs(p[0] - 1194) <= 6 and abs(p[1] - 79) <= 6
+    assert lm.find_skip_icon(_live_frame(False)) is None
+    import numpy as np
+
+    assert lm.find_skip_icon(np.zeros((720, 1280, 3), np.uint8)) is None  # 黑屏
+    assert lm.find_skip_icon(np.zeros((1280, 720, 3), np.uint8)) is None  # 竖屏不找
+    import cv2
+
+    big = cv2.resize(_live_frame(True), (1920, 1080))
+    q = lm.find_skip_icon(big)
+    assert q is not None and abs(q[0] - 1791) <= 9 and abs(q[1] - 118) <= 9  # 原生分辨率按比例
+
+
+def test_auto_taps_skip_icon(tmp_path):
+    clk = Clock()
+    d, shots = _driver(_env(tmp_path, "auto"), clk)
+    taps = []
+    assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=_live_frame(True)) == "skip"
+    assert len(taps) == 1 and taps[0][0] > 1150 and taps[0][1] < 120
+    assert d.step(W, H, CONFIRM, lambda x, y: taps.append((x, y)), shots) == "confirm" and taps[-1] == (780, 500)
+
+
+LIVE_END = [("0/50", (1140, 250)), ("ライブ終了確認", (450, 378)), ("Pライブを終了しますか?", (475, 459)), ("撮影可能枚数が残っています", (490, 494)),
+            ("キャンセル", (520, 599)), ("終了する", (801, 599))]  # fmt: skip
+
+
+def test_live_end_confirm_dialog():
+    """11-28 实机：点了跳过图标后是「ライブ終了確認：Pライブを終了しますか? 撮影可能枚数が残っています」，按钮「終了する」（没有「スキップ」字）。"""
+    assert lm.find_confirm(LIVE_END) == (801, 599)
+    assert lm.find_confirm([("キャンセル", (520, 599)), ("終了する", (801, 599))]) is None  # 没有问句不点
+
+
+def test_skip_icon_not_retapped_while_dialog_comes_up(tmp_path):
+    clk = Clock()
+    d, shots = _driver(_env(tmp_path, "auto"), clk)
+    taps = []
+    frame = _live_frame(True)
+    assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=frame) == "skip"
+    clk.t += 0.4
+    assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=frame) is None  # 刚点过：等确认框
+    assert len(taps) == 1
+    assert d.step(W, H, LIVE_END, lambda x, y: taps.append((x, y)), shots, img=frame) == "confirm" and taps[-1] == (
+        801,
+        599,
+    )

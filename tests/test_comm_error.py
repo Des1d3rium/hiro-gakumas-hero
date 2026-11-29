@@ -130,3 +130,14 @@ def test_e209_on_loading_with_orange_bottom_still_retries():
                          sleep=lambda s: None, clock=lambda: 0.0)  # fmt: skip
     assert interrupts.comm(Frame(img, 0), rt) == "通信エラー：retry"
     assert len(taps) == 1 and abs(taps[0][0] - 478) < 40 and abs(taps[0][1] - 1161) < 20
+
+
+def test_retry_question_taps_hai():
+    """11-28 DMM：「通信エラー / リトライしますか? (FBR_ERR_IDLE_TIMEOUT)」，按钮「キャンセル」「はい」。原来把问句当按钮点了 10 次、停机。"""
+    from hiro.loop.comm_error import comm_error
+
+    boxes = [("通信エラー", 0.99, (60, 920, 220, 960)), ("リトライしますか?", 0.99, (60, 1000, 260, 1035)),
+             ("(FBR_ERR_IDLE_TIMEOUT)", 0.99, (60, 1040, 400, 1070)), ("キャンセル", 0.99, (170, 1140, 310, 1180)),
+             ("はい", 0.99, (495, 1140, 550, 1176))]  # fmt: skip
+    e = comm_error(boxes)
+    assert e["kind"] == "retry" and e["retry"] == (522, 1158)

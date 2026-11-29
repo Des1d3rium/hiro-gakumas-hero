@@ -3,7 +3,7 @@
 「通信エラー / 時間が経っているのでタイトルに戻します」，只有「閉じる」，只能回标题）。
 
 两种：
-- retry：有「リトライ」→ 点リトライ（用户规则：绝不点タイトルへ）；
+- retry：有「リトライ」按钮 → 点リトライ；问「リトライしますか?」、按钮是「キャンセル」「はい」→ 点はい（用户规则：绝不点タイトルへ）；
 - to_title：没有リトライ、只有「閉じる」（强制回标题）→ 点閉じる，抛 CommErrorToTitle，
   由 run_hif 按日期切换同一条路回首页、从「プロデュース中」续跑。
 输入是 OCR 结果：[(text, conf, (x1, y1, x2, y2))]（hiro.produce.ops.ocr_boxes / hiro.vision.ocr.ocr_boxes 格式），坐标是整帧坐标。
@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 TITLE_HINTS = ("通信エラー", "通信工ラー")  # OCR 偶尔把「エ」读成「工」
 RETRY = "リトライ"
 CLOSE = "閉じる"
+YES = "はい"  # 「リトライしますか?」框的确认按钮（OCR 会带上按钮图标，读成「✓はい」等）
 TO_TITLE_BUTTON = "タイトルへ"  # 绝不点
 RETRY_SETTLE = 3.0
 
@@ -48,9 +49,14 @@ def comm_error(boxes) -> dict | None:
         return None
     # 按钮是「リトライ」短字（OCR 会多读按钮图标成「くリトライ」）；E209「アセット取得に失敗」的说明句「通信環境の良い場所でリトライしてください」
     # 也含リトライ，排在按钮上面，原来先命中它、点了 10 次说明文字都没重试（11-19 账号 2）。先找以リトライ结尾的短字，说明句不点
-    cands = [(t, b) for t, b in texts if RETRY in t and not contains(t, TO_TITLE_BUTTON) and "ください" not in t]
+    # 问句「リトライしますか?」也不是按钮：这种框的按钮是「キャンセル」/「はい」，点「はい」（11-28 DMM：FBR_ERR_IDLE_TIMEOUT，
+    # 原来点了 10 次问句文字都没重试，停机）
+    cands = [(t, b) for t, b in texts if RETRY in t and not contains(t, TO_TITLE_BUTTON) and "ください" not in t
+             and "しますか" not in t and "?" not in t and "？" not in t]  # fmt: skip
     button = [(t, b) for t, b in cands if t.endswith(RETRY) and len(t) <= len(RETRY) + 2]
     retry = next((_center(b) for t, b in (button or cands)), None)
+    if retry is None and any(RETRY in t and "しますか" in t for t, _ in texts):
+        retry = next((_center(b) for t, b in texts if t.endswith(YES) and len(t) <= len(YES) + 2), None)
     close = next((_center(b) for t, b in texts if t.endswith(CLOSE)), None)
     kind = "retry" if retry else "to_title" if close else "unknown"
     return {"kind": kind, "retry": retry, "close": close}

@@ -54,11 +54,16 @@ _RECOVERED = re.compile(r"改用 RapidOCR|改到子进程里跑")
 
 def center_dmm_window() -> None:
     """任务结束后把 DMM 游戏窗口放回屏幕正中（11-25 用户：后台点击会把窗口挪到最后一次点击的位置，
-    标题栏有时跑到屏幕外，手动都拖不回来）。只在 Windows + HIRO_DEVICE=dmm；没有窗口 / 没权限就算了。"""
-    if sys.platform != "win32" or (os.environ.get("HIRO_DEVICE") or "").strip().lower() != "dmm":
+    标题栏有时跑到屏幕外，手动都拖不回来）。只在 Windows + DMM 版；没有窗口 / 没权限就算了。
+    是不是 DMM 按 hiro.devices.device_name 判（HIRO_DEVICE 没设 = auto，Windows 上就是 DMM）：11-28 用户：原来只认字面上的
+    HIRO_DEVICE=dmm，初星助手不设这个变量，任务结束从来没居中过（未读剧情的居中走 device_name，所以那个一直好的）。"""
+    if sys.platform != "win32":
         return
     try:
-        from hiro.devices import win_window
+        from hiro.devices import device_name, win_window
+
+        if device_name(env=os.environ) != "dmm":
+            return
 
         win_window.center()
     except Exception:  # noqa: BLE001, S110  居中失败不影响任务结果

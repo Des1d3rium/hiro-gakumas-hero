@@ -636,3 +636,18 @@ def test_idol_switch_dialog_title_on_real_frame():
     f = Frame(load(cv2.imread(path)), 0.0)
     assert f.has_dialog and opening.IDOL_SWITCH_TITLE in (f.dialog or {}).get("title", "")
     assert opening._idol_switch_keep(f) is not None
+
+
+def test_step2_next_not_retapped_during_transition(monkeypatch):
+    """11-28 DMM：第 2 步点了次へ，下一帧是到第 3 步的过渡（指示器没了、次へ还在），又点一下落在第 3 步的次へ上，
+    回忆没编、没租借就弹「レンタル可能」。认出本步指示器才点，点过 STEP1_RETAP_S 秒内不再点。"""
+    s2 = frame({"Produce.TextStepIndicator2": (110, 49), "Produce.Step2.ButtonNext": (353, 1093)})
+    mid = frame({"Produce.Step2.ButtonNext": (353, 1093)})
+    rt, t = rig(monkeypatch, [s2])
+    m = nav.find(s2, "Produce.Step2.ButtonNext")
+    assert opening._tap_next_once(rt, s2, "Produce.TextStepIndicator2", m, 2)
+    assert not opening._tap_next_once(rt, mid, "Produce.TextStepIndicator2", m, 2)  # 过渡帧：不点
+    assert not opening._tap_next_once(rt, s2, "Produce.TextStepIndicator2", m, 2)  # 刚点过：不点
+    t["now"] += opening.STEP1_RETAP_S
+    assert opening._tap_next_once(rt, s2, "Produce.TextStepIndicator2", m, 2)  # 真没换页：隔一会儿再点
+    assert rt.raw_device.taps == [(353, 1093), (353, 1093)]

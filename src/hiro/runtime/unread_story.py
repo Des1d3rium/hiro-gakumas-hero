@@ -96,17 +96,36 @@ def dialog_text(items) -> str:
 
 
 class Screen(list):
-    """一帧的 OCR 结果 [(文字, 中心 y)]，带 portrait（竖屏）。"""
+    """一帧的 OCR 结果 [(文字, 中心 y)]，带 portrait（竖屏）、page（主循环判页结果的页名，没判 None）。"""
 
     portrait = True
+    page: str | None = None
 
 
-def read_screen(img) -> Screen:
-    """截图 → Screen（等人时用）。横屏（LIVE / 部分过场）记 portrait=False。"""
+# 主循环判页（hiro.vision.classify）认出这些以外的页 = 已经回到游戏（剧情结束）。11-28 DMM：剧情后是「活動支給」页，
+# 页面上只有汉字（活動支給 / 審査基準），GAME_PAGE_WORDS 和假名数都不中，被当成过场干等（最多 PLAYING_MAX_S 后还会关游戏）
+NOT_GAME_PAGES = (
+    None,
+    "unknown",
+    "commu",
+    "DIALOG",
+    "LOADING",
+    "TRANSITION",
+    "LIVE",
+)  # 剧情中间也会有黑屏加载 / 过场 / LIVE
+
+
+def read_screen(img, classify: Callable | None = None) -> Screen:
+    """截图 → Screen（等人时用）。横屏（LIVE / 部分过场）记 portrait=False；给了 classify（img → PageHit）时记页名。"""
     from hiro.vision.ocr import screen_texts
 
     out = Screen((b.text, b.rect.center.y) for b in screen_texts(img))
     out.portrait = img is None or img.shape[0] >= img.shape[1]
+    if classify is not None and img is not None:
+        try:
+            out.page = getattr(classify(img), "name", None)
+        except Exception as e:  # noqa: BLE001  判页出错：只按文字判
+            logger.info("未读剧情：判页出错：%r", e)
     return out
 
 
@@ -285,9 +304,11 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
             if cur is not None:
                 portrait = getattr(cur, "portrait", True)
                 # 横屏（剧情里的 LIVE）不算回到游戏：字幕 / 曲目信息里也有假名
-                game = portrait and is_game_page(cur) and not is_unread_dialog(cur)
+                # 主循环认得出的游戏页；剧情底栏还在就不算（判页把剧情里的选项框之类认成别的页时不提前继续，11-28 review）
+                known = portrait and not is_commu(cur) and getattr(cur, "page", None) not in NOT_GAME_PAGES
+                game = portrait and (known or is_game_page(cur)) and not is_unread_dialog(cur)
                 away = away + 1 if game else 0
-                sure = sure + 1 if (game and has_game_word(cur)) else 0
+                sure = sure + 1 if (game and (known or has_game_word(cur))) else 0
                 if away >= LEFT_POLLS or sure >= LEFT_POLLS_SURE:
                     path.unlink(missing_ok=True)
                     logger.warning("未读剧情：剧情页已经不在了（看完 / 手动跳过），继续")

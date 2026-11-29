@@ -115,10 +115,16 @@ def _precheck(a: dict) -> None:
 FORMATION_KINDS = ("hif", "hajime", "nia")  # 开局要走编成步骤（第 2、3 步）的模式
 
 
+# 回忆扫描之后新多出来的回忆在这么多份以内，写回忆不要求重扫：列表按入手新到旧排，旧回忆按位置整体往后挪这么多格，
+# 写编成按位置往后找 SHIFT_FWD（30）格（hiro.produce.formation_writer.pick_memory），留余量
+STALE_NEW_OK = 24
+NEW_MEMORIES = {"hif": 2}  # 一局大约多几份回忆：H.I.F 选拔 + 本战各一份；其余一局一份
+
+
 def _check_memory_freshness(plan_path: Path, home: Path) -> None:
     """写回忆编成靠方案里记的库存位置（第几行第几列，按库存扫描时数的）：
     - 回忆扫描之后又打完过培育：每局多一份回忆，列表位置变了（Mac 11-24 16:44：11-23 11:22 扫的库存，
-      20:33 那局「初」之后再写，翻了 28 格没找到才停）；
+      20:33 那局「初」之后再写，翻了 28 格没找到才停）。估计多出来的回忆在 STALE_NEW_OK 份以内不算（见上）；
     - 方案比最近一次回忆扫描还早：方案里的位置是旧库存的。
     两种都在写之前说清楚，不进游戏。没有回忆扫描记录（导入的库存）时不判断。"""
     from datetime import datetime
@@ -159,10 +165,13 @@ def _check_memory_freshness(plan_path: Path, home: Path) -> None:
             continue
         if j.get("kind") in FORMATION_KINDS and j.get("state") == "done" and (j.get("ended_at") or 0) > scanned_ts:
             played.append(j)
-    if played:
+    # 新回忆插在最前面，旧回忆按位置整体往后挪；写编成按位置往后找、每格点开核对，挪得不多就找得到、也不会选错，
+    # 不用每打一局都重扫（用户 11-28）。估计多出来的回忆可能挪出搜索范围时才要求重扫
+    new = sum(NEW_MEMORIES.get(j.get("kind"), 1) for j in played)
+    if new > STALE_NEW_OK:
         raise CliError(
             "inventory_stale",
-            f"回忆库存扫描于 {scanned}，之后已完成 {len(played)} 局培育（列表位置已变化）",
+            f"回忆库存扫描于 {scanned}，之后已完成 {len(played)} 局培育（约新增 {new} 份回忆，列表位置变化较多）",
             "请先在「资料库 → 扫描」重扫回忆，并在「编成方案」页重新生成方案",
         )
     if (plan.get("created") or "") < scanned:
