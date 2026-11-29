@@ -303,6 +303,33 @@ func TestProduceDialogRereadsOnOpen(t *testing.T) {
 	}
 }
 
+// CodeRabbit #248：打开弹窗时正好有一次早先发出的读在路上（首页卡触发的），它回来不能算「这次打开后读完」；要补读一次。
+func TestProduceDialogIgnoresReadStartedBeforeOpen(t *testing.T) {
+	h := host()
+	var pending []func()
+	s := &state{}
+	g := &goHold{Host: h, hold: &pending}
+	flush1 := func() {
+		f := pending[0]
+		pending = pending[1:]
+		f()
+	}
+	s.loadRecent(g) // 早先发出的读：读到的还是旧的（最近一局 N.I.A）
+	h.Resp["run status"] = hiroapi.Result{OK: true, Data: []byte(`{"current":null,"recent":[{"id":"j9","kind":"hajime","state":"running","started_at":1763990000}]}`)}
+	s.openProduce(g) // 打开时那次读还在路上
+	flush1()         // 旧的读回来
+	if s.recentFresh {
+		t.Fatal("打开前发出的读回来，不能放行「开始」")
+	}
+	if len(pending) != 1 {
+		t.Fatalf("旧读回来后要补读一次：%d", len(pending))
+	}
+	flush1() // 补读回来（读的是打开后的状态：初）
+	if !s.recentFresh || len(s.recent) == 0 || s.recent[0].Kind != "hajime" {
+		t.Fatalf("补读回来才放行，且按最新一局：fresh=%v recent=%v", s.recentFresh, s.recent)
+	}
+}
+
 // goHold 把 Go 的回调攒着，测「还在读」的状态。
 type goHold struct {
 	*plugintest.Host

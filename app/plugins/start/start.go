@@ -101,7 +101,10 @@ type state struct {
 	recentLoading bool
 	recentOK      bool // 读到过一次最近几局
 	recentFresh   bool // 这次打开「开始培育」弹窗后读完了一次（成功或失败）：读完之前不能开始，免得按旧列表开（#248 复审）
-	recentFail    bool // 最近一次读失败
+	// recentGen：每次打开「开始培育」弹窗加一；读取带着发出时的代次，回来时代次旧了（打开弹窗前就发出的读）不算「这次打开后读完」，
+	// 再补读一次（CodeRabbit #248）
+	recentGen  int
+	recentFail bool // 最近一次读失败
 }
 
 type planBrief struct {
@@ -857,19 +860,25 @@ func (s *state) loadRecent(h plugin.Host) {
 		return
 	}
 	s.recentLoading = true
+	gen := s.recentGen
 	h.Go(func() func() {
 		var st struct {
 			Recent []plugin.Job `json:"recent"`
 		}
 		err := h.Call(context.Background(), []string{"run", "status"}).Decode(&st)
 		return func() {
-			s.recentLoading, s.recentAt, s.recentFresh, s.recentFail = false, h.Now(), true, err != nil
-			if err != nil { // 读失败保留上次读到的（#248 复审：原来清成空，「接着打」就退回 H.I.F）
+			s.recentLoading, s.recentAt, s.recentFail = false, h.Now(), err != nil
+			if err == nil { // 读失败保留上次读到的（#248 复审：原来清成空，「接着打」就退回 H.I.F）
+				s.recentOK = true
+				sort.SliceStable(st.Recent, func(i, j int) bool { return st.Recent[i].StartedAt > st.Recent[j].StartedAt })
+				s.recent = st.Recent
+			}
+			if gen != s.recentGen { // 弹窗打开前就发出的读：结果先收下，再补读一次，补读回来才放行「开始」
+				s.recentAt = time.Time{}
+				s.loadRecent(h)
 				return
 			}
-			s.recentOK = true
-			sort.SliceStable(st.Recent, func(i, j int) bool { return st.Recent[i].StartedAt > st.Recent[j].StartedAt })
-			s.recent = st.Recent
+			s.recentFresh = true
 		}
 	})
 }

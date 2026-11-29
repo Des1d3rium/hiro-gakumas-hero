@@ -294,6 +294,7 @@ func (s *state) openDaily(h plugin.Host) {
 
 func (s *state) openProduce(h plugin.Host) {
 	s.recentAt, s.recentFresh = time.Time{}, false // 每次打开都重读：「接着打」的模式要看最新那局（#248 复审，N88）
+	s.recentGen++
 	s.loadRecent(h)
 	s.search.load(h)
 	s.produceOpen, s.produceKey = true, "" // 不预选：开局、续打都用掉培育次数，要自己点一项
