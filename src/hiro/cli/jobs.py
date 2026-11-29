@@ -893,12 +893,33 @@ class Job:
             errors="replace",
             **kw,
         )
-        self._save()
-        self._tail_pos = 0
-        self._frame_pos, self._frame_at, self._frame_pending = 0, 0.0, None
-        self._tail_lock = threading.Lock()
-        threading.Thread(target=self._pump, daemon=True).start()
-        threading.Thread(target=self._tail_trace, daemon=True).start()
+        from hiro.cli import keep_awake
+
+        self._awake = keep_awake.shared()  # 跑着时不让系统自动睡眠；结束后再撑 2 分钟（跑完关游戏要几秒）
+        if self._awake is not None:
+            self._awake.acquire()
+        pumping = False  # _pump 起来以后由它的 finally 释放防睡眠
+        try:
+            self._save()
+            self._tail_pos = 0
+            self._frame_pos, self._frame_at, self._frame_pending = 0, 0.0, None
+            self._tail_lock = threading.Lock()
+            threading.Thread(target=self._pump, daemon=True).start()
+            pumping = True
+            threading.Thread(target=self._tail_trace, daemon=True).start()
+        except BaseException:
+            # 存盘 / 起线程出错（磁盘满等）：_pump 没跑起来就没人收尾——子进程（连同下一层）先结束、等它退出，
+            # 再释放防睡眠，不然子进程成孤儿接着点游戏、机器一直不睡（#216 review / CodeRabbit）
+            if not pumping:
+                try:
+                    _signal_tree(self.proc, kill=True)
+                    self.proc.wait(STOP_GRACE)
+                except Exception:  # noqa: BLE001, S110  结束不了也要放开防睡眠
+                    pass
+                if (awake := self._awake) is not None:
+                    self._awake = None
+                    awake.release()
+            raise
 
     def _read_steps(self) -> None:
         with self._tail_lock:  # 跟读线程和收尾都会调
@@ -947,14 +968,19 @@ class Job:
         tail: list[str] = []  # 出错原因从这里找（「停下：」/ ERROR 都在日志里）
         # 最后几行原样留着：句尾写「…，停下」的工具（G1-F2）和没接住的异常（traceback 尾行，游戏没开）不带上面的标记（#130 review）
         recent: deque[str] = deque(maxlen=20)
-        for line in self.proc.stdout:
-            line = line.rstrip("\n")
-            if line:
-                self.emit("log", line)
-                recent.append(line)
-                if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:
-                    tail = [*tail[-19:], line]
-        code = self.proc.wait()
+        try:
+            for line in self.proc.stdout:
+                line = line.rstrip("\n")
+                if line:
+                    self.emit("log", line)
+                    recent.append(line)
+                    if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:
+                        tail = [*tail[-19:], line]
+            code = self.proc.wait()
+        finally:  # 读日志出错也要放开防睡眠（11-28 review：原来只在正常路径放，出错时机器一直不睡到服务退出）
+            if (awake := getattr(self, "_awake", None)) is not None:
+                self._awake = None
+                awake.release()
         center_dmm_window()
         self._read_steps()  # 最后几步
         self.flag.unlink(missing_ok=True)
