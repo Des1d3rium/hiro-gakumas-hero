@@ -22,6 +22,8 @@ FORMATION_CHANGED_EXIT = (
 # 按片扫描设筛选出错（N43：Vision 坏了换 RapidOCR 后读不准「ソート・フィルタ」弹窗）：已经收尾、恢复过排序和筛选，
 # 结果里 filter_reset 写明筛选有没有确认重置。调用方（一键全收集）据此决定能不能改用整表扫描（#173 review）
 SLICE_FILTER_EXIT = 6
+# 滑动被当成长按进了回忆详情页、退不回选择页（N123，#255）：没点过格子，编成没被改；停在原地不再点，请人回到游戏看一下
+LEFT_PICKER_EXIT = 7
 
 
 def scan_context(where: dict, rows: list[dict]) -> dict:
@@ -152,6 +154,7 @@ def scan_slices(
     pending = list(keys)
     restored = closed = False
     filter_error = None
+    left: str | None = None  # 进了回忆详情页退不回的原因（LeftPicker）
     try:
         for key in keys:
             if deadline is not None and picker.clock() >= deadline:
@@ -179,9 +182,26 @@ def scan_slices(
                 logging.getLogger(__name__).warning("回忆片 %s：设筛选出错（%s），停止按片扫描", key, e)
                 break
             known = known_for(key)
-            inv = memory_picker.scan(
-                picker, out_dir / f"slice-{key.replace(':', '-')}.json", known=known, deadline=deadline, close=False
-            )
+            slice_out = out_dir / f"slice-{key.replace(':', '-')}.json"
+            # 这一片开扫前的文件状态：出事时只认这次扫描写过的（同名旧文件不能当成这次读到的，CodeRabbit #255）
+            before = slice_out.stat().st_mtime_ns if slice_out.exists() else None
+            try:
+                inv = memory_picker.scan(picker, slice_out, known=known, deadline=deadline, close=False)
+            except memory_picker.LeftPicker as e:
+                # 进了回忆详情页退不回（N123，#255）：这一片已读的照样交出去（标没读完），然后停，收尾什么都不点
+                left = str(e)
+                part = []
+                if slice_out.exists() and slice_out.stat().st_mtime_ns != before:
+                    try:
+                        part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
+                    except (OSError, ValueError):
+                        part = []
+                rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": False,
+                       "entries": part, "new": None, "stopped": "left_picker"}  # fmt: skip
+                done.append(rec)
+                if on_slice:
+                    on_slice(rec)
+                break
             rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": bool(inv.get("complete")),
                    "entries": inv["entries"], "new": inv.get("new"), "stopped": inv.get("stopped")}  # fmt: skip
             if inv.get("formation_may_have_changed") or getattr(picker, "formation_may_have_changed", False):
@@ -206,11 +226,14 @@ def scan_slices(
                 break
     finally:
         reset = False
-        if not (closed or getattr(picker, "formation_may_have_changed", False)):
+        # 进了回忆详情页退不回（LeftPicker，#255）：不在选择页了，恢复排序 / 筛选、点キャンセル都会在详情页上盲点
+        if not (
+            closed or getattr(picker, "formation_may_have_changed", False) or getattr(picker, "left_picker", False)
+        ):
             restored, reset = _leave_picker(picker, state)
     return {"slices": done, "pending": pending, "restored": restored, "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error,
-            "complete": not closed and not pending and filter_error is None and all(s["complete"] for s in done)}  # fmt: skip
+            "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error, "left_picker": left,
+            "complete": not closed and left is None and not pending and filter_error is None and all(s["complete"] for s in done)}  # fmt: skip
 
 
 def _leave_picker(picker, state: dict) -> tuple[bool, bool]:
@@ -262,6 +285,7 @@ def main():
     where, rows = None, []
     filter_error = None  # 按片扫描设筛选出错的原因（N43）
     keep_scene = False  # 编成可能被改了：保留现场给人核对，收尾不再点
+    left: str | None = None  # 进了回忆详情页退不回（LeftPicker，#255）：停下的原因；收尾同样不再点
     try:
         if args.from_home:
             from hiro.produce import formation_menu
@@ -292,10 +316,11 @@ def main():
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
                               on_slice=slices_progress_writer(Path(args.out), ctx))  # fmt: skip
             keep_scene = bool(inv.get("formation_may_have_changed"))
+            left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
             filter_error = inv.get("filter_error")
             if ctx is not None:
                 inv["context"] = ctx
-            if not keep_scene:
+            if not keep_scene and left is None:
                 # 筛选按「フィルタをリセット」回到默认（玩家原来自己设的筛选会被清掉）；排序 / 方向确认不了时也说清楚（#116 审查重要 4）
                 if inv.get("filter_reset"):
                     print("提示：回忆列表的筛选已重置为默认（扫描前自己设过筛选的，要在游戏里重新设）", flush=True)
@@ -316,22 +341,36 @@ def main():
                 inv["context"] = ctx
                 Path(args.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
             print(f"{len(inv['entries'])} 份回忆 → {args.out}（complete={inv.get('complete')}）")
-    except Exception:
+    except Exception as e:
+        from hiro.produce.memory_picker import LeftPicker
+
+        if isinstance(e, LeftPicker):
+            left = str(e)
         # 选择页关了的标记打上之后又出错（存盘失败之类）：照样按「编成可能被改」退出，别让调用方当普通失败接着开局（#116 第二轮审查）
-        if not getattr(picker, "formation_may_have_changed", False):
+        elif not getattr(picker, "formation_may_have_changed", False):
             raise
-        logging.getLogger(__name__).exception("回忆扫描：选择页关了之后又出错")
+        else:
+            logging.getLogger(__name__).exception("回忆扫描：选择页关了之后又出错")
     finally:
         # 从首页进来的就回首页（G1-F1：读完停在メモリー編成页，下一个任务开头不在首页）。
         # 但选择页在扫描中关了（多半点成了「決定」，编成可能被改）时 scan 已经停手要人核对，不能再点回首页离开现场；
         # 这个标记在发现的当下就打在 picker 上，存盘出错时也看得到（#108 / #110 review）
-        keep_scene = keep_scene or bool(getattr(picker, "formation_may_have_changed", False))
+        # 进了回忆详情页退不回：直接看 picker 上的标记（left 还没赋值就又出错时也要停在原地，CodeRabbit #255）
+        keep_scene = (
+            keep_scene
+            or bool(getattr(picker, "formation_may_have_changed", False))
+            or left is not None
+            or bool(getattr(picker, "left_picker", False))
+        )
         if where is not None and not keep_scene:
             _back_to_set(d, where)  # 先切回进来时的模式和编成号（设计 5.3）
         if args.from_home and not keep_scene:
             from hiro.runtime import nav
 
             nav.back_home(d)
+    if left is not None:
+        print(f"停下：{left}；停在原地，请回到游戏看一下", flush=True)
+        return LEFT_PICKER_EXIT
     if keep_scene:
         print("选择页在扫描中关了，编成可能被改：停在原地，请到游戏里核对编成", flush=True)
         return FORMATION_CHANGED_EXIT

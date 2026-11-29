@@ -521,6 +521,29 @@ def test_fix_memory_picker_closed_skips_filter_restore(monkeypatch):
     assert "restore" not in log
 
 
+def test_fix_memory_left_picker_is_write_error_and_skips_filter_restore(monkeypatch):
+    """#255 审查：找回忆途中进了回忆详情页、退不回（LeftPicker）：转成 FormationWriteError（说明没改这一格），不去恢复筛选。"""
+    from hiro.produce import memory_filter, memory_picker
+
+    mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"])
+    log = []
+    monkeypatch.setattr(memory_filter, "read_state", lambda p: {"sort": "アイドル", "dir": "desc"})
+    monkeypatch.setattr(memory_filter, "apply_slice", lambda p, k: log.append("apply"))
+    monkeypatch.setattr(memory_filter, "restore", lambda p, st, **kw: (log.append("restore"), True)[1])
+    monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
+
+    def left(picker, target, **kw):
+        raise memory_picker._left_picker(picker, "进了回忆详情页")
+
+    monkeypatch.setattr(fw, "pick_memory", left)
+    plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
+                                  {"card_id": "p_card-02-act-3_039", "cell": [2, 0], "key": "key20", "slice": "sense:hif"}]}}  # fmt: skip
+    dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
+    with pytest.raises(fw.FormationWriteError, match=r"回忆详情页.*没被改"):
+        fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(lambda r, c: "x"))
+    assert "restore" not in log
+
+
 def test_restore_filter_uses_open_picker_instead_of_tapping_tile(monkeypatch):
     """严重 2 另一半：选择页还开着时（apply_slice 后判断方向出错），恢复不能再点回忆格的位置（落在格子区、可能被当成「決定」）。"""
     from hiro.produce import memory_filter, memory_picker

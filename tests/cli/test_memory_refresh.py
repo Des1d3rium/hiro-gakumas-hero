@@ -168,3 +168,39 @@ def test_refresh_scan_imports_partial_output_on_failure(monkeypatch, tmp_path):
     with pytest.raises(mr.FormationMayHaveChanged):
         mr._scan(["sense:hif", "common:hif"], 180, tmp_path)
     assert len(got) == 2
+
+
+def test_scan_left_picker_stops_before_start(st, monkeypatch, tmp_path):
+    """#255 审查：补扫时进了回忆详情页、退不回（回忆扫描以 LEFT_PICKER_EXIT 退出）：游戏停在详情页，不开局，退出码照传。"""
+    import subprocess
+
+    from hiro import memory_scan
+
+    assert mr.LEFT_PICKER_EXIT == memory_scan.LEFT_PICKER_EXIT
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, memory_scan.LEFT_PICKER_EXIT))
+    with pytest.raises(mr.LeftMemoryPicker):
+        mr._scan(["sense:hif"], 180, tmp_path)
+
+    def scan(keys, budget):
+        raise mr.LeftMemoryPicker("进了回忆详情页")
+
+    ran = []
+    rc = mr.refresh_and_start("sense", ["game"], store=st, scan=scan, run=lambda cmd: ran.append(cmd) or 0,
+                              plan_path=tmp_path / "none.json")  # fmt: skip
+    assert rc == mr.LEFT_PICKER_EXIT and ran == []
+
+
+def test_left_picker_in_after_game_rescan_keeps_game_result(st, tmp_path, capsys):
+    """CodeRabbit #255：打完补扫时进了回忆详情页：这局的退出码照旧（已经打完），只说明补扫停在了详情页，不抛到外面。"""
+    calls = []
+
+    def scan(keys, budget):
+        calls.append(keys)
+        if len(calls) == 2:
+            raise mr.LeftMemoryPicker("进了回忆详情页")
+        return {"pending": ["sense:hif"]}
+
+    rc = mr.refresh_and_start(
+        "sense", ["game"], store=st, scan=scan, run=lambda cmd: 0, plan_path=tmp_path / "none.json"
+    )
+    assert rc == 0 and len(calls) == 2 and "打完补扫时停下" in capsys.readouterr().out

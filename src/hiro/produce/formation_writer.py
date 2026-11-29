@@ -423,9 +423,10 @@ def fix_memory(dev: Device, plan: dict, *, read_icons, make_picker, slots=STEP3_
             try:
                 _fix_slot(dev, picker, targets[key], slot, key, current, read_icons, done, hint)
             except FormationWriteError as e:
-                from hiro.produce.memory_picker import PickerClosed
+                from hiro.produce.memory_picker import LeftPicker, PickerClosed
 
-                closed = isinstance(e.__cause__, PickerClosed)
+                # 选择页关了（编成可能被改）或进了详情页退不回（#255）：都不再去恢复筛选（会在不对的画面上点）
+                closed = isinstance(e.__cause__, (PickerClosed, LeftPicker))
                 raise
     finally:
         if filter_state is not None and not closed:
@@ -477,13 +478,18 @@ def _restore_filter(dev: Device, make_picker, xy, state: dict, *, read_icons=Non
 def _fix_slot(dev: Device, picker, target: dict, slot: int, key: str, current: list, read_icons, done: list,
               hint: dict | None = None) -> None:  # fmt: skip
     """修一格：在已打开的选择页里找方案的回忆、決定，再认一次核对。"""
-    from hiro.produce.memory_picker import PickerClosed
+    from hiro.produce.memory_picker import LeftPicker, PickerClosed
 
     try:
         pick_memory(picker, target, hint=hint)
     except PickerClosed as e:  # 找的途中选择页关了（点成了「決定」）：这一格可能被换成了别的回忆，停下交给人
         raise FormationWriteError(
             f"回忆第 {slot + 1} 格：找方案里的回忆时选择页关了，这一格可能被换成了别的回忆：{e}"
+        ) from e
+    except LeftPicker as e:  # 滑动被当成长按进了回忆详情页、退不回（N123，#255）：没点过格子，这一格没被改
+        raise FormationWriteError(
+            f"回忆第 {slot + 1} 格：找方案里的回忆时进了回忆详情页、退不回选择页，没点过格子、这一格没被改；"
+            "请回到游戏退回首页后重试"
         ) from e
     img, reads = None, []
     for _ in range(10):
