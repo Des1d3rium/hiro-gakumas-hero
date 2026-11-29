@@ -651,3 +651,30 @@ def test_step2_next_not_retapped_during_transition(monkeypatch):
     t["now"] += opening.STEP1_RETAP_S
     assert opening._tap_next_once(rt, s2, "Produce.TextStepIndicator2", m, 2)  # 真没换页：隔一会儿再点
     assert rt.raw_device.taps == [(353, 1093), (353, 1093)]
+
+
+def test_idol_switch_dialog_misread_title_on_dmm_frame():
+    """N112（11-29 Windows DMM 540×960，SIMD）：画面稳了那一帧标题读成「プロテュースアイドル変更」（デ→テ），原来认不出、
+    20 秒停机。按「アイドル変更」或正文「切り替えますか」认。"""
+    from hiro.vision.offline import load
+
+    import cv2
+
+    path = os.path.join(os.environ.get("HIRO_FIXTURES", os.path.join(os.path.dirname(__file__), "fixtures")),
+                        "opening/idol-switch-dialog-dmm-20261129.jpg")  # fmt: skip
+    if not os.path.exists(path):
+        pytest.skip("需要实机截图 opening/idol-switch-dialog-dmm-20261129.jpg")
+    f = Frame(load(cv2.imread(path)), 0.0)
+    assert opening._is_idol_switch(f) and opening._idol_switch_keep(f) is not None
+
+
+def test_idol_switch_matches_by_body_when_title_misread():
+    from types import SimpleNamespace as NS
+
+    misread = NS(
+        has_dialog=True, dialog={"title": "プロテュースアイドノレ変更", "body": "新しく切り替え可能な…切り替えますか?"}
+    )
+    assert opening._is_idol_switch(misread)
+    other = NS(has_dialog=True, dialog={"title": "スキップ確認", "body": "コミュをスキップしますか?"})
+    assert not opening._is_idol_switch(other)
+    assert not opening._is_idol_switch(NS(has_dialog=False, dialog=None))

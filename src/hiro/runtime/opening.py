@@ -309,7 +309,7 @@ def step1(rt, skin_id: str) -> None:
             or nav.find(f, "Produce.TextStepIndicator4Or2") is not None
         ):
             return True
-        if f.has_dialog and IDOL_SWITCH_TITLE in ((f.dialog or {}).get("title") or ""):
+        if _is_idol_switch(f):
             if (b := _idol_switch_keep(f)) is None:
                 raise ResumeBlocked("第 1 步弹「プロデュースアイドル変更」，没找到「切り替えない」按钮，不开局")
             logger.info("第 1 步：弹「プロデュースアイドル変更」，点「切り替えない」保留选中的偶像卡")
@@ -324,6 +324,16 @@ def step1(rt, skin_id: str) -> None:
 # 第 1 步点「次へ」后可能弹：「新しく切り替え可能なプロデュースアイドルを入手しています。切り替えますか？」
 # （拿到同一偶像的另一版卡后第一次培育她时，Mac 11-24 18:27 藤田ことね）。开局方案是按选中的这张卡出的，一律点「切り替えない」。
 IDOL_SWITCH_TITLE = "プロデュースアイドル変更"
+IDOL_SWITCH_ASK = "切り替えますか"  # 正文「新しく切り替え可能な…切り替えますか？」
+
+
+def _is_idol_switch(f) -> bool:
+    """是「プロデュースアイドル変更」弹窗：标题含「アイドル変更」或正文含「切り替えますか」。N112（11-29 Windows DMM，SIMD）：
+    画面稳了那一帧标题读成「プロテュースアイドル変更」（デ→テ），原来要求标题原样包含整串，20 秒没点「切り替えない」就停机。"""
+    if not f.has_dialog:
+        return False
+    d = f.dialog or {}
+    return "アイドル変更" in (d.get("title") or "") or IDOL_SWITCH_ASK in (d.get("body") or "")
 
 
 def _idol_switch_keep(f):
