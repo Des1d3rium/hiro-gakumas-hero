@@ -852,7 +852,7 @@ def test_daily_summary_contest_pick_matches_executor():
 
     assert "综合力最低" in KINDS["daily"].summary({"items": "contest", "contest_pick": "hard"})
     assert "第 2 位对手" in KINDS["daily"].summary({"items": "contest", "contest_pick": " 2 "})
-    assert "没有推荐时买一件最便宜的" in KINDS["daily"].summary({"items": "shop", "shop": "recommended"})
+    assert "无推荐时买最便宜 1 件" in KINDS["daily"].summary({"items": "shop", "shop": "recommended"})
 
 
 def test_coin_gacha_auto_stops_on_unrecognized_pool(monkeypatch):
