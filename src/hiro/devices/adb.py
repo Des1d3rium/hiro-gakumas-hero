@@ -127,6 +127,16 @@ class AdbDevice:
         except (DeviceGone, DeviceUnavailable):
             return False
 
+    # -- 打字（可选方法，只给编成改名用）。adb 的 input text 只认 ASCII；空格写成 %s。没在模拟器上实机试过
+    def type_text(self, text: str) -> None:
+        if any(not (ch.isascii() and (ch.isalnum() or ch in " ._-")) for ch in text):
+            raise ValueError(f"只能打英文、数字、空格和 . _ -：{text!r}")
+        self._cmd("shell", "input text " + text.replace(" ", "%s"))
+
+    def backspace(self, n: int = 1) -> None:
+        if n > 0:
+            self._cmd("shell", "input keyevent " + " ".join(["67"] * n))  # KEYCODE_DEL
+
     # -- 截图 / 输入
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""

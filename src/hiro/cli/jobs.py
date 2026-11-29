@@ -401,6 +401,8 @@ def _write_formation_argv(p: dict, d: Path) -> list[str]:
         argv += ["--what", p["what"]]
     if p.get("dry_run"):
         argv.append("--dry-run")
+    if p.get("name"):
+        argv.append(f"--name={p['name']}")  # 一个参数：名字以 - 开头时 argparse 不会当成选项（CodeRabbit #213）
     return argv
 
 
@@ -408,7 +410,9 @@ def _write_formation_summary(p: dict) -> str:
     mode = {"hif": "H.I.F", "hajime": "初", "nia": "N.I.A"}.get(p.get("scenario") or "hif", p.get("scenario"))
     if p.get("dry_run"):
         return f"对比 {mode} 编成差异"
-    return f"写入 {mode} 游戏编成"
+    name = p.get("name") or ""
+    tail = "，不改编成名" if name.lower() == "off" else f"，编成名改为「{name}」" if name else "，自动命名"
+    return f"写入 {mode} 游戏编成{tail}"
 
 
 def _hif_summary(p: dict) -> str:

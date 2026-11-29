@@ -36,6 +36,7 @@ CURSOR_IDLE_SPEED = 50  # 像素 / 秒：光标比这慢就算停稳（同 KAA�
 CURSOR_SAMPLE_S = 0.05
 
 WM_ACTIVATE, WA_ACTIVE = 0x0006, 1
+WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_BACK = 0x0100, 0x0101, 0x0102, 0x08
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
 MK_LBUTTON = 0x0001
 
@@ -259,6 +260,26 @@ class DmmWin32Device:
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；窗口正在横竖屏切换时重截（base.settled_frame）。"""
         return settled_frame(self._grab, self.screen)
+
+    # -- 打字（可选方法，不在统一接口里；只给编成改名用，hiro.produce.formation_menu.rename）
+    def type_text(self, text: str) -> None:
+        """往游戏里有焦点的输入框打字。11-28 实测：PostMessage WM_CHAR 发英文能打进去（不用管理员）；中文 / 日文无论 WM_CHAR、
+        WM_UNICHAR、WM_IME_CHAR 还是剪贴板粘贴都打不进去（系统代码页 1252），所以只收 ASCII。"""
+        if any(not 0x20 <= ord(ch) <= 0x7E for ch in text):
+            raise ValueError(f"只能打英文、数字和符号：{text!r}")
+        hwnd, a = self._window(), self.api()
+        for ch in text:
+            a.post(hwnd, WM_CHAR, ord(ch), 1)
+            self._sleep(0.05)
+
+    def backspace(self, n: int = 1) -> None:
+        """删 n 个字。退格要发按键消息（WM_KEYDOWN / UP VK_BACK）；发 WM_CHAR 0x08 游戏不认（11-28 实测）。"""
+        hwnd, a = self._window(), self.api()
+        for _ in range(n):
+            a.post(hwnd, WM_KEYDOWN, VK_BACK, 0x000E0001)
+            self._sleep(0.03)
+            a.post(hwnd, WM_KEYUP, VK_BACK, 0xC00E0001)
+            self._sleep(0.04)
 
     # -- 点击 / 滑动
     def _native(self, x: float, y: float) -> tuple[int, int]:

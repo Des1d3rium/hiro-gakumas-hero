@@ -3,7 +3,8 @@
 
     python -m hiro.produce.formation_survey --mode hif --out reports/live/formation-survey.json
 
-输出：{scanned_at, mode, complete, sets: [{kind: support|memory, set, filled, cards: [卡 ID 或 null]}]}。
+输出：{scanned_at, mode, complete, sets: [{kind: support|memory, set, filled, name, cards: [卡 ID 或 null]}]}。
+name 是游戏里的编成名（翻到这个号那一帧顺带读的，不多截图）；读完记进编成登记（hiro.brain.formation_names.record_seen）。
 支援卡格：认出卡、或读到等级就算有东西（认不出的卡也算有，宁可少推荐）；回忆格：大图标不是「未設定」的灰底就算有。
 只翻页、读图，不点格子，不点決定。
 """
@@ -47,8 +48,10 @@ def survey(
     for kind in kinds:
         menu.ensure_tab(kind)
         for n in sets:
+            name = None
             try:
                 menu.ensure_set(n)
+                name = fm.header_name(getattr(menu, "last_texts", None) or [])
                 if kind == "support":
                     page = _settled_step2(dev, read_formation, view="formation")
                     filled, cards = support_row(page) if page else (None, [])
@@ -59,7 +62,7 @@ def survey(
                 filled, cards = None, []
             if filled is None:
                 complete = False
-            rows.append({"kind": kind, "set": n, "filled": filled, "cards": cards})
+            rows.append({"kind": kind, "set": n, "filled": filled, "name": name, "cards": cards})
             logger.info("编成位：%s 编成 %d：%s", kind, n, "读不到" if filled is None else f"{filled} 格有东西")
             if stop_at_blank and filled == 0:
                 if n != list(sets)[-1]:
@@ -86,6 +89,16 @@ def main() -> int:
     out = survey(dev, args.mode, read_formation=read_support_formation)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    import os
+
+    from hiro.brain.formation_names import record_seen
+
+    raw = (os.environ.get("HIRO_FORMATION_PLAN") or "conf/formation-plan.json").strip()
+    try:  # 编成登记：游戏里每个号现在叫什么、有几格（用户 11-28）；方案关掉（off）时不记，免得写到当前目录
+        if raw.lower() != "off":
+            record_seen(Path(raw).parent, args.mode, out["sets"])
+    except OSError as e:
+        logging.getLogger(__name__).warning("编成登记没写成：%s", e)
     empty = [r["set"] for r in out["sets"] if r["filled"] == 0]
     print(
         f"读了 {len(out['sets'])} 个编成位，空的 {len(empty)} 个 → {args.out}（complete={out['complete']}）", flush=True

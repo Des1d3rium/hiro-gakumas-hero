@@ -25,6 +25,7 @@ PARAMS = (
     "no_llm",
     "scenario",
     "what",
+    "name",
     "dry_run",
     "fix",
     "main_attr",
@@ -81,6 +82,11 @@ def _precheck(a: dict) -> None:
                 w.strip() for w in (a.get("what") or "support,memory").split(",") if w.strip() in ("support", "memory")
             ]
             _check_plan_sets(plan, what, ((plan.get("idol") or {}).get("idol_card_id") or ""))
+        if a.get("name") and str(a["name"]).lower() != "off":
+            from hiro.brain.formation_names import check_name
+
+            if (why := check_name(str(a["name"]))) is not None:
+                raise CliError("bad_args", why, "编成名例如 Hiro HIF Da；不改名写 --name off", exit_code=2)
         if not a.get("dry_run") and "memory" in (a.get("what") or "support,memory"):
             _check_memory_freshness(paths.plan_path(hiro_home()), hiro_home())
     if a["kind"] in ("hajime", "nia") and (a.get("command") or "new") == "new" and not a.get("idol"):
@@ -831,6 +837,10 @@ def _first_reason(out: str) -> str:
         Arg("--no-llm", "决策只用规则和算法，不调用模型", type="bool"),
         Arg("--scenario", "write-formation：写哪个模式的编成", choices=("hif", "hajime", "nia")),
         Arg("--what", "write-formation：写哪些（support / memory，逗号分隔，缺省都写）"),
+        Arg(
+            "--name",
+            "write-formation：顺便把游戏里的编成名改成这个（英文、数字、空格，≤14 字；缺省自动起名，off = 不改名）",
+        ),
         Arg("--only", "collect-all：只做这几步（account,idols,supports,memories,formations，逗号分隔；缺省全做）"),
         Arg("--dry-run", "write-formation：只看差在哪几格，不改；contest-unit：只读总合力，不重排", type="bool"),
         Arg("--fix", "check-settings：快进 / 跳过演出那几项不对的顺手改好（会改游戏设置）", type="bool"),

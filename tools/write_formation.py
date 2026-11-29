@@ -10,6 +10,8 @@
 - 方案文件：HIRO_FORMATION_PLAN，缺省 conf/formation-plan.json。回忆按方案里的库存位置（cell）找，库存是在菜单的回忆选择页扫的。
 - 每一步的截图存 reports/live/calib/<时间>-编成菜单/。对不上就キャンセル 停下（退出码 3），不盲选。
 - 写完核对通过（或 --dry-run 时两样都不用改）就在方案上记 written[模式]：hiro run start 开局前据此判断方案已经写进游戏。
+- --name：写完顺便改游戏里的编成名（只能英文、数字、空格，最多 14 个字）；缺省「偶像名 模式 主属性」（Hiro HIF Da），
+  --name off 不改名。写过的编成号、给谁、什么卡、起的名字记进 formation-registry.json（hiro.brain.formation_names）。
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ def main() -> int:
         default="",
         help="support / memory，逗号分隔：这几样只在编成位全空时才写，有卡就停下（开局前自动准备用）",
     )
+    ap.add_argument("--name", default="", help="编成名（英文、数字、空格，≤14 字）；缺省自动起名，off = 不改名")
     args = ap.parse_args()
     what = tuple(w.strip() for w in args.what.split(",") if w.strip())
     if not what or any(w not in ("support", "memory") for w in what):
@@ -53,6 +56,13 @@ def main() -> int:
         print(f"没有方案文件 {plan_path}（python -m hiro.brain.formation_plan 生成）", file=sys.stderr)
         return 2
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    from hiro.brain import formation_names as fnames
+
+    name = None if args.name.strip().lower() == "off" else (args.name.strip() or fnames.auto_name(
+        (plan.get("idol") or {}).get("idol_card_id"), args.mode, plan.get("main_attr")))  # fmt: skip
+    if name and (why := fnames.check_name(name)):
+        print(f"编成名不行：{why}", file=sys.stderr)
+        return 2
 
     d = open_tool_device()
     from hiro.imgio import calib_root, imwrite
@@ -68,7 +78,7 @@ def main() -> int:
 
     dev = Device(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3),
                  ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=time.sleep,
-                 calib=calib)  # fmt: skip
+                 calib=calib, type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None))  # fmt: skip
 
     def make_picker():  # 回忆列表慢滑 + 终点停住，不带惯性（同开局第 3 步、hiro.memory_scan）
         return Picker(
@@ -90,12 +100,24 @@ def main() -> int:
         out = formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
                                  read_list=read_support_list, dry_run=args.dry_run,
                                  blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
-                                 on_write=on_write)  # fmt: skip
+                                 on_write=on_write, name=name,
+                                 ours=lambda k, n: fnames.program_names(plan_path.parent, args.mode, k, n))  # fmt: skip
     except FormationWriteError as e:
         print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
         return 3
-    for kind, done in out.items():
+    names = {"renamed": "编成名改好了", "same": "编成名本来就是这个"}
+    for kind in what:
+        done = out.get(kind)
         print(f"{kind}：{'不用改' if not done else done}")  # noqa: SIM212
+        if f"{kind}_name" in out:
+            print(f"{kind} 编成名「{name}」：{names.get(out[f'{kind}_name'], out[f'{kind}_name'])}")
+        if not args.dry_run:  # 编成登记：哪个模式的几号放了谁的什么卡（用户 11-28）
+            ok_name = name if out.get(f"{kind}_name") in names else None
+            try:  # 登记写不成不影响编成（卡已经写好、核对过）
+                fnames.record_written(plan_path.parent, args.mode, kind, int((plan.get(kind) or {})["set"]), plan,
+                                      name=ok_name, game_name=out.get(f"{kind}_game_name"))  # fmt: skip
+            except OSError as e:
+                print(f"注意：编成登记没写成（{e}）", flush=True)
     print("只报了差异，没改" if args.dry_run else "写完，回读核对通过")
     if not args.dry_run or not any(out.values()):  # 写完核对通过，或只看差异时两样都不用改：游戏里就是这套编成
         from hiro.brain.formation_plan import mark_written

@@ -71,6 +71,12 @@ type state struct {
 	slotsLoaded    bool
 	// 换偶像出方案（11-26 用户：编成方案页没法选偶像，原来只能在对话里说）；和开局页共用选择器
 	pick common.IdolPicker
+	// 编成登记（我的编成，按模式）和写进游戏时的编成名（11-28）
+	reg        map[string]*regSlots
+	regLoading map[string]bool
+	regErr     map[string]string // 按模式：读失败的原因（编成变了 / 任务结束时清掉重读）
+	regGen     int               // 登记清空一次加一：清空前发出的读取回来时丢掉，不把旧数据放回去
+	name       string
 }
 
 type slotRow struct {
@@ -93,7 +99,7 @@ func (s *state) emptySlots(mode, kind string) []int {
 
 // New 建编成方案插件。
 func New() *plugin.Plugin {
-	s := &state{scenario: 1}
+	s := &state{scenario: 1, reg: map[string]*regSlots{}, regLoading: map[string]bool{}, regErr: map[string]string{}}
 	return &plugin.Plugin{
 		ID:    "plan",
 		Name:  "编成方案",
@@ -130,6 +136,8 @@ func New() *plugin.Plugin {
 			switch v.Job.Kind {
 			case "scan-formations", "write-formation":
 				s.slotsLoaded = false // 编成位变了：空位重读
+				s.reg, s.regErr, s.regLoading = map[string]*regSlots{}, map[string]string{}, map[string]bool{}
+				s.regGen++
 			case "scan-idols":
 				s.pick.Reload()
 			}
@@ -430,10 +438,23 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
 			h.RunArgs("对比 "+scenarios[s.scenario][1]+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
 		}
-		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入指定编成位").Clicked() {
-			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", []string{"run", "start", "write-formation", "--scenario", sc})
+		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
+			args := []string{"run", "start", "write-formation", "--scenario", sc}
+			if n := strings.TrimSpace(s.name); n != "" {
+				args = append(args, "--name="+n) // 一个参数：「-」开头的名字不会被 argparse 当成选项（#213 review）
+			}
+			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", args)
 		}
 	})
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
+		ui.Text(c, "编成名").FontSize(kit.FSmall).TextColor(kit.Ink2).Width(84)
+		ui.TextInput(c, &s.name).Placeholder("留空自动命名，如 Hiro HIF Da").FontSize(kit.FSmall).Width(260).Label("编成名")
+	})
+	if why := CheckName(s.name); why != "" {
+		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+	}
+	kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
+	s.mySlots(c, h, sc, scenarios[s.scenario][1])
 }
 
 func summaryText(ctx context.Context, h plugin.Host) string {

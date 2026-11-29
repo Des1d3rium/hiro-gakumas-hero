@@ -212,3 +212,28 @@ def _show(a: dict) -> dict:
     except (OSError, ValueError):
         raise CliError("no_plan", "尚未生成编成方案", "请前往「编成方案」页生成方案") from None
     return {**summarize(plan), "path": str(path)}
+
+
+@command(
+    "plan slots",
+    Risk.READ,
+    "编成登记：这个模式的支援卡 / 回忆编成，每个登记过的号放的是谁的什么卡、编成名、是不是程序写的（读编成位时记下游戏里的名字）。",
+    args=(Arg("--mode", "模式（hajime / nia / hif）", choices=MODES, required=True),),
+)
+def _slots(a: dict) -> dict:
+    from hiro.brain import formation_names as fnames
+    from hiro.brain import formation_plan as fp
+    from hiro.cli.catalog import idol_name
+
+    root = paths.plan_path(ensure_home()).parent
+    out = fnames.slots(root, a["mode"])
+    for kind, rows in out.items():
+        have = {r["set"] for r in rows}
+        for n in fp.recorded_slots(root, a["mode"], kind):  # 登记之前程序写过的号（formation-slots.json 只记了号）
+            if n not in have:
+                rows.append({"set": n, "state": "program", "source": "program"})
+        rows.sort(key=lambda r: r["set"])
+        for r in rows:
+            if r.get("idol_card_id"):
+                r["idol_name"] = idol_name(r["idol_card_id"])
+    return {"mode": a["mode"], **out}
