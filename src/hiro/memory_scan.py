@@ -183,15 +183,19 @@ def scan_slices(
                 break
             known = known_for(key)
             slice_out = out_dir / f"slice-{key.replace(':', '-')}.json"
+            # 这一片开扫前的文件状态：出事时只认这次扫描写过的（同名旧文件不能当成这次读到的，CodeRabbit #255）
+            before = slice_out.stat().st_mtime_ns if slice_out.exists() else None
             try:
                 inv = memory_picker.scan(picker, slice_out, known=known, deadline=deadline, close=False)
             except memory_picker.LeftPicker as e:
                 # 进了回忆详情页退不回（N123，#255）：这一片已读的照样交出去（标没读完），然后停，收尾什么都不点
                 left = str(e)
-                try:
-                    part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
-                except (OSError, ValueError):
-                    part = []
+                part = []
+                if slice_out.exists() and slice_out.stat().st_mtime_ns != before:
+                    try:
+                        part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
+                    except (OSError, ValueError):
+                        part = []
                 rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": False,
                        "entries": part, "new": None, "stopped": "left_picker"}  # fmt: skip
                 done.append(rec)
@@ -351,7 +355,13 @@ def main():
         # 从首页进来的就回首页（G1-F1：读完停在メモリー編成页，下一个任务开头不在首页）。
         # 但选择页在扫描中关了（多半点成了「決定」，编成可能被改）时 scan 已经停手要人核对，不能再点回首页离开现场；
         # 这个标记在发现的当下就打在 picker 上，存盘出错时也看得到（#108 / #110 review）
-        keep_scene = keep_scene or bool(getattr(picker, "formation_may_have_changed", False)) or left is not None
+        # 进了回忆详情页退不回：直接看 picker 上的标记（left 还没赋值就又出错时也要停在原地，CodeRabbit #255）
+        keep_scene = (
+            keep_scene
+            or bool(getattr(picker, "formation_may_have_changed", False))
+            or left is not None
+            or bool(getattr(picker, "left_picker", False))
+        )
         if where is not None and not keep_scene:
             _back_to_set(d, where)  # 先切回进来时的模式和编成号（设计 5.3）
         if args.from_home and not keep_scene:

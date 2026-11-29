@@ -287,3 +287,19 @@ def test_left_picker_mid_slice_keeps_partial_and_touches_nothing(fakes, tmp_path
     assert [x["key"] for x in out["slices"]] == ["sense:hif"] and out["slices"][0]["complete"] is False
     assert len(got) == 1 and got[0]["entries"] == [{"card": {"card_id": "x"}}]  # 已读的那一格交出去了
     assert out["pending"] == ["sense:hif", "common:hif"]
+
+
+def test_left_picker_before_writing_ignores_stale_slice_file(fakes, tmp_path, monkeypatch):
+    """CodeRabbit #255：这一片还没写文件就进了详情页（滑回顶部时）：同名旧文件里的条目不能当成这次读到的。"""
+    from hiro.produce import memory_picker
+
+    (tmp_path / "slice-sense-hif.json").write_text(
+        json.dumps({"entries": [{"card": {"card_id": "old"}}]}), encoding="utf-8"
+    )
+
+    def leaving_scan(pk, out, **kw):
+        raise memory_picker._left_picker(pk, "进了回忆详情页")
+
+    monkeypatch.setattr(memory_picker, "scan", leaving_scan)
+    out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None)
+    assert out["slices"][0]["entries"] == [] and out["left_picker"]
