@@ -396,3 +396,49 @@ func TestHomeNoticeShowsAndGoesToSettings(t *testing.T) {
 		t.Errorf("版本一致后还在提示：%q", tt.Texts())
 	}
 }
+
+// #248 复审：插件的 Overlay（首页弹窗）画在确认框下面——两个同时开着时，点的是确认框，不会被插件弹窗挡住。
+func TestPluginOverlayUnderConfirm(t *testing.T) {
+	call := &fakeCall{resp: map[string]hiroapiResult{
+		"run start daily": pendingResult("p1", "领日常奖励"),
+		"confirm p1":      ok(`{"job":{"id":"j1"}}`),
+	}}
+	reg := viewReg()
+	open, hit := true, 0
+	reg.Add(&plugin.Plugin{ID: "overlay", Overlay: func(c *ui.Context, _ plugin.Host) {
+		if !open {
+			return
+		}
+		ui.Modal(c, &open, func() { // 铺满整个窗口的插件弹窗：要是画在确认框上面，点哪儿都落到它
+			if ui.ButtonBase(c).Key("overlay-cover").Label("插件弹窗").Size(1280, 800).Children(func() {
+				ui.Text(c, "插件弹窗")
+			}).Clicked() {
+				hit++
+			}
+		})
+	}})
+	for _, chat := range []bool{false, true} {
+		open, hit = true, 0
+		call.calls = nil
+		a, run := newPagesApp(call, reg)
+		tt := ui.NewTester(a.View, 1280, 800)
+		tt.Frame()
+		a.RunArgs("帮我领日常奖励", []string{"run", "start", "daily"})
+		run.Drain()
+		if chat { // 页面上发起、切到问 AI：确认框照样弹（CodeRabbit #198），也要在插件弹窗上面
+			a.SetMode(ModeChat)
+		}
+		tt.Frame()
+		if !tt.HasText("插件弹窗") || !tt.HasText("确认开始") {
+			t.Fatalf("chat=%v 两个都要画出来：%q", chat, tt.Texts())
+		}
+		if err := tt.Click("确认开始"); err != nil {
+			t.Fatalf("chat=%v %v；%q", chat, err, tt.Texts())
+		}
+		run.Drain()
+		tt.Frame()
+		if !call.called("confirm p1") || hit != 0 {
+			t.Errorf("chat=%v 确认框要在插件弹窗上面：confirm=%v 插件弹窗被点 %d 次", chat, call.called("confirm p1"), hit)
+		}
+	}
+}

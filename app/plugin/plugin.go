@@ -71,6 +71,8 @@ type Starter struct {
 	Run   func(h Host)
 	// Page 是页面模式首页上点了做什么（不经对话模型）；nil 时用 Run，Run 也没有就不在首页出现。
 	Page func(h Host)
+	// Action 是首页大卡右下角那句「点了会怎样」（「选择并开始」）；空时不写。
+	Action string
 }
 
 // NavItem 是侧栏插件列表里的一项（打开面板的 Route）。
@@ -138,6 +140,9 @@ type Plugin struct {
 	// OnJobEnd 在宿主看到某局从活着变成结束（不在 LiveStates）时调一次（界面线程；慢的事用 h.Go）。
 	// h.Post 发到有这局对局卡的对话里。启动前就已结束的局不调。
 	OnJobEnd func(h Host, id string, v *JobView)
+	// Overlay 每帧画在窗口最上层（页面、对话两种界面都画，在宿主的确认框之前），插件用它画自己的弹窗
+	// （首页「开始培育」「领日常奖励」先选再开，11-30）。插件仍然不能自己确认任务：发起照常走 h.RunArgs。
+	Overlay func(c *ui.Context, h Host)
 }
 
 // Navs 是插件在侧栏里的入口。
