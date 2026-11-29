@@ -47,6 +47,7 @@ SWITCH_GAP_S = 3.0
 SWITCH_MAX = 4
 AP_COST = 20
 UNKNOWN_STOP_S = 15.0
+IDLE_GAP_S = 30.0  # advance 两次调用隔这么久就算中间有别的处理器干过活，认不出计时重来（N121）
 FRAME_DIFF = 4.0
 DEFAULT_OUT = Path(".temp") / "nia-mac" / "frames"  # 相对仓库根目录（已被 .gitignore 挡住）
 STAGES = ("nia-mid1", "nia-mid2", "nia-final")
@@ -225,9 +226,15 @@ def make_advance(sampler: Sampler, stop_s: float = UNKNOWN_STOP_S):
     结算流程（回忆照片 / 突破证书）和其余已知页照旧交给 play.advance。"""
     from hiro.runtime import play
 
-    state = {"since": None, "page": None, "quiet": 0, "unknown_since": None}
+    state = {"since": None, "page": None, "quiet": 0, "unknown_since": None, "last": None}
 
     def advance(rt, frame, hit) -> bool:
+        t = rt.clock()
+        if state["last"] is not None and t - state["last"] > IDLE_GAP_S:
+            # N121（11-30 Mac G2r2）：两次调用隔了很久 = 中间别的处理器（考试执行器等）在干活，画面早就变过；
+            # 不重新计时的话，考试前一张过场开始的计时会把整场考试算进去，考试后第一张过场就「认不出 177s」停机
+            state["since"], state["quiet"], state["unknown_since"] = None, 0, None
+        state["last"] = t
         landscape = frame.img is not None and frame.img.shape[1] > frame.img.shape[0]
         if hit.name != "unknown":
             state["quiet"], state["unknown_since"] = 0, None
