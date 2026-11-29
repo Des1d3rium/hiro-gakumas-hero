@@ -265,6 +265,36 @@ def read_ability_page(boxes) -> list[dict]:
 CLOSED_CONFIRM, CLOSED_RECHECK_S = 3, 0.5  # 判定选择页关了之前重截核对的次数 / 间隔
 
 
+class LeftPicker(RuntimeError):
+    """滑动途中离开了回忆选择页、退不回来（N123：长按打开了回忆详情页，「《」也没退回去）。没点过格子，编成没被改。"""
+
+
+DETAIL_HINTS = ("プロデュース振り返り", "プロデュース履歴")  # 回忆详情页（长按回忆格打开）才有的字
+DETAIL_BACK = (85, 1213)  # 详情页左下「《」
+TOP_CHECK_EVERY = 4  # 滑回顶部时每滑这么多次确认一次还在选择页
+
+
+def detail_open(boxes) -> bool:
+    """回忆详情页（不是选择页）：有「プロデュース振り返り / プロデュース履歴」，没有选择页的 キャンセル / 決定 / 編成詳細。"""
+    return find_text(boxes, DETAIL_HINTS) is not None and not picker_open(boxes)
+
+
+def back_to_picker(picker: "Picker", img: np.ndarray) -> np.ndarray | None:
+    """是回忆详情页就点「《」退回：回到选择页返回新画面，退不回返回 None。不是详情页（选择页、黑帧、读不出字）原样返回 img，
+    由原来的逻辑处理（单帧读不出不算离开，同 test_one_bad_frame_does_not_count_as_picker_closed）。"""
+    boxes = picker.ocr(img)
+    if not detail_open(boxes):
+        return img
+    logger.warning("回忆扫描：滑动被当成长按，打开了回忆详情页，点「《」退回选择页")
+    for _ in range(2):
+        picker.click(*DETAIL_BACK)
+        picker.sleep(1.2)
+        img = picker.shoot()
+        if picker_open(picker.ocr(img)):
+            return img
+    return None
+
+
 class PickerClosed(RuntimeError):
     """回忆选择页不见了（多半点成了「決定」，编成可能被改了）：扫描 / 读取立即停下，不再点任何东西。"""
 
@@ -464,10 +494,18 @@ def to_top(picker: "Picker", max_swipes: int = 80) -> np.ndarray:
     """往下滑回列表顶部（画面不再变 = 到顶），返回顶部画面。"""
     img = picker.shoot()
     still = 0
-    for _ in range(max_swipes):
+    for i in range(1, max_swipes + 1):
         nxt = picker.scroll(-3)
         still = still + 1 if grid_still(img, nxt) else 0
         img = nxt
+        if still >= 2 or i % TOP_CHECK_EVERY == 0:
+            # N123（11-30 Windows G3r6）：一次滑动被当成长按，打开了回忆详情页；详情页的能力列表也会滚，原来照样滑满 80 次（8 分钟没日志）
+            back = back_to_picker(picker, img)
+            if back is None:
+                raise LeftPicker("滑回回忆列表顶部时离开了回忆选择页、退不回来，停止扫描")
+            if back is not img:
+                img, still = back, 0
+                continue
         if still >= 2:
             break
     return img
@@ -676,6 +714,9 @@ def scan(
         while pages < max_pages:
             picker.snap(img, f"page{pages:03d}")
             rows = page_rows(img)
+            if not rows and (back := back_to_picker(picker, img)) is not None and back is not img:
+                img = back  # 翻页时进了回忆详情页（N123）：退回选择页重读这一页
+                rows = page_rows(img)
             for r in range(start, len(rows)):
                 for cell in rows[r]:
                     changed, _ = picker.select_checked(cell)
