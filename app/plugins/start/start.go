@@ -83,6 +83,11 @@ type state struct {
 	shopAP      [4]bool // 体力商店买哪几样（apItems 的顺序）
 	gachaMode   int     // 0 不抽 1 自动抽 1 次 2 自己定
 	gachaN      [4]string
+	// 日常选项存盘（dailyprefs.go）
+	dailyLoaded bool
+	dailyPath   string
+	dailySaved  dailyPrefs
+	dailyErr    string // 日常选项没存上的原因（存上了清空）
 	plan        *planBrief
 	planAt      time.Time
 
@@ -200,7 +205,7 @@ func New() *plugin.Plugin {
 				h.RunArgs("继续当前培育", argv)
 			}},
 			{Label: "领日常奖励", Run: func(h plugin.Host) {
-				h.RunArgs("领日常奖励", s.dailyArgv())
+				h.RunArgs("领日常奖励", s.dailyArgv(h))
 			}},
 		},
 		// 日常的选项多了（竞赛对手、商店、体力商店、扭蛋），单独一页（11-26 两种界面方案）
@@ -534,7 +539,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Segmented(c, &s.diff, names...)
 	}
 	if m.id == "daily" {
-		s.dailyOptions(c)
+		s.dailyOptions(c, h)
 	}
 	s.search.draw(c, h, examGroups(m.id, s.hifMain, s.resume))
 	needIdol := (produce && !s.resume) || m.id == "tower" || (m.id == "hajime" && s.farm)
@@ -554,7 +559,8 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 }
 
 // dailyArgv 是按日常页现在的选项领日常的整条命令。
-func (s *state) dailyArgv() []string {
+func (s *state) dailyArgv(h plugin.Host) []string {
+	s.dailyLoad(h) // 没打开过日常页也按上次存的选项
 	return append([]string{"run", "start", "daily"}, s.dailyArgs()...)
 }
 
@@ -565,11 +571,11 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, m.desc)
 		}
 	}
-	s.dailyOptions(c)
+	s.dailyOptions(c, h)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
 		ui.Spacer(c)
 		if kit.Primary(c, "开始日常").Key("daily-go").Clicked() {
-			h.RunArgs("领日常奖励", s.dailyArgv())
+			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})
 }
@@ -579,7 +585,12 @@ var apItems = [4][2]string{{"pt", "支援强化点数获取提升"}, {"note", "�
 var gachaPools = [4][2]string{{"friend", "友情"}, {"sense", "感性"}, {"logic", "理性"}, {"anomaly", "非凡"}}
 
 // dailyOptions 是日常的几个选项（竞赛对手、商店、硬币扭蛋）。
-func (s *state) dailyOptions(c *ui.Context) {
+func (s *state) dailyOptions(c *ui.Context, h plugin.Host) {
+	s.dailyLoad(h)
+	defer s.dailySave()
+	if s.dailyErr != "" {
+		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+	}
 	kit.Section(c, "竞赛对手")
 	ui.Segmented(c, &s.contestPick, "综合力最低", "第 1 位", "第 2 位", "第 3 位")
 	kit.Note(c, "每日 5 场，按列表顺序匹配对手。")
@@ -900,7 +911,7 @@ func (s *state) starters(h plugin.Host, cat *common.Catalog) []plugin.Starter {
 		out = append(out, plugin.Starter{Label: "选择偶像开局", Sub: "选择模式、偶像与难度开始培育", Say: "/开局", Icon: kit.IcPlay})
 	}
 	out = append(out, plugin.Starter{Label: "领日常奖励", Sub: "活动费、礼物、工作、竞赛与商店（不花钻石）", Icon: kit.IcSparkles,
-		Run: func(h plugin.Host) { h.RunArgs("领日常奖励", s.dailyArgv()) }})
+		Run: func(h plugin.Host) { h.RunArgs("领日常奖励", s.dailyArgv(h)) }})
 	return out
 }
 
