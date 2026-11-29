@@ -34,6 +34,7 @@ DOWNLOAD_OK = (
 TAP_TO_START = ("TAPTOSTART",)
 CLOSE = ("閉じる", "キャンセル")
 PURCHASE_HINTS = ("購入", "ジュエル", "パック", "ショップ", "円")
+LOGIN_BONUS = "ログインボーナス"  # 每日登录奖励页标题（送ジュエル，不是购买）
 MAX_RECOVER_S = 900.0  # 下载会续时间，但总共不超过 15 分钟
 BLANK_TAP = (360, 220)  # 登录奖励 / 公告：点空白推进（画面上方，避开底部按钮与横幅）
 
@@ -133,6 +134,10 @@ def recover_to_home(shoot: Callable, click: Callable[[int, int], None], ocr: Cal
 
                 logger.info("日期切换：活动登录奖励，点底部空白")
                 click(*LOGIN_BONUS_TAP)
+        elif any(LOGIN_BONUS in t for t, _ in texts) and not _purchase_texts([t for t, _ in texts]):
+            # 每日登录奖励（N119 11-30 Mac）：奖励里有「ジュエル」会命中下面的购买字样，这一页没有「閉じる」，点空白翻页
+            logger.info("日期切换：登录奖励，点空白")
+            click(*BLANK_TAP)
         elif any(any(k in t for k in PURCHASE_HINTS) for t, _ in texts):
             logger.info("日期切换：画面有购买相关字样，不点空白，等「閉じる」")
         elif _safe_step(assist, img, boxes):
