@@ -188,3 +188,19 @@ def test_scan_left_picker_stops_before_start(st, monkeypatch, tmp_path):
     rc = mr.refresh_and_start("sense", ["game"], store=st, scan=scan, run=lambda cmd: ran.append(cmd) or 0,
                               plan_path=tmp_path / "none.json")  # fmt: skip
     assert rc == mr.LEFT_PICKER_EXIT and ran == []
+
+
+def test_left_picker_in_after_game_rescan_keeps_game_result(st, tmp_path, capsys):
+    """CodeRabbit #255：打完补扫时进了回忆详情页：这局的退出码照旧（已经打完），只说明补扫停在了详情页，不抛到外面。"""
+    calls = []
+
+    def scan(keys, budget):
+        calls.append(keys)
+        if len(calls) == 2:
+            raise mr.LeftMemoryPicker("进了回忆详情页")
+        return {"pending": ["sense:hif"]}
+
+    rc = mr.refresh_and_start(
+        "sense", ["game"], store=st, scan=scan, run=lambda cmd: 0, plan_path=tmp_path / "none.json"
+    )
+    assert rc == 0 and len(calls) == 2 and "打完补扫时停下" in capsys.readouterr().out

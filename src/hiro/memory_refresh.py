@@ -166,6 +166,8 @@ def refresh_and_start(
             scan(r["pending"], None)
         except FormationMayHaveChanged as e:
             print(f"打完补扫时停下：{e}。请到游戏里核对编成", flush=True)
+        except LeftMemoryPicker as e:  # 这局已经打完，退出码照旧；只说明补扫停在了详情页（CodeRabbit #255）
+            print(f"打完补扫时停下：{e}。请在游戏里退回首页", flush=True)
     return rc
 
 

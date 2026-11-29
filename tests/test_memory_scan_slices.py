@@ -260,20 +260,30 @@ def test_filter_reset_reported_only_when_it_happened(fakes, tmp_path, monkeypatc
     assert out["filter_reset"] is True and out["restored"] is True
 
 
-def test_left_picker_mid_slice_touches_nothing(fakes, tmp_path, monkeypatch):
-    """#255 审查：某一片扫描中进了回忆详情页、退不回（LeftPicker）：不恢复排序 / 筛选、不点キャンセル（都会在详情页上盲点），
-    异常交给调用方（memory_scan.main 以 LEFT_PICKER_EXIT 停下）。"""
+def test_left_picker_mid_slice_keeps_partial_and_touches_nothing(fakes, tmp_path, monkeypatch):
+    """#255 审查：某一片扫描中进了回忆详情页、退不回（LeftPicker）：这一片已读的照样交出去（标没读完），然后停；
+    不恢复排序 / 筛选、不点キャンセル（都会在详情页上盲点），结果里写 left_picker 交给 main（以 LEFT_PICKER_EXIT 停下）。"""
     from hiro.produce import memory_filter, memory_picker
 
     monkeypatch.setattr(memory_filter, "close_popup", lambda pk: (pk.log.append("close_popup"), True)[1])
 
     def leaving_scan(pk, out, **kw):
         pk.log.append("scan")
+        out.write_text(json.dumps({"entries": [{"card": {"card_id": "x"}}]}), encoding="utf-8")  # 出事前已读一格
         raise memory_picker._left_picker(pk, "进了回忆详情页")
 
     monkeypatch.setattr(memory_picker, "scan", leaving_scan)
-    with pytest.raises(memory_picker.LeftPicker):
-        memory_scan.scan_slices(
-            fakes, ["sense:hif", "common:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None
-        )
+    got = []
+    out = memory_scan.scan_slices(
+        fakes,
+        ["sense:hif", "common:hif"],
+        tmp_path,
+        known_for=lambda k: None,
+        plan_of=lambda c: None,
+        on_slice=got.append,
+    )
     assert fakes.log == ["read", "apply sense:hif", "scan"] and fakes.cancels == 0
+    assert out["left_picker"] == "进了回忆详情页" and not out["complete"] and out["restored"] is False
+    assert [x["key"] for x in out["slices"]] == ["sense:hif"] and out["slices"][0]["complete"] is False
+    assert len(got) == 1 and got[0]["entries"] == [{"card": {"card_id": "x"}}]  # 已读的那一格交出去了
+    assert out["pending"] == ["sense:hif", "common:hif"]

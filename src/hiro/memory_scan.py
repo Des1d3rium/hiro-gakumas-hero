@@ -154,6 +154,7 @@ def scan_slices(
     pending = list(keys)
     restored = closed = False
     filter_error = None
+    left: str | None = None  # 进了回忆详情页退不回的原因（LeftPicker）
     try:
         for key in keys:
             if deadline is not None and picker.clock() >= deadline:
@@ -181,9 +182,22 @@ def scan_slices(
                 logging.getLogger(__name__).warning("回忆片 %s：设筛选出错（%s），停止按片扫描", key, e)
                 break
             known = known_for(key)
-            inv = memory_picker.scan(
-                picker, out_dir / f"slice-{key.replace(':', '-')}.json", known=known, deadline=deadline, close=False
-            )
+            slice_out = out_dir / f"slice-{key.replace(':', '-')}.json"
+            try:
+                inv = memory_picker.scan(picker, slice_out, known=known, deadline=deadline, close=False)
+            except memory_picker.LeftPicker as e:
+                # 进了回忆详情页退不回（N123，#255）：这一片已读的照样交出去（标没读完），然后停，收尾什么都不点
+                left = str(e)
+                try:
+                    part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
+                except (OSError, ValueError):
+                    part = []
+                rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": False,
+                       "entries": part, "new": None, "stopped": "left_picker"}  # fmt: skip
+                done.append(rec)
+                if on_slice:
+                    on_slice(rec)
+                break
             rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": bool(inv.get("complete")),
                    "entries": inv["entries"], "new": inv.get("new"), "stopped": inv.get("stopped")}  # fmt: skip
             if inv.get("formation_may_have_changed") or getattr(picker, "formation_may_have_changed", False):
@@ -214,8 +228,8 @@ def scan_slices(
         ):
             restored, reset = _leave_picker(picker, state)
     return {"slices": done, "pending": pending, "restored": restored, "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error,
-            "complete": not closed and not pending and filter_error is None and all(s["complete"] for s in done)}  # fmt: skip
+            "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error, "left_picker": left,
+            "complete": not closed and left is None and not pending and filter_error is None and all(s["complete"] for s in done)}  # fmt: skip
 
 
 def _leave_picker(picker, state: dict) -> tuple[bool, bool]:
@@ -298,10 +312,11 @@ def main():
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
                               on_slice=slices_progress_writer(Path(args.out), ctx))  # fmt: skip
             keep_scene = bool(inv.get("formation_may_have_changed"))
+            left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
             filter_error = inv.get("filter_error")
             if ctx is not None:
                 inv["context"] = ctx
-            if not keep_scene:
+            if not keep_scene and left is None:
                 # 筛选按「フィルタをリセット」回到默认（玩家原来自己设的筛选会被清掉）；排序 / 方向确认不了时也说清楚（#116 审查重要 4）
                 if inv.get("filter_reset"):
                     print("提示：回忆列表的筛选已重置为默认（扫描前自己设过筛选的，要在游戏里重新设）", flush=True)
