@@ -68,7 +68,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 
 | 命令 | 用途 |
 |---|---|
-| `hiro plan formation --idol <偶像卡编号> [--support-set N] [--memory-set N] [--main-attr Vo\|Da\|Vi] [--fixed-main]` | 按社区规则，用最新的支援卡 / 回忆库存出编成方案：支援卡 5 张 + 租借 1 张、回忆 4 份，每张带理由。返回 `report`（给人看的全文）。报 `no_inventory` 时先扫描 |
+| `hiro plan formation --idol <偶像卡编号> [--mode hajime\|nia\|hif] [--support-set N] [--memory-set N] [--main-attr Vo\|Da\|Vi] [--fixed-main] [--sp-main N] [--sp-sub N]` | 按社区规则，用最新的支援卡 / 回忆库存出编成方案：支援卡 5 张 + 租借 1 张、回忆 4 份，每张带理由。给了 `--mode` 且这个模式有排行榜统计时，支援卡按推荐率排、再保证 SP 卡数量（主属性至少 `--sp-main` 张，缺省 2；副属性 `--sp-sub`，缺省 1；全属性 SP 两边都算），并列出「缺的卡」。返回 `report`（给人看的全文）。报 `no_inventory` 时先扫描 |
 | `hiro plan show` | 看现在的方案 |
 | `hiro plan slots --mode hif` | 编成登记：这个模式每个登记过的编成号放的是谁的什么卡、游戏里叫什么、是不是程序写的 |
 

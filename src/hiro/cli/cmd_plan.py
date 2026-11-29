@@ -30,8 +30,11 @@ def summarize(plan: dict) -> dict:
     """方案 → 界面编成卡和 agent 用的摘要。"""
     info, sup, mem = plan.get("idol") or {}, plan.get("support") or {}, plan.get("memory") or {}
     rental = sup.get("rental")
+    from hiro.state.modes import family
+
     return {
         "created": plan.get("created"),
+        "mode": family(plan.get("mode")) if plan.get("mode") else None,  # 方案是给哪个模式出的（hajime / nia / hif）
         "idol": {
             "id": info.get("idol_card_id"),
             "name": info.get("name"),
@@ -51,11 +54,24 @@ def summarize(plan: dict) -> dict:
                     "name": o.get("name"),
                     "attr": o.get("attr"),
                     "level": o.get("level"),
+                    "level_now": o.get("level_now"),
+                    "level_reach": o.get("level_reach"),
                     "value": o.get("value"),
                     "why": (o.get("why") or [])[:4],
+                    "share": o.get("share"),
+                    "sp_attrs": o.get("sp_attrs") or [],
+                    "swapped_in": bool(o.get("swapped_in")),
                 }
                 for o in sup.get("own") or []
             ],
+            "method": sup.get("method") or "value",
+            "share_source": sup.get("share_source"),
+            "sub_attr": sup.get("sub_attr"),
+            "sp_cards": sup.get("sp_cards"),
+            "sp_need": sup.get("sp_need"),
+            "swaps": sup.get("swaps") or [],
+            "shortages": sup.get("shortages") or [],
+            "missing": sup.get("missing") or [],
             "rental": None
             if not rental and not sup.get("rental_rule")
             else {
@@ -124,12 +140,15 @@ def _plan_style(fp, idol: str) -> str | None:
             choices=MODES,
         ),
         Arg("--difficulty", "难度（初 regular / pro / master / legend，N.I.A pro / master），查攻略用；不给按默认难度"),
+        Arg("--sp-main", "支援卡里主属性 SP 卡至少几张（缺省 2；全属性 SP 两边都算）", type="int"),
+        Arg("--sp-sub", "副属性 SP 卡至少几张（缺省 1）", type="int"),
     ),
 )
 def _formation(a: dict) -> dict:
     home = ensure_home()
     plan, path = make_plan(home, a["idol"], a.get("mode"), difficulty=a.get("difficulty"), support_set=a["support_set"],
-                           memory_set=a["memory_set"], main_attr=a["main_attr"], fixed_main=a["fixed_main"])  # fmt: skip
+                           memory_set=a["memory_set"], main_attr=a["main_attr"], fixed_main=a["fixed_main"],
+                           sp_main=a.get("sp_main"), sp_sub=a.get("sp_sub"))  # fmt: skip
     from hiro.brain import formation_plan as fp
 
     return {**summarize(plan), "path": str(path), "report": fp.format_report(plan)}
@@ -137,7 +156,7 @@ def _formation(a: dict) -> dict:
 
 def make_plan(home, idol: str, fam: str | None, *, difficulty: str | None = None, support_set: int | None = None,
               memory_set: int | None = None, main_attr: str | None = None, fixed_main: bool = False,
-              source: str | None = None) -> tuple[dict, object]:  # fmt: skip
+              source: str | None = None, sp_main: int | None = None, sp_sub: int | None = None) -> tuple[dict, object]:  # fmt: skip
     """读信息库里最新的库存 → 出方案 → 存（给了模式按「偶像卡 × 模式」存并设为当前方案，没给只写当前方案）。
     plan formation 和开局前自动出方案（hiro run start）共用。"""
     st = open_store()
@@ -163,6 +182,8 @@ def make_plan(home, idol: str, fam: str | None, *, difficulty: str | None = None
             main_attr=main_attr,
             fixed_main=fixed_main,
             mode=fp.produce_of(fam, difficulty) if fam else None,
+            sp_main=sp_main,
+            sp_sub=sp_sub,
         )
     except CatalogUnavailable:
         raise CliError(
