@@ -264,6 +264,20 @@ def write_info(home: Path, port: int, token: str) -> Path:
     return p
 
 
+def _images_loop(home: Path) -> None:
+    """公开游戏图只补新卡（hiro.game_images_update）：开服务时查一次，之后每小时看一眼、满一天才真去查上游。
+    游戏图路径同任务（hiro.cli.paths）；出错只记日志。"""
+    import time
+
+    from hiro.cli import paths
+    from hiro.game_images_update import update_quietly
+
+    paths.apply_to_process(home)
+    while True:
+        update_quietly()
+        time.sleep(3600)
+
+
 def main() -> int:
     home = ensure_home()
     from hiro.cli.lock import FileLock
@@ -272,6 +286,7 @@ def main() -> int:
     if not lock.acquire(blocking=False):
         print("已经有一个 hiro 服务在跑", file=sys.stderr)
         return 3
+    threading.Thread(target=_images_loop, args=(home,), daemon=True).start()
     srv, token = make_server(home)
     info = write_info(home, srv.server_port, token)
     try:

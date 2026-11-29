@@ -49,6 +49,62 @@ def repo_pack_dir(repo_root: Path | None = None) -> Path | None:
     return None
 
 
+_OVERLAYS: dict[tuple[str, str, str], tuple[Path, float]] = {}
+OVERLAY_RECHECK_S = 60.0  # 同一进程里多久再核一次指纹（服务后台补了新图，长跑的进程也能用上，CodeRabbit #212）
+
+
+def _png_stamp(*folders: Path) -> str:
+    n = newest = size = 0
+    for d in folders:
+        for f in d.iterdir():
+            if f.suffix == ".png":
+                st = f.stat()
+                n, newest, size = n + 1, max(newest, int(st.st_mtime)), size + st.st_size
+    return f"{n}-{newest}-{size}"
+
+
+def _overlay(base: Path | None, extra: Path | None, out: Path) -> Path | None:
+    """原图目录 + 补来的新卡 → 一个合并目录（硬链接，链不了就复制；不占额外空间、不动原图）。
+    识别层各处（卡面库、SIFT 库、卡格缩略图、回忆图标…）都只读一个目录、按目录指纹缓存，合并成一个目录它们就都不用改，
+    新卡补进来后指纹变了各自重建。没有补图时原样返回 base；base 没有时只用补图目录。
+    合并目录的指纹（.stamp）对不上原图 + 补图目录时整个重建（原图换版本后旧链接不会留下）。"""
+    if extra is None:
+        return base
+    if base is None:
+        return extra
+    import shutil
+    import time
+
+    key = (str(base), str(extra), str(out))
+    if (hit := _OVERLAYS.get(key)) is not None and time.monotonic() - hit[1] < OVERLAY_RECHECK_S:
+        return hit[0]
+
+    stamp = _png_stamp(base, extra)
+    mark = out / ".stamp"
+    try:
+        if not (mark.is_file() and mark.read_text(encoding="utf-8").strip() == stamp):
+            tmp = out.with_name(out.name + ".part")
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            seen: set[str] = set()
+            for d in (base, extra):  # 原图在前：同名的用原图
+                for f in sorted(d.iterdir()):
+                    if f.suffix != ".png" or f.name in seen:
+                        continue
+                    seen.add(f.name)
+                    try:
+                        os.link(f, tmp / f.name)
+                    except OSError:
+                        shutil.copy2(f, tmp / f.name)
+            (tmp / ".stamp").write_text(stamp, encoding="utf-8")
+            shutil.rmtree(out, ignore_errors=True)
+            tmp.replace(out)
+    except OSError:
+        return base  # 合并不了（权限 / 磁盘）：照旧只用原图
+    _OVERLAYS[key] = (out, time.monotonic())
+    return out
+
+
 class PublicAssetSource:
     def __init__(
         self,
@@ -94,12 +150,27 @@ class PublicAssetSource:
         """卡面图库：自建 / 素材包里文件最多的一个。素材包开着时不和公开卡图比文件数：公开卡图换新版后张数可能更多，
         却少了素材包里的卡面变体（2026-11-25 试 kaa-game-data edc305a 版：2312 张 > 素材包 2290 张，认错过变体）；素材包关掉时公开卡图才参与比较。"""
         public = () if self.bundled else (self.kaa / "skill_cards",)
-        return self._fullest_dir(*(r / "cards" for r in self._roots()), *public)
+        base = self._fullest_dir(*(r / "cards" for r in self._roots()), *public)
+        return _overlay(base, self.game_data_extra("skill_cards"), self._overlay_root() / "cards")
 
     def game_data(self, category: str) -> Path | None:
         """公开游戏图的原图目录：idol_cards（选偶像，hiro.vision.idols）/ skill_cards（卡面图库 hiro.vision.card_db、卡格缩略图）
-        / drinks（饮料图标）。随仓库素材包里同类的图合成过底色，特征和原图不同，这几处要原图。"""
-        return self._first_dir(self.kaa / category)
+        / drinks（饮料图标）。随仓库素材包里同类的图合成过底色，特征和原图不同，这几处要原图。
+        补过新卡（game_data_extra）时给的是合并目录（_overlay）：原图在前、只多出原图没有的新卡。"""
+        return _overlay(
+            self._first_dir(self.kaa / category), self.game_data_extra(category), self._overlay_root() / category
+        )
+
+    def _extra_root(self) -> Path:
+        raw = os.environ.get("HIRO_GAME_DATA_EXTRA")
+        return Path(raw) if raw else self.kaa.parent / "game_data_extra"
+
+    def _overlay_root(self) -> Path:
+        return self._extra_root() / "_merged"
+
+    def game_data_extra(self, category: str) -> Path | None:
+        """上游新版里有、钉住的版本没有的图（hiro.game_images_update 补的，只有新卡）；没有 None。识别时排在 game_data 之后。"""
+        return self._first_dir(self._extra_root() / category)
 
     def icon_dir(self, kind: str) -> Path | None:
         extra = (self.kaa / "drinks",) if kind == "drink" else ()
