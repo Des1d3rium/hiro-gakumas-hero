@@ -74,6 +74,10 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
             rt.device.tap(*btn.rect.center)
             state["tapped_resume"] = True
             return None
+        if rr.resume_title(f.texts):
+            # N117（11-30 Windows）：框正在往上滑，「再開する」还在屏幕外。判页会先认成 DIALOG（area produce），
+            # 不能当成「已在培育内」去开主循环（那边没有这个框的处理器、LLM 见リタイア不点，180 秒停机）：等按钮滑进来
+            return None
         home = nav.at_home(f)
         if state["tapped_resume"] and not home:
             return "resumed"
