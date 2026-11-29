@@ -22,6 +22,8 @@ FORMATION_CHANGED_EXIT = (
 # 按片扫描设筛选出错（N43：Vision 坏了换 RapidOCR 后读不准「ソート・フィルタ」弹窗）：已经收尾、恢复过排序和筛选，
 # 结果里 filter_reset 写明筛选有没有确认重置。调用方（一键全收集）据此决定能不能改用整表扫描（#173 review）
 SLICE_FILTER_EXIT = 6
+# 滑动被当成长按进了回忆详情页、退不回选择页（N123，#255）：没点过格子，编成没被改；停在原地不再点，请人回到游戏看一下
+LEFT_PICKER_EXIT = 7
 
 
 def scan_context(where: dict, rows: list[dict]) -> dict:
@@ -206,7 +208,10 @@ def scan_slices(
                 break
     finally:
         reset = False
-        if not (closed or getattr(picker, "formation_may_have_changed", False)):
+        # 进了回忆详情页退不回（LeftPicker，#255）：不在选择页了，恢复排序 / 筛选、点キャンセル都会在详情页上盲点
+        if not (
+            closed or getattr(picker, "formation_may_have_changed", False) or getattr(picker, "left_picker", False)
+        ):
             restored, reset = _leave_picker(picker, state)
     return {"slices": done, "pending": pending, "restored": restored, "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error,
@@ -262,6 +267,7 @@ def main():
     where, rows = None, []
     filter_error = None  # 按片扫描设筛选出错的原因（N43）
     keep_scene = False  # 编成可能被改了：保留现场给人核对，收尾不再点
+    left: str | None = None  # 进了回忆详情页退不回（LeftPicker，#255）：停下的原因；收尾同样不再点
     try:
         if args.from_home:
             from hiro.produce import formation_menu
@@ -316,22 +322,30 @@ def main():
                 inv["context"] = ctx
                 Path(args.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
             print(f"{len(inv['entries'])} 份回忆 → {args.out}（complete={inv.get('complete')}）")
-    except Exception:
+    except Exception as e:
+        from hiro.produce.memory_picker import LeftPicker
+
+        if isinstance(e, LeftPicker):
+            left = str(e)
         # 选择页关了的标记打上之后又出错（存盘失败之类）：照样按「编成可能被改」退出，别让调用方当普通失败接着开局（#116 第二轮审查）
-        if not getattr(picker, "formation_may_have_changed", False):
+        elif not getattr(picker, "formation_may_have_changed", False):
             raise
-        logging.getLogger(__name__).exception("回忆扫描：选择页关了之后又出错")
+        else:
+            logging.getLogger(__name__).exception("回忆扫描：选择页关了之后又出错")
     finally:
         # 从首页进来的就回首页（G1-F1：读完停在メモリー編成页，下一个任务开头不在首页）。
         # 但选择页在扫描中关了（多半点成了「決定」，编成可能被改）时 scan 已经停手要人核对，不能再点回首页离开现场；
         # 这个标记在发现的当下就打在 picker 上，存盘出错时也看得到（#108 / #110 review）
-        keep_scene = keep_scene or bool(getattr(picker, "formation_may_have_changed", False))
+        keep_scene = keep_scene or bool(getattr(picker, "formation_may_have_changed", False)) or left is not None
         if where is not None and not keep_scene:
             _back_to_set(d, where)  # 先切回进来时的模式和编成号（设计 5.3）
         if args.from_home and not keep_scene:
             from hiro.runtime import nav
 
             nav.back_home(d)
+    if left is not None:
+        print(f"停下：{left}；停在原地，请回到游戏看一下", flush=True)
+        return LEFT_PICKER_EXIT
     if keep_scene:
         print("选择页在扫描中关了，编成可能被改：停在原地，请到游戏里核对编成", flush=True)
         return FORMATION_CHANGED_EXIT

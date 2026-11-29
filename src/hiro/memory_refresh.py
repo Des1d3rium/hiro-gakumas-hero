@@ -35,7 +35,12 @@ class FormationMayHaveChanged(RuntimeError):
     """补扫时回忆选择页意外关了（编成可能被改）：不能接着开局。"""
 
 
+class LeftMemoryPicker(RuntimeError):
+    """补扫时滑动被当成长按、进了回忆详情页退不回（N123，#255）：编成没被改，但游戏停在详情页，不能接着开局。"""
+
+
 FORMATION_CHANGED_EXIT = 5  # 同 hiro.memory_scan.FORMATION_CHANGED_EXIT
+LEFT_PICKER_EXIT = 7  # 同 hiro.memory_scan.LEFT_PICKER_EXIT
 
 
 def enabled() -> bool:
@@ -128,6 +133,8 @@ def _scan(keys: list[str], budget_s: float | None, out_dir: Path) -> dict:
             inv = {}
     if r.returncode == FORMATION_CHANGED_EXIT:
         raise FormationMayHaveChanged("补扫回忆时选择页在扫描中关了，编成可能被改")
+    if r.returncode == LEFT_PICKER_EXIT:
+        raise LeftMemoryPicker("补扫回忆时进了回忆详情页、退不回选择页（没点过格子，编成没被改）")
     done = {x.get("key") for x in inv.get("slices") or [] if x.get("complete") and not x.get("rejected")}
     pending: list[str] = list(inv["pending"]) if inv.get("pending") is not None else [k for k in keys if k not in done]
     if r.returncode != 0:
@@ -144,6 +151,9 @@ def refresh_and_start(
     except FormationMayHaveChanged as e:
         print(f"停下、不开局：{e}。请到游戏里核对编成", flush=True)
         return FORMATION_CHANGED_EXIT
+    except LeftMemoryPicker as e:
+        print(f"停下、不开局：{e}。请在游戏里退回首页后再开", flush=True)
+        return LEFT_PICKER_EXIT
     try:
         check_plan_memories(plan_path, style, store=store)
     except PlanMemoryMissing as e:

@@ -266,7 +266,14 @@ CLOSED_CONFIRM, CLOSED_RECHECK_S = 3, 0.5  # 判定选择页关了之前重截�
 
 
 class LeftPicker(RuntimeError):
-    """滑动途中离开了回忆选择页、退不回来（N123：长按打开了回忆详情页，「《」也没退回去）。没点过格子，编成没被改。"""
+    """滑动途中离开了回忆选择页、退不回来（N123：长按打开了回忆详情页，「《」也没退回去）。没点过格子，编成没被改。
+    抛出前在 picker 上打 left_picker 标记：调用方的收尾（恢复排序 / 筛选、点キャンセル、回首页）看到它就什么都不点，
+    免得在详情页上盲点（#255 审查）。"""
+
+
+def _left_picker(picker, msg: str) -> LeftPicker:
+    picker.left_picker = True
+    return LeftPicker(msg)
 
 
 DETAIL_HINTS = ("プロデュース振り返り", "プロデュース履歴")  # 回忆详情页（长按回忆格打开）才有的字
@@ -502,7 +509,9 @@ def to_top(picker: "Picker", max_swipes: int = 80) -> np.ndarray:
             # N123（11-30 Windows G3r6）：一次滑动被当成长按，打开了回忆详情页；详情页的能力列表也会滚，原来照样滑满 80 次（8 分钟没日志）
             back = back_to_picker(picker, img)
             if back is None:
-                raise LeftPicker("滑回回忆列表顶部时离开了回忆选择页、退不回来，停止扫描")
+                raise _left_picker(
+                    picker, "滑回回忆列表顶部时进了回忆详情页、退不回选择页，停止扫描（没点过格子，编成没被改）"
+                )
             if back is not img:
                 img, still = back, 0
                 continue
@@ -714,9 +723,15 @@ def scan(
         while pages < max_pages:
             picker.snap(img, f"page{pages:03d}")
             rows = page_rows(img)
-            if not rows and (back := back_to_picker(picker, img)) is not None and back is not img:
-                img = back  # 翻页时进了回忆详情页（N123）：退回选择页重读这一页
-                rows = page_rows(img)
+            if not rows:
+                back = back_to_picker(picker, img)
+                if back is None:
+                    raise _left_picker(
+                        picker, "扫描回忆时进了回忆详情页、退不回选择页，停止扫描（没点过格子，编成没被改）"
+                    )
+                if back is not img:
+                    img = back  # 进了回忆详情页（N123）：退回选择页重读这一页
+                    rows = page_rows(img)
             for r in range(start, len(rows)):
                 for cell in rows[r]:
                     changed, _ = picker.select_checked(cell)
@@ -777,6 +792,13 @@ def scan(
                 _at_end(picker, inv, img, pages)
                 break
             cur = page_rows(img)
+            if not cur:
+                # 翻页这一滑被当成长按、进了回忆详情页（N123，#255 审查：原来在这里对不上页就中止，退回的分支走不到）
+                back = back_to_picker(picker, img)
+                if back is None:
+                    raise _left_picker(picker, "翻页时进了回忆详情页、退不回选择页，停止扫描（没点过格子，编成没被改）")
+                if back is not img:
+                    img, cur = back, page_rows(back)
             if ran_out(prev, cur):
                 # 像是到底后的回弹：再滑一次，滑不动才算到底（独立证据，#210 CodeRabbit：中间页只认出一两行时
                 # 别凭这个就标 complete）；滑得动就用新画面照常对齐 / 回滑
