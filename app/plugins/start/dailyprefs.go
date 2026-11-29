@@ -71,6 +71,10 @@ func (s *state) dailyLoad(h plugin.Host) {
 			}
 		}
 	}
+	if len(s.skip) == 0 && !s.shopBuys() {
+		// 没记过勾选（新装、11-30 以前的旧文件）而且商店什么都不买：商店缺省不勾（设计稿；命令不变，原来也是空跑）
+		s.skip = map[string]bool{"shop": true}
+	}
 	s.dailySaved = s.dailyNow()
 }
 

@@ -90,15 +90,16 @@ type state struct {
 	dailyErr    string          // 日常选项没存上的原因（存上了清空）
 	skip        map[string]bool // 日常清单里没勾的项（硬币扭蛋看 gachaMode，不在这里；home.go）
 	// 首页弹窗（home.go）：领日常奖励的清单、开始培育的选择
-	dailyOpen     bool
-	produceOpen   bool
-	produceChoice int
-	plan          *planBrief
-	planAt        time.Time
+	dailyOpen   bool
+	produceOpen bool
+	produceKey  string // 开始培育弹窗选中的那一项（按稳定的键记，列表刷新不换人；空 = 还没选）
+	plan        *planBrief
+	planAt      time.Time
 
 	recent        []plugin.Job
 	recentAt      time.Time
 	recentLoading bool
+	recentOK      bool // 读到过一次最近几局
 }
 
 type planBrief struct {
@@ -574,7 +575,7 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 	s.dailyChecklist(c, h)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
 		ui.Spacer(c)
-		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0).Clicked() {
+		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0 || h.LiveJob() != "").Clicked() {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})
@@ -610,14 +611,14 @@ func gachaLabel(v string) string {
 // dailyArgs 是日常选项对应的 run start 参数。
 func (s *state) dailyArgs() []string {
 	var a []string
-	// 清单里除了扭蛋还有没勾的：只做勾上的几项（11-30）。扭蛋不抽靠 --coin-gacha off，单它没勾时不传，
-	// 和原来「不抽」时的命令、确认摘要一样
-	if len(s.skip) > 0 {
+	if s.needItems() { // 清单里有真的不做的项：只做勾上的几项（11-30，home.go needItems）
 		var ids []string
 		for _, t := range s.dailyChosen() {
 			ids = append(ids, t.id)
 		}
-		a = append(a, "--items", strings.Join(ids, ","))
+		if len(ids) > 0 { // 空的 --items 后端当成全做：一项没选时调用方不发起（#248 复审）
+			a = append(a, "--items", strings.Join(ids, ","))
+		}
 	}
 	if s.contestPick > 0 {
 		a = append(a, "--contest-pick", fmt.Sprint(s.contestPick))
@@ -680,6 +681,9 @@ func (s *state) args() ([]string, string) {
 	a := []string{"run", "start", m.id}
 	switch m.id {
 	case "daily":
+		if len(s.dailyChosen()) == 0 { // 一项没选：不发起（#248 复审：原来发 --items ""，后端当成全做）
+			return nil, "日常至少勾选一项"
+		}
 		return append(a, s.dailyArgs()...), "领日常奖励"
 	case "tower":
 		if s.pick.Chosen.ID == "" {
@@ -724,25 +728,6 @@ func (s *state) args() ([]string, string) {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}
 	return a, "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
-}
-
-// resumeKind：「继续当前培育」接的是哪种培育——最近一局培育任务（H.I.F / 初 / N.I.A）的模式；读不到或没有时按 H.I.F。
-// N88（11-29 Mac G2）：原来写死 hif，游戏里进行中的是 N.I.A 时也弹「继续 H.I.F」，按了会用 H.I.F 的逻辑接 N.I.A。
-func resumeKind(h plugin.Host) string {
-	var st struct {
-		Recent []plugin.Job `json:"recent"`
-	}
-	if h.Call(context.Background(), []string{"run", "status"}).Decode(&st) != nil {
-		return "hif"
-	}
-	sort.SliceStable(st.Recent, func(i, j int) bool { return st.Recent[i].StartedAt > st.Recent[j].StartedAt })
-	for _, j := range st.Recent {
-		switch j.Kind {
-		case "hif", "hajime", "nia":
-			return j.Kind
-		}
-	}
-	return "hif"
 }
 
 // ---- 上下文 ----
@@ -842,9 +827,13 @@ func (s *state) loadRecent(h plugin.Host) {
 		var st struct {
 			Recent []plugin.Job `json:"recent"`
 		}
-		_ = h.Call(context.Background(), []string{"run", "status"}).Decode(&st)
+		err := h.Call(context.Background(), []string{"run", "status"}).Decode(&st)
 		return func() {
 			s.recentLoading, s.recentAt = false, h.Now()
+			if err != nil { // 读失败保留上次读到的（#248 复审：原来清成空，「接着打」就退回 H.I.F）
+				return
+			}
+			s.recentOK = true
 			sort.SliceStable(st.Recent, func(i, j int) bool { return st.Recent[i].StartedAt > st.Recent[j].StartedAt })
 			s.recent = st.Recent
 		}
@@ -860,6 +849,9 @@ func (s *state) starters(h plugin.Host, cat *common.Catalog) []plugin.Starter {
 		st.Art, st.Attr = rs[0].art, rs[0].attr
 	}
 	daily := plugin.Starter{Label: "领日常奖励", Sub: s.dailyBrief(h), Icon: kit.IcSparkles, Action: "勾选并开始", Run: s.openDaily}
+	if h.LiveJob() != "" { // 有任务在跑：弹窗能打开、改选项，但开始不了（#248 复审）
+		st.Action, daily.Action = "任务进行中，跑完再开始", "任务进行中，可先勾选"
+	}
 	return []plugin.Starter{st, daily}
 }
 
