@@ -4,6 +4,7 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -122,7 +123,51 @@ var (
 	progressField = regexp.MustCompile(`\s*[（(]\s*\w+=\w+\s*[)）]`)
 )
 
+// dailyLabel 是日常任务各项的中文名（同 tools/daily/run_daily.py 的 LABEL）。
+var dailyLabel = map[string]string{
+	"activity_funds": "活动费", "presents": "礼物", "assignment": "工作派遣", "contest": "竞赛",
+	"shop": "商店", "coin_gacha": "硬币扭蛋", "mission_reward": "任务奖励", "club_reward": "社团",
+}
+
+// errKind 是报错前面的异常类名（「ResumeBlocked: 」这种），给人看时去掉。
+var errKind = regexp.MustCompile(`^[A-Za-z_.]+(Error|Blocked|Timeout|Exception|Stop): *`)
+
+// jsonProgress：日志行是 JSON（日常任务每做完一项写一行）时翻成白话；第二个返回值 = 是不是 JSON 行（是但认不出时返回 ""，不显示原文）。
+func jsonProgress(text string) (string, bool) {
+	if !strings.HasPrefix(text, "{") {
+		return "", false
+	}
+	var r struct {
+		Task   string `json:"task"`
+		Result string `json:"result"`
+		Error  string `json:"error"`
+		OK     *bool  `json:"ok"`
+	}
+	if json.Unmarshal([]byte(text), &r) != nil {
+		return "", false
+	}
+	what := r.Result
+	if r.Error != "" && (r.OK == nil || !*r.OK) {
+		why := errKind.ReplaceAllString(r.Error, "")
+		if r.Result != "" { // 做到一半停下（PartialStop）：已经做了的照样说（#226 CodeRabbit）
+			what = r.Result + "；后面没做完（" + why + "）"
+		} else {
+			what = "没做成（" + why + "）"
+		}
+	}
+	if what == "" {
+		return "", true
+	}
+	if label := dailyLabel[r.Task]; label != "" {
+		return label + "：" + what, true
+	}
+	return what, true
+}
+
 func tidyProgress(text string) string {
+	if s, ok := jsonProgress(strings.TrimSpace(text)); ok {
+		return s
+	}
 	t := logPrefix.ReplaceAllString(text, "")
 	t = progressArrowPath.ReplaceAllString(t, "")
 	t = progressWinPath.ReplaceAllString(t, "$1")
@@ -193,8 +238,8 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 				switch {
 				case !plays(v):
 					msg = progress(v)
-				case v.Live():
-					msg = "正在连接游戏…"
+				case v.Live(): // 开局前准备（读编成位、写编成）这段也有进度日志：显示最近一条，没有才说在连游戏（N78）
+					msg = progress(v)
 				}
 				ui.Text(c, msg).FontSize(kit.FNote).TextColor(kit.Ink3).Padding(8, 6)
 				return
@@ -387,10 +432,7 @@ func (s *state) pinned(c *ui.Context, h plugin.Host, id string) {
 				ui.Text(c, title(v, id)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 				ui.Text(c, stats(h, v)).FontSize(kit.FNote).TextColor(kit.Ink3)
 			})
-			last := "正在连接游戏…"
-			if !plays(v) {
-				last = progress(v)
-			}
+			last := progress(v) // 对局还没有步骤时（开局前准备）也显示最近一条进度，不固定写「正在连接游戏」（N78）
 			if n := len(steps); n > 0 {
 				last = labels.Page(steps[n-1].Page) + " · " + labels.Reason(steps[n-1].Text)
 			}
