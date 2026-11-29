@@ -134,6 +134,22 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
 _BUTTON_ARROWS = re.compile(r"^[→＞>›»➡︎]+")
 
 
+def _farm_result(rt) -> None:
+    """刷回忆：这局留下的回忆带什么卡，写日志和 trace（任务结果读它）。出错不影响收尾。"""
+    from hiro.brain import farm
+
+    try:
+        trace = getattr(getattr(rt, "session", None), "trace", None)
+        text = farm.write_result(getattr(trace, "dir", None))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("刷回忆：整理结果出错：%s", e)
+        return
+    if text:
+        logger.info("%s", text)
+        if (s := getattr(rt, "session", None)) is not None:
+            s.note(text)
+
+
 def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIMEOUT) -> bool:
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
@@ -150,6 +166,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
     def step(f):
         if nav.at_home(f):
             logger.info("结算画面已点完，回到首页")
+            _farm_result(rt)
             return True
         texts = _texts(f)
         if go_home and rr.is_home_move_confirm(texts):
@@ -161,6 +178,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         if any("開始確認" in s or "本戦へ" in s for s in texts):
             if not go_home:
                 logger.info("结算后到了培育开始确认页，停止点击（是否开局由上层决定）")
+                _farm_result(rt)  # 这个出口也是这局结束：刷回忆结果照样记（CodeRabbit #219）
                 return True
             if (m := nav.find(f, "Common.ButtonHome")) is not None:
                 nav.tap_match(rt, m)

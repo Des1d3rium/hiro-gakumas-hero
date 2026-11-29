@@ -338,6 +338,55 @@ DIALOG_GRACE_S = 4.0  # 点了再生成以后这么久没见到框也先等着�
 _clock = time.monotonic
 CLEAR_FRAMES = 2  # 已决定取消的框：连着这么多帧有字、没有框，才算框关了
 REGEN_CONFIRM_WORDS = ("再生成する", "再生成", "決定", "OK", "はい")
+RESULT_READ_S = 6.0  # 回忆结果页卡名还没读出来时最多等这么久，才让收尾点「次へ」
+
+
+def result_summary() -> str | None:
+    """这局刷出了什么回忆（中文一句，写进日志和任务结果）。刷回忆没开或没见到回忆结果页：None。"""
+    if mode() != "bad":
+        return None
+    last = _regen.get("last")
+    if not last:
+        if _regen.get("read_warned"):
+            return "刷回忆：回忆结果页没读出卡名，不知道这次的回忆带什么卡，请在游戏的「メモリー一覧」里看一下"
+        return None
+    name, first = last["name"], _regen.get("first")
+    if _regen.get("aborted"):  # 点了再生成、确认框要花钻石 / 不是免费，取消了：结果还是第一次的（CodeRabbit #219）
+        tail = {"hit": "，是转写目标", "unsure": "，卡名读得不确定（像目标 / 太短），请在游戏里看一下"}.get(
+            last["match"]
+        )
+        return f"刷回忆：回忆带「{name}」" + (tail or "，不是转写目标（再生成要花钻石或不是免费，取消了）")
+    if _regen["done"] and last["after_regen"] == 0:
+        return (f"刷回忆：回忆带「{name}」，不是转写目标；点了「再生成」但没读到再生成后的结果，"
+                "可能没生效，请在游戏的「メモリー一覧」里看一下")  # fmt: skip
+    head = (
+        f"刷回忆：第一次生成带「{first}」，再生成后带「{name}」" if last["after_regen"] else f"刷回忆：回忆带「{name}」"
+    )
+    if last["match"] == "hit":
+        return head + "，是转写目标"
+    if last["match"] == "unsure":  # 再生成过的不能写「没有再生成」（CodeRabbit #219）
+        return head + "，卡名读得不确定（像目标 / 太短），不再继续再生成，请在游戏里看一下"
+    if last["after_regen"]:
+        return head + "，还不是转写目标（这局的再生成次数用完了）"
+    why = "没有再生成次数了" if not last.get("left") else "转写目标的卡名没取到，没再生成"
+    return head + f"，不是转写目标（{why}）"
+
+
+def write_result(trace_dir) -> str | None:
+    """局末：把 result_summary 写进 trace 目录的 farm_result.json（任务结果从这里读）。返回那句话。"""
+    import json
+    from pathlib import Path
+
+    text = result_summary()
+    if text is None or trace_dir is None:
+        return text
+    try:
+        (Path(trace_dir) / "farm_result.json").write_text(
+            json.dumps({"text": text, "first": _regen.get("first"), "last": _regen.get("last"),
+                        "regen": _regen["done"]}, ensure_ascii=False), encoding="utf-8")  # fmt: skip
+    except OSError as e:
+        logger.warning("刷回忆：结果没写进 trace：%s", e)
+    return text
 
 
 def _txt(b) -> str:
@@ -486,9 +535,25 @@ def regen_step(boxes) -> tuple[int, int] | str | None:
         _regen["cancelled"] = False
     r = memory_result(boxes)
     if r is None or not r["name"]:
+        if not any("獲得可能スキルカード" in t for t in texts):
+            _regen.pop("read_since", None)
+            return None
+        # 回忆结果页还在播动画，卡名 / 按钮没读全：先别让收尾点「次へ」（11-27 实机：先点了次へ，一秒后读到卡名再点
+        # 再生成时画面已经翻到プロデュース完了，再生成没生效）。最多等 RESULT_READ_S 秒，读不全再照常走
+        t0 = _regen.setdefault("read_since", _clock())
+        if _clock() - t0 < RESULT_READ_S:
+            return WAIT
+        if not _regen.get("read_warned"):
+            _regen["read_warned"] = True
+            logger.warning("刷回忆：回忆结果页 %.0f 秒没读全卡名，照常点次へ（这次的回忆没认出来）", RESULT_READ_S)
         return None
+    _regen.pop("read_since", None)
     targets = _target_names()
     match = target_match(r["name"], targets)
+    _regen.setdefault("first", r["name"])
+    # 再生成取消了（花钻石 / 不是免费）的：页面上还是第一次的结果，不算再生成后的（CodeRabbit #219）
+    _regen["last"] = {"name": r["name"], "match": match, "after_regen": 0 if _regen.get("aborted") else _regen["done"],
+                      "left": r["left"]}  # fmt: skip
     key = (r["name"], _regen["done"])
     if key not in _regen["reported"]:
         _regen["reported"].add(key)
@@ -588,6 +653,7 @@ def _answer_dialog(boxes, texts: list[str], cancel) -> tuple[int, int]:
                else "没读到免费 / 再生成券")  # fmt: skip
         logger.warning("刷回忆：再生成确认框%s，点キャンセル：%s", why, " ".join(texts)[:160])
         _regen["cancelled"] = True  # 记住这个框已决定取消，框关掉之前不再重判
+        _regen["aborted"] = True  # 这局的再生成没做成（一直记着，结果摘要用）
         return int(cancel.rect.center.x), int(cancel.rect.center.y)
     logger.info("刷回忆：确认再生成（%s）", " ".join(texts)[:120])
     _regen.update(confirmed=True, since=_clock())  # 超时从确认那一刻重新算

@@ -138,6 +138,8 @@ class Manager:
                     hidden = report.uses_hidden(report.traces_dir(), base)  # 插件给过隐藏信息：战绩单独统计
                     if line and hidden:
                         line += "（用了隐藏信息，战绩单独统计）"
+                    if farm := report.farm_line(report.traces_dir(), base):  # 刷回忆：这局刷出了什么回忆
+                        line = f"{line}；{farm}" if line else farm
             except Exception as e:  # noqa: BLE001 成绩摘要出错不影响任务
                 job.emit("log", f"成绩摘要没算出来：{e}")
             usage = None

@@ -127,6 +127,17 @@ def summarize(base: str) -> dict:
     }
 
 
+def farm_line(traces: Path, base: str) -> str:
+    """刷回忆：这局刷出了什么回忆（hiro.brain.farm.write_result 写的 farm_result.json，取最后一段的）。没有就空。"""
+    text = ""
+    for seg in segments(traces, base):
+        try:
+            text = json.loads((seg / "farm_result.json").read_text(encoding="utf-8")).get("text") or text
+        except (OSError, ValueError, AttributeError):
+            continue
+    return text
+
+
 def score_line(exams: list[dict]) -> str:
     scores = [e for e in exams if e.get("score") is not None]
     if not scores:

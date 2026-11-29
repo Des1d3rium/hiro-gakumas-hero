@@ -1058,3 +1058,90 @@ def test_junk_cards_skips_ambiguous_copies():
     assert [c["index"] for c in got] == [2]
     got = farm.junk_cards(cards, set(), {"p_card-02-act-1_010": 2})  # 两份都是本局领的：照删
     assert [c["index"] for c in got] == [0, 1]
+
+
+def test_result_page_waits_for_card_name(monkeypatch):
+    """11-27 实机：结果页卡名还没读出来时收尾先点了次へ，一秒后读到卡名再点再生成已经晚了。卡名没读全先等（最多 RESULT_READ_S 秒）。"""
+    from hiro.brain import farm
+
+    monkeypatch.setenv("HIRO_FARM", "bad")
+    monkeypatch.setattr(farm, "_target_names", lambda: {"輝くキミへ"})
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    now = [0.0]
+    monkeypatch.setattr(farm, "_clock", lambda: now[0])
+    no_name = [b for b in RESULT if b[0] != "リズミカル"]
+    assert farm.regen_step(_boxes(*no_name)) == farm.WAIT
+    now[0] = 2
+    assert farm.regen_step(_boxes(*RESULT)) == (130, 1160)  # 读到了：照样再生成
+    # 一直读不全：等满 RESULT_READ_S 秒后交回收尾
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    now[0] = 10
+    assert farm.regen_step(_boxes(*no_name)) == farm.WAIT
+    now[0] = 10 + farm.RESULT_READ_S + 0.1
+    assert farm.regen_step(_boxes(*no_name)) is None
+    assert "没读出卡名" in farm.result_summary()
+
+
+def test_result_summary(monkeypatch, tmp_path):
+    """刷完写清楚这局的回忆带什么卡（用户 11-27）。"""
+    import json
+
+    from hiro.brain import farm
+
+    monkeypatch.setenv("HIRO_FARM", "bad")
+    monkeypatch.setattr(farm, "_target_names", lambda: {"輝くキミへ"})
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    now = [0.0]
+    monkeypatch.setattr(farm, "_clock", lambda: now[0])
+    assert farm.result_summary() is None  # 还没见到结果页
+    farm.regen_step(_boxes(*RESULT))  # 「リズミカル」不是目标：再生成
+    s = farm.result_summary()
+    assert "リズミカル" in s and "没读到再生成后的结果" in s
+    now[0] = 5
+    hit = [b if b[0] != "リズミカル" else ("輝くキミへ", 270, 730) for b in RESULT]
+    farm.regen_step(_boxes(*hit))
+    s = farm.write_result(tmp_path)
+    assert s == "刷回忆：第一次生成带「リズミカル」，再生成后带「輝くキミへ」，是转写目标"
+    assert json.loads((tmp_path / "farm_result.json").read_text(encoding="utf-8"))["text"] == s
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    farm.regen_step(_boxes(*hit))
+    assert farm.result_summary() == "刷回忆：回忆带「輝くキミへ」，是转写目标"
+    monkeypatch.setenv("HIRO_FARM", "")
+    assert farm.result_summary() is None
+
+
+def test_farm_line_reads_last_segment(tmp_path):
+    import json
+
+    from hiro.cli import report
+
+    for name, text in (
+        ("j1", "刷回忆：回忆带「A」，不是转写目标（没有再生成次数了）"),
+        ("j1-r1", "刷回忆：回忆带「B」，是转写目标"),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "steps.jsonl").write_text("", encoding="utf-8")
+        (tmp_path / name / "farm_result.json").write_text(json.dumps({"text": text}), encoding="utf-8")
+    assert report.farm_line(tmp_path, "j1") == "刷回忆：回忆带「B」，是转写目标"
+    assert report.farm_line(tmp_path, "j2") == ""
+
+
+def test_result_summary_after_cancelled_regen(monkeypatch):
+    """再生成的确认框要花钻石、取消了：页面上还是第一次的结果，不写成「再生成后带…」（CodeRabbit #219）。"""
+    from hiro.brain import farm
+
+    monkeypatch.setenv("HIRO_FARM", "bad")
+    monkeypatch.setattr(farm, "_target_names", lambda: {"輝くキミへ"})
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    now = [0.0]
+    monkeypatch.setattr(farm, "_clock", lambda: now[0])
+    farm.regen_step(_boxes(*RESULT))
+    dlg = _boxes(
+        ("ジュエルを50個使用して再生成しますか", 360, 640), ("キャンセル", 218, 1000), ("再生成する", 500, 1000)
+    )
+    assert farm.regen_step(dlg) == (218, 1000)
+    for _ in range(farm.CLEAR_FRAMES + 2):  # 框关了，回到结果页（同一张回忆）
+        now[0] += farm.DIALOG_GRACE_S + 1
+        farm.regen_step(_boxes(*RESULT))
+    s = farm.result_summary()
+    assert "再生成后" not in s and "リズミカル" in s and "取消了" in s
