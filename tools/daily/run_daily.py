@@ -69,6 +69,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     summary = run_own(names, args.timeout, out)  # None = 缺省（300，商店 600）
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    from hiro import shots
+
+    shots.drop_daily(summary)  # 设置「日常截图：不保存」：做成了的项删掉前后截图，出错的留着
     print(f"→ {out}")
 
     # 给人看的一行（初星助手把它当这次任务的结果显示；11-25：原来只显示「完成」，看不出每项做了什么）

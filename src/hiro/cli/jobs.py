@@ -845,6 +845,9 @@ class Job:
                 env[var] = val
             else:
                 env.pop(var, None)
+        from hiro.cli import storage
+
+        env.update(storage.env_from_settings(self.work.parent))  # 设置「存储空间」：截图存不存（hiro.shots）
         # 刷回忆（HIRO_FARM，只有「初」）：只由这一局的参数决定，不继承外面的环境（不刷的局别带着刷）
         for var in ("HIRO_FARM", "HIRO_FARM_TARGET"):
             env.pop(var, None)

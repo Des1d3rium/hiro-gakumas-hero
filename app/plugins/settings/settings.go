@@ -57,6 +57,13 @@ type Settings struct {
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
+	// 存储空间（11-28 设置「存储空间」页；hiro.cli.storage 读）：Shots / DailyShots：""（= off，缺省不保存）/ 7d / all；
+	// ErrorShotsOff：截图不保存时出错也不留画面；LogDays：""（= 30）/ 7 / 0（不删）；StorageCap（自动清理上限）：""（= 2 GB）/ 1 / 5 / 10 / 20 / 0（不自动清理）
+	Shots         string `json:"shots,omitempty"`
+	DailyShots    string `json:"daily_shots,omitempty"`
+	ErrorShotsOff bool   `json:"error_shots_off,omitempty"`
+	LogDays       string `json:"log_days,omitempty"`
+	StorageCap    string `json:"storage_cap,omitempty"`
 }
 
 // permLevels 是「操作权限」的四档（11-25 review，参考 dsh）。
@@ -174,6 +181,7 @@ type S struct {
 	// 设置页标签（0 常规与培育 / 1 AI 模型 / 2 游戏与账号 / 3 运行环境）
 	tab       int
 	lastRoute string
+	storage   storageState // 「存储空间」页
 }
 
 type doctorItem struct {
@@ -198,6 +206,7 @@ func (s *S) Plugin() *plugin.Plugin {
 		Icon: kit.IcSliders,
 		Nav: []plugin.NavItem{
 			{Label: "插件", Icon: kit.IcPuzzle, Route: "plugins"},
+			{Label: "存储空间", Icon: kit.IcDisk, Route: "storage"},
 			{Label: "设置", Icon: kit.IcSliders, Route: ""},
 		},
 		Tools:        []string{"doctor"},
@@ -1033,6 +1042,10 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		}
 		return
 	}
+	if route == "storage" {
+		s.storagePanel(c, h)
+		return
+	}
 	if route != s.lastRoute {
 		s.lastRoute = route
 		switch route {
@@ -1075,6 +1088,11 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		s.produceSection(c)
 		ui.Text(c, "扫描").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
 		s.scanSection(c)
+		ui.Text(c, "存储空间").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		kit.Note(c, "对局截图默认不保存。占用统计、按任务删除见「存储空间」页。")
+		if kit.Secondary(c, "打开存储空间").Key("open-storage").Clicked() {
+			h.OpenPanel("settings", "storage")
+		}
 	case 1:
 		ui.Text(c, "AI 模型").FontSize(15).FontWeight(650).TextColor(kit.Ink)
 		kit.Note(c, "用于 AI 助手对话及培育疑难决策；不配置亦可正常使用全部页面功能。")

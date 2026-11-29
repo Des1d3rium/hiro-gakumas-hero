@@ -22,6 +22,7 @@ _MODULES: tuple[str, ...] = (
     "hiro.cli.cmd_doctor",
     "hiro.cli.cmd_plan",
     "hiro.cli.cmd_usage",
+    "hiro.cli.cmd_storage",
     "hiro.cli.cmd_plugins",
 )
 
@@ -35,7 +36,9 @@ def _load_all() -> None:
 
 PENDING_EXIT = 3  # 待确认：信封 ok=true，data.pending 有编号
 # 桌面程序以 Codex / Claude 命令行当对话后端时设 HIRO_AGENT_SANDBOX=1：这些命令一律拒绝（除了 ACT 命令）
-AGENT_READONLY_DENY = {"confirm", "cancel", "secret copy", "secret set", "secret delete"}
+# 删文件的存储命令虽然是 READ 级（不碰游戏），也不让对话模式自己跑：只能玩家在设置页点（CodeRabbit #215）
+AGENT_READONLY_DENY = {"confirm", "cancel", "secret copy", "secret set", "secret delete", "storage delete",
+                       "storage clear-cache", "storage prune"}  # fmt: skip
 
 
 class _ArgError(Exception):

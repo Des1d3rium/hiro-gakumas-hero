@@ -211,6 +211,9 @@ class Sampler:
         self.seq += 1
         name = f"{self.seq:05d}-{time.strftime('%H%M%S')}-{hit.name}.jpg"
         cv2.imwrite(str(self.out / name), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        from hiro import shots
+
+        shots.written(self.out, self.out / name)  # 设置「不保存截图」时只留最近几张（驾驶舱实时画面读最新一张）
         with self.index.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"seq": self.seq, "t": round(time.time(), 2), "file": name, "page": hit.name, "source": getattr(hit, "source", None),
                                 "diff": round(d, 2)}, ensure_ascii=False) + "\n")  # fmt: skip

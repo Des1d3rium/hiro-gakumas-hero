@@ -84,6 +84,10 @@ class TraceWriter:
         rel = f"frames/{seq:05d}.jpg"
         imgio.imwrite(str(self.dir / rel), image, [cv2.IMWRITE_JPEG_QUALITY, 85])
         self._native_frame(seq, image)
+        from hiro import shots
+
+        # 设置「不保存截图」时只留最近几张（hiro.shots）；对局记录照写
+        shots.written(self.dir / "frames", self.dir / rel, self.dir / f"frames/{seq:05d}.native.png")
         return rel
 
     def _native_frame(self, seq: int, image) -> None:
