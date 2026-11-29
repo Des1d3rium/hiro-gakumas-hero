@@ -87,9 +87,14 @@ type state struct {
 	dailyLoaded bool
 	dailyPath   string
 	dailySaved  dailyPrefs
-	dailyErr    string // 日常选项没存上的原因（存上了清空）
-	plan        *planBrief
-	planAt      time.Time
+	dailyErr    string          // 日常选项没存上的原因（存上了清空）
+	skip        map[string]bool // 日常清单里没勾的项（硬币扭蛋看 gachaMode，不在这里；home.go）
+	// 首页弹窗（home.go）：领日常奖励的清单、开始培育的选择
+	dailyOpen     bool
+	produceOpen   bool
+	produceChoice int
+	plan          *planBrief
+	planAt        time.Time
 
 	recent        []plugin.Job
 	recentAt      time.Time
@@ -198,21 +203,9 @@ func New() *plugin.Plugin {
 		},
 		Chips: []plugin.Chip{
 			{Label: "/开局", Say: "/开局"},
-			{Label: "继续当前培育", Run: func(h plugin.Host) {
-				// 带上开局页存的「考试出牌」（选拔、本战两组都带；CodeRabbit #197：原来不带，按启动环境搜索）
-				s.search.load(h)
-				// 读最近一局在后台做：点击处理在界面线程，服务没起时 run status 要起命令行进程，同步读会卡住界面（CodeRabbit #241）
-				h.Go(func() func() {
-					kind := resumeKind(h)
-					return func() {
-						argv := append([]string{"run", "start", kind, "--command", "resume"}, s.search.args(examGroups(kind, 0, true))...)
-						h.RunArgs("继续当前培育", argv)
-					}
-				})
-			}},
-			{Label: "领日常奖励", Run: func(h plugin.Host) {
-				h.RunArgs("领日常奖励", s.dailyArgv(h))
-			}},
+			// 11-30 用户：「继续当前培育」统一叫「开始培育」，点了先弹窗选怎么开始；领日常奖励先弹清单勾选（home.go）
+			{Label: "开始培育", Run: s.openProduce},
+			{Label: "领日常奖励", Run: s.openDaily},
 		},
 		// 日常的选项多了（竞赛对手、商店、体力商店、扭蛋），单独一页（11-26 两种界面方案）
 		Nav: []plugin.NavItem{
@@ -236,6 +229,7 @@ func New() *plugin.Plugin {
 			return s.explain(h, cat, p)
 		},
 		Starters:     func(h plugin.Host) []plugin.Starter { return s.starters(h, cat) },
+		Overlay:      func(c *ui.Context, h plugin.Host) { s.overlay(c, h) },
 		ContextTitle: "最近几局",
 		Context:      func(ctx context.Context, h plugin.Host) string { return recent(ctx, h, cat) },
 	}
@@ -517,7 +511,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, m.desc)
 	produce := m.id == "hif" || m.id == "hajime" || m.id == "nia"
 	if produce {
-		ui.Checkbox(c, &s.resume, "继续当前培育")
+		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
 	}
 	if m.id == "hajime" {
 		kit.Section(c, "刷回忆（实验）")
@@ -528,7 +522,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			ui.Row(c).Key("farm-target").Children(func() {
 				ui.TextInput(c, &s.farmTarget).Grow(1).Placeholder("转写目标（必填）：技能卡名或编号，逗号分隔，如 輝くキミへ").FontSize(kit.FSmall)
 			})
-			kit.Note(c, "需先在游戏内选好租借回忆并点击「開始する」，再勾选「继续当前培育」并选择偶像卡。")
+			kit.Note(c, "需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」并选择偶像卡。")
 		}
 	}
 	if m.id == "hif" {
@@ -545,7 +539,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Segmented(c, &s.diff, names...)
 	}
 	if m.id == "daily" {
-		s.dailyOptions(c, h)
+		s.dailyChecklist(c, h)
 	}
 	s.search.draw(c, h, examGroups(m.id, s.hifMain, s.resume))
 	needIdol := (produce && !s.resume) || m.id == "tower" || (m.id == "hajime" && s.farm)
@@ -577,10 +571,10 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, m.desc)
 		}
 	}
-	s.dailyOptions(c, h)
+	s.dailyChecklist(c, h)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
 		ui.Spacer(c)
-		if kit.Primary(c, "开始日常").Key("daily-go").Clicked() {
+		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0).Clicked() {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})
@@ -589,51 +583,6 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 var apItems = [4][2]string{{"pt", "支援强化点数获取提升"}, {"note", "笔记获取数提升"}, {"retry", "再挑战券"}, {"regen", "回忆再生成券"}}
 
 var gachaPools = [4][2]string{{"friend", "友情"}, {"sense", "感性"}, {"logic", "理性"}, {"anomaly", "非凡"}}
-
-// dailyOptions 是日常的几个选项（竞赛对手、商店、硬币扭蛋）。
-func (s *state) dailyOptions(c *ui.Context, h plugin.Host) {
-	s.dailyLoad(h)
-	defer s.dailySave()
-	if s.dailyErr != "" {
-		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
-	}
-	kit.Section(c, "竞赛对手")
-	ui.Segmented(c, &s.contestPick, "综合力最低", "第 1 位", "第 2 位", "第 3 位")
-	kit.Note(c, "每日 5 场，按列表顺序匹配对手。")
-	kit.Section(c, "金币商店")
-	ui.Row(c).Key("shop-mode").Children(func() {
-		ui.Segmented(c, &s.shopMode, "不买", "推荐", "全部")
-	}).Tooltip("仅消耗金币，绝不消耗钻石。若当日未购买且无推荐商品，则自动买最便宜的 1 件以完成日常任务。")
-	if s.shopMode != 0 { // 「额外购买」是推荐 / 全部的补充，不买时不显示也不传（#122 review）
-		ui.Row(c).Key("shop-items").Children(func() {
-			ui.TextInput(c, &s.shopItems).Grow(1).Placeholder("额外购买（可选）：商品名，逗号分隔，如 仓本千奈的碎片,再挑战券").FontSize(kit.FSmall)
-		})
-		ui.Row(c).Key("shop-refresh").Children(func() {
-			ui.Checkbox(c, &s.shopRefresh, "使用每日免费刷新")
-		}).Tooltip("仅在右上角显示「リスト更新:1回無料」时触发；若弹出付费确认框会自动取消，绝不消耗钻石。")
-		kit.Note(c, "仅消耗金币与免费刷新，绝不消耗钻石。")
-	}
-	kit.Section(c, "体力商店")
-	ui.Column(c).Gap(4).Children(func() {
-		for i, it := range apItems {
-			ui.Row(c).Key("ap-" + it[0]).Children(func() { ui.Checkbox(c, &s.shopAP[i], it[1]) })
-		}
-	})
-	kit.Note(c, "每项每日限购 2 次（10 AP/次），勾选后买满。")
-	kit.Section(c, "硬币扭蛋")
-	ui.Segmented(c, &s.gachaMode, "不抽", "自动 1 次", "自定义")
-	if s.gachaMode == 2 {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			for i, p := range gachaPools {
-				ui.Text(c, p[1]).FontSize(kit.FNote).TextColor(kit.Ink2)
-				ui.Row(c).Key("gacha-" + p[0]).Width(48).Children(func() {
-					ui.TextInput(c, &s.gachaN[i]).Grow(1).Placeholder("0").FontSize(kit.FSmall)
-				})
-			}
-		})
-		kit.Note(c, fmt.Sprintf("每池单次上限 %d 抽（10 枚对应硬币/抽，不足则抽尽）。", MaxGacha))
-	}
-}
 
 // MaxGacha 是每个池一次最多抽几次（和 hiro.daily.coin_gacha.MAX_TIMES 一样，#122 review）。
 const MaxGacha = 10
@@ -661,6 +610,15 @@ func gachaLabel(v string) string {
 // dailyArgs 是日常选项对应的 run start 参数。
 func (s *state) dailyArgs() []string {
 	var a []string
+	// 清单里除了扭蛋还有没勾的：只做勾上的几项（11-30）。扭蛋不抽靠 --coin-gacha off，单它没勾时不传，
+	// 和原来「不抽」时的命令、确认摘要一样
+	if len(s.skip) > 0 {
+		var ids []string
+		for _, t := range s.dailyChosen() {
+			ids = append(ids, t.id)
+		}
+		a = append(a, "--items", strings.Join(ids, ","))
+	}
 	if s.contestPick > 0 {
 		a = append(a, "--contest-pick", fmt.Sprint(s.contestPick))
 	}
@@ -742,7 +700,7 @@ func (s *state) args() ([]string, string) {
 	farm := m.id == "hajime" && s.farm
 	if farm && !s.resume {
 		// 程序不会选租借回忆：新开一局会按游戏当前的回忆开，花了 AP 却几乎不是目标回忆（审查 #198 第 8 条）
-		return nil, "刷回忆需先在游戏内选好租借回忆并点击「開始する」，再勾选「继续当前培育」"
+		return nil, "刷回忆需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」"
 	}
 	if farm {
 		// 转写目标必填：不填时没有可靠的来源（租借回忆不在编成方案里），相谈删卡会连目标一起删
@@ -893,51 +851,16 @@ func (s *state) loadRecent(h plugin.Host) {
 	})
 }
 
-// starters 是「用某某再打一把某模式」（最近两局里不同的偶像 + 模式）和「领日常奖励」；没有最近几局时引导去开局面板。
+// starters 是首页（和对话欢迎页）的两张大卡：「开始培育」「领日常奖励」，点了都先弹窗（11-30，home.go）。
 func (s *state) starters(h plugin.Host, cat *common.Catalog) []plugin.Starter {
-	s.loadRecent(h)
-	var out []plugin.Starter
-	seen := map[string]bool{}
-	for _, j := range s.recent {
-		if len(out) == 2 {
-			break
-		}
-		id, _ := j.Params["idol"].(string)
-		if id == "" || (j.Kind != "hajime" && j.Kind != "nia" && j.Kind != "hif" && j.Kind != "tower") || seen[id+j.Kind] {
-			continue
-		}
-		e := cat.Get(h, id)
-		if e == nil && j.Kind != "tower" {
-			continue
-		}
-		// 偶像之路的参数是偶像名（不是卡编号），资料库里查不到：直接用名字，不放卡面（CodeRabbit #197）
-		name, mode := id, modeName(j.Kind)
-		if e != nil {
-			name = shortIdol(e.Name)
-		}
-		// 重放不了的记录（刷回忆的局等）不占名额、不写 seen：同一偶像 + 模式更早的普通局照样能出（CodeRabbit #198）
-		run := replay(j, name, mode)
-		if run == nil {
-			continue
-		}
-		seen[id+j.Kind] = true
-		st := plugin.Starter{
-			Label: mode + " · " + name,
-			Sub:   "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State),
-			Say:   "用" + name + "打一把" + mode,
-			Page:  run,
-		}
-		if e != nil {
-			st.Art, st.Attr = cat.Sprite(h, e.Asset), e.Attr
-		}
-		out = append(out, st)
+	st := plugin.Starter{Label: "开始培育", Icon: kit.IcPlay, Action: "选择并开始", Run: s.openProduce,
+		Sub: "再打一把上次的偶像、接着游戏里的培育，或选别的偶像"}
+	if rs := s.replays(h, cat); len(rs) > 0 {
+		st.Sub = "上次：" + rs[0].label + " · " + strings.TrimPrefix(rs[0].when, "上次 ")
+		st.Art, st.Attr = rs[0].art, rs[0].attr
 	}
-	if len(out) == 0 {
-		out = append(out, plugin.Starter{Label: "选择偶像开局", Sub: "选择模式、偶像与难度开始培育", Say: "/开局", Icon: kit.IcPlay})
-	}
-	out = append(out, plugin.Starter{Label: "领日常奖励", Sub: "活动费、礼物、工作、竞赛与商店（不花钻石）", Icon: kit.IcSparkles,
-		Run: func(h plugin.Host) { h.RunArgs("领日常奖励", s.dailyArgv(h)) }})
-	return out
+	daily := plugin.Starter{Label: "领日常奖励", Sub: s.dailyBrief(h), Icon: kit.IcSparkles, Action: "勾选并开始", Run: s.openDaily}
+	return []plugin.Starter{st, daily}
 }
 
 // replay 是首页「用某某再打一把」：按上次那局的参数重新发起（照样出确认卡）。参数拼不出来时 nil（首页不出这一项）。

@@ -98,16 +98,28 @@ func TestExamSearchRemembered(t *testing.T) {
 	}
 }
 
+// resumeViaChip：输入框上面的「开始培育」打开弹窗（11-30），选「接着游戏里正在进行的培育」再点「开始培育」。
+func resumeViaChip(t *testing.T, h *plugintest.Host) {
+	t.Helper()
+	p := New()
+	for _, ch := range p.Chips {
+		if ch.Label == "开始培育" {
+			ch.Run(h)
+		}
+	}
+	if len(h.RunArgs_) != 0 {
+		t.Fatalf("点快捷按钮不能直接开：%v", h.RunArgs_)
+	}
+	tt := ui.NewTester(func(c *ui.Context) { p.Overlay(c, h) }, 900, 900)
+	tt.Frame()
+	pickAndStart(t, tt, "接着游戏里正在进行的培育", "开始培育")
+}
+
 // CodeRabbit #197：输入框上面的「接着打进行中的培育」也带开局页存的考试出牌（两组都带）。
 func TestResumeChipCarriesExamSearch(t *testing.T) {
 	h := plugintest.New(map[string]string{})
 	h.HomeDir = t.TempDir()
-	p := New()
-	for _, ch := range p.Chips {
-		if ch.Label == "继续当前培育" {
-			ch.Run(h)
-		}
-	}
+	resumeViaChip(t, h)
 	if len(h.RunArgs_) != 1 {
 		t.Fatalf("没发起：%v", h.RunArgs_)
 	}
@@ -116,7 +128,7 @@ func TestResumeChipCarriesExamSearch(t *testing.T) {
 	}
 }
 
-// N88（11-29 Mac G2）：游戏里进行中的是 N.I.A，首页「继续当前培育」却写死 hif、弹「继续 H.I.F」。按最近一局培育任务的模式续跑。
+// N88（11-29 Mac G2）：游戏里进行中的是 N.I.A，首页「继续当前培育」（11-30 起叫「开始培育」）却写死 hif、弹「继续 H.I.F」。按最近一局培育任务的模式续跑。
 func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 	cases := []struct {
 		name, status, want string
@@ -136,11 +148,7 @@ func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 		}
 		h := plugintest.New(resp)
 		h.HomeDir = t.TempDir()
-		for _, ch := range New().Chips {
-			if ch.Label == "继续当前培育" {
-				ch.Run(h)
-			}
-		}
+		resumeViaChip(t, h)
 		if len(h.RunArgs_) != 1 || !strings.HasPrefix(strings.Join(h.RunArgs_[0][1:], " "), c.want) { // [0] 是标签
 			t.Errorf("%s：%v，要以 %q 开头", c.name, h.RunArgs_, c.want)
 		}

@@ -20,7 +20,7 @@ func TestDailyOptionsRemembered(t *testing.T) {
 	h := plugintest.New(map[string]string{})
 	h.HomeDir = home
 	s := &state{}
-	tt := ui.NewTester(func(c *ui.Context) { s.dailyOptions(c, h) }, 700, 900)
+	tt := ui.NewTester(func(c *ui.Context) { s.dailyChecklist(c, h) }, 700, 900)
 	tt.Frame()
 	if _, err := os.Stat(filepath.Join(home, "daily-prefs.json")); err == nil {
 		t.Fatal("没改选项就不该写文件")
@@ -63,7 +63,7 @@ func TestDailyPrefsSaveErrorShown(t *testing.T) {
 	h := plugintest.New(map[string]string{})
 	h.HomeDir = home
 	s := &state{}
-	tt := ui.NewTester(func(c *ui.Context) { s.dailyOptions(c, h) }, 700, 900)
+	tt := ui.NewTester(func(c *ui.Context) { s.dailyChecklist(c, h) }, 700, 900)
 	tt.Frame()
 	s.contestPick = 2
 	tt.Frame()
