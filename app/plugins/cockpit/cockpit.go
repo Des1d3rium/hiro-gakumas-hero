@@ -5,6 +5,7 @@ package cockpit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -134,6 +135,9 @@ var errKind = regexp.MustCompile(`^[A-Za-z_.]+(Error|Blocked|Timeout|Exception|S
 
 // jsonProgress：日志行是 JSON（日常任务每做完一项写一行）时翻成白话；第二个返回值 = 是不是 JSON 行（是但认不出时返回 ""，不显示原文）。
 func jsonProgress(text string) (string, bool) {
+	if strings.HasPrefix(text, "[") && json.Valid([]byte(text)) {
+		return "", true // 整行是 JSON 数组：认不出、也不露原文（CodeRabbit #229）。普通日志「[时间] [INFO] …」不是合法 JSON，照常显示
+	}
 	if !strings.HasPrefix(text, "{") {
 		return "", false
 	}
@@ -143,8 +147,10 @@ func jsonProgress(text string) (string, bool) {
 		Error  string `json:"error"`
 		OK     *bool  `json:"ok"`
 	}
-	if json.Unmarshal([]byte(text), &r) != nil {
-		return "", false
+	if err := json.Unmarshal([]byte(text), &r); err != nil {
+		// 语法上就不是 JSON：当普通日志；是 JSON 但字段类型对不上（{"result":{...}}）：不露原文（#226 CodeRabbit）
+		var syn *json.SyntaxError
+		return "", !errors.As(err, &syn)
 	}
 	what := r.Result
 	if r.Error != "" && (r.OK == nil || !*r.OK) {
@@ -574,6 +580,9 @@ func (s *state) jobView(c *ui.Context, h plugin.Host, id string, wide bool) {
 			kv("步数", fmt.Sprint(len(v.Steps())))
 			if e := elapsed(h, v); e != "" {
 				kv("用时", e)
+			}
+			if len(v.Steps()) == 0 && v.Live() { // 开局前准备（读编成位、写编成）：面板上也写最近一条进度，不然像卡住了（#226 CodeRabbit）
+				ui.Text(c, progress(v)).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 			}
 		} else {
 			if e := elapsed(h, v); e != "" {
