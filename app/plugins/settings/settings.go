@@ -107,7 +107,9 @@ type Deps struct {
 	BootReset  func() error
 	// BootUpgrade 把程序换成和界面同版本的（「更新运行环境」，G5）；nil 时不显示按钮。
 	BootUpgrade func(ctx context.Context, onLine func(string)) error
-	SetSecret   func(ctx context.Context, name, value string) hiroapi.Result
+	// DataUpdate 跑 hiro data update，每行进度交给 onLine，返回最后的信封（游戏数据更新，P2）；nil 时用 Host.Call（没有进度）。
+	DataUpdate func(ctx context.Context, onLine func(string)) hiroapi.Result
+	SetSecret  func(ctx context.Context, name, value string) hiroapi.Result
 	// OnModelChanged 在模型设置保存后调用（shell 重新决定能不能直接说话）。
 	OnModelChanged func()
 	// OnWizardDone 在第一次使用的向导走完时调用（shell 自己扫一遍从没扫过的库存，R11）。
@@ -196,6 +198,8 @@ type S struct {
 	// 程序更新（update.go）
 	upd    updState
 	opened time.Time
+	// 游戏数据（data.go）
+	data dataState
 }
 
 type doctorItem struct {
@@ -301,6 +305,7 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	if s.deviceOK == nil && !s.probing && s.probedAt.IsZero() && h.LiveJob() == "" {
 		s.Probe(h)
 	}
+	s.dataFooter(c, h)
 	dot, text := kit.Ink3, s.device
 	switch {
 	case h.LiveJob() != "":
@@ -689,6 +694,9 @@ func (s *S) envSection(c *ui.Context, h plugin.Host) {
 		if n := len(s.bootLines); n > 0 { // 「更新运行环境」的进度和结果（装好的时候没有别的输出，G5）
 			ui.Text(c, strings.Join(s.bootLines[max(0, n-12):], "\n")).Font(kit.Mono).FontSize(11).TextColor(kit.Ink2).Padding(10).Radius(kit.R8).Background(kit.Surface2).Wrap()
 		}
+		if !s.booting {
+			s.dataSection(c, h)
+		}
 		if kit.Secondary(c, "更新资料库").Disabled(s.busy).Clicked() {
 			s.busy = true
 			h.Go(func() func() {
@@ -763,11 +771,15 @@ func (s *S) behindLine(c *ui.Context, h plugin.Host) {
 	if s.booting {
 		label = "更新中…"
 	}
-	if kit.Primary(c, label).Key("upgrade-env").Disabled(s.booting || live).Clicked() {
+	// 游戏数据正在更新时也不能点：升级会换掉源码和 .venv，还会撞上 hiro data update 的锁（#230 评审）
+	busy := s.booting || live || s.data.updating
+	if kit.Primary(c, label).Key("upgrade-env").Disabled(busy).Clicked() && !busy {
 		s.upgradeEnv(h)
 	}
 	if live {
 		kit.Note(c, "当前有任务运行中，请结束后再更新。")
+	} else if s.data.updating {
+		kit.Note(c, "游戏数据正在更新，完成后再更新运行环境。")
 	}
 }
 
@@ -1104,6 +1116,9 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 			}
 		}
 	})
+	if s.tab != 3 {
+		s.data.seen = false // 下次打开运行环境页再查一次游戏数据
+	}
 	switch s.tab {
 	case 0:
 		ui.Text(c, "界面").FontSize(15).FontWeight(650).TextColor(kit.Ink)
@@ -1143,7 +1158,9 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 			s.Recheck(h)
 		}
 		s.envSection(c, h)
-		if s.boot.Ready && kit.Secondary(c, "重装运行环境").Key("reinstall").Disabled(s.booting).Clicked() {
+		// 游戏数据正在更新时也不能重装：重装会换掉 .venv，还会撞上 hiro data update 的锁（#230 复审）
+		reBusy := s.booting || s.data.updating
+		if s.boot.Ready && kit.Secondary(c, "重装运行环境").Key("reinstall").Disabled(reBusy).Clicked() && !reBusy {
 			if err := s.d.BootReset(); err == nil {
 				s.boot.Ready = false
 				s.installEnv(h)
