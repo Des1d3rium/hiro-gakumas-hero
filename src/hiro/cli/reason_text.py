@@ -46,7 +46,10 @@ _PHRASES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             r"^Device(?:Unavailable|Gone): .*(?:WinError 5\]|错误码 5）).*",
             "系统拒绝了初星助手操作游戏（可能是游戏以管理员权限运行）：请前往「设置 → 游戏与账号」点击「检测连接」，需要时选择「以管理员身份重新打开」",
         ),
-        (r"^DeviceGone: MaaTools 断开.*", "和游戏的连接断了：游戏可能退出或卡住，重开游戏后点「开始培育」→「接着游戏里正在进行的培育」"),
+        (
+            r"^DeviceGone: MaaTools 断开.*",
+            "和游戏的连接断了：游戏可能退出或卡住，重开游戏后点「开始培育」→「接着游戏里正在进行的培育」",
+        ),
         (
             r"^DeviceGone: MaaTools 连续 \d+s 返回空帧.*",
             "游戏画面一直截不到（多为横屏 LIVE 未刷新）：点击游戏画面或重开游戏后点「开始培育」→「接着游戏里正在进行的培育」",
@@ -55,7 +58,10 @@ _PHRASES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             r"^Device(?:Unavailable|Gone): .*",
             "和游戏设备的连接出了问题，任务已停止：请检查游戏或模拟器状态后重试",
         ),
-        (r"^\w*Error: \[Errno 28\].*", "磁盘满了，任务已停止：请清理磁盘空间后点「开始培育」→「接着游戏里正在进行的培育」"),
+        (
+            r"^\w*Error: \[Errno 28\].*",
+            "磁盘满了，任务已停止：请清理磁盘空间后点「开始培育」→「接着游戏里正在进行的培育」",
+        ),
         (r"^\w*(?:Error|Exception): (.*)", r"程序出错停下了：\1"),  # 直接 raise Exception 也算（#130 review）
         (r"^[A-Za-z]\w*(?:Page|Blocked): (.*)", r"\1"),  # UnhandledPage / ResumeBlocked 的说明本来就是白话
         (r"LIVE 页面和画面 (\d+)s 没变化，停机", r"LIVE 画面 \1 秒没变化，任务已停下"),

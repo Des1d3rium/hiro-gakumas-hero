@@ -100,6 +100,8 @@ type state struct {
 	recentAt      time.Time
 	recentLoading bool
 	recentOK      bool // 读到过一次最近几局
+	recentFresh   bool // 这次打开「开始培育」弹窗后读完了一次（成功或失败）：读完之前不能开始，免得按旧列表开（#248 复审）
+	recentFail    bool // 最近一次读失败
 }
 
 type planBrief struct {
@@ -285,31 +287,53 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 		}
 	case r.Kind == "daily":
 		e.Title, e.Cost = "领日常奖励", "不消耗钻石（商店用金币，扭蛋用对应硬币）"
-		if v := r.Flags["contest-pick"]; v != "" && v != "lowest" {
-			e.Rows = append(e.Rows, [2]string{"竞赛对手", "第 " + v + " 位"})
-		} else {
-			e.Rows = append(e.Rows, [2]string{"竞赛对手", "综合力最低"})
-		}
-		// 商店 / 扭蛋总是写出来：没传就是不买 / 不抽（review：确认卡上看不出会不会花マニー）
-		e.Rows = append(e.Rows, [2]string{"金币商店", map[string]string{"recommended": "推荐", "all": "全部", "off": "不买", "": "不买"}[r.Flags["shop"]]})
-		if v := r.Flags["shop-items"]; v != "" && r.Flags["shop"] != "" && r.Flags["shop"] != "off" {
-			e.Rows = append(e.Rows, [2]string{"额外购买", v})
-		}
-		if r.Flags["shop-refresh"] == "on" && r.Flags["shop"] != "" && r.Flags["shop"] != "off" {
-			e.Rows = append(e.Rows, [2]string{"免费刷新", "买完后使用每日免费刷新再买一轮"})
-		}
-		if v := r.Flags["shop-ap"]; v != "" {
+		// 带了 --items 只做这几项：先写「这次做」，下面只写做的项的选项（#248 复审）
+		does := func(string) bool { return true }
+		if v, ok := r.Flags["items"]; ok {
+			set := map[string]bool{}
 			var names []string
-			for _, k := range strings.Split(v, ",") {
-				for _, it := range apItems {
-					if it[0] == k {
-						names = append(names, it[1])
+			for _, id := range strings.Split(v, ",") {
+				for _, t := range dailyTasks {
+					if t.id == strings.TrimSpace(id) && !set[t.id] {
+						set[t.id] = true
+						names = append(names, t.name)
 					}
 				}
 			}
-			e.Rows = append(e.Rows, [2]string{"体力商店", strings.Join(names, "、")})
+			does = func(id string) bool { return set[id] }
+			e.Rows = append(e.Rows, [2]string{"这次做", strings.Join(names, "、")})
 		}
-		e.Rows = append(e.Rows, [2]string{"硬币扭蛋", gachaLabel(r.Flags["coin-gacha"])})
+		if does("contest") {
+			if v := r.Flags["contest-pick"]; v != "" && v != "lowest" {
+				e.Rows = append(e.Rows, [2]string{"竞赛对手", "第 " + v + " 位"})
+			} else {
+				e.Rows = append(e.Rows, [2]string{"竞赛对手", "综合力最低"})
+			}
+		}
+		if does("shop") {
+			// 商店 / 扭蛋做的时候总是写出来：没传就是不买 / 不抽（review：确认卡上看不出会不会花マニー）
+			e.Rows = append(e.Rows, [2]string{"金币商店", map[string]string{"recommended": "推荐", "all": "全部", "off": "不买", "": "不买"}[r.Flags["shop"]]})
+			if v := r.Flags["shop-items"]; v != "" && r.Flags["shop"] != "" && r.Flags["shop"] != "off" {
+				e.Rows = append(e.Rows, [2]string{"额外购买", v})
+			}
+			if r.Flags["shop-refresh"] == "on" && r.Flags["shop"] != "" && r.Flags["shop"] != "off" {
+				e.Rows = append(e.Rows, [2]string{"免费刷新", "买完后使用每日免费刷新再买一轮"})
+			}
+			if v := r.Flags["shop-ap"]; v != "" {
+				var names []string
+				for _, k := range strings.Split(v, ",") {
+					for _, it := range apItems {
+						if it[0] == k {
+							names = append(names, it[1])
+						}
+					}
+				}
+				e.Rows = append(e.Rows, [2]string{"体力商店", strings.Join(names, "、")})
+			}
+		}
+		if does("coin_gacha") {
+			e.Rows = append(e.Rows, [2]string{"硬币扭蛋", gachaLabel(r.Flags["coin-gacha"])})
+		}
 	case r.Kind == "check-settings" && r.Flags["fix"] == "true":
 		e.Title, e.Cost = "修正游戏设置", "仅调整快进与跳过演出等 5 项开关"
 	case strings.HasPrefix(r.Kind, "scan-") || r.Kind == "check-settings" || r.Kind == "selftest":
@@ -620,27 +644,37 @@ func (s *state) dailyArgs() []string {
 			a = append(a, "--items", strings.Join(ids, ","))
 		}
 	}
-	if s.contestPick > 0 {
+	// 没勾的项不传它的选项（#248 复审：只做活动费 + 礼物时确认卡上还写着竞赛第 2 位、商店推荐）
+	if s.contestPick > 0 && s.taskDoes("contest") {
 		a = append(a, "--contest-pick", fmt.Sprint(s.contestPick))
 	}
-	// 商店、扭蛋在命令行缺省是关的（花マニー / 币的事默认不做，review）：这里总是显式传选的那项
-	a = append(a, "--shop", []string{"off", "recommended", "all"}[s.shopMode])
-	if s.shopRefresh && s.shopMode != 0 {
+	// 商店、扭蛋在命令行缺省是关的（花マニー / 币的事默认不做，review）：这里总是显式传，不做就是 off
+	shop := s.taskDoes("shop")
+	if shop {
+		a = append(a, "--shop", []string{"off", "recommended", "all"}[s.shopMode])
+	} else {
+		a = append(a, "--shop", "off")
+	}
+	if shop && s.shopRefresh && s.shopMode != 0 {
 		a = append(a, "--shop-refresh", "on")
 	}
-	if t := strings.TrimSpace(strings.ReplaceAll(s.shopItems, "，", ",")); t != "" && s.shopMode != 0 {
+	if t := strings.TrimSpace(strings.ReplaceAll(s.shopItems, "，", ",")); t != "" && shop && s.shopMode != 0 {
 		a = append(a, "--shop-items", t)
 	}
 	var ap []string
 	for i, it := range apItems {
-		if s.shopAP[i] {
+		if s.shopAP[i] && shop {
 			ap = append(ap, it[0])
 		}
 	}
 	if len(ap) > 0 {
 		a = append(a, "--shop-ap", strings.Join(ap, ","))
 	}
-	switch s.gachaMode {
+	gacha := s.gachaMode
+	if !s.taskDoes("coin_gacha") {
+		gacha = 0
+	}
+	switch gacha {
 	case 0:
 		a = append(a, "--coin-gacha", "off")
 	case 1:
@@ -829,7 +863,7 @@ func (s *state) loadRecent(h plugin.Host) {
 		}
 		err := h.Call(context.Background(), []string{"run", "status"}).Decode(&st)
 		return func() {
-			s.recentLoading, s.recentAt = false, h.Now()
+			s.recentLoading, s.recentAt, s.recentFresh, s.recentFail = false, h.Now(), true, err != nil
 			if err != nil { // 读失败保留上次读到的（#248 复审：原来清成空，「接着打」就退回 H.I.F）
 				return
 			}

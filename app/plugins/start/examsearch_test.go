@@ -99,7 +99,7 @@ func TestExamSearchRemembered(t *testing.T) {
 }
 
 // resumeViaChip：输入框上面的「开始培育」打开弹窗（11-30），选「接着游戏里正在进行的培育」再点「开始培育」。
-func resumeViaChip(t *testing.T, h *plugintest.Host) {
+func resumeViaChip(t *testing.T, h *plugintest.Host) *ui.Tester {
 	t.Helper()
 	p := New()
 	for _, ch := range p.Chips {
@@ -113,11 +113,12 @@ func resumeViaChip(t *testing.T, h *plugintest.Host) {
 	tt := ui.NewTester(func(c *ui.Context) { p.Overlay(c, h) }, 900, 900)
 	tt.Frame()
 	pickAndStart(t, tt, "接着游戏里正在进行的培育", "开始培育")
+	return tt
 }
 
 // CodeRabbit #197：输入框上面的「接着打进行中的培育」也带开局页存的考试出牌（两组都带）。
 func TestResumeChipCarriesExamSearch(t *testing.T) {
-	h := plugintest.New(map[string]string{})
+	h := plugintest.New(map[string]string{"run status": `{"recent":[{"id":"a","kind":"hif","started_at":100}]}`})
 	h.HomeDir = t.TempDir()
 	resumeViaChip(t, h)
 	if len(h.RunArgs_) != 1 {
@@ -139,7 +140,7 @@ func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 		{"最近一局初", `{"current":null,"recent":[{"id":"a","kind":"hajime","started_at":100},{"id":"b","kind":"scan-memories","started_at":200}]}`,
 			"run start hajime --command resume"},
 		{"没有培育任务", `{"current":null,"recent":[{"id":"b","kind":"daily","started_at":200}]}`, "run start hif --command resume"},
-		{"读不到状态", ``, "run start hif --command resume"},
+		{"读不到状态", ``, ""}, // #248 复审：读不到就不知道是哪种培育，不能接着打（原来按 H.I.F 续，N.I.A / 初进行中会用错模式）
 	}
 	for _, c := range cases {
 		resp := map[string]string{}
@@ -148,7 +149,13 @@ func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 		}
 		h := plugintest.New(resp)
 		h.HomeDir = t.TempDir()
-		resumeViaChip(t, h)
+		tt := resumeViaChip(t, h)
+		if c.want == "" {
+			if len(h.RunArgs_) != 0 || !tt.HasText("读不到最近几局，不知道接哪种培育；去开局页选模式") {
+				t.Errorf("%s：不能开始，要说为什么：%v %q", c.name, h.RunArgs_, tt.Texts())
+			}
+			continue
+		}
 		if len(h.RunArgs_) != 1 || !strings.HasPrefix(strings.Join(h.RunArgs_[0][1:], " "), c.want) { // [0] 是标签
 			t.Errorf("%s：%v，要以 %q 开头", c.name, h.RunArgs_, c.want)
 		}

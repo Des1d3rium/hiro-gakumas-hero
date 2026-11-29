@@ -218,3 +218,200 @@ func TestLoadRecentFailureKeepsPrevious(t *testing.T) {
 		t.Errorf("读失败要保留上次的：%v", s.recent)
 	}
 }
+
+// #248 复审 ①：同一偶像两张卡、同一模式：两行「再打一把」分开（写全名），点第一行就用第一张卡开局。
+func TestProduceDialogSameIdolTwoCards(t *testing.T) {
+	h := plugintest.New(map[string]string{
+		"catalog lookup": `{"items":{"i_card-skin-ttmr-3-0012":{"kind":"idols","name":"【Luna say maybe】月村手毬","rarity":"SSR","attr":"Vo"},` +
+			`"i_card-skin-ttmr-3-0001":{"kind":"idols","name":"【学園生活】月村手毬","rarity":"SSR","attr":"Vo"}}}`,
+		"catalog sprite": `{"path":""}`,
+		"run status": `{"current":null,"recent":[
+			{"id":"j8","kind":"hajime","state":"done","started_at":1763920000,"params":{"idol":"i_card-skin-ttmr-3-0012"}},
+			{"id":"j7","kind":"hajime","state":"done","started_at":1763910000,"params":{"idol":"i_card-skin-ttmr-3-0001"}}]}`,
+	})
+	h.HomeDir = t.TempDir()
+	tt := produceDialog(t, h, New()) // key 重复时测试器会 panic
+	for _, s := range []string{"再打一把 初 · 【Luna say maybe】月村手毬", "再打一把 初 · 【学園生活】月村手毬"} {
+		if !tt.HasText(s) {
+			t.Errorf("没有 %q：%q", s, tt.Texts())
+		}
+	}
+	pickAndStart(t, tt, "再打一把 初 · 【Luna say maybe】月村手毬", "开始培育")
+	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--idol i_card-skin-ttmr-3-0012") {
+		t.Errorf("要用第一张卡开：%v", h.RunArgs_)
+	}
+}
+
+// #248 复审 ④：每次打开都重读最近几局；读完之前不能开始（免得按旧列表开局）。
+func TestProduceDialogRereadsOnOpen(t *testing.T) {
+	h, p := host(), New()
+	produceDialog(t, h, p)
+	count := func() int {
+		n := 0
+		for _, c := range h.Calls {
+			if strings.Join(c, " ") == "run status" {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	for _, ch := range p.Chips {
+		if ch.Label == "开始培育" {
+			ch.Run(h)
+		}
+	}
+	if count() != before+1 {
+		t.Errorf("打开弹窗要重读：%d → %d", before, count())
+	}
+	// 已经读到过（最近一局 N.I.A），重开时游戏里换成了初：重读还没回来时不能按旧列表开
+	h2 := host()
+	var pending []func()
+	s2 := &state{}
+	g := &goHold{Host: h2, hold: &pending}
+	flush := func() {
+		for len(pending) > 0 {
+			f := pending[0]
+			pending = pending[1:]
+			f()
+		}
+	}
+	s2.openProduce(g)
+	flush()
+	s2.produceOpen = false
+	h2.Resp["run status"] = hiroapi.Result{OK: true, Data: []byte(`{"current":null,"recent":[{"id":"j9","kind":"hajime","state":"running","started_at":1763990000}]}`)}
+	s2.openProduce(g)
+	tt := ui.NewTester(func(c *ui.Context) { s2.produceDialog(c, g) }, 900, 900)
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "接着游戏里正在进行的培育"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("正在读最近几局…") {
+		t.Errorf("重读完之前要等：%q", tt.Texts())
+	}
+	_ = plugintest.ClickButton(tt, "开始培育")
+	if len(h2.RunArgs_) != 0 {
+		t.Fatalf("重读完之前不能按旧列表开始：%v", h2.RunArgs_)
+	}
+	flush()
+	tt.Frame()
+	_ = plugintest.ClickButton(tt, "开始培育")
+	tt.Frame()
+	if len(h2.RunArgs_) != 1 || !strings.Contains(strings.Join(h2.RunArgs_[0], " "), "run start hajime --command resume") {
+		t.Errorf("读完后按最新一局（初）接着打：%v", h2.RunArgs_)
+	}
+}
+
+// goHold 把 Go 的回调攒着，测「还在读」的状态。
+type goHold struct {
+	*plugintest.Host
+	hold *[]func()
+}
+
+func (g *goHold) Go(work func() func()) {
+	if apply := work(); apply != nil {
+		*g.hold = append(*g.hold, apply)
+	}
+}
+
+// #248 复审 ⑤：选中的「再打一把」刷新后没了：清掉选择，让人重选。
+func TestProduceDialogPickGoneAfterRefresh(t *testing.T) {
+	h, p := host(), New()
+	tt := produceDialog(t, h, p)
+	if err := plugintest.ClickButton(tt, "再打一把 初 · 月村手毬"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("先选一种开始方式") {
+		t.Fatal("选上了")
+	}
+	// 弹窗开着时最近几局刷新了（首页卡一分钟读一次），那一局不在了
+	old := h.Resp["run status"]
+	h.Resp["run status"] = hiroapi.Result{OK: true, Data: []byte(`{"current":null,"recent":[]}`)}
+	h.At = h.At.Add(2 * time.Minute)
+	p.Starters(h)
+	tt.Frame()
+	if !tt.HasText("先选一种开始方式") {
+		t.Errorf("选中的没了要清掉：%q", tt.Texts())
+	}
+	// 又读回来了：不能悄悄又选上（要人重选）
+	h.Resp["run status"] = old
+	h.At = h.At.Add(2 * time.Minute)
+	p.Starters(h)
+	tt.Frame()
+	if !tt.HasText("再打一把 初 · 月村手毬") || !tt.HasText("先选一种开始方式") {
+		t.Errorf("回来的那项不能自己又选上：%q", tt.Texts())
+	}
+}
+
+// #248 复审 ⑤：勾着商店但没东西买，不算进「已选」（也不传 --items 里的 shop）。
+func TestDailyShopCheckedNothingToBuyNotCounted(t *testing.T) {
+	s := &state{skip: map[string]bool{}}
+	if !s.taskOn("shop") || s.taskDoes("shop") {
+		t.Fatalf("前提：勾着但不会做")
+	}
+	for _, t2 := range s.dailyChosen() {
+		if t2.id == "shop" {
+			t.Errorf("没东西买的商店不算已选")
+		}
+	}
+	h := plugintest.New(map[string]string{})
+	h.HomeDir = t.TempDir()
+	tt := ui.NewTester(func(c *ui.Context) { s.dailyChecklist(c, h) }, 700, 1200)
+	tt.Frame()
+	if !tt.HasText("已选 6 / 8 项") {
+		t.Errorf("勾着商店、没东西买、扭蛋不抽：6 项：%q", tt.Texts())
+	}
+}
+
+// #248 复审 ②：只做几项时不传没勾的项的选项，确认卡先写「这次做」，只写做的项的选项。
+func TestDailyItemsOnlyChosenOptions(t *testing.T) {
+	s := &state{skip: map[string]bool{}, contestPick: 2, shopMode: 1, shopRefresh: true, gachaMode: 1}
+	s.shopAP[0] = true
+	for _, id := range []string{"assignment", "contest", "shop", "coin_gacha", "mission_reward", "club_reward"} {
+		s.setTask(id, false)
+	}
+	got := strings.Join(s.dailyArgs(), " ")
+	if got != "--items activity_funds,presents --shop off --coin-gacha off" {
+		t.Errorf("没勾的项不传选项：%q", got)
+	}
+	h, p := host(), New()
+	e, ok := p.Explain(h, hiroapi.Pending{Command: "hiro run start daily " + got})
+	if !ok {
+		t.Fatal("认不出")
+	}
+	if len(e.Rows) != 1 || e.Rows[0] != [2]string{"这次做", "活动费、礼物"} {
+		t.Errorf("确认卡只写这次做的：%v", e.Rows)
+	}
+	// 全做（不带 --items）时照旧写竞赛、商店、扭蛋
+	e, _ = p.Explain(h, hiroapi.Pending{Command: "hiro run start daily --contest-pick 2 --shop recommended --coin-gacha auto"})
+	var keys []string
+	for _, r := range e.Rows {
+		keys = append(keys, r[0])
+	}
+	if strings.Join(keys, ",") != "竞赛对手,金币商店,硬币扭蛋" {
+		t.Errorf("全做：%v", e.Rows)
+	}
+}
+
+// #248 复审 ⑤：有任务在跑时首页卡写「任务进行中」，日常页「开始日常」不能点。
+func TestLiveJobStartersAndDailyPanel(t *testing.T) {
+	h, p := host(), New()
+	h.HomeDir = t.TempDir()
+	h.Live = "j9"
+	st := p.Starters(h)
+	if st[0].Action != "任务进行中，跑完再开始" || st[1].Action != "任务进行中，可先勾选" {
+		t.Errorf("卡上要写任务进行中：%q %q", st[0].Action, st[1].Action)
+	}
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "daily") }, 900, 1400)
+	tt.Frame()
+	if !tt.HasText("开始日常") {
+		t.Fatalf("日常页：%q", tt.Texts())
+	}
+	_ = plugintest.ClickButton(tt, "开始日常")
+	tt.Frame()
+	if len(h.RunArgs_) != 0 {
+		t.Errorf("有任务在跑不能开始日常：%v", h.RunArgs_)
+	}
+}

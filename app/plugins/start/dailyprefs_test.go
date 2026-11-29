@@ -25,6 +25,7 @@ func TestDailyOptionsRemembered(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "daily-prefs.json")); err == nil {
 		t.Fatal("没改选项就不该写文件")
 	}
+	s.setTask("shop", true) // 商店缺省不勾（没东西买），勾上它的选项才算数（#248 复审）
 	s.contestPick, s.shopMode, s.shopItems, s.shopRefresh = 2, 1, "再挑战券", true
 	s.shopAP[2], s.gachaMode, s.gachaN[0] = true, 2, "3"
 	tt.Frame()

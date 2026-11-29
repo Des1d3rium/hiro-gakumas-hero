@@ -293,7 +293,7 @@ func (s *state) openDaily(h plugin.Host) {
 }
 
 func (s *state) openProduce(h plugin.Host) {
-	s.recentAt = time.Time{} // 每次打开都重读：「接着打」的模式要看最新那局（#248 复审，N88）
+	s.recentAt, s.recentFresh = time.Time{}, false // 每次打开都重读：「接着打」的模式要看最新那局（#248 复审，N88）
 	s.loadRecent(h)
 	s.search.load(h)
 	s.produceOpen, s.produceKey = true, "" // 不预选：开局、续打都用掉培育次数，要自己点一项
@@ -364,19 +364,28 @@ type produceOpt struct {
 	icon       *ui.SVG
 	run        func(h plugin.Host)
 	goStart    bool // 选别的偶像：去开局页
+	unknown    bool // 接着打但读不到最近几局，不知道模式：不能开始
 }
 
 func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 	var out []produceOpt
 	for _, r := range s.replays(h, cat) {
-		out = append(out, produceOpt{key: "replay:" + r.label, title: "再打一把 " + r.label, sub: "按上次的设置新开一局（" + r.when + "）", art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
+		out = append(out, produceOpt{key: "replay:" + r.job, title: "再打一把 " + r.label, sub: "按上次的设置新开一局（" + r.when + "）", art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
 	}
 	kind := recentProduceKind(s.recent)
+	sub := "按「" + modeName(kind) + "」接着打（看最近一局的模式）；游戏里要停在培育中"
+	switch {
+	case s.recentFail && !s.recentOK:
+		sub = "读不到最近几局，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
+	case s.recentFail:
+		sub = "按「" + modeName(kind) + "」接着打（这次没读到最近几局，按上次读到的）；游戏里要停在培育中"
+	}
 	out = append(out, produceOpt{
-		key:   "resume",
-		title: "接着游戏里正在进行的培育",
-		sub:   "按「" + modeName(kind) + "」接着打（看最近一局的模式）；游戏里要停在培育中",
-		icon:  kit.IcPlay,
+		key:     "resume",
+		title:   "接着游戏里正在进行的培育",
+		sub:     sub,
+		unknown: s.recentFail && !s.recentOK,
+		icon:    kit.IcPlay,
 		run: func(h plugin.Host) {
 			argv := append([]string{"run", "start", kind, "--command", "resume"}, s.search.args(examGroups(kind, 0, true))...)
 			h.RunArgs("开始培育（接着打）", argv)
@@ -392,12 +401,13 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	for i := range opts {
 		if opts[i].key == s.produceKey {
 			pick = &opts[i]
+			break
 		}
 	}
 	if pick == nil {
 		s.produceKey = "" // 选中的那项刷新后没了（比如再打一把的记录变了）：清掉，让人重选
 	}
-	loading := !s.recentOK && s.recentLoading // 还没读到最近几局：「接着打」不知道是哪个模式
+	loading := !s.recentFresh // 这次打开后还没读完最近几局：「接着打」的模式、「再打一把」的记录可能是旧的
 	live := h.LiveJob() != ""
 	primary, foot, disabled := "开始培育", "", false
 	switch {
@@ -407,6 +417,8 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 		primary, foot = "去开局页", "到开局页选好以后再开始"
 	case loading:
 		foot, disabled = "正在读最近几局…", true
+	case pick.unknown:
+		foot, disabled = "读不到最近几局，不知道接哪种培育；去开局页选模式", true
 	case live:
 		foot, disabled = "有任务在跑，跑完再开始", true
 	default:
@@ -488,7 +500,9 @@ func recentProduceKind(recent []plugin.Job) string {
 
 // replay 是「再打一把」的一项：最近两局里不同的偶像 + 模式、能按上次参数重开的。
 type replayItem struct {
+	job                    string // 任务编号：弹窗里按它选（同一偶像两张卡、同模式时 label 会一样，#248 复审）
 	label, when, art, attr string
+	full                   string // 带【卡名】的全名：label 重名时换成它
 	run                    func(h plugin.Host)
 }
 
@@ -509,9 +523,9 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 			continue
 		}
 		// 偶像之路的参数是偶像名（不是卡编号），资料库里查不到：直接用名字，不放卡面（CodeRabbit #197）
-		name, mode := id, modeName(j.Kind)
+		name, full, mode := id, id, modeName(j.Kind)
 		if e != nil {
-			name = shortIdol(e.Name)
+			name, full = shortIdol(e.Name), e.Name
 		}
 		// 重放不了的记录（刷回忆的局等）不占名额、不写 seen：同一偶像 + 模式更早的普通局照样能出（CodeRabbit #198）
 		run := replay(j, name, mode)
@@ -519,11 +533,20 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 			continue
 		}
 		seen[id+j.Kind] = true
-		it := replayItem{label: mode + " · " + name, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
+		key := j.ID
+		if key == "" { // 老记录没有编号：卡 + 模式（seen 保证不重复）
+			key = id + "@" + j.Kind
+		}
+		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
 		if e != nil {
 			it.art, it.attr = cat.Sprite(h, e.Asset), e.Attr
 		}
 		out = append(out, it)
+	}
+	if len(out) == 2 && out[0].label == out[1].label { // 同一偶像两张卡、同一模式：写全名分开
+		for i := range out {
+			out[i].label = out[i].full
+		}
 	}
 	return out
 }
