@@ -191,7 +191,10 @@ func polishResp(fx polishFx, frame string, sprite func(string) string) func(args
 				}
 			}
 			state := "running"
-			if !fx.running {
+			switch {
+			case fx.failed:
+				state = "failed"
+			case !fx.running:
 				state = "done"
 			}
 			b, _ := json.Marshal(map[string]any{"state": state, "events": ev})
