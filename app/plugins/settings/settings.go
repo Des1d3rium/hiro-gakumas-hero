@@ -1118,6 +1118,7 @@ func (s *S) testedOK() bool {
 func (s *S) saveModel() {
 	st := s.d.Settings()
 	st.Provider, st.Model, st.BaseURL = s.provider, strings.TrimSpace(s.model), strings.TrimSpace(s.baseURL)
+	s.modelOK = false          // 存了就作废上一次测通（之后可能换回和测通时一样的表单，存着的却是别的，CodeRabbit #267）；saveAndTest 测通后会重新置上
 	if !needsKey(s.provider) { // 命令行类、不使用模型没有模型名这一项：别带着上一家的模型名存（侧栏会写「不使用模型 · deepseek-chat」，#267 复审）
 		st.Model, st.BaseURL = "", ""
 	}

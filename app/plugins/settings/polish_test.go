@@ -261,3 +261,56 @@ func TestDataMissingCalloutWhenCheckFails(t *testing.T) {
 		t.Errorf("检查失败：%q", tt.Texts())
 	}
 }
+
+// 测通 DeepSeek → 换「不使用模型」存下 → 回上一步再填回同样的 DeepSeek：存着的是「不使用模型」，「下一步」要重新存（CodeRabbit #267）。
+func TestWizardModelRetestAfterSavingOther(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	d := f.deps()
+	d.Save = func(st Settings, key string) error { // 和真的一样：Key 按服务商记
+		if key != "" {
+			hk := map[string]bool{}
+			for k, v := range st.HasKeys {
+				hk[k] = v
+			}
+			hk[st.Provider] = true
+			st.HasKey, st.HasKeys = true, hk
+		}
+		f.s = st
+		return nil
+	}
+	s := New(d)
+	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+	tt.Frame()
+	s.step = 3
+	tt.Frame()
+	s.provider, s.model, s.key = "deepseek", "deepseek-chat", "sk-test-not-real"
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "测试连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.provider = "none"
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.Provider != "none" || s.step != 4 {
+		t.Fatalf("先存下不使用模型：%q 第 %d 步", f.s.Provider, s.step)
+	}
+	if err := plugintest.ClickButton(tt, "上一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.provider, s.model, s.baseURL = "deepseek", "deepseek-chat", ""
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if f.s.Provider != "deepseek" || f.s.Model != "deepseek-chat" || s.step != 4 {
+		t.Errorf("换回 DeepSeek 要重新存：存的 %q %q，第 %d 步", f.s.Provider, f.s.Model, s.step)
+	}
+}
