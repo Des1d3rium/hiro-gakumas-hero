@@ -481,7 +481,8 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 			kit.SourceTag(c, e.Source)
 		})
 		// 培育日程进度（CLI #263 的 turn / turns）：「第 9 / 13 步」+ 进度条，答「跑到哪了」（11-30 critique）
-		if e.Turn != nil && e.Turns != nil && *e.Turns > 0 {
+		// 1 ≤ turn ≤ turns 才写（和首页 stepPhase 同一条边界；旧 CLI 没有、总数未知、数不对都不写，页面名上面已经有了）
+		if e.Turn != nil && e.Turns != nil && *e.Turn >= 1 && *e.Turn <= *e.Turns {
 			ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("第 %d / %d 步", *e.Turn, *e.Turns)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Shrink(0)
 				ui.Progress(c, float64(*e.Turn)/float64(*e.Turns)).Height(6).Grow(1)
@@ -498,21 +499,26 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 	switch {
 	case v == nil:
-	case v.State == "failed":
-		why := v.FailReason()
+	case v.State == "failed" || v.State == "lost":
+		title, why := "出错原因", cleanReason(v.FailReason())
+		if v.State == "lost" { // 初星助手重启时还在跑的任务（CLI 标成 lost）：同样红框写清楚，不让标签写出错、卡里空着（#266 审查）
+			title = "中断原因"
+			if why == "" {
+				why = "初星助手关掉或重启时这个任务还在跑，没做完"
+			}
+		}
 		if why == "" {
 			why = "没留下原因，看复盘或日志"
 		}
-		// 出错要给能点的下一步（11-30 critique）：去开局页 / 日常页重新开始（只是切页，不直接发命令）
-		route, again := "", "去开局页重新开始"
-		if kindOf(v) == "daily" {
-			route, again = "daily", "去日常页重新开始"
+		var next []kit.Act
+		if panel, route, label := againAt(kindOf(v)); label != "" { // 只切页，不直接发命令
+			next = append(next, kit.Act{Label: label, Do: func() {
+				if h != nil {
+					h.OpenPanel(panel, route)
+				}
+			}})
 		}
-		kit.Callout(c, "job-failed", kit.CalloutBad, "出错原因", why, false, kit.Act{Label: again, Do: func() {
-			if h != nil {
-				h.OpenPanel("start", route)
-			}
-		}})
+		kit.Callout(c, "job-failed", kit.CalloutBad, title, why, false, next...)
 	case v.State == "done":
 		block(c, "结果", func() {
 			done := v.DoneText()
@@ -533,6 +539,26 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 	}
 }
 
+// againAt 是出错后去哪重新做（#266 审查：原来除了日常都写「去开局页」，扫描、检查设置点过去做不了）：
+// 日常 → 日常页，培育类 → 开局页，资料库里发起的扫描 / 检查设置 / 一键全收集 → 资料库；别的不给按钮（下面「查看出错经过」照样有）。
+func againAt(kind string) (panel, route, label string) {
+	switch {
+	case kind == "daily":
+		return "start", "daily", "去日常页重新开始"
+	case labels.Plays(kind) && kind != "selftest":
+		return "start", "", "去开局页重新开始"
+	case strings.HasPrefix(kind, "scan-") || kind == "check-settings" || kind == "collect-all":
+		return "library", "", "去资料库重新做"
+	}
+	return "", "", ""
+}
+
+// cleanReason 去掉原因里夹着的程序原话（「礼物出错（ResumeBlocked: 回首页没完成）」→「礼物出错（回首页没完成）」）：
+// 新 CLI 已经去掉了，老任务走 FailReason 的兜底还会带（#266 审查）。
+func cleanReason(s string) string {
+	return errKindIn.ReplaceAllString(s, "$1")
+}
+
 // ---- 几个数 ----
 
 func jobTiles(h plugin.Host, v *plugin.JobView) [][2]string {
@@ -548,7 +574,7 @@ func jobTiles(h plugin.Host, v *plugin.JobView) [][2]string {
 		out = append(out, [2]string{"开始", labels.Clock(v.Job.StartedAt)})
 	}
 	if plays(v) {
-		out = append(out, [2]string{"步数", fmt.Sprint(len(v.Steps()))})
+		out = append(out, [2]string{"决策", fmt.Sprintf("%d 次", len(v.Steps()))}) // 不叫「步数」：和上面「第 9 / 13 步」（培育日程）不是一个数（#266 审查）
 	}
 	if v != nil && v.Job != nil && v.Job.EndedAt != nil && !v.Live() {
 		out = append(out, [2]string{"结束", labels.Clock(*v.Job.EndedAt)})
@@ -556,17 +582,21 @@ func jobTiles(h plugin.Host, v *plugin.JobView) [][2]string {
 	return out
 }
 
-// tileLine 把几个数写成一行（「已用时 12 分钟 · 开始 14:29 · 步数 5」）：原来四个格子在 960 宽下截成「12…」、
-// 空闲时 3 列 4 格掉一格到第二行（11-30 critique）。能换行，不截断。
+// tileLine 把几个数写成一行（「已用时 12 分钟 · 开始 14:29 · 决策 5 次」）：原来四个格子在 960 宽下截成「12…」、
+// 空闲时 3 列 4 格掉一格到第二行（11-30 critique）。窄了按项换行，一项的名字和值不拆开（#266 审查：「结束」和时间被拆到两行）。
 func tileLine(c *ui.Context, items [][2]string) {
 	if len(items) == 0 {
 		return
 	}
-	parts := make([]string, len(items))
-	for i, it := range items {
-		parts[i] = it[0] + " " + it[1]
-	}
-	ui.Text(c, strings.Join(parts, " · ")).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
+	ui.Row(c).Wrap().Gap(kit.S2).Children(func() {
+		for i, it := range items {
+			s := it[0] + " " + it[1]
+			if i < len(items)-1 {
+				s += " ·"
+			}
+			ui.Text(c, s).FontSize(kit.FSmall).TextColor(kit.Ink2).SingleLine().Shrink(0)
+		}
+	})
 }
 
 // ---- 进度记录（扫描、日常这类任务） ----

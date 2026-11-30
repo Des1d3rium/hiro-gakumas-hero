@@ -138,6 +138,9 @@ var dailyLabel = map[string]string{
 // errKind 是报错前面的异常类名（「ResumeBlocked: 」这种），给人看时去掉。
 var errKind = regexp.MustCompile(`^[A-Za-z_.]+(Error|Blocked|Timeout|Exception|Stop): *`)
 
+// errKindIn 是句中（开头、括号或空格后）夹着的异常类名。
+var errKindIn = regexp.MustCompile(`(^|[（(\s])[A-Za-z_.]+(Error|Blocked|Timeout|Exception|Stop): *`)
+
 // jsonProgress：日志行是 JSON（日常任务每做完一项写一行）时翻成白话；第二个返回值 = 是不是 JSON 行（是但认不出时返回 ""，不显示原文）。
 func jsonProgress(text string) (string, bool) {
 	if strings.HasPrefix(text, "[") && json.Valid([]byte(text)) {
