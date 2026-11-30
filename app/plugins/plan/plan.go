@@ -193,7 +193,7 @@ func spTag(attrs []string) string {
 }
 
 func pill(c *ui.Context, text string, bg, fg ui.Color) {
-	ui.Text(c, text).FontSize(11).TextColor(kit.InkOf(fg)).Padding(1, 7).Radius(99).Background(bg).Shrink(0)
+	ui.Text(c, text).FontSize(kit.FTag).TextColor(kit.InkOf(fg)).Padding(kit.S0, kit.S2).Radius(99).Background(bg).Shrink(0)
 }
 
 func intStr(p *int) string {
@@ -242,7 +242,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	ui.Text(c, head).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 	// 11-26：编成号没定时开局会失败（「new 开局要编成号」），卡上要先说
 	if p.Support.Set == nil || p.Memory.Set == nil {
-		ui.Row(c).Gap(8).Padding(8, 10).Radius(kit.R8).Background(kit.BadT).Children(func() {
+		ui.Row(c).Gap(kit.S3).Padding(kit.S3, kit.S3).Radius(kit.R8).Background(kit.BadT).Children(func() {
 			ui.Text(c, "未指定编成位").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
 			ui.Text(c, "尚未指定游戏内编成位，暂无法直接开局。请先在「编成方案」页指定空位后重出方案。").
 				FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
@@ -267,7 +267,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, o := range p.Support.Own {
-		ui.Row(c).Key(fmt.Sprintf("sup-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key(fmt.Sprintf("sup-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			kit.Thumb(c, common.Shared.Sprite(h, "support-"+o.ID), 28, 28, 6)
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.Attr)).Shrink(0)
 			ui.Text(c, zh(o.ID, o.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
@@ -282,13 +282,13 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			if now != nil && reach != nil && *now < *reach {
 				lv = "Lv" + intStr(now) + "，能升到 " + intStr(reach)
 			}
-			ui.Text(c, lv).FontSize(11).TextColor(kit.Ink3)
+			ui.Text(c, lv).FontSize(kit.FTag).TextColor(kit.Ink3)
 			if p.Support.Method == "rate" {
 				share := "排行榜里没有"
 				if o.Share != nil {
 					share = fmt.Sprintf("推荐率 %.0f%%", *o.Share*100)
 				}
-				ui.Text(c, share).FontSize(11).TextColor(kit.Ink2)
+				ui.Text(c, share).FontSize(kit.FTag).TextColor(kit.Ink2)
 				if t := spTag(o.SPAttrs); t != "" {
 					pill(c, t, kit.BrandT, kit.WarnInk)
 				}
@@ -299,12 +299,12 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			}
 			if !compact && len(o.Why) > 0 {
 				ui.Spacer(c)
-				ui.Text(c, strings.Join(o.Why, "；")).FontSize(11).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
+				ui.Text(c, strings.Join(o.Why, "；")).FontSize(kit.FTag).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
 			}
 		})
 	}
 	if r := p.Support.Rental; r != nil {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			kit.Thumb(c, common.Shared.Sprite(h, "support-"+r.ID), 28, 28, 6)
 			name := zh(r.ID, r.Name)
 			if r.ID == "" && r.Name == "" {
@@ -312,7 +312,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			}
 			ui.Text(c, "租借："+name).FontSize(kit.FSmall).TextColor(kit.Ink2)
 			if r.Estimated {
-				ui.Text(c, "估算").FontSize(11).TextColor(kit.Ink3)
+				ui.Text(c, "估算").FontSize(kit.FTag).TextColor(kit.Ink3)
 			}
 		})
 	}
@@ -336,11 +336,11 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			kit.Section(c, "缺的卡")
 			kit.Note(c, "推荐率高、你没有或要重复卡突破才升得上去的支援卡（光是等级低、升级就够的不算）。")
 			for i, m := range p.Support.Missing {
-				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 					kit.Thumb(c, common.Shared.Sprite(h, "support-"+m.ID), 28, 28, 6)
 					ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(m.Attr)).Shrink(0)
 					ui.Text(c, zh(m.ID, m.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
-					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(11).TextColor(kit.Ink2)
+					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(kit.FTag).TextColor(kit.Ink2)
 					if t := spTag(m.SPAttrs); t != "" {
 						pill(c, t, kit.BrandT, kit.WarnInk)
 					}
@@ -350,7 +350,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 						pill(c, "没有", kit.BadT, kit.Bad)
 					}
 					if m.Instead != "" {
-						ui.Text(c, "现在顶替它的："+zh(m.InsteadID, m.Instead)).FontSize(11).TextColor(kit.Ink3) // 中文名优先（CodeRabbit #214）
+						ui.Text(c, "现在顶替它的："+zh(m.InsteadID, m.Instead)).FontSize(kit.FTag).TextColor(kit.Ink3) // 中文名优先（CodeRabbit #214）
 					}
 				})
 			}
@@ -361,8 +361,8 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, m := range p.Memory.Chosen {
-		ui.Row(c).Key(fmt.Sprintf("mem-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, labels.Timing(m.Timing)).FontSize(11).TextColor(kit.Ink2).Padding(1, 6).Radius(5).Background(kit.Surface2)
+		ui.Row(c).Key(fmt.Sprintf("mem-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, labels.Timing(m.Timing)).FontSize(kit.FTag).TextColor(kit.Ink2).Padding(kit.S0, kit.S2).Radius(5).Background(kit.Surface2)
 			name := common.Shared.Name(h, m.CardID, m.Name)
 			if m.Upgrade > 0 {
 				name += strings.Repeat("+", m.Upgrade)
@@ -477,12 +477,12 @@ func (s *state) setInputs(c *ui.Context, h plugin.Host) {
 		kind, name string
 		v          *string
 	}{{"support", "支援卡", &s.supSet}, {"memory", "回忆", &s.memSet}} {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, k.name+"编成号").FontSize(kit.FSmall).TextColor(kit.Ink2).Width(84)
 			ui.TextInput(c, k.v).Placeholder("不填").FontSize(kit.FSmall).Width(72).Label(k.name + "编成号")
 			for _, n := range s.emptySlots(mode, k.kind) {
 				label := fmt.Sprintf("用%s编成 %d", k.name, n)
-				if ui.Button(c, fmt.Sprintf("%d 空着", n)).Key(label).Label(label).FontSize(11.5).Padding(3, 8).Radius(99).
+				if ui.Button(c, fmt.Sprintf("%d 空着", n)).Key(label).Label(label).FontSize(kit.FLabel).Padding(kit.S0, kit.S3).Radius(99).
 					TextColor(kit.Ink2).Border(kit.Hair, kit.Line).Clicked() {
 					*k.v = strconv.Itoa(n)
 				}
@@ -605,7 +605,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	}
 	kit.Section(c, "写入游戏（"+scenarios[s.scenario][1]+"）")
 	sc := scenarios[s.scenario][0]
-	ui.Row(c).Gap(8).Wrap().Children(func() {
+	ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
 		if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").Clicked() {
 			h.RunArgs("读取 "+scenarios[s.scenario][1]+" 编成位", []string{"run", "start", "scan-formations", "--scenario", sc})
 		}
@@ -626,7 +626,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", args)
 		}
 	})
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
 		ui.Text(c, "编成名").FontSize(kit.FSmall).TextColor(kit.Ink2).Width(84)
 		ui.TextInput(c, &s.name).Placeholder("留空自动命名，如 Hiro HIF Da").FontSize(kit.FSmall).Width(260).Label("编成名")
 	})

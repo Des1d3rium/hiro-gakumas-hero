@@ -647,7 +647,7 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 		}
 	}
 	s.dailyChecklist(c, h)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0, 0, 0).Children(func() {
 		ui.Spacer(c)
 		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0 || h.LiveJob() != "").Clicked() {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
