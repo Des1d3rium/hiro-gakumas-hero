@@ -70,8 +70,21 @@ def _pending_only(state, name: str) -> bool:
 
 
 def _confirm_on_top(img) -> bool:
-    """「報酬スキップ」确认框盖在饮料溢出页上（标题模板）。"""
-    return img is not None and tpl("InProduce.TextPDrinkMaxConfirmTitle").exists(img)
+    """「報酬スキップ」确认框盖在饮料溢出页上（标题模板，没命中再按弹窗标题 OCR）。"""
+    from hiro.vision.pages import reward_skip_on_top
+
+    return reward_skip_on_top(img)
+
+
+def _tap_reward_skip_confirm(img) -> bool:
+    """点「報酬スキップ」的「決定」：按钮模板，没命中再按 OCR 找按钮下半屏的「決定」字（小窗口下模板分数会掉）。返回是否点了。"""
+    if tap("Common.ButtonConfirm", img, device.click):
+        return True
+    btn = find_text(img, lambda t: button_text(t, "決定"), rect=REWARD_SKIP_CONFIRM_AREA)
+    if btn is None:
+        return False
+    device.click(*btn.rect.center)
+    return True
 
 
 EXAM_END_SETTLE = 2.0  # 考试结束后点「次へ」等按钮区变化的上限（原来固定睡 2s）
@@ -84,6 +97,7 @@ def _card_summary(card) -> dict | None:
 
 
 REWARD_SKIP_CANCEL = (218, 1160)  # 「報酬スキップ」左下「キャンセル」（qualify6 帧 00412）
+REWARD_SKIP_CONFIRM_AREA = (360, 1000, 360, 280)  # 「決定」在右下（x, y, w, h），和「キャンセル」左右对称
 
 
 class UnhandledPage(ResumeBlocked):
@@ -1783,6 +1797,14 @@ class HifCore:
                     obs=obs,
                     decision=d,
                 )
+            if not _confirm_on_top(device.screenshot()):
+                # 点固定坐标的キャンセル之前再看一眼：「報酬スキップ」框已经不在（判错了页 / 画面变了）就不点，免得点到别的按钮
+                # （#256 CodeRabbit：OCR 认出的「報酬スキップ」也会走到这里）
+                assert self.s is not None
+                self.s.recover("dialog", "「報酬スキップ」确认框已经不在了，没点キャンセル")
+                self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
+                self._confirm_unknown = 0  # 这次是判错了页，不算「连续出现」
+                return
             device.click(*REWARD_SKIP_CANCEL)
             # 等确认框关掉再返回：DMM 有时 4 秒后才响应，同一个确认框还开着就返回，主循环再看到它会算成「连续出现」停机
             # （qualifyverify4 续跑 14:58）。关掉之后真的又弹出来才算第二次
@@ -1798,10 +1820,8 @@ class HifCore:
         self._confirm_unknown = 0
         act = d.action
         img = device.screenshot()  # 确认框标题连判两帧再点「確定」（同 KAA ProduceInterrupt._check_pdrink_max_confirm）
-        if tpl("InProduce.TextPDrinkMaxConfirmTitle").exists(img) and tpl("InProduce.TextPDrinkMaxConfirmTitle").exists(
-            img := device.screenshot()
-        ):
-            tap("Common.ButtonConfirm", img, device.click)
+        if _confirm_on_top(img) and _confirm_on_top(img := device.screenshot()) and not _tap_reward_skip_confirm(img):
+            logger.warning("「報酬スキップ」确认：没找到「決定」按钮（模板和 OCR 都没认出），这次没点")
         self._skip_incoming_drink = False
         result = self.s.verify(act, page_before="PDRINK_MAX_CONFIRM", taps=[])
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})

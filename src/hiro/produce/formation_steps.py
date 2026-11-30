@@ -96,7 +96,8 @@ def rental_pick(plan: dict | None, attr: str | None, main_attr: str | None = Non
         from hiro.brain.support_select import MAIN_COUNT, rental_scorer
 
         main = attr or main_attr or plan.get("main_attr")
-        scorer = rental_scorer(own, main, (plan.get("idol") or {}).get("plan"))
+        rate = (plan.get("support") or {}).get("method") == "rate"  # 推荐率选法不按 4-2 组，租借格也不要求凑主属性
+        scorer = rental_scorer(own, main, (plan.get("idol") or {}).get("plan"), any_attr=rate)
         # 社区推荐打分全打不上时的退路：对应类型等级最高。自己已有 4 张主属性 → 不要主属性；不足 4 张 → 要主属性
         # （流派由游戏的「プラン適正」勾选挡住）
         n_main = sum((o.get("attr") == main) for o in (plan.get("support") or {}).get("own") or [])

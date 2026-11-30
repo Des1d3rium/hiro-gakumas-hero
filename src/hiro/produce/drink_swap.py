@@ -498,6 +498,7 @@ def skip_incoming(*, sleep_s=_sleep) -> bool:
     认页面：标题「Pドリンク所持上限」模板，或 OCR 读到「手持ち」小标题——列表滚下去时标题不在画面里（Mac h9 11-15：
     标题模板 0.33，三次都没认出页面就停机）。读到「手持ち」时另外核对新饮料一行都没勾（勾了再点「残す」会丢持有的饮料）。"""
     from hiro.produce.ops import ocr_boxes
+    from hiro.vision.pages import reward_skip_on_top
     from hiro.vision.ui_templates import checkbox_checked, find_enabled, tpl
 
     def on_page(im) -> tuple[bool, tuple | None]:
@@ -505,7 +506,7 @@ def skip_incoming(*, sleep_s=_sleep) -> bool:
         return header is not None or tpl("InProduce.TextPDrinkMax").exists(im), header
 
     img = device.screenshot()
-    if tpl("InProduce.TextPDrinkMaxConfirmTitle").exists(img):
+    if reward_skip_on_top(img):
         # 「報酬スキップ」确认已经弹出来了：上一次已经点过「残す」/「離れる」（Mac h8 11-15：点完下一拍还把过渡帧判成 PDRINK_MAX，
         # 处理器又跑一遍，找不到按钮 3 次后停机）。当作已跳过，确认框交给 on_pdrink_max_confirm
         logger.info("饮料满：「報酬スキップ」确认已经弹出，当作已点过")
