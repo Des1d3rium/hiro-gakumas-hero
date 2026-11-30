@@ -530,6 +530,7 @@ func intOr(p *int) string {
 // ---- 面板 ----
 
 func (s *state) panel(c *ui.Context, h plugin.Host) {
+	s.search.load(h) // 「更多设置」收起时也要按存着的考试出牌算摘要和命令（#270 审查：原来只在展开时读）
 	m := modes[s.mode]
 	kit.Section(c, "模式")
 	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
@@ -605,6 +606,7 @@ func (s *state) needIdol() bool {
 
 // startBar 是开局页底部钉住的那一行：这一局是什么（或为什么开始不了）+「开始」。
 func (s *state) startBar(c *ui.Context, h plugin.Host) {
+	s.search.load(h) // 同上：收起「更多设置」直接点开始，也按存着的考试出牌发命令
 	needIdol := s.needIdol()
 	args, label := s.args()
 	live := h.LiveJob() != ""
@@ -645,7 +647,11 @@ func (s *state) moreSummary(mode string, groups []string) string {
 		parts = append(parts, "刷回忆开着")
 	}
 	if a := s.search.args(groups); len(a) == 2 {
-		if row, ok := examSearchRow(mode, map[string]string{"exam-search": a[1], "mode": []string{"qualify", "main"}[s.hifMain]}); ok {
+		flags := map[string]string{"exam-search": a[1], "mode": []string{"qualify", "main"}[s.hifMain]}
+		if s.resume {
+			flags["command"] = "resume" // 接着打 H.I.F：选拔、本战两组都写（#270 审查）
+		}
+		if row, ok := examSearchRow(mode, flags); ok {
 			parts = append(parts, "考试出牌："+row[1])
 		}
 	}

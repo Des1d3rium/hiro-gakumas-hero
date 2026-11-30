@@ -87,7 +87,8 @@ type state struct {
 	plan     *Summary
 	loading  bool
 	err      string
-	noPlan   bool // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
+	noPlan   bool   // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
+	cardSeen string // 没方案时对话里出过的方案卡（Created）：每张只触发一次重读，读回来还是 no_plan 也不会每帧重读
 	scenario int
 	modeSet  bool // 编成页的模式已经按读到的方案定过（或用户自己选过）：不再跟着方案改
 	attr     int  // 0 自动 1 Vo 2 Da 3 Vi
@@ -149,6 +150,9 @@ func New() *plugin.Plugin {
 				}
 				if s.plan != nil && p.Created > s.plan.Created {
 					s.plan, s.err = nil, "" // 对话里出了比面板上更新的方案：面板下次重新读（旧卡不动缓存）
+				}
+				if s.noPlan && p.Created > s.cardSeen { // 面板显示「还没有方案」时对话里生成了一份：重读一次（#270 审查）
+					s.cardSeen, s.noPlan = p.Created, false
 				}
 				kit.Card(c).MaxWidth(620).Children(func() {
 					ui.Text(c, "开局编成方案").FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
@@ -439,11 +443,14 @@ func (s *state) load(h plugin.Host) {
 		return func() {
 			s.loading = false
 			if !r.OK && r.Error != nil && r.Error.Code == "no_plan" {
+				if !s.noPlan {
+					s.genOpen = true // 没方案时「生成设置」缺省展开（只在确认没方案时设一次，用户能收起）
+				}
 				s.err, s.plan, s.noPlan = "", nil, true
 				return
 			}
 			if err != nil {
-				s.err = err.Error()
+				s.err, s.noPlan = err.Error(), false
 				return
 			}
 			s.err, s.plan, s.noPlan = "", &p, false
@@ -519,13 +526,17 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
 	sc := scenarios[s.scenario][0]
 	switch {
-	case s.noPlan: // 还没生成过：说清楚下一步，主按钮是下面的「生成方案」（不在这里再放一个橙色按钮）
-		kit.EmptyState(c, "plan-empty", "还没有编成方案", "选一张偶像卡，点下面的「生成方案」：按排行榜推荐率配好支援卡和回忆，再写入游戏。")
-	case s.err != "":
+	case s.err != "": // 读出错优先显示（#270 审查）
 		kit.Callout(c, "plan-err", kit.CalloutBad, "没读到编成方案", s.err, false, kit.Act{Label: "再读一次", Do: func() {
 			s.err = ""
 			s.load(h)
 		}})
+	case s.noPlan: // 还没生成过：说清楚下一步，主按钮是下面的「生成方案」（不在这里再放一个橙色按钮）
+		kit.EmptyState(c, "plan-empty", "还没有编成方案", "选一张偶像卡，点下面的「生成方案」：按排行榜推荐率配好支援卡和回忆，再写入游戏。")
+		if kit.Ghost(c, "刷新").Key("plan-reload-empty").Clicked() { // 在对话里生成过：点一下读回来
+			s.noPlan = false
+			s.load(h)
+		}
 	case s.plan != nil:
 		view(c, h, s.plan, false)
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
@@ -548,9 +559,6 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		if idol != "" {
 			kit.Note(c, "未选择时沿用当前方案偶像。")
 		}
-	}
-	if !has {
-		s.genOpen = true
 	}
 	kit.Disclosure(c, "plan-gen", "生成设置", s.genSummary(), &s.genOpen, func() {
 		ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() {

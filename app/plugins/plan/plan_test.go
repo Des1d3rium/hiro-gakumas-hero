@@ -2,6 +2,7 @@ package plan
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -326,5 +327,91 @@ func TestPlanEmptyStateAndWriteNextToPlan(t *testing.T) {
 	g, ok2 := tt2.Find("重新生成方案")
 	if !ok1 || !ok2 || w.Bounds.Y > g.Y {
 		t.Errorf("有方案时「写入游戏」紧跟方案（在重新生成之前）：%v %v", w.Bounds, g)
+	}
+}
+
+// #270 审查：面板显示「还没有方案」时对话里生成了一份，方案卡出现就重读一次（每张卡只一次）；读出别的错时显示错误和「再读一次」；
+// 没方案时「生成设置」缺省展开、但用户能收起。
+func TestPlanNoPlanRefreshAndErrors(t *testing.T) {
+	h := plugintest.New(map[string]string{"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}}
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 3000)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("还没有编成方案") {
+		t.Fatalf("先是空状态：%q", tt.Texts())
+	}
+	// 生成设置缺省展开，能收起
+	if !tt.HasText("SP 卡至少：主属性") {
+		t.Errorf("没方案时生成设置缺省展开：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "生成设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("SP 卡至少：主属性") {
+		t.Error("用户收起后要收得起来")
+	}
+	shows := func() int {
+		n := 0
+		for _, c := range h.Calls {
+			if strings.Join(c, " ") == "plan show" {
+				n++
+			}
+		}
+		return n
+	}
+	// 对话里出了方案卡（这时 CLI 还说 no_plan）：只重读一次，不每帧读
+	var card map[string]any
+	_ = json.Unmarshal([]byte(planJSON), &card)
+	cardView := p.Cards["formation"]
+	ct := ui.NewTester(func(c *ui.Context) { cardView(c, h, plugin.Card{"type": "formation", "plan": card}) }, 700, 900)
+	ct.Frame()
+	before := shows()
+	for i := 0; i < 3; i++ {
+		ct.Frame()
+		tt.Frame()
+	}
+	if got := shows() - before; got != 1 {
+		t.Errorf("同一张方案卡只触发一次重读：读了 %d 次", got)
+	}
+	// 再来一张更新的卡，这回读到了方案
+	h.Resp["plan show"] = hiroapi.Result{OK: true, Data: []byte(strings.Replace(planJSON, "2026-11-23 20:00", "2026-11-25 09:00", 1))}
+	card["created"] = "2026-11-25 09:00"
+	ct.Frame()
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("还没有编成方案") || !tt.HasText("生成时间 2026-11-25 09:00") {
+		t.Errorf("对话里生成后面板要读回来：%q", tt.Texts())
+	}
+
+	// 没方案 → 刷新时读出别的错：显示错误和「再读一次」
+	h2 := plugintest.New(map[string]string{"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	h2.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}}
+	p2 := New()
+	tt2 := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p2.Panel(c, h2, "") }), 900, 3000)
+	tt2.Frame()
+	tt2.Frame()
+	h2.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "io", Message: "方案文件读不出来"}}
+	if err := plugintest.ClickButton(tt2, "刷新"); err != nil {
+		t.Fatal(err)
+	}
+	tt2.Frame()
+	tt2.Frame()
+	if !tt2.HasText("方案文件读不出来") || !tt2.HasText("再读一次") || tt2.HasText("还没有编成方案") {
+		t.Errorf("读出别的错要显示错误：%q", tt2.Texts())
+	}
+}
+
+// #270 审查：没方案时（比如生成之后）重读读出别的错：不再算「没方案」，错误显示出来。
+func TestPlanLoadErrorClearsNoPlan(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "io", Message: "方案文件读不出来"}}
+	s := &state{noPlan: true}
+	s.load(h)
+	if s.noPlan || s.err == "" {
+		t.Errorf("读出别的错：noPlan=%v err=%q", s.noPlan, s.err)
 	}
 }
