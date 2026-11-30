@@ -258,7 +258,7 @@ func TestPanelTrustAndResultOnTop(t *testing.T) {
 	m := &Manager{Home: t.TempDir(), Reg: (&pluginRegistry{}).r()}
 	h := plugintest.New(nil)
 	tt := panelTester(m, h)
-	mustText(t, tt, "只装信得过的插件", "能读写你的文件", "先要你同意它的权限", "每次操作游戏也会先问你")
+	mustText(t, tt, "只装信得过的插件", "能读写你的文件", "经初星助手发起的游戏操作", "插件绕开助手自己做的事，助手管不住")
 	m.src = filepath.Join(t.TempDir(), "没有这个目录")
 	tt.Frame()
 	var local ui.AccessInfo // 页面上两个「安装」：点「从文件夹安装」那个（在下面）

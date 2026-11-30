@@ -216,7 +216,7 @@ func TestStorageCleanOldFromTotals(t *testing.T) {
 }
 
 // #275 复核：在跑的局不算「7 天前的」。
-func TestOldJobsSkipRunningAndBusy(t *testing.T) {
+func TestOldJobsSkipRunning(t *testing.T) {
 	d := &storageData{Jobs: []storageJob{
 		{ID: "old", StartedAt: 1795000000, Total: 10, Shots: 8},
 		{ID: "run", StartedAt: 1795000000, Total: 10, Shots: 8, Running: true},
@@ -227,7 +227,6 @@ func TestOldJobsSkipRunningAndBusy(t *testing.T) {
 	if !ids["old"] || ids["run"] || shots != 8 {
 		t.Errorf("在跑的局不选：%v %d", ids, shots)
 	}
-
 }
 
 // #275 复核：总量占比条上真的画出彩色分段（原来色块高度是 0，条上一片空白）。
@@ -239,12 +238,24 @@ func TestStorageBarShowsSegments(t *testing.T) {
 	}
 	img := tt.Image()
 	sc := float32(img.Bounds().Dx()) / 820
-	x := int((r.X + 60) * sc) // 截图占了九成，条的左段就是品牌橙
-	for y := int((r.Y + r.H) * sc); y < int((r.Y+r.H+40)*sc); y++ {
+	same := func(x, y int, want ui.Color) bool {
 		c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
-		if c.R == kit.Brand.R && c.G == kit.Brand.G && c.B == kit.Brand.B {
+		return c.R == want.R && c.G == want.G && c.B == want.B
+	}
+	left, row := int((r.X+60)*sc), -1 // 截图占了九成，条的左段是品牌橙
+	for y := int((r.Y + r.H) * sc); y < int((r.Y+r.H+40)*sc) && row < 0; y++ {
+		if same(left, y, kit.Brand) {
+			row = y
+		}
+	}
+	if row < 0 {
+		t.Fatal("占比条左段没有截图的颜色")
+	}
+	// 同一行往右扫：截图后面要接着日志（Vi，约 4%）——不撑满时只有底色、没有别的分段
+	for x := left; x < img.Bounds().Dx(); x++ {
+		if same(x, row, kit.Vi) {
 			return
 		}
 	}
-	t.Error("占比条上没有彩色分段")
+	t.Error("占比条右段没有日志的颜色")
 }

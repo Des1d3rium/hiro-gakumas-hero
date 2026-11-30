@@ -588,7 +588,7 @@ func TestScanPanelVerbsLastScanAndLive(t *testing.T) {
 	}
 	h.Live = "j1"
 	tt.Frame()
-	if !tt.HasText("有任务在跑，跑完再扫描") {
+	if !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再扫描") {
 		t.Errorf("在跑要写原因：%q", tt.Texts())
 	}
 	for _, name := range []string{"一键全收集", "扫描支援卡"} {
@@ -607,7 +607,7 @@ func TestOverviewEmptyNoCollectWhileBusy(t *testing.T) {
 		tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
 		tt.Frame()
 		tt.Frame()
-		if _, ok := tt.AccessByRole(ui.RoleButton, "一键全收集"); ok || !tt.HasText("有任务在跑，跑完再全收集") {
+		if _, ok := tt.AccessByRole(ui.RoleButton, "一键全收集"); ok || !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再全收集") {
 			t.Errorf("在忙时不给一键全收集：%q", tt.Texts())
 		}
 	}
@@ -615,7 +615,7 @@ func TestOverviewEmptyNoCollectWhileBusy(t *testing.T) {
 	h.Pending_ = true
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "scan") }), 640, 1000)
 	tt.Frame()
-	if a, ok := tt.AccessByRole(ui.RoleButton, "扫描支援卡"); !ok || !a.Disabled {
-		t.Error("在等确认时扫描点不动")
+	if a, ok := tt.AccessByRole(ui.RoleButton, "扫描支援卡"); !ok || !a.Disabled || !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再扫描") {
+		t.Errorf("在等确认时扫描点不动、写清楚先处理确认：%q", tt.Texts())
 	}
 }

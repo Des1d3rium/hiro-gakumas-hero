@@ -651,7 +651,7 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 	live := h.LiveJob() != "" || h.Pending() // 点了到任务真正开始之间也算（#274 复核：原来还能再点，服务器会拒）
 	kit.Note(c, "扫描只读游戏画面，不改数据。开始前让游戏停在首页。")
 	if live { // 点不了要写原因（改后 critique P1）
-		kit.Note(c, "有任务在跑，跑完再扫描。")
+		kit.Note(c, "有任务在跑或在等你确认：先处理完（确认或取消），再扫描。")
 	}
 	// 设计 5.7：一键全收集（首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆 12 组全读），放在最上面
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
@@ -803,8 +803,8 @@ func (s *state) overview(c *ui.Context, h plugin.Host) {
 	}
 	if scanned == 0 {
 		reason := "助手要先读一遍游戏画面，才知道你有哪些卡。游戏要停在首页；全读一遍约 30 分钟，可以中途停下。"
-		if h.LiveJob() != "" || h.Pending() { // 有任务在跑 / 在等确认：不给「一键全收集」，写原因（#274 复核：原来点了服务器回 busy）
-			kit.EmptyState(c, "summary-empty", "库存还是空的", reason+"\n有任务在跑，跑完再全收集。",
+		if h.LiveJob() != "" || h.Pending() { // 有任务在跑 / 在等确认：不给「一键全收集」，写原因（#274 复核、#278 CodeRabbit）
+			kit.EmptyState(c, "summary-empty", "库存还是空的", reason+"\n有任务在跑或在等你确认：先处理完（确认或取消），再全收集。",
 				kit.Act{Label: "去扫描页挑几项", Do: func() { h.OpenPanel("library", "scan") }})
 			return
 		}
