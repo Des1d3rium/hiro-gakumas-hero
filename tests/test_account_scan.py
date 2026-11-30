@@ -39,6 +39,9 @@ def test_parse_profile_real_frame():
 
     pid = account_scan.parse_profile(Frame(cv2.imread(str(PROFILE)), 0).boxes)["producer_id"]
     assert re.fullmatch(r"[A-Z0-9]{8}", pid or "")  # 实机截图里的真实 P-ID 不写进仓库
+    expected = PROFILE.with_suffix(".pid")  # 私有夹具旁边可放一份预期 ID（不进仓库），有就精确比对
+    if expected.exists():
+        assert pid == expected.read_text(encoding="utf-8").strip()
 
 
 def test_run_reads_home_then_profile(monkeypatch):
