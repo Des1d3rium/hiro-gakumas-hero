@@ -291,25 +291,25 @@ func (a *App) batchItems(c *ui.Context, card plugin.Card, items []map[string]any
 		if !ok {
 			e = plugin.Explained{Title: p.Summary, Cost: "需操作游戏"}
 		}
-		ui.Row(c).Key(fmt.Sprintf("batch-%s", p.ID)).Gap(10).Padding(8, 0).AlignItems(ui.Center).
+		ui.Row(c).Key(fmt.Sprintf("batch-%s", p.ID)).Gap(kit.S3).Padding(kit.S3, 0).AlignItems(ui.Center).
 			BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 			ui.Row(c).Size(22, 22).Radius(11).Background(kit.WarnT).Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d", i+1)).FontSize(12).FontWeight(700).TextColor(kit.WarnInk)
+				ui.Text(c, fmt.Sprintf("%d", i+1)).FontSize(kit.FNote).FontWeight(700).TextColor(kit.WarnInk)
 			})
 			if e.Art != "" {
 				kit.Thumb(c, e.Art, 34, 34, 8)
 			}
-			ui.Column(c).Gap(2).Shrink(1).Children(func() {
+			ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 				title := e.Title
 				if e.Subtitle != "" {
 					title += " · " + e.Subtitle
 				}
 				ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Wrap()
-				ui.Text(c, e.Cost).FontSize(11.5).TextColor(kit.Ink3)
+				ui.Text(c, e.Cost).FontSize(kit.FLabel).TextColor(kit.Ink3)
 			})
 			ui.Spacer(c)
 			label := fmt.Sprintf("移除第 %d 项", i+1)
-			if ui.Button(c, "移除").Key("rm-"+p.ID).Label(label).Disabled(busy).FontSize(11.5).TextColor(kit.Ink3).Padding(3, 8).Radius(6).Clicked() && !busy {
+			if ui.Button(c, "移除").Key("rm-"+p.ID).Label(label).Disabled(busy).FontSize(kit.FLabel).TextColor(kit.Ink3).Padding(kit.S1, kit.S3).Radius(kit.R8).Clicked() && !busy {
 				a.removeBatchItem(a.cur, card, i)
 			}
 		})

@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
+	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
@@ -127,7 +128,7 @@ var _ plugin.Host = (*Host)(nil)
 // Panel 把插件面板包成和宿主里一样的竖排容器（测试用）。
 func PanelView(f func(c *ui.Context)) func(c *ui.Context) {
 	return func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(14, 16).Gap(12).Children(func() { f(c) })
+		ui.Column(c).Fill().Padding(kit.S4, kit.S5).Gap(kit.S4).Children(func() { f(c) })
 	}
 }
 
@@ -135,9 +136,9 @@ func PanelView(f func(c *ui.Context)) func(c *ui.Context) {
 func PageView(p *plugin.Plugin, h plugin.Host, route string) func(c *ui.Context) {
 	return func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
-			ui.Scroll(c).Grow(1).Padding(14, 16).Gap(12).Children(func() { p.Panel(c, h, route) })
+			ui.Scroll(c).Grow(1).Padding(kit.S4, kit.S5).Gap(kit.S4).Children(func() { p.Panel(c, h, route) })
 			if p.ActionBar != nil {
-				ui.Column(c).Shrink(0).Padding(8, 16).Children(func() { p.ActionBar(c, h, route) })
+				ui.Column(c).Shrink(0).Padding(kit.S3, kit.S5).Children(func() { p.ActionBar(c, h, route) })
 			}
 		})
 	}
