@@ -147,6 +147,11 @@ func KV(c *ui.Context, k, v string) {
 	})
 }
 
+// Kbd 是一个按键提示（「Esc」「↵」）：细描边的小方块，紧贴它管的按钮（11-30 critique P1-3：原来是漂在按钮之间的灰字）。
+func Kbd(c *ui.Context, key string) ui.Element {
+	return ui.Text(c, key).FontSize(FMicro).FontWeight(600).TextColor(Ink2).Padding(S0, S1).Radius(4).Border(Hair, LineStr).Background(CardBg).Shrink(0)
+}
+
 // Code 是一行等宽命令。
 func Code(c *ui.Context, s string) ui.Element {
 	return ui.Text(c, s).Font(Mono).FontSize(FNote).TextColor(Ink2).Padding(8, 10).Radius(R8).Background(Surface2).Wrap().Selectable()

@@ -9,17 +9,18 @@ import (
 
 // viewState 是界面上的临时状态（不存盘）。
 type viewState struct {
-	panelOpen   bool
-	panelPlugin string
-	panelRoute  string
-	panelFrac   float32 // 面板占窗口宽的比例，0 = 默认 45%
-	list        ui.ListState
-	md          markdown.Options
-	resolving   map[string]bool // 正在确认 / 取消的待确认编号（防重复）
-	inModal     bool            // 正在画页面确认框里的那张卡（不显示「↵」：确认框不接回车）
-	starting    int             // 合并确认里排着的下一项正在发起 / 确认的个数
-	autoOpened  map[string]bool // 已自动打开过游戏运行现状的任务
-	chatPct     float32
+	panelOpen    bool
+	panelPlugin  string
+	panelRoute   string
+	panelFrac    float32 // 面板占窗口宽的比例，0 = 默认 45%
+	list         ui.ListState
+	md           markdown.Options
+	resolving    map[string]bool   // 正在确认 / 取消的待确认编号（防重复）
+	resolvingAct map[string]string // 那一下是确认还是取消（按钮上写「正在开始…」还是「正在取消…」，#277 审查）
+	inModal      bool              // 正在画页面确认框里的那张卡（不显示「↵」：确认框不接回车）
+	starting     int               // 合并确认里排着的下一项正在发起 / 确认的个数
+	autoOpened   map[string]bool   // 已自动打开过游戏运行现状的任务
+	chatPct      float32
 	// 页面模式当前那页（插件 id + route；插件 id 为空 = 首页）
 	pagePlugin string
 	pageRoute  string
