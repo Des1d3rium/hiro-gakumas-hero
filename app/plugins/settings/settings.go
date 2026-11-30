@@ -358,7 +358,7 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	case text == "":
 		text = "未检测连接（点击检测）"
 	}
-	if kit.RowButton(c, "device", text, false).Padding(3, 0).Children(func() {
+	if kit.RowButton(c, "device", text, false).Padding(kit.S0, 0).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(4).Background(dot)
 		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
@@ -369,13 +369,13 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	// 关游戏只有 Windows 能做（DMM / MuMu / 雷电，#123 review：Mac 上每次都报错）
 	closeOn, selfOn := st.CloseGameAfter, st.CloseSelfAfter
 	if CloseGameSupported {
-		ui.Row(c).Key("close-game-after").Gap(8).AlignItems(ui.Center).Padding(3, 0).Children(func() {
+		ui.Row(c).Key("close-game-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &closeOn)
 			ui.Text(c, "跑完关游戏").FontSize(kit.FNote).TextColor(kit.Ink2)
 		}).Tooltip("任务结束（完成或出错）后自动关闭游戏；下次启动前需手动打开游戏")
 	}
 	if s.d.Quit != nil {
-		ui.Row(c).Key("close-self-after").Gap(8).AlignItems(ui.Center).Padding(3, 0).Children(func() {
+		ui.Row(c).Key("close-self-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &selfOn)
 			ui.Text(c, "跑完关助手").FontSize(kit.FNote).TextColor(kit.Ink2)
 		}).Tooltip("任务结束（完成或出错）后自动关闭助手（手动停止时不关闭）")
@@ -393,12 +393,19 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		// G3（11-26）：向导里跳过了 Key，这里还显示「DeepSeek · deepseek-flash」，看着像配好了
 		label = "未配置模型（点击设置）"
 	}
-	if kit.RowButton(c, "model", label, false).Padding(3, 0).Children(func() {
-		ui.Icon(c, kit.IcSparkles).FontSize(12).TextColor(kit.Ink3)
+	if kit.RowButton(c, "model", label, false).Padding(kit.S0, 0).Children(func() {
+		ui.Icon(c, kit.IcSparkles).FontSize(kit.IconS).TextColor(kit.Ink3)
 		ui.Text(c, label).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
 		h.OpenPanel("settings", "model")
 	}
+}
+
+// deviceConnected 是试连过且连上了。
+func (s *S) deviceConnected() bool {
+	s.devMu.Lock()
+	defer s.devMu.Unlock()
+	return s.deviceOK != nil && *s.deviceOK
 }
 
 // gameHint 是没连上游戏时让玩家照着做的一句（按平台写，不写两套）。
@@ -599,14 +606,14 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 		s.connectAuto = false
 	}
 	ui.Row(c).Fill().Background(kit.Bg).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(232).Shrink(0).Background(kit.Side).Padding(22, 18).Gap(6).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 16, 0).Children(func() {
+		ui.Column(c).Width(232).Shrink(0).Background(kit.Side).Padding(kit.S6, kit.S5).Gap(kit.S2).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Children(func() {
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(0, 0, kit.S5, 0).Children(func() {
 				kit.Logo(c, 24)
-				ui.Text(c, "初星助手").FontSize(15).FontWeight(650).TextColor(kit.Ink)
+				ui.Text(c, "初星助手").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 			})
-			ui.Text(c, "初始配置").FontSize(kit.FNote).TextColor(kit.Ink3).Padding(0, 0, 6, 0)
+			ui.Text(c, "初始配置").FontSize(kit.FNote).TextColor(kit.Ink3).Padding(0, 0, kit.S2, 0)
 			for i, st := range steps {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(6, 8).Radius(kit.R8).Background(map[bool]ui.Color{true: kit.BrandT, false: ui.RGBA(0, 0, 0, 0)}[i == s.step]).Children(func() {
+				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S2, kit.S3).Radius(kit.R8).Background(map[bool]ui.Color{true: kit.BrandT, false: ui.Transparent}[i == s.step]).Children(func() {
 					bg, fg := kit.CardBg, kit.Ink3
 					if i < s.step {
 						bg, fg = kit.BrandT, kit.WarnInk
@@ -618,7 +625,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 						if i < s.step {
 							n = "✓"
 						}
-						ui.Text(c, n).FontSize(11.5).FontWeight(600).TextColor(kit.InkOf(fg))
+						ui.Text(c, n).FontSize(kit.FLabel).FontWeight(600).TextColor(kit.InkOf(fg))
 					})
 					ui.Text(c, st).FontSize(kit.FSmall).TextColor(kit.Ink)
 				})
@@ -626,9 +633,9 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 			ui.Spacer(c)
 			kit.Note(c, "所有设置均可在「设置」页随时调整。")
 		})
-		ui.Scroll(c).Grow(1).Padding(32, 40).Gap(14).Children(func() {
-			ui.Column(c).MaxWidth(600).Gap(14).Children(func() {
-				ui.Text(c, steps[s.step]).FontSize(21).FontWeight(700).TextColor(kit.Ink)
+		ui.Scroll(c).Grow(1).Padding(kit.S8, kit.S9).Gap(kit.S4).Children(func() {
+			ui.Column(c).MaxWidth(600).Gap(kit.S4).Children(func() {
+				ui.Text(c, steps[s.step]).FontSize(kit.FTitle).FontWeight(700).TextColor(kit.Ink)
 				switch s.step {
 				case 0:
 					s.envSection(c, h)
@@ -637,12 +644,23 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 					if s.deviceOK == nil && !s.probing && s.probedAt.IsZero() {
 						s.Probe(h)
 					}
-					kit.Note(c, "请先打开游戏并停留在首页。Mac 需在 PlayCover 启用 maaTools；Windows 请保持 DMM 窗口非最小化。")
+					kit.Note(c, gameHint()) // 按平台只写一句（11-30 critique：Mac、Windows 两套说明同时显示）
 					s.deviceLine(c, h)
-					if kit.Secondary(c, "检测连接").Disabled(s.probing).Clicked() {
-						s.Probe(h)
+					// 没连上时「检测连接」是这一步的主按钮，「下一步」降成「先跳过」（11-30 critique：橙色主按钮在引导玩家跳过）
+					if s.deviceConnected() {
+						if kit.Secondary(c, "重新检测").Key("probe").AlignSelf(ui.Start).Disabled(s.probing).Clicked() {
+							s.Probe(h)
+						}
+					} else {
+						label := "检测连接"
+						if s.probing {
+							label = "检测中…"
+						}
+						if kit.PrimaryOff(c, label, s.probing).Key("probe").AlignSelf(ui.Start).Clicked() && !s.probing {
+							s.Probe(h)
+						}
+						kit.Note(c, "暂时连不上也可以先跳过，之后在侧栏底部点击重试。")
 					}
-					kit.Note(c, "暂未连接也可先跳过，稍后在侧栏底部点击重试。")
 				case 2:
 					kit.Note(c, "建议在游戏内「设置 → 声音」将 BGM、语音、音效调至 0（不影响系统音量）。")
 					// N27：原来是勾「我在游戏里关好了」再点「下一步」两下，合成一下
@@ -665,15 +683,25 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				modelReady := s.modelOK || strings.TrimSpace(s.key) != "" || s.d.Settings().HasKeys[s.provider] ||
 					(s.d.Settings().HasKey && s.d.Settings().Provider == s.provider)
 				canNext := []bool{s.boot.Ready, true, s.sound, modelReady && !s.busy, true}[s.step]
-				ui.Row(c).Gap(8).Padding(10, 0, 0, 0).Children(func() {
+				ui.Row(c).Gap(kit.S3).Padding(kit.S3, 0, 0, 0).Children(func() {
 					if s.step > 0 && kit.Secondary(c, "上一步").Clicked() {
 						s.step--
 					}
 					if s.step == 3 && kit.Secondary(c, "跳过").Clicked() {
 						s.step++
 					}
+					skipConnect := s.step == 1 && !s.deviceConnected()
 					if s.step < len(steps)-1 && s.step != 2 { // 「游戏静音」的「已静音，下一步」在正文里
-						if kit.Primary(c, "下一步").Disabled(!canNext).Clicked() && canNext {
+						var next ui.Element
+						if skipConnect {
+							next = kit.Secondary(c, "先跳过").Key("wizard-next")
+						} else {
+							next = kit.PrimaryOff(c, "下一步", !canNext).Key("wizard-next")
+						}
+						if s.step == 3 && !canNext && !s.busy { // 点不了要写原因（11-30 critique）
+							kit.Note(c, "先粘贴 API Key，或点「跳过」")
+						}
+						if next.Clicked() && canNext {
 							if s.step == 3 && !s.modelOK {
 								s.saveAndTest(h, true)
 							} else {
@@ -745,11 +773,12 @@ func (s *S) deviceLine(c *ui.Context, h plugin.Host) {
 	}
 	col := kit.Ink2
 	if s.deviceOK != nil && *s.deviceOK {
-		col = kit.Good
+		col = kit.GoodInk
 	} else if s.deviceOK != nil {
-		col = kit.Bad
+		col = kit.BadInk
 	}
-	ui.Text(c, text).FontSize(kit.FSmall).TextColor(kit.InkOf(col))
+	// 这一行本身点不了：页面上不写「（点击重试）」（那是侧栏底部那行的说法，11-30 critique）
+	ui.Text(c, strings.TrimSuffix(text, "（点击重试）")).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.InkOf(col))
 	if it, ok := s.doctor["platform"]; ok && it.OK != nil && !*it.OK {
 		kit.Note(c, it.Detail+"　"+it.Next)
 		if it.NeedAccessibility {
@@ -782,19 +811,19 @@ func (s *S) deviceLine(c *ui.Context, h plugin.Host) {
 func (s *S) envSection(c *ui.Context, h plugin.Host) {
 	b := s.boot
 	if b.Ready {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, kit.IcCheck).FontSize(14).TextColor(kit.GoodInk)
+		ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(kit.GoodInk)
 			ui.Text(c, "运行环境已就绪").FontSize(kit.FSmall).TextColor(kit.Ink)
 		})
 		s.ocrLine(c)
 		s.behindLine(c, h)
 		if n := len(s.bootLines); n > 0 { // 「更新运行环境」的进度和结果（装好的时候没有别的输出，G5）
-			ui.Text(c, strings.Join(s.bootLines[max(0, n-12):], "\n")).Font(kit.Mono).FontSize(11).TextColor(kit.Ink2).Padding(10).Radius(kit.R8).Background(kit.Surface2).Wrap()
+			ui.Text(c, strings.Join(s.bootLines[max(0, n-12):], "\n")).Font(kit.Mono).FontSize(kit.FTag).TextColor(kit.Ink2).Padding(kit.S3).Radius(kit.R8).Background(kit.Surface2).Wrap()
 		}
 		if !s.booting {
 			s.dataSection(c, h)
 		}
-		if kit.Secondary(c, "更新资料库").Disabled(s.busy).Clicked() {
+		if kit.Secondary(c, "更新资料库").AlignSelf(ui.Start).Disabled(s.busy).Clicked() {
 			s.busy = true
 			h.Go(func() func() {
 				r := h.Call(context.Background(), []string{"catalog", "sync"})
@@ -826,7 +855,7 @@ func (s *S) envSection(c *ui.Context, h plugin.Host) {
 		s.Recheck(h)
 	}
 	if n := len(s.bootLines); n > 0 {
-		ui.Text(c, strings.Join(s.bootLines[max(0, n-30):], "\n")).Font(kit.Mono).FontSize(11).TextColor(kit.Ink2).Padding(10).Radius(kit.R8).Background(kit.Surface2).Wrap()
+		ui.Text(c, strings.Join(s.bootLines[max(0, n-30):], "\n")).Font(kit.Mono).FontSize(kit.FTag).TextColor(kit.Ink2).Padding(kit.S3).Radius(kit.R8).Background(kit.Surface2).Wrap()
 	}
 }
 
@@ -978,9 +1007,9 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		ids = append(ids, p.ID)
 	}
 	ids = append(ids, "codex", "claude", "none")
-	ui.Row(c).Gap(6).Wrap().Children(func() {
+	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
 		for _, id := range ids {
-			b := ui.Button(c, ProviderLabel(id)).Key("prov-"+id).FontSize(kit.FNote).Padding(4, 10).Radius(99)
+			b := ui.Button(c, ProviderLabel(id)).Key("prov-"+id).FontSize(kit.FNote).Padding(kit.S1, kit.S3).Radius(99)
 			if id == s.provider {
 				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
 			} else {
@@ -1006,14 +1035,14 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 			ui.TextInput(c, &s.baseURL).Placeholder("https://…/v1").FontSize(kit.FSmall)
 		}
 		kit.Section(c, "模型")
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(kit.S3).Children(func() {
 			ui.TextInput(c, &s.model).Placeholder("模型名，如 deepseek-chat").FontSize(kit.FSmall).Grow(1)
 			if kit.Secondary(c, "获取列表").Disabled(s.busy).Clicked() {
 				s.listModels(h)
 			}
 		})
 		if len(s.models) > 0 {
-			ui.Row(c).Gap(6).Wrap().Children(func() {
+			ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
 				for _, m := range s.models {
 					if kit.Ghost(c, m).Key("m-" + m).Clicked() {
 						s.model = m
@@ -1029,12 +1058,13 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		}
 		ui.TextInput(c, &s.key).Password().Placeholder(ph).FontSize(kit.FSmall).Label("API Key")
 		if p.KeyURL != "" {
-			kit.Note(c, "获取地址："+p.KeyURL)
+			kit.Note(c, "获取地址："+p.KeyURL).Selectable() // 能选中复制
 		}
 		kit.Note(c, "API Key 仅保存在本机，不会上传或写入日志。")
 	}
-	ui.Row(c).Gap(8).Children(func() {
-		if kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
+	ui.Row(c).Gap(kit.S3).Children(func() {
+		// 向导里「下一步」本身会保存并测试：不再放第二个橙色按钮（11-30 critique）
+		if s.d.Settings().WizardDone && kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
 			s.saveModel()
 		}
 		if kit.Secondary(c, "测试连接").Disabled(s.busy).Clicked() {
@@ -1136,7 +1166,7 @@ func (s *S) secretsSection(c *ui.Context, h plugin.Host) {
 	for _, sc := range secrets {
 		name, label := sc[0], sc[1]
 		v := s.secretVals[name]
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.Ink).Width(64)
 			ph := "未保存"
 			if s.secretSet[name] {
@@ -1200,9 +1230,9 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		{"game", "游戏与账号"},
 		{"env", "运行环境"},
 	}
-	ui.Row(c).Gap(6).Wrap().Padding(0, 0, 4, 0).Children(func() {
+	ui.Row(c).Gap(kit.S2).Wrap().Padding(0, 0, kit.S1, 0).Children(func() {
 		for i, t := range tabs {
-			b := ui.Button(c, t.label).Key("settings-tab-"+t.key).FontSize(kit.FNote).Padding(5, 12).Radius(99)
+			b := ui.Button(c, t.label).Key("settings-tab-"+t.key).FontSize(kit.FNote).Padding(kit.S1, kit.S4).Radius(99)
 			if i == s.tab {
 				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
 			} else {
@@ -1218,38 +1248,38 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 	}
 	switch s.tab {
 	case 0:
-		ui.Text(c, "界面").FontSize(15).FontWeight(650).TextColor(kit.Ink)
+		ui.Text(c, "界面").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.openInSection(c)
-		ui.Text(c, "操作权限").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "操作权限").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.permNote(c)
-		ui.Text(c, "培育").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "培育").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.produceSection(c)
-		ui.Text(c, "扫描").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "扫描").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.scanSection(c)
-		ui.Text(c, "存储空间").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "存储空间").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		kit.Note(c, "对局截图默认不保存。占用统计、按任务删除见「存储空间」页。")
 		if kit.Secondary(c, "打开存储空间").Key("open-storage").Clicked() {
 			h.OpenPanel("settings", "storage")
 		}
 	case 1:
-		ui.Text(c, "AI 模型").FontSize(15).FontWeight(650).TextColor(kit.Ink)
+		ui.Text(c, "AI 模型").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		kit.Note(c, "用于 AI 助手对话及培育疑难决策；不配置亦可正常使用全部页面功能。")
 		s.modelSection(c, h)
 	case 2:
-		ui.Text(c, "游戏连接").FontSize(15).FontWeight(650).TextColor(kit.Ink)
+		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.deviceLine(c, h)
 		if kit.Secondary(c, "检测连接").Key("probe").Disabled(s.probing || h.LiveJob() != "").Clicked() {
 			s.Probe(h)
 		}
-		ui.Text(c, "游戏账号密码（可选）").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "游戏账号密码（可选）").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.secretsSection(c, h)
 		if s.d.StationPanel != nil {
 			s.d.StationPanel(c, h)
 		}
 	case 3:
-		ui.Text(c, "版本与更新").FontSize(15).FontWeight(650).TextColor(kit.Ink)
+		ui.Text(c, "版本与更新").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.updateSection(c, h)
-		ui.Text(c, "运行环境").FontSize(15).FontWeight(650).TextColor(kit.Ink).Padding(10, 0, 0, 0)
+		ui.Text(c, "运行环境").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		if s.boot == nil {
 			s.boot = &BootStatus{}
 			s.Recheck(h)
@@ -1257,7 +1287,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		s.envSection(c, h)
 		// 游戏数据正在更新时也不能重装：重装会换掉 .venv，还会撞上 hiro data update 的锁（#230 复审）
 		reBusy := s.booting || s.data.updating
-		if s.boot.Ready && kit.Secondary(c, "重装运行环境").Key("reinstall").Disabled(reBusy).Clicked() && !reBusy {
+		if s.boot.Ready && kit.Secondary(c, "重装运行环境").Key("reinstall").AlignSelf(ui.Start).Disabled(reBusy).Clicked() && !reBusy {
 			if err := s.d.BootReset(); err == nil {
 				s.boot.Ready = false
 				s.installEnv(h)
@@ -1282,7 +1312,7 @@ func (s *S) openInSection(c *ui.Context) {
 	if st.OpenIn == "chat" {
 		i = 1
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "启动默认页").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		c.Key("open-in")
 		ui.Segmented(c, &i, "首页", "AI 助手")
@@ -1323,7 +1353,7 @@ func (s *S) produceSection(c *ui.Context) {
 			wi = i
 		}
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Key("user-wait").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Key("user-wait").Children(func() {
 		ui.Text(c, "最长等待").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Segmented(c, &wi, userWaits[0][1], userWaits[1][1], userWaits[2][1], userWaits[3][1], userWaits[4][1])
 	})
@@ -1366,7 +1396,7 @@ func (s *S) produceSection(c *ui.Context) {
 	if n, err := strconv.Atoi(st.RetryMax); err == nil && n >= 0 && n <= 3 {
 		retry = n
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Key("retry-max").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Key("retry-max").Children(func() {
 		ui.Text(c, "最多再挑战").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Segmented(c, &retry, "0 次", "1 次", "2 次", "3 次")
 	})

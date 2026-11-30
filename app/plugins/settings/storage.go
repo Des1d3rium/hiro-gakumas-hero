@@ -184,8 +184,8 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	if st.data == nil && st.err == "" {
 		s.loadStorage(h)
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "存储空间").FontSize(17).FontWeight(650).TextColor(kit.Ink).Grow(1)
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "存储空间").FontSize(kit.FHead).FontWeight(650).TextColor(kit.Ink).Grow(1)
 		if kit.Ghost(c, "刷新").Key("storage-reload").Disabled(st.loading).Clicked() {
 			st.data = nil
 		}
@@ -212,8 +212,8 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 			cache = x.Bytes
 		}
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("storage-cache").Children(func() {
-		ui.Column(c).Gap(2).Grow(1).Basis(220).Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("storage-cache").Children(func() {
+		ui.Column(c).Gap(kit.S0).Grow(1).Basis(220).Children(func() {
 			ui.Text(c, "缓存 · "+SizeText(cache)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 			ui.Text(c, "识别用的索引，删了下次用到时重建").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		})
@@ -226,13 +226,13 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 
 func (s *S) storageTotals(c *ui.Context, d *storageData) {
 	kit.Card(c).Key("storage-total").Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, "一共占了").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
-			ui.Text(c, SizeText(d.Total)).FontSize(20).FontWeight(700).TextColor(kit.Ink)
+			ui.Text(c, SizeText(d.Total)).FontSize(kit.FTitle).FontWeight(700).TextColor(kit.Ink)
 		})
 		ui.Text(c, "放在 "+d.Home).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap().Selectable()
 		if d.Total > 0 {
-			ui.Row(c).Height(12).Radius(6).Clip().Background(kit.Surface2).Margin(6, 0).
+			ui.Row(c).Height(12).Radius(6).Clip().Background(kit.Surface2).Margin(kit.S2, 0).
 				Label("各类内容占的比例").Children(func() {
 				for _, x := range d.Categories {
 					if x.Bytes*400 < d.Total { // 不到 0.25% 的不画（画出来也看不见）
@@ -248,10 +248,10 @@ func (s *S) storageTotals(c *ui.Context, d *storageData) {
 			if m.del {
 				fg, bg = kit.WarnInk, kit.WarnT
 			}
-			ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(5, 0).Key("cat-" + x.ID).Children(func() {
-				ui.Box(c).Width(10).Height(10).Radius(3).Margin(4, 0, 0, 0).Background(m.color)
-				ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Padding(kit.S1, 0).Key("cat-" + x.ID).Children(func() {
+				ui.Box(c).Width(10).Height(10).Radius(3).Margin(kit.S1, 0, 0, 0).Background(m.color)
+				ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
+					ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, m.name).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 						kit.Tag(c, m.tag, fg, bg)
 					})
@@ -286,7 +286,7 @@ func (s *S) storagePrefs(c *ui.Context) {
 	st := cur
 	kit.Section(c, "保存什么")
 	shots := choiceIndex(cur.Shots, shotChoices, 0)
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("shots").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("shots").Children(func() {
 		ui.Text(c, "对局截图").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Segmented(c, &shots, "不保存（缺省）", "保留最近 7 天", "全部保存（开发用）")
 	})
@@ -296,21 +296,21 @@ func (s *S) storagePrefs(c *ui.Context) {
 		ui.Checkbox(c, &keepErr, "截图不保存时，停机、出错还是留下最后 30 张画面（约 8 MB，查问题用）")
 	})
 	daily := choiceIndex(cur.DailyShots, shotChoices, 0)
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("daily-shots").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("daily-shots").Children(func() {
 		ui.Text(c, "日常截图").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Segmented(c, &daily, "不保存（缺省）", "保留最近 7 天", "全部保存")
 	})
 	logOpts := []string{"7 天", "30 天", "一直留着"}
 	logVals := []string{"7", "", "0"}
 	logSel := logOpts[choiceIndex(cur.LogDays, logVals, 1)]
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("log-days").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("log-days").Children(func() {
 		ui.Text(c, "运行日志保留").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Select(c, &logSel, logOpts).Label("运行日志保留")
 	})
 	capOpts := []string{"1 GB", "2 GB（缺省）", "5 GB", "10 GB", "20 GB", "不自动清理"}
 	capVals := []string{"1", "", "5", "10", "20", "0"}
 	capSel := capOpts[choiceIndex(cur.StorageCap, capVals, 1)]
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("storage-cap").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("storage-cap").Children(func() {
 		ui.Text(c, "自动清理上限").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Select(c, &capSel, capOpts).Label("自动清理上限")
 	})
@@ -351,7 +351,7 @@ func (s *S) storagePrefs(c *ui.Context) {
 func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 	st := &s.storage
 	kit.Section(c, "按任务看")
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("storage-filter").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("storage-filter").Children(func() {
 		before := st.kind
 		ui.Segmented(c, &st.kind, storageKinds...)
 		if st.kind != before {
@@ -397,7 +397,7 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 			}
 		}
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Padding(8, 10).Radius(10).Background(kit.Side).Key("storage-bar").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S3, kit.S3).Radius(10).Background(kit.Side).Key("storage-bar").Children(func() {
 		ui.Text(c, fmt.Sprintf("已选 %d 项 · 截图 %s · 合计 %s", n, SizeText(shots), SizeText(total))).FontSize(kit.FSmall).TextColor(kit.Ink).Grow(1)
 		if kit.Secondary(c, "只删截图").Key("storage-del-shots").Disabled(n == 0 || st.busy).Clicked() {
 			st.ask, st.askOpen = "shots", true
@@ -439,7 +439,7 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 func (s *S) storageRow(c *ui.Context, j storageJob) {
 	st := &s.storage
 	on := st.sel[j.ID]
-	row := ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(6, 4).Radius(8).Key("job-" + j.ID)
+	row := ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S2, kit.S1).Radius(8).Key("job-" + j.ID)
 	if on {
 		row = row.Background(kit.Surface2)
 	}
@@ -455,8 +455,8 @@ func (s *S) storageRow(c *ui.Context, j storageJob) {
 				}
 			})
 		})
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(160).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Basis(160).Children(func() {
+			ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, labels.Title(j.Summary)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
 				switch {
 				case j.Running:

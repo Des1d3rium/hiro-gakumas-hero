@@ -179,7 +179,11 @@ func (s *S) dataSection(c *ui.Context, h plugin.Host) {
 	if d.check != nil {
 		cur = d.check.Current.label()
 	}
-	ui.Row(c).Key("data-row").Gap(8).AlignItems(ui.Center).Children(func() {
+	if d.check != nil && d.check.Current.Short == "" && d.check.Current.Commit == "" && !d.updating {
+		// 没装：写后果和下一步（11-30 critique：只写「未安装」，没说缺了会怎样）
+		kit.Callout(c, "data-missing", kit.CalloutWarn, "游戏数据还没装", "资料库、编成方案和考试模拟都要用它。点下面的「检查数据更新」下载。", false)
+	}
+	ui.Row(c).Key("data-row").Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "游戏数据："+cur).FontSize(kit.FSmall).TextColor(kit.Ink)
 		label := "检查数据更新" // 和上面「版本与更新」的「检查更新」分开（同一页两个同名按钮分不清）
 		if d.checking {
@@ -196,7 +200,7 @@ func (s *S) dataSection(c *ui.Context, h plugin.Host) {
 		if len(lines) == 0 {
 			lines = []string{"准备更新…"}
 		}
-		ui.Text(c, strings.Join(lines[max(0, len(lines)-6):], "\n")).Font(kit.Mono).FontSize(11).TextColor(kit.Ink2).Padding(10).Radius(kit.R8).Background(kit.Surface2).Wrap()
+		ui.Text(c, strings.Join(lines[max(0, len(lines)-6):], "\n")).Font(kit.Mono).FontSize(kit.FTag).TextColor(kit.Ink2).Padding(kit.S3).Radius(kit.R8).Background(kit.Surface2).Wrap()
 		kit.Primary(c, "更新中…").Key("data-update").Disabled(true)
 		return
 	case d.failed != "":
@@ -255,7 +259,7 @@ func (s *S) dataFooter(c *ui.Context, h plugin.Host) {
 		return
 	}
 	text := "有新的游戏数据"
-	if kit.RowButton(c, "data-new", text, false).Padding(3, 0).Children(func() {
+	if kit.RowButton(c, "data-new", text, false).Padding(kit.S0, 0).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand)
 		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 	}).Clicked() {

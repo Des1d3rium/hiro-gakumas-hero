@@ -1008,3 +1008,36 @@ func TestChecksGameStates(t *testing.T) {
 		t.Errorf("任务在跑不检测：%+v", g)
 	}
 }
+
+// 11-30 界面美化：向导「连接游戏」没连上时主按钮是检测连接、下一步降成「先跳过」（照样能往下走）；
+// 「配置模型」这一步只有一个橙色按钮（不再有「保存」），没填 Key 时写为什么点不了。
+func TestWizardPolish(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[{"id":"platform","ok":false,"detail":"没找到游戏窗口"}]}`})
+	s := New(f.deps())
+	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+	tt.Frame()
+	s.step = 1
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if !tt.HasText("检测连接") || !tt.HasText("先跳过") || tt.HasText("下一步") {
+		t.Fatalf("没连上：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "先跳过"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.step != 2 {
+		t.Errorf("先跳过要往下走：第 %d 步", s.step)
+	}
+	s.step, s.key = 3, ""
+	tt.Frame()
+	exact := false
+	for _, x := range tt.Texts() {
+		exact = exact || x == "保存"
+	}
+	if exact || !tt.HasText("先粘贴 API Key，或点「跳过」") {
+		t.Errorf("配置模型：%q", tt.Texts())
+	}
+}
