@@ -73,7 +73,7 @@ func (a *App) PollJobs() {
 	call := a.d.Call
 	a.d.Run.Go(func() func() {
 		var st statusData
-		_ = call(a.ctx, []string{"run", "status"}).Decode(&st)
+		stErr := call(a.ctx, []string{"run", "status"}).Decode(&st)
 		got := map[string]eventsData{}
 		seen := map[string]bool{}
 		read := func(id string, next int) {
@@ -100,16 +100,23 @@ func (a *App) PollJobs() {
 		}
 		return func() {
 			a.polling = false
+			if stErr == nil { // 首页的「上一局」「最近」：读失败时留着上次的
+				a.recent, a.recentOK = sortedRecent(st.Recent), true
+			}
 			before := map[string]string{}
 			for id, v := range a.jobs {
 				before[id] = v.State
 			}
-			a.live = ""
-			jobs := append([]plugin.Job{}, st.Recent...)
-			if st.Current != nil {
-				jobs = append(jobs, *st.Current)
-				if plugin.LiveStates[st.Current.State] {
-					a.live = st.Current.ID
+			// run status 读失败时不动在跑的任务和任务表（#262 审查：原来清空 a.live，在跑的首页闪回「空闲」、亮出「开始」）
+			var jobs []plugin.Job
+			if stErr == nil {
+				a.live = ""
+				jobs = append([]plugin.Job{}, st.Recent...)
+				if st.Current != nil {
+					jobs = append(jobs, *st.Current)
+					if plugin.LiveStates[st.Current.State] {
+						a.live = st.Current.ID
+					}
 				}
 			}
 			for i := range jobs {

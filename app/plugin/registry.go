@@ -166,3 +166,14 @@ func (r *Registry) Overlays(c *ui.Context, h Host) {
 		}
 	}
 }
+
+// Checks 收齐各插件报给首页的准备状态。
+func (r *Registry) Checks(h Host) []Check {
+	var out []Check
+	for _, p := range r.All() {
+		if p.Checks != nil {
+			out = append(out, p.Checks(h)...)
+		}
+	}
+	return out
+}

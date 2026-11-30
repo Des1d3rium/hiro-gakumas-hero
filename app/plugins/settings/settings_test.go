@@ -982,3 +982,29 @@ func TestWizardAccessibilityRecheckStopsAfterWait(t *testing.T) {
 		t.Fatalf("点了按钮后应重新开始重测：%d", len(pending))
 	}
 }
+
+// 11-30 首页：游戏连接的准备状态。刚打开还没结果时不给下一步（首页不闪「第一次用」）；没连上后再检测写「检测中」。
+func TestChecksGameStates(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	s := New(Deps{Settings: func() Settings { return Settings{Provider: "deepseek", HasKey: true} }})
+	g := s.checks(h)[0]
+	if g.OK || g.Fix != "" {
+		t.Errorf("还没结果：%+v", g)
+	}
+	no := false
+	s.deviceOK = &no
+	s.probedAt = h.Now()
+	g = s.checks(h)[0]
+	if g.OK || g.Fix != "检测连接" || g.Busy || !strings.HasPrefix(g.Value, "刚检测过，还是没连上") {
+		t.Errorf("没连上：%+v", g)
+	}
+	s.probing = true
+	g = s.checks(h)[0]
+	if g.OK || g.Fix != "检测连接" || !g.Busy {
+		t.Errorf("再检测中：%+v", g)
+	}
+	h.Live = "j1"
+	if g = s.checks(h)[0]; !g.OK {
+		t.Errorf("任务在跑不检测：%+v", g)
+	}
+}

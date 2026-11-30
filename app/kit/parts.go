@@ -14,6 +14,22 @@ func Primary(c *ui.Context, label string) ui.Element {
 	return ui.PrimaryButton(c, label).FontSize(FSmall).FontWeight(600).Padding(7, 14).Radius(9)
 }
 
+// PrimaryLook 是长得和 Primary 一样、但自己不接点击的块：放在整张可点的卡里当「这一下就是主操作」的标记
+// （按钮里不能再套按钮，11-30 首页空闲态）。
+func PrimaryLook(c *ui.Context, label string) ui.Element {
+	return ui.Text(c, label).FontSize(FSmall).FontWeight(600).TextColor(OnPrim).Background(Primary_).Padding(7, 14).Radius(9).Shrink(0).SingleLine()
+}
+
+// PrimaryOff 是主按钮；off 时换成读得清的灰按钮（Surface2 底 + Ink2 字 + 描边），不再整体半透明
+// （11-30 critique：禁用的橙按钮白字约 1.5:1，看不出写的是什么）。点不了的原因写在按钮旁边。
+func PrimaryOff(c *ui.Context, label string, off bool) ui.Element {
+	if !off {
+		return Primary(c, label)
+	}
+	return ui.Button(c, label).FontSize(FSmall).FontWeight(600).Padding(7, 14).Radius(9).Background(Surface2).Border(Hair, LineStr).
+		TextColor(Ink2).Disabled(true).DimDisabled(false)
+}
+
 // Secondary 是描边按钮。
 func Secondary(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, label).FontSize(FSmall).Padding(7, 12).Radius(9).Background(CardBg).Border(Hair, LineStr).TextColor(Ink)
@@ -99,7 +115,9 @@ func StatePillOf(c *ui.Context, kind, state string) {
 // KV 是「键 值」一行（确认卡、设置）。
 func KV(c *ui.Context, k, v string) {
 	ui.Row(c).Gap(12).Children(func() {
-		ui.Text(c, k).FontSize(12.5).TextColor(Ink3).Width(44).Shrink(0)
+		// 键列定宽 64（四个字放得下），同一组的值左边缘对齐；更长的键省略、悬停看全名
+		// （11-30：原来定宽 44 把「竞赛对手」折成两行；#262 审查：改成 MinWidth 后同组值对不齐）
+		ui.Text(c, k).FontSize(FLabel).TextColor(Ink3).Width(64).Shrink(0).SingleLine().Ellipsis("…").Tooltip(k)
 		ui.Text(c, v).FontSize(FSmall).TextColor(Ink).Wrap()
 	})
 }

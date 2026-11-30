@@ -82,7 +82,10 @@ type App struct {
 	pageSessionKey string // 页面模式里上一次算 PanelSession 时显示的插件页（插件 + 路由）
 
 	jobs     map[string]*plugin.JobView
-	live     string // 活着的任务编号
+	live     string          // 活着的任务编号
+	recent   []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
+	recentOK bool            // 读到过一次 run status
+	homeSeen map[string]bool // 首页上点过「知道了」的出错任务
 	polling  bool
 	hidden   atomic.Bool // 窗口隐藏（轮询降速）
 	busyJobs atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
