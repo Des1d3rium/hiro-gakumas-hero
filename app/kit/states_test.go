@@ -320,3 +320,60 @@ func TestCalloutBodySelectable(t *testing.T) {
 		t.Errorf("正文要能选中复制：剪贴板 %q", got)
 	}
 }
+
+// 11-30 界面美化收尾：kit 外不写数字字号、数字间距和颜色（字号走 F*、间距走 S*、图标走 Icon*、颜色走 kit 色表），
+// 免得一处处又长回来。0 不算（不是魔法数）。
+func TestNoLiteralSizesOrColorsOutsideKit(t *testing.T) {
+	sized := map[string]bool{"FontSize": true, "Padding": true, "Gap": true, "GapX": true, "GapY": true, "Margin": true}
+	literal := func(e ast.Expr) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok {
+			e = u.X
+		}
+		lit, ok := e.(*ast.BasicLit)
+		return ok && (lit.Kind == token.INT || lit.Kind == token.FLOAT) && strings.Trim(lit.Value, "0.") != ""
+	}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "kit" || d.Name() == "build" || d.Name() == "scripts" || strings.HasPrefix(d.Name(), ".")) && path != ".." {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "ui" && (sel.Sel.Name == "Hex" || sel.Sel.Name == "RGB" || sel.Sel.Name == "RGBA") {
+				t.Errorf("%s 颜色要用 kit 色表：ui.%s(…)", fset.Position(call.Pos()), sel.Sel.Name)
+				return true
+			}
+			if !sized[sel.Sel.Name] {
+				return true
+			}
+			for _, a := range call.Args {
+				if literal(a) {
+					t.Errorf("%s %s 里写了数字，要用 kit 的档位（F* / S* / Icon*）", fset.Position(call.Pos()), sel.Sel.Name)
+					break
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

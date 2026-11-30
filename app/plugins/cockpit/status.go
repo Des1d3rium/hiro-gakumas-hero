@@ -166,7 +166,7 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	case plays(v) && wide:
 		if len(pageRows(v, v.Live())) > 0 {
 			block(c, "步骤记录", func() {
-				ui.Column(c).Margin(0, -6).Children(func() { s.streamBefore(c, id, v, PageStreamSteps, v.Live()) })
+				ui.Column(c).Margin(0, -kit.S2).Children(func() { s.streamBefore(c, id, v, PageStreamSteps, v.Live()) })
 			})
 		}
 	case plays(v):
@@ -634,7 +634,7 @@ func logRows(v *plugin.JobView, n int) []plugin.JobEvent {
 }
 
 func logList(c *ui.Context, rows []plugin.JobEvent) {
-	ui.Column(c).Gap(kit.S0).Margin(0, -6).Children(func() {
+	ui.Column(c).Gap(kit.S0).Margin(0, -kit.S2).Children(func() { // 负边距抵掉行内 S2 内边距，字和标题对齐
 		for _, e := range rows {
 			ui.Row(c).Gap(kit.S3).Padding(kit.S2, kit.S2).Radius(kit.R8).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, labels.Clock(e.T)).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(36).Shrink(0)
