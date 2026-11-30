@@ -1025,7 +1025,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 				b = b.Background(kit.CardBg).TextColor(kit.Ink2).Border(kit.Hair, kit.Line)
 			}
 			if b.Clicked() {
-				s.provider, s.models = id, nil
+				s.provider, s.models, s.copiedURL = id, nil, "" // 换服务商：「已复制」复原（#271 复审）
 				if p, ok := s.preset(id); ok {
 					s.model = p.DefaultModel
 				}
@@ -1078,6 +1078,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 				if kit.Ghost(c, label).Key("copy-key-url").Label("复制获取地址").Clicked() {
 					c.WriteClipboard(p.KeyURL)
 					s.copiedURL = p.KeyURL
+					c.Announce("已复制获取地址") // 读屏用户也听得到（#271 CodeRabbit）
 				}
 			})
 		}

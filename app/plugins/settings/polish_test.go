@@ -114,7 +114,9 @@ func TestWizardKeyURLOpens(t *testing.T) {
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
 	d := f.deps()
-	d.Providers = func() []Preset { return []Preset{{ID: "deepseek", DefaultModel: "deepseek-chat", KeyURL: url}} }
+	d.Providers = func() []Preset {
+		return []Preset{{ID: "deepseek", DefaultModel: "deepseek-chat", KeyURL: url}, {ID: "kimi", DefaultModel: "kimi-k2", KeyURL: "https://platform.example.com/kimi"}}
+	}
 	s := New(d)
 	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
 	tt.Frame()
@@ -137,6 +139,17 @@ func TestWizardKeyURLOpens(t *testing.T) {
 	tt.Frame()
 	if tt.Clipboard() != url || !tt.HasText("已复制") {
 		t.Errorf("「复制」要把地址放进剪贴板：%q", tt.Clipboard())
+	}
+	if an := tt.Announcements(); len(an) == 0 || an[len(an)-1] != "已复制获取地址" {
+		t.Errorf("复制后要播报给读屏：%v", an)
+	}
+	// 换一家服务商：「已复制」复原（#271 复审）
+	if err := plugintest.ClickButton(tt, ProviderLabel("kimi")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已复制") {
+		t.Errorf("换服务商后不该还写已复制：%q", tt.Texts())
 	}
 }
 
