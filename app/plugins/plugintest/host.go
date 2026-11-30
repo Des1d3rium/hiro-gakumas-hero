@@ -113,6 +113,18 @@ func PanelView(f func(c *ui.Context)) func(c *ui.Context) {
 	}
 }
 
+// PageView 像页面外框那样画一个插件的一页：Panel 在上，ActionBar（有的话）钉在下面。
+func PageView(p *plugin.Plugin, h plugin.Host, route string) func(c *ui.Context) {
+	return func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Scroll(c).Grow(1).Padding(14, 16).Gap(12).Children(func() { p.Panel(c, h, route) })
+			if p.ActionBar != nil {
+				ui.Column(c).Shrink(0).Padding(8, 16).Children(func() { p.ActionBar(c, h, route) })
+			}
+		})
+	}
+}
+
 // ClickButton 按读屏看到的按钮名字点（名字和别的文字重了时用，比 Tester.Click 准）。
 func ClickButton(tt *ui.Tester, name string) error {
 	a, ok := tt.AccessByRole(ui.RoleButton, name)

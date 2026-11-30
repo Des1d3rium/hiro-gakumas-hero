@@ -228,10 +228,13 @@ def _show(a: dict) -> dict:
         plan, path = found
         return {**summarize(plan), "path": str(path)}
     path = paths.plan_path(home)
+    if not path.exists():
+        raise CliError("no_plan", "尚未生成编成方案", "请前往「编成方案」页生成方案")
     try:
         plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise CliError("no_plan", "尚未生成编成方案", "请前往「编成方案」页生成方案") from None
+        # 文件在、但读不出来：不算「没方案」（编成方案页会画成「还没有方案」引导重新生成，覆盖掉它，#270 CodeRabbit）
+        raise CliError("plan_unreadable", "编成方案文件读不出来", f"重新生成会覆盖它；要留着先备份 {path}") from None
     return {**summarize(plan), "path": str(path)}
 
 

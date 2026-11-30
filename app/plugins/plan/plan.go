@@ -87,12 +87,17 @@ type state struct {
 	plan     *Summary
 	loading  bool
 	err      string
+	noPlan   bool   // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
+	genInit  bool   // 「生成设置」已按「没方案」缺省展开过一次：之后刷新、重读都不再动用户的收起（#270 复审）
+	cardSeen string // 没方案时对话里出过的方案卡（Created）：每张只触发一次重读，读回来还是 no_plan 也不会每帧重读
 	scenario int
 	modeSet  bool // 编成页的模式已经按读到的方案定过（或用户自己选过）：不再跟着方案改
 	attr     int  // 0 自动 1 Vo 2 Da 3 Vi
 	spMain   int  // 主属性 SP 卡至少几张（缺省 2）
 	spSub    int  // 副属性 SP 卡至少几张（缺省 1）
 	busy     bool
+	genOpen  bool   // 「生成设置」展开了（没有方案时自动展开）
+	genErr   string // 生成时的错误（编成号写错等）：写在生成按钮旁边，不放页顶
 	// 重新出方案时填的编成号（CodeRabbit #88：按钮路径也要能补编成号）；slots 是读过的编成位现状
 	supSet, memSet string
 	slots          []slotRow
@@ -147,6 +152,9 @@ func New() *plugin.Plugin {
 				if s.plan != nil && p.Created > s.plan.Created {
 					s.plan, s.err = nil, "" // 对话里出了比面板上更新的方案：面板下次重新读（旧卡不动缓存）
 				}
+				if s.noPlan && p.Created > s.cardSeen { // 面板显示「还没有方案」时对话里生成了一份：重读一次（#270 审查）
+					s.cardSeen, s.noPlan = p.Created, false
+				}
 				kit.Card(c).MaxWidth(620).Children(func() {
 					ui.Text(c, "开局编成方案").FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 					view(c, h, &p, true)
@@ -191,7 +199,7 @@ func spTag(attrs []string) string {
 }
 
 func pill(c *ui.Context, text string, bg, fg ui.Color) {
-	ui.Text(c, text).FontSize(11).TextColor(kit.InkOf(fg)).Padding(1, 7).Radius(99).Background(bg).Shrink(0)
+	ui.Text(c, text).FontSize(kit.FTag).TextColor(kit.InkOf(fg)).Padding(kit.S0, kit.S2).Radius(99).Background(bg).Shrink(0)
 }
 
 func intStr(p *int) string {
@@ -240,7 +248,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	ui.Text(c, head).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 	// 11-26：编成号没定时开局会失败（「new 开局要编成号」），卡上要先说
 	if p.Support.Set == nil || p.Memory.Set == nil {
-		ui.Row(c).Gap(8).Padding(8, 10).Radius(kit.R8).Background(kit.BadT).Children(func() {
+		ui.Row(c).Gap(kit.S3).Padding(kit.S3, kit.S3).Radius(kit.R8).Background(kit.BadT).Children(func() {
 			ui.Text(c, "未指定编成位").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
 			ui.Text(c, "尚未指定游戏内编成位，暂无法直接开局。请先在「编成方案」页指定空位后重出方案。").
 				FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
@@ -265,7 +273,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, o := range p.Support.Own {
-		ui.Row(c).Key(fmt.Sprintf("sup-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key(fmt.Sprintf("sup-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			kit.Thumb(c, common.Shared.Sprite(h, "support-"+o.ID), 28, 28, 6)
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.Attr)).Shrink(0)
 			ui.Text(c, zh(o.ID, o.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
@@ -280,13 +288,13 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			if now != nil && reach != nil && *now < *reach {
 				lv = "Lv" + intStr(now) + "，能升到 " + intStr(reach)
 			}
-			ui.Text(c, lv).FontSize(11).TextColor(kit.Ink3)
+			ui.Text(c, lv).FontSize(kit.FTag).TextColor(kit.Ink3)
 			if p.Support.Method == "rate" {
 				share := "排行榜里没有"
 				if o.Share != nil {
 					share = fmt.Sprintf("推荐率 %.0f%%", *o.Share*100)
 				}
-				ui.Text(c, share).FontSize(11).TextColor(kit.Ink2)
+				ui.Text(c, share).FontSize(kit.FTag).TextColor(kit.Ink2)
 				if t := spTag(o.SPAttrs); t != "" {
 					pill(c, t, kit.BrandT, kit.WarnInk)
 				}
@@ -297,12 +305,12 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			}
 			if !compact && len(o.Why) > 0 {
 				ui.Spacer(c)
-				ui.Text(c, strings.Join(o.Why, "；")).FontSize(11).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
+				ui.Text(c, strings.Join(o.Why, "；")).FontSize(kit.FTag).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
 			}
 		})
 	}
 	if r := p.Support.Rental; r != nil {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			kit.Thumb(c, common.Shared.Sprite(h, "support-"+r.ID), 28, 28, 6)
 			name := zh(r.ID, r.Name)
 			if r.ID == "" && r.Name == "" {
@@ -310,7 +318,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			}
 			ui.Text(c, "租借："+name).FontSize(kit.FSmall).TextColor(kit.Ink2)
 			if r.Estimated {
-				ui.Text(c, "估算").FontSize(11).TextColor(kit.Ink3)
+				ui.Text(c, "估算").FontSize(kit.FTag).TextColor(kit.Ink3)
 			}
 		})
 	}
@@ -334,11 +342,11 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			kit.Section(c, "缺的卡")
 			kit.Note(c, "推荐率高、你没有或要重复卡突破才升得上去的支援卡（光是等级低、升级就够的不算）。")
 			for i, m := range p.Support.Missing {
-				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 					kit.Thumb(c, common.Shared.Sprite(h, "support-"+m.ID), 28, 28, 6)
 					ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(m.Attr)).Shrink(0)
 					ui.Text(c, zh(m.ID, m.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
-					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(11).TextColor(kit.Ink2)
+					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(kit.FTag).TextColor(kit.Ink2)
 					if t := spTag(m.SPAttrs); t != "" {
 						pill(c, t, kit.BrandT, kit.WarnInk)
 					}
@@ -348,7 +356,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 						pill(c, "没有", kit.BadT, kit.Bad)
 					}
 					if m.Instead != "" {
-						ui.Text(c, "现在顶替它的："+zh(m.InsteadID, m.Instead)).FontSize(11).TextColor(kit.Ink3) // 中文名优先（CodeRabbit #214）
+						ui.Text(c, "现在顶替它的："+zh(m.InsteadID, m.Instead)).FontSize(kit.FTag).TextColor(kit.Ink3) // 中文名优先（CodeRabbit #214）
 					}
 				})
 			}
@@ -359,8 +367,8 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, m := range p.Memory.Chosen {
-		ui.Row(c).Key(fmt.Sprintf("mem-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, labels.Timing(m.Timing)).FontSize(11).TextColor(kit.Ink2).Padding(1, 6).Radius(5).Background(kit.Surface2)
+		ui.Row(c).Key(fmt.Sprintf("mem-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, labels.Timing(m.Timing)).FontSize(kit.FTag).TextColor(kit.Ink2).Padding(kit.S0, kit.S2).Radius(5).Background(kit.Surface2)
 			name := common.Shared.Name(h, m.CardID, m.Name)
 			if m.Upgrade > 0 {
 				name += strings.Repeat("+", m.Upgrade)
@@ -431,14 +439,25 @@ func (s *state) load(h plugin.Host) {
 	s.loading = true
 	h.Go(func() func() {
 		var p Summary
-		err := h.Call(context.Background(), []string{"plan", "show"}).Decode(&p)
+		r := h.Call(context.Background(), []string{"plan", "show"})
+		err := r.Decode(&p)
 		return func() {
 			s.loading = false
-			if err != nil {
-				s.err = err.Error()
+			if !r.OK && r.Error != nil && r.Error.Code == "no_plan" {
+				if !s.genInit {
+					s.genOpen, s.genInit = true, true // 没方案时「生成设置」缺省展开（只设一次，用户收起后刷新也不再展开）
+				}
+				s.err, s.plan, s.noPlan = "", nil, true
 				return
 			}
-			s.err, s.plan = "", &p
+			if err != nil {
+				s.err, s.noPlan = err.Error(), false
+				if r.Error != nil && r.Error.Hint != "" { // 读不出来时 CLI 写了覆盖警告和备份路径，一起给人看（#270 CodeRabbit）
+					s.err += "。" + r.Error.Hint
+				}
+				return
+			}
+			s.err, s.plan, s.noPlan = "", &p, false
 			if !s.modeSet && p.Mode != "" {
 				// 模式缺省跟着现在的方案走（自检：原来缺省是初，H.I.F 用户不改就点「重新生成」会出一份初的）
 				for i, x := range scenarios {
@@ -475,12 +494,12 @@ func (s *state) setInputs(c *ui.Context, h plugin.Host) {
 		kind, name string
 		v          *string
 	}{{"support", "支援卡", &s.supSet}, {"memory", "回忆", &s.memSet}} {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, k.name+"编成号").FontSize(kit.FSmall).TextColor(kit.Ink2).Width(84)
 			ui.TextInput(c, k.v).Placeholder("不填").FontSize(kit.FSmall).Width(72).Label(k.name + "编成号")
 			for _, n := range s.emptySlots(mode, k.kind) {
 				label := fmt.Sprintf("用%s编成 %d", k.name, n)
-				if ui.Button(c, fmt.Sprintf("%d 空着", n)).Key(label).Label(label).FontSize(11.5).Padding(3, 8).Radius(99).
+				if ui.Button(c, fmt.Sprintf("%d 空着", n)).Key(label).Label(label).FontSize(kit.FLabel).Padding(kit.S0, kit.S3).Radius(99).
 					TextColor(kit.Ink2).Border(kit.Hair, kit.Line).Clicked() {
 					*k.v = strconv.Itoa(n)
 				}
@@ -493,22 +512,11 @@ func (s *state) setInputs(c *ui.Context, h plugin.Host) {
 }
 
 func (s *state) panel(c *ui.Context, h plugin.Host) {
-	if s.plan == nil && s.err == "" {
+	if s.plan == nil && s.err == "" && !s.noPlan {
 		s.load(h)
 	}
-	if s.err != "" {
-		kit.Note(c, s.err)
-	}
-	if kit.Ghost(c, "刷新").Key("plan-reload").Clicked() {
-		s.err = ""
-		s.load(h)
-	}
-	if s.plan != nil {
-		view(c, h, s.plan, false)
-		if s.plan.Created != "" {
-			kit.Note(c, "生成时间 "+s.plan.Created)
-		}
-	}
+	// 顺序（11-30 critique：看方案、生成、写入三件事平铺，模式在最下面、主按钮首屏看不到）：
+	// 模式 → 当前方案 + 写入游戏（或空状态 / 出错）→ 生成（参数收进「生成设置」）→ 游戏里的编成位
 	names := make([]string, len(scenarios))
 	for i, x := range scenarios {
 		names[i] = x[1]
@@ -520,7 +528,34 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		s.modeSet = true
 	}
 	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
-	kit.Section(c, "生成编成方案")
+	sc := scenarios[s.scenario][0]
+	switch {
+	case s.err != "": // 读出错优先显示（#270 审查）
+		kit.Callout(c, "plan-err", kit.CalloutBad, "没读到编成方案", s.err, false, kit.Act{Label: "再读一次", Do: func() {
+			s.err = ""
+			s.load(h)
+		}})
+	case s.noPlan: // 还没生成过：说清楚下一步，主按钮是下面的「生成方案」（不在这里再放一个橙色按钮）
+		kit.EmptyState(c, "plan-empty", "还没有编成方案", "选一张偶像卡，点下面的「生成方案」：按排行榜推荐率配好支援卡和回忆，再写入游戏。")
+		if kit.Ghost(c, "刷新").Key("plan-reload-empty").Clicked() { // 在对话里生成过：点一下读回来
+			s.noPlan = false
+			s.load(h)
+		}
+	case s.plan != nil:
+		view(c, h, s.plan, false)
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+			if s.plan.Created != "" {
+				kit.Note(c, "生成时间 "+s.plan.Created)
+			}
+			if kit.Ghost(c, "刷新").Key("plan-reload").Clicked() {
+				s.err = ""
+				s.load(h)
+			}
+		})
+		s.writeBlock(c, h, sc) // 有方案时下一步就是写入：紧跟在方案下面，不放页底（11-30 改后 critique P1）
+	}
+	has := s.plan != nil
+	kit.Section(c, map[bool]string{true: "重新生成方案", false: "生成编成方案"}[has])
 	s.pick.Draw(c, h, "plan")
 	idol := s.pick.Chosen.ID
 	if idol == "" && s.plan != nil {
@@ -529,17 +564,31 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, "未选择时沿用当前方案偶像。")
 		}
 	}
-	ui.Segmented(c, &s.attr, "主属性自动", "Vo", "Da", "Vi")
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, "SP 卡至少：主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &s.spMain, "0", "1", "2", "3", "4")
-		ui.Text(c, "副属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &s.spSub, "0", "1", "2", "3")
+	kit.Disclosure(c, "plan-gen", "生成设置", s.genSummary(), &s.genOpen, func() {
+		ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() {
+			ui.Segmented(c, &s.attr, "主属性自动", "Vo", "Da", "Vi")
+			ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, "SP 卡至少：主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+				ui.Segmented(c, &s.spMain, "0", "1", "2", "3", "4")
+				ui.Text(c, "副属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+				ui.Segmented(c, &s.spSub, "0", "1", "2", "3")
+			})
+			kit.Note(c, "全属性 SP 的卡主、副属性各算一张。有排行榜推荐率的模式才按这个选，没有时照旧按估值。")
+			s.setInputs(c, h)
+		})
 	})
-	kit.Note(c, "全属性 SP 的卡主、副属性各算一张。有排行榜推荐率的模式才按这个选，没有时照旧按估值。")
-	s.setInputs(c, h)
-	ui.Row(c).Gap(8).Children(func() {
-		if kit.Secondary(c, "重新生成").Disabled(s.busy || idol == "").Clicked() {
+	// 没方案时「生成方案」是主按钮；有方案时主按钮让给「写入游戏」，这里降成描边
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
+		label := map[bool]string{true: "重新生成", false: "生成方案"}[has]
+		off := s.busy || idol == ""
+		var b ui.Element
+		if has {
+			b = kit.Secondary(c, label).Disabled(off)
+		} else {
+			b = kit.PrimaryOff(c, label, off)
+		}
+		if b.Clicked() && !off {
+			s.genErr = ""
 			args := []string{"plan", "formation", "--idol", idol, "--mode", scenarios[s.scenario][0],
 				"--sp-main", strconv.Itoa(s.spMain), "--sp-sub", strconv.Itoa(s.spSub)}
 			if s.attr > 0 {
@@ -549,7 +598,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 				if n, err := strconv.Atoi(strings.TrimSpace(x[1])); err == nil && n > 0 {
 					args = append(args, x[0], strconv.Itoa(n))
 				} else if strings.TrimSpace(x[1]) != "" {
-					s.err = "编成号需填写数字：" + x[1]
+					s.genErr, s.genOpen = "编成号需填写数字："+x[1], true
 					return
 				}
 			}
@@ -559,32 +608,46 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 				return func() {
 					s.busy = false
 					if !r.OK && r.Error != nil {
-						s.err = r.Error.Message
+						s.genErr = r.Error.Message
 						return
 					}
 					s.load(h)
 				}
 			})
 		}
+		switch {
+		case s.busy:
+			kit.Loading(c, "正在生成方案…")
+		case idol == "":
+			kit.Note(c, "先在上面选一张偶像卡")
+		}
 	})
-	kit.Section(c, "写入游戏（"+scenarios[s.scenario][1]+"）")
-	sc := scenarios[s.scenario][0]
-	ui.Row(c).Gap(8).Wrap().Children(func() {
-		if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").Clicked() {
-			h.RunArgs("读取 "+scenarios[s.scenario][1]+" 编成位", []string{"run", "start", "scan-formations", "--scenario", sc})
-		}
-		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
-			h.RunArgs("对比 "+scenarios[s.scenario][1]+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
-		}
-		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
+	if s.genErr != "" {
+		ui.Text(c, s.genErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
+	}
+	kit.Section(c, "游戏里的编成位（"+scenarios[s.scenario][1]+"）")
+	if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").AlignSelf(ui.Start).Clicked() {
+		h.RunArgs("读取 "+scenarios[s.scenario][1]+" 编成位", []string{"run", "start", "scan-formations", "--scenario", sc})
+	}
+	s.mySlots(c, h, sc, scenarios[s.scenario][1])
+}
+
+// writeBlock 是方案下面的「写入游戏」：对比差异、写入（主按钮）、编成名。只在有方案时画。
+func (s *state) writeBlock(c *ui.Context, h plugin.Host, sc string) {
+	name := scenarios[s.scenario][1]
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("plan-write").Children(func() {
+		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入"+name+"的编成位").Disabled(CheckName(s.name) != "").Clicked() && CheckName(s.name) == "" {
 			args := []string{"run", "start", "write-formation", "--scenario", sc}
 			if n := strings.TrimSpace(s.name); n != "" {
 				args = append(args, "--name="+n) // 一个参数：「-」开头的名字不会被 argparse 当成选项（#213 review）
 			}
-			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", args)
+			h.RunArgs("写入 "+name+" 编成", args)
+		}
+		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
+			h.RunArgs("对比 "+name+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
 		}
 	})
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
 		ui.Text(c, "编成名").FontSize(kit.FSmall).TextColor(kit.Ink2).Width(84)
 		ui.TextInput(c, &s.name).Placeholder("留空自动命名，如 Hiro HIF Da").FontSize(kit.FSmall).Width(260).Label("编成名")
 	})
@@ -592,12 +655,34 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
-	s.mySlots(c, h, sc, scenarios[s.scenario][1])
+}
+
+// genSummary 是「生成设置」收起时写在标题后面的一句（主属性、SP、编成号）。
+func (s *state) genSummary() string {
+	parts := []string{[]string{"主属性自动", "主属性 Vo", "主属性 Da", "主属性 Vi"}[s.attr]}
+	if s.spMain > 0 || s.spSub > 0 {
+		parts = append(parts, fmt.Sprintf("SP 至少 %d / %d", s.spMain, s.spSub))
+	}
+	if s.supSet != "" || s.memSet != "" {
+		parts = append(parts, "编成号 "+strings.TrimSpace(s.supSet+" / "+s.memSet))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func summaryText(ctx context.Context, h plugin.Host) string {
 	var p Summary
-	if h.Call(ctx, []string{"plan", "show"}).Decode(&p) != nil || (p.Idol.ID == "" && p.Idol.Name == "") {
+	r := h.Call(ctx, []string{"plan", "show"})
+	if err := r.Decode(&p); err != nil {
+		if r.Error != nil && r.Error.Code != "no_plan" { // 读不出来不是「没方案」：别让 AI 引导重新生成把它覆盖掉（#270 复审）
+			msg := "编成方案读不出来：" + r.Error.Message
+			if r.Error.Hint != "" {
+				msg += "（" + r.Error.Hint + "）"
+			}
+			return msg + "。"
+		}
+		return "还没有编成方案。"
+	}
+	if p.Idol.ID == "" && p.Idol.Name == "" {
 		return "还没有编成方案。"
 	}
 	name := p.Idol.Name

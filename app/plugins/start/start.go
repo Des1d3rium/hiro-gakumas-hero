@@ -65,8 +65,9 @@ func defaultDiff(kind string) string {
 type idol = common.IdolItem
 
 type state struct {
-	mode   int
-	resume bool
+	moreOpen bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
+	mode     int
+	resume   bool
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
@@ -224,6 +225,14 @@ func New() *plugin.Plugin {
 				return
 			}
 			s.panel(c, h)
+		},
+		// 「开始」「开始日常」钉在页面底部：偶像列表、日常清单再长也不用滚到底才能点（11-30 改后 critique P1）
+		ActionBar: func(c *ui.Context, h plugin.Host, route string) {
+			if route == "daily" {
+				s.dailyBar(c, h)
+				return
+			}
+			s.startBar(c, h)
 		},
 		OnJobEnd: func(_ plugin.Host, _ string, v *plugin.JobView) {
 			if v != nil && v.Job != nil && v.Job.Kind == "scan-idols" {
@@ -521,11 +530,12 @@ func intOr(p *int) string {
 // ---- 面板 ----
 
 func (s *state) panel(c *ui.Context, h plugin.Host) {
+	s.search.load(h) // 「更多设置」收起时也要按存着的考试出牌算摘要和命令（#270 审查：原来只在展开时读）
 	m := modes[s.mode]
 	kit.Section(c, "模式")
-	ui.Row(c).Gap(6).Wrap().Children(func() {
+	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
 		for i, x := range modes {
-			b := ui.Button(c, x.name).Key("mode-"+x.id).FontSize(kit.FSmall).Padding(6, 12).Radius(99)
+			b := ui.Button(c, x.name).Key("mode-"+x.id).FontSize(kit.FSmall).Padding(kit.S2, kit.S4).Radius(99)
 			if i == s.mode {
 				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
 			} else {
@@ -541,17 +551,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if produce {
 		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
 	}
-	if m.id == "hajime" {
-		kit.Section(c, "刷回忆（实验）")
-		ui.Row(c).Key("farm-bad").Children(func() {
-			ui.Checkbox(c, &s.farm, "BAD 育成刷回忆（目标评价 B）")
-		}).Tooltip("仅拿取转写目标、初始卡与偶像固有卡，练习课卡线不通过，以 B 评价通关。租借回忆需在游戏内手动选择。")
-		if s.farm {
-			ui.Row(c).Key("farm-target").Children(func() {
-				ui.TextInput(c, &s.farmTarget).Grow(1).Placeholder("转写目标（必填）：技能卡名或编号，逗号分隔，如 輝くキミへ").FontSize(kit.FSmall)
-			})
-			kit.Note(c, "需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」并选择偶像卡。")
-		}
+	// 顺序：模式 → 偶像卡 → 阶段 / 难度 → 更多设置（11-30 critique：最关键的「选偶像卡」原来排在最后，一次摊开 7 个决定）
+	if s.needIdol() {
+		s.pick.Draw(c, h, "start")
 	}
 	if m.id == "hif" {
 		kit.Section(c, "阶段")
@@ -569,21 +571,91 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if m.id == "daily" {
 		s.dailyChecklist(c, h)
 	}
-	s.search.draw(c, h, examGroups(m.id, s.hifMain, s.resume))
-	needIdol := (produce && !s.resume) || m.id == "tower" || (m.id == "hajime" && s.farm)
-	if needIdol {
-		s.pick.Draw(c, h, "start")
-	}
-	args, label := s.args()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
-		if label != "" {
-			kit.Note(c, label).Shrink(1)
+	// 不常改的收起来：刷回忆（只有初）、考试出牌；收起时标题后面写现在是什么
+	groups := examGroups(m.id, s.hifMain, s.resume)
+	if m.id == "hajime" || len(groups) > 0 {
+		if s.farm {
+			s.moreOpen = true // 刷回忆开着时要填转写目标，展开
 		}
+		kit.Disclosure(c, "start-more", "更多设置", s.moreSummary(m.id, groups), &s.moreOpen, func() {
+			ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() {
+				if m.id == "hajime" {
+					kit.Section(c, "刷回忆（实验）")
+					ui.Row(c).Key("farm-bad").Children(func() {
+						ui.Checkbox(c, &s.farm, "BAD 育成刷回忆（目标评价 B）")
+					}).Tooltip("仅拿取转写目标、初始卡与偶像固有卡，练习课卡线不通过，以 B 评价通关。租借回忆需在游戏内手动选择。")
+					if s.farm {
+						ui.Row(c).Key("farm-target").Children(func() {
+							ui.TextInput(c, &s.farmTarget).Grow(1).Placeholder("转写目标（必填）：技能卡名或编号，逗号分隔，如 輝くキミへ").FontSize(kit.FSmall)
+						})
+						kit.Note(c, "需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」并选择偶像卡。")
+					}
+				}
+				s.search.draw(c, h, groups)
+			})
+		})
+	}
+}
+
+// needIdol：这一模式要不要选偶像卡（新开的培育、偶像之路、刷回忆；接着打不用）。
+func (s *state) needIdol() bool {
+	id := modes[s.mode].id
+	produce := id == "hif" || id == "hajime" || id == "nia"
+	return (produce && !s.resume) || id == "tower" || (id == "hajime" && s.farm)
+}
+
+// startBar 是开局页底部钉住的那一行：这一局是什么（或为什么开始不了）+「开始」。
+func (s *state) startBar(c *ui.Context, h plugin.Host) {
+	s.search.load(h) // 同上：收起「更多设置」直接点开始，也按存着的考试出牌发命令
+	needIdol := s.needIdol()
+	args, label := s.args()
+	live := h.LiveJob() != ""
+	ready := args != nil && !live
+	reason := ""
+	switch {
+	case live:
+		reason = "有任务在跑，跑完再开始"
+	case args == nil:
+		reason = label
+		if reason == "" && needIdol && s.pick.Chosen.ID == "" {
+			reason = "先选一张偶像卡"
+		}
+		if reason == "" {
+			reason = "先选好上面的设置"
+		}
+	}
+	// 原因 / 这一局是什么紧挨着按钮写（11-30 critique：原来在对面，没选偶像时还什么都不写）；点不了时灰按钮不靠半透明
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0, 0, 0).Children(func() {
 		ui.Spacer(c)
-		if kit.Primary(c, "开始").Disabled(args == nil).Clicked() && args != nil {
+		note := label
+		if !ready {
+			note = reason
+		}
+		if note != "" {
+			ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink2).Shrink(1).MaxLines(2).Ellipsis("…")
+		}
+		if kit.PrimaryOff(c, "开始", !ready).Clicked() && ready {
 			h.RunArgs(label, args)
 		}
 	})
+}
+
+// moreSummary 是「更多设置」收起时写在标题后面的那句：刷回忆开没开、考试怎么出牌。
+func (s *state) moreSummary(mode string, groups []string) string {
+	var parts []string
+	if mode == "hajime" && s.farm {
+		parts = append(parts, "刷回忆开着")
+	}
+	if a := s.search.args(groups); len(a) == 2 {
+		flags := map[string]string{"exam-search": a[1], "mode": []string{"qualify", "main"}[s.hifMain]}
+		if s.resume {
+			flags["command"] = "resume" // 接着打 H.I.F：选拔、本战两组都写（#270 审查）
+		}
+		if row, ok := examSearchRow(mode, flags); ok {
+			parts = append(parts, "考试出牌："+row[1])
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 // dailyArgv 是按日常页现在的选项领日常的整条命令。
@@ -600,9 +672,21 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 		}
 	}
 	s.dailyChecklist(c, h)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 0, 0).Children(func() {
+}
+
+// dailyBar 是日常页底部钉住的那一行：点不了时写原因 +「开始日常」。
+func (s *state) dailyBar(c *ui.Context, h plugin.Host) {
+	n, live := len(s.dailyChosen()), h.LiveJob() != ""
+	off := n == 0 || live
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Spacer(c)
-		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0 || h.LiveJob() != "").Clicked() {
+		switch {
+		case live:
+			ui.Text(c, "有任务在跑，跑完再开始").FontSize(kit.FNote).TextColor(kit.Ink2)
+		case n == 0:
+			ui.Text(c, "至少勾选一项").FontSize(kit.FNote).TextColor(kit.Ink2)
+		}
+		if kit.PrimaryOff(c, "开始日常", off).Key("daily-go").Clicked() && !off {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})
@@ -724,7 +808,7 @@ func (s *state) args() ([]string, string) {
 		return append(a, s.dailyArgs()...), "领日常奖励"
 	case "tower":
 		if s.pick.Chosen.ID == "" {
-			return nil, ""
+			return nil, "先选一张偶像卡"
 		}
 		// 偶像之路按偶像名找路线，传卡编号会在列表页停下（CodeRabbit #122）
 		return append(a, "--idol", s.pick.Chosen.BareIdol()), "开局 · 偶像之路（" + s.pick.Chosen.Name + "）"
@@ -747,7 +831,7 @@ func (s *state) args() ([]string, string) {
 		// 转写目标必填：不填时没有可靠的来源（租借回忆不在编成方案里），相谈删卡会连目标一起删
 		t := strings.TrimSpace(strings.ReplaceAll(s.farmTarget, "，", ","))
 		if t == "" {
-			return nil, ""
+			return nil, "刷回忆要填转写目标（在「更多设置」里）"
 		}
 		a = append(a, "--farm", "bad", "--farm-target", t)
 	}

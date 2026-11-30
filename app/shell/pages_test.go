@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,7 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
+	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
 func newPagesApp(call *fakeCall, reg *plugin.Registry) (*App, *SyncRunner) {
@@ -440,5 +443,49 @@ func TestPluginOverlayUnderConfirm(t *testing.T) {
 		if !call.called("confirm p1") || hit != 0 {
 			t.Errorf("chat=%v 确认框要在插件弹窗上面：confirm=%v 插件弹窗被点 %d 次", chat, call.called("confirm p1"), hit)
 		}
+	}
+}
+
+// 插件的 ActionBar 钉在页面底部：内容再长（要滚好几屏），主按钮也在窗口里；对话右侧面板同样钉在底部（11-30 改后 critique）。
+func TestActionBarPinnedBelowScroll(t *testing.T) {
+	clicked := 0
+	reg := &plugin.Registry{}
+	reg.Add(&plugin.Plugin{ID: "long", Name: "很长的页",
+		Panel: func(c *ui.Context, _ plugin.Host, _ string) {
+			for i := 0; i < 80; i++ {
+				ui.Text(c, fmt.Sprintf("第 %d 行", i))
+			}
+		},
+		ActionBar: func(c *ui.Context, _ plugin.Host, _ string) {
+			if kit.Primary(c, "钉住的开始").Clicked() {
+				clicked++
+			}
+		}})
+	a, _ := newPagesApp(&fakeCall{}, reg)
+	a.OpenPanel("long", "")
+	for _, sz := range [][2]int{{1280, 800}, {960, 640}} {
+		tt := ui.NewTester(a.View, sz[0], sz[1])
+		tt.Frame()
+		r, ok := tt.Find("钉住的开始")
+		if !ok || r.Y+r.H > float32(sz[1]) {
+			t.Errorf("%v 页面模式：主按钮要在窗口里：%v", sz, r)
+		}
+		if last, ok := tt.Find("第 79 行"); ok && last.Y < float32(sz[1]) {
+			t.Errorf("内容要够长才测得出钉底：%v", last)
+		}
+	}
+	tt := ui.NewTester(a.View, 960, 640)
+	if err := plugintest.ClickButton(tt, "钉住的开始"); err != nil {
+		t.Fatal(err)
+	}
+	if clicked != 1 {
+		t.Errorf("钉住的按钮要能点：%d", clicked)
+	}
+	a.SetMode(ModeChat)
+	a.OpenPanel("long", "")
+	tt = ui.NewTester(a.View, 1280, 640)
+	tt.Frame()
+	if r, ok := tt.Find("钉住的开始"); !ok || r.Y+r.H > 640 {
+		t.Errorf("对话右侧面板：主按钮也要钉在底部：%v %v", ok, r)
 	}
 }
