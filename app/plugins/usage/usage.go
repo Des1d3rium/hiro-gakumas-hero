@@ -539,7 +539,7 @@ func (s *state) homePanel(c *ui.Context, h plugin.Host) {
 		return
 	}
 	if x.err != "" {
-		ui.Text(c, x.err).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, x.err).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	row(c, "today", "今天", Line(x.today.Totals))
 	row(c, "month", "本月", Line(x.month.Totals))
@@ -656,7 +656,7 @@ func (s *state) jobPanel(c *ui.Context, h plugin.Host, id string) {
 		return
 	}
 	if p.err != "" {
-		ui.Text(c, p.err).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, p.err).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		return
 	}
 	u := p.u

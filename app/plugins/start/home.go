@@ -180,7 +180,7 @@ func (s *state) dailyChecklist(c *ui.Context, h plugin.Host) {
 	s.dailyLoad(h)
 	defer s.dailySave()
 	if s.dailyErr != "" {
-		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("已选 %d / %d 项", len(s.dailyChosen()), len(dailyTasks))).FontSize(kit.FNote).TextColor(kit.Ink3)
@@ -467,7 +467,7 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 			kit.Thumb(c, o.art, 40, 40, 10)
 		} else {
 			ui.Column(c).Size(40, 40).Radius(10).Background(kit.BrandT).Center().Shrink(0).Children(func() {
-				ui.Icon(c, o.icon).FontSize(17).TextColor(kit.Brand)
+				ui.Icon(c, o.icon).FontSize(17).TextColor(kit.BrandInk)
 			})
 		}
 		ui.Column(c).Gap(3).Shrink(1).Children(func() {

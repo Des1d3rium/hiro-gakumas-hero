@@ -88,7 +88,7 @@ func (a *App) starterCard(c *ui.Context, i int, s plugin.Starter) {
 			kit.Thumb(c, s.Art, 40, 40, 10)
 		case s.Icon != nil:
 			ui.Column(c).Size(40, 40).Radius(10).Background(kit.BrandT).Center().Shrink(0).Children(func() {
-				ui.Icon(c, s.Icon).FontSize(18).TextColor(kit.Brand)
+				ui.Icon(c, s.Icon).FontSize(18).TextColor(kit.BrandInk)
 			})
 		default:
 			ui.Column(c).Size(40, 40).Radius(10).Background(kit.BrandT).Shrink(0)

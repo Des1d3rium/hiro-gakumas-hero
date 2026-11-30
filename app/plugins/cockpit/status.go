@@ -246,7 +246,7 @@ func frameCaption(c *ui.Context, text string, live bool) {
 	if live {
 		col = kit.WarnInk
 	}
-	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(col).SingleLine().Shrink(1)
+	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(kit.InkOf(col)).SingleLine().Shrink(1)
 }
 
 // frameBadge 是画面左上角的小标签：实时 / 多久没更新 / 最后一帧的时间。
@@ -301,7 +301,7 @@ func frameBox(c *ui.Context, path string, w float32, empty string, emptyBad bool
 			}
 			ui.Column(c).Size(w, hgt).Center().Gap(10).Padding(0, 24).Children(func() {
 				ui.Icon(c, kit.IcGauge).FontSize(24).TextColor(kit.LineStr)
-				ui.Text(c, empty).FontSize(kit.FNote).TextColor(col).TextAlign(ui.Center).Wrap()
+				ui.Text(c, empty).FontSize(kit.FNote).TextColor(kit.InkOf(col)).TextAlign(ui.Center).Wrap()
 			})
 		}
 	})
@@ -433,7 +433,7 @@ func stageChip(c *ui.Context, i int, x stage, cur int, state string) {
 			}
 			ui.Text(c, mark).FontSize(10.5).FontWeight(700).TextColor(col)
 		})
-		ui.Text(c, x.label).FontSize(12.5).FontWeight(weight).TextColor(ink).SingleLine()
+		ui.Text(c, x.label).FontSize(12.5).FontWeight(weight).TextColor(kit.InkOf(ink)).SingleLine()
 	})
 }
 
@@ -500,9 +500,9 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 			why = "没留下原因，看复盘或日志"
 		}
 		ui.Row(c).Gap(10).Padding(12, 14).Radius(kit.R12).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
-			ui.Icon(c, kit.IcAlert).FontSize(16).TextColor(kit.Bad).Shrink(0)
+			ui.Icon(c, kit.IcAlert).FontSize(16).TextColor(kit.BadInk).Shrink(0)
 			ui.Column(c).Gap(4).Shrink(1).Children(func() {
-				ui.Text(c, "出错原因").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Bad)
+				ui.Text(c, "出错原因").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.BadInk)
 				ui.Text(c, why).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Selectable()
 			})
 		})
@@ -514,7 +514,7 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 			}
 			for _, part := range strings.Split(done, "；") {
 				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.Good).Shrink(0).Margin(2, 0, 0, 0)
+					ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.GoodInk).Shrink(0).Margin(2, 0, 0, 0)
 					ui.Text(c, part).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
 				})
 			}
@@ -701,7 +701,7 @@ func (s *state) idleFrame(c *ui.Context, h plugin.Host, w float32) {
 		})
 		switch {
 		case s.shotErr != "" && path != "":
-			ui.Text(c, s.shotErr).FontSize(11.5).TextColor(kit.Bad).Wrap()
+			ui.Text(c, s.shotErr).FontSize(11.5).TextColor(kit.BadInk).Wrap()
 		case s.shot != "" && s.shotW > 0 && path == s.shot:
 			ui.Text(c, fmt.Sprintf("已连上游戏 · 画面 %d×%d", s.shotW, s.shotH)).FontSize(11.5).TextColor(kit.Ink3)
 		}
@@ -747,7 +747,7 @@ func (s *state) lastCard(c *ui.Context, h plugin.Host, wide bool) {
 	j := s.lastJob()
 	if j == nil {
 		if s.recentErr != "" {
-			ui.Text(c, "读不到最近的任务："+s.recentErr).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, "读不到最近的任务："+s.recentErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		return
 	}
@@ -757,7 +757,7 @@ func (s *state) lastCard(c *ui.Context, h plugin.Host, wide bool) {
 	}
 	block(c, "最近一次任务", func() {
 		if s.recentErr != "" {
-			ui.Text(c, "刷新失败："+s.recentErr+"（显示缓存记录，稍后自动重试）").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, "刷新失败："+s.recentErr+"（显示缓存记录，稍后自动重试）").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		ui.Column(c).Gap(12).Padding(14, 16).Radius(kit.R12).Border(kit.Hair, kit.Line).Children(func() {
 			name, _ := splitTitle(title(v, j.ID))

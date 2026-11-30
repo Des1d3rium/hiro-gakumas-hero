@@ -44,9 +44,24 @@ func Ghost(c *ui.Context, label string) ui.Element {
 	return b.Children(func() { ui.Text(c, label).FontSize(FNote).FontWeight(600).TextColor(WarnInk).SingleLine() })
 }
 
-// Tag 是一个小标签。
+// Tag 是一个小标签。fg 给亮色（Brand / Good / Bad / Blue）时字自动换成对应的深色（InkOf），保证对比度。
 func Tag(c *ui.Context, text string, fg, bg ui.Color) ui.Element {
-	return ui.Text(c, text).FontSize(10.5).FontWeight(600).TextColor(fg).Padding(1, 6).Radius(5).Background(bg).MaxLines(1)
+	return ui.Text(c, text).FontSize(FMicro).FontWeight(600).TextColor(InkOf(fg)).Padding(1, S2).Radius(5).Background(bg).MaxLines(1)
+}
+
+// InkOf 把亮色换成写字用的深色（Brand→BrandInk、Good→GoodInk、Bad→BadInk、Blue→BlueInk），别的原样返回。
+func InkOf(col ui.Color) ui.Color {
+	switch col {
+	case Brand:
+		return BrandInk
+	case Good:
+		return GoodInk
+	case Bad:
+		return BadInk
+	case Blue:
+		return BlueInk
+	}
+	return col
 }
 
 // SourceTag 是每一步「谁定的」：规则灰、算法橙、LLM 蓝、兜底红、插件绿。
@@ -108,7 +123,7 @@ func StatePillOf(c *ui.Context, kind, state string) {
 	// 不收缩、不换行：挤在标题旁边时原来会被压成一列一个字（11-29 截图「进/行/中」）
 	ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(4).Background(fg).Shrink(0)
-		ui.Text(c, labels.StateOf(kind, state)).FontSize(FTag).TextColor(fg).SingleLine()
+		ui.Text(c, labels.StateOf(kind, state)).FontSize(FTag).FontWeight(600).TextColor(InkOf(fg)).SingleLine()
 	})
 }
 

@@ -81,7 +81,7 @@ func (p *IdolPicker) Draw(c *ui.Context, h plugin.Host, key string) {
 	})
 	if p.Chosen.ID != "" {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.Good)
+			ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.GoodInk)
 			ui.Text(c, "已选："+p.ChosenName(h)).FontSize(kit.FSmall).TextColor(kit.Ink)
 		})
 	}
@@ -132,7 +132,7 @@ func (p *IdolPicker) Draw(c *ui.Context, h plugin.Host, key string) {
 				kit.Thumb(c, art, 28, 28, 6)
 				ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
 				ui.Spacer(c)
-				ui.Text(c, it.Rarity).FontSize(10.5).FontWeight(700).TextColor(kit.Brand)
+				ui.Text(c, it.Rarity).FontSize(10.5).FontWeight(700).TextColor(kit.BrandInk)
 			}).Clicked() {
 				p.Chosen = it
 				p.Chosen.Idol = it.BareIdol() // 换成中文显示名前先记下游戏里的偶像名（偶像之路按它在列表页找，CodeRabbit #122）

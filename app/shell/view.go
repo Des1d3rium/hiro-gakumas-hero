@@ -83,8 +83,8 @@ func (a *App) header(c *ui.Context) {
 	if a.cur != nil {
 		title = a.cur.Title
 	}
-	ui.Row(c).Height(48).Shrink(0).AlignItems(ui.Center).Padding(0, 20).Gap(10).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
-		ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
+	ui.Row(c).Height(48).Shrink(0).AlignItems(ui.Center).Padding(0, kit.S6).Gap(kit.S3).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
+		ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
 		ui.Spacer(c)
 	})
 }

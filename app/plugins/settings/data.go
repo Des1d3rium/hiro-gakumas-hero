@@ -200,13 +200,13 @@ func (s *S) dataSection(c *ui.Context, h plugin.Host) {
 		kit.Primary(c, "更新中…").Key("data-update").Disabled(true)
 		return
 	case d.failed != "":
-		ui.Text(c, "更新失败："+d.failed).FontSize(kit.FSmall).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "更新失败："+d.failed).FontSize(kit.FSmall).TextColor(kit.BadInk).Wrap()
 		kit.Note(c, "当前游戏数据照常可用，可稍后重试。")
 	case d.done != "":
-		ui.Text(c, d.done).FontSize(kit.FSmall).TextColor(kit.Good).Wrap()
+		ui.Text(c, d.done).FontSize(kit.FSmall).TextColor(kit.GoodInk).Wrap()
 	}
 	if d.checkErr != "" {
-		ui.Text(c, "检查失败："+d.checkErr).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "检查失败："+d.checkErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		return
 	}
 	ck := d.check

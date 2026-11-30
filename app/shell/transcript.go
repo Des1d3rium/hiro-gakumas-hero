@@ -154,8 +154,8 @@ func (a *App) confirmLine(c *ui.Context, card plugin.Card) {
 		text = summary
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-		ui.Icon(c, kit.IcShield).FontSize(13).TextColor(col)
-		ui.Text(c, text).FontSize(kit.FNote).TextColor(col).Wrap()
+		ui.Icon(c, kit.IcShield).FontSize(13).TextColor(kit.InkOf(col))
+		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.InkOf(col)).Wrap()
 	})
 }
 
@@ -245,7 +245,7 @@ func (a *App) errorCard(c *ui.Context, m *Message, card plugin.Card) {
 	text, _ := card["retry_text"].(string)
 	used, _ := card["used"].(bool)
 	ui.Row(c).Gap(10).Padding(10, 12).Radius(kit.R12).Background(kit.BadT).MaxWidth(560).Children(func() {
-		ui.Icon(c, kit.IcAlert).FontSize(15).TextColor(kit.Bad)
+		ui.Icon(c, kit.IcAlert).FontSize(15).TextColor(kit.BadInk)
 		ui.Column(c).Gap(6).Shrink(1).Children(func() {
 			ui.Text(c, msg).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Selectable()
 			if hint != "" {

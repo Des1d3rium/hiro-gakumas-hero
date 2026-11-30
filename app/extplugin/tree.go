@@ -67,7 +67,7 @@ func (v *view) render(c *ui.Context, n Node, path string) {
 		if n.Variant == "muted" {
 			col = kit.Ink3
 		}
-		ui.Text(c, n.Text).FontSize(kit.FSmall).TextColor(col).Wrap().Selectable()
+		ui.Text(c, n.Text).FontSize(kit.FSmall).TextColor(kit.InkOf(col)).Wrap().Selectable()
 	case "tag":
 		fg, bg := kit.Ink2, kit.Surface2
 		switch n.Variant {
