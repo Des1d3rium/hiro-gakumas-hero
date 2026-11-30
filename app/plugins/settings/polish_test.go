@@ -108,29 +108,55 @@ func isPrimary(t *testing.T, tt *ui.Tester, label string) bool {
 	return hi-lo > 80
 }
 
-// 获取 Key 的地址能选中复制。
-func TestWizardKeyURLSelectable(t *testing.T) {
+// 获取 Key 的地址是链接，点了在浏览器里打开（改后 critique P1：原来只能选中复制）。
+func TestWizardKeyURLOpens(t *testing.T) {
 	const url = "https://platform.example.com/api_keys"
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
 	d := f.deps()
-	d.Providers = func() []Preset { return []Preset{{ID: "deepseek", DefaultModel: "deepseek-chat", KeyURL: url}} }
+	d.Providers = func() []Preset {
+		return []Preset{{ID: "deepseek", DefaultModel: "deepseek-chat", KeyURL: url}, {ID: "kimi", DefaultModel: "kimi-k2", KeyURL: "https://platform.example.com/kimi"}}
+	}
 	s := New(d)
 	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
 	tt.Frame()
 	s.step, s.provider = 3, "deepseek"
 	tt.Frame()
 	tt.Frame()
-	r, ok := tt.Find("获取地址：" + url)
+	a, ok := tt.AccessByRole(ui.RoleLink, url)
 	if !ok {
-		t.Fatalf("没有获取地址：%q", tt.Texts())
+		t.Fatalf("获取地址要是链接：%q", tt.Texts())
 	}
-	for i := 0; i < 3; i++ {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.Frame()
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != url {
+		t.Errorf("点了要打开申请页：%v", got)
 	}
-	tt.Key(ui.Cmd, ui.KeyC)
-	if !strings.Contains(tt.Clipboard(), url) {
-		t.Errorf("获取地址要能选中复制：剪贴板 %q", tt.Clipboard())
+	// 链接选不中：旁边的「复制」把地址放进剪贴板（#271 审查）
+	if err := plugintest.ClickButton(tt, "复制获取地址"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.Clipboard() != url || !tt.HasText("已复制") {
+		t.Errorf("「复制」要把地址放进剪贴板：%q", tt.Clipboard())
+	}
+	if an := tt.Announcements(); len(an) == 0 || an[len(an)-1] != "已复制获取地址" {
+		t.Errorf("复制后要播报给读屏：%v", an)
+	}
+	// 换一家服务商：「已复制」复原（#271 复审）
+	if err := plugintest.ClickButton(tt, ProviderLabel("kimi")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已复制") {
+		t.Errorf("换服务商后不该还写已复制：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, ProviderLabel("deepseek")); err != nil { // 再换回来：也是没复制过的样子
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已复制") {
+		t.Errorf("换回原来的服务商也不该还写已复制：%q", tt.Texts())
 	}
 }
 
