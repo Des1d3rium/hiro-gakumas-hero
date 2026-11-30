@@ -194,8 +194,11 @@ type S struct {
 	device   string
 	deviceOK *bool
 	probedAt time.Time
-	probing  bool
-	doctor   map[string]doctorItem
+	// lastProbeOK / lastProbeAt 只记真正试连的结果和时间（侧栏在跑时写「上次检测」用）；关游戏等改的是当前连接状态，不动这两个（#276 CodeRabbit）
+	lastProbeOK *bool
+	lastProbeAt time.Time
+	probing     bool
+	doctor      map[string]doctorItem
 
 	// 设置页标签（0 常规与培育 / 1 AI 模型 / 2 游戏与账号 / 3 运行环境）
 	tab       int
@@ -267,10 +270,11 @@ func (s *S) Probe(h plugin.Host) {
 			defer s.devMu.Unlock()
 			s.probing = false
 			s.probedAt = h.Now()
+			s.lastProbeAt = s.probedAt
 			ok := false
 			s.device = "未连接游戏（点击重试）"
 			if err != nil {
-				s.deviceOK = &ok
+				s.deviceOK, s.lastProbeOK = &ok, &ok
 				return
 			}
 			s.doctor = map[string]doctorItem{}
@@ -282,7 +286,7 @@ func (s *S) Probe(h plugin.Host) {
 					s.device = label + " 已连接"
 				}
 			}
-			s.deviceOK = &ok
+			s.deviceOK, s.lastProbeOK = &ok, &ok
 			it, has := s.doctor["platform"]
 			need := has && it.NeedAccessibility
 			if !need {
@@ -368,12 +372,12 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		s.Probe(h)
 	}
 	// 在跑时不重测连接（会抢游戏）：上次检测的结果另起一行小字、写明是几点测的（11-30 critique P1-1；#276 审查：拼在一行里会被截掉、也可能是旧结果）
-	if h.LiveJob() != "" && s.deviceOK != nil && !s.probedAt.IsZero() {
+	if h.LiveJob() != "" && s.lastProbeOK != nil && !s.lastProbeAt.IsZero() {
 		last := "没连上"
-		if *s.deviceOK {
+		if *s.lastProbeOK {
 			last = "已连接"
 		}
-		ui.Text(c, "上次检测："+last+" "+s.probedAt.Format("15:04")).FontSize(kit.FTag).TextColor(kit.Ink3).Padding(0, 0, 0, kit.S4).MaxLines(1).Ellipsis("…")
+		ui.Text(c, "上次检测："+last+" "+s.lastProbeAt.Format("15:04")).FontSize(kit.FTag).TextColor(kit.Ink3).Padding(0, 0, 0, kit.S4).MaxLines(1).Ellipsis("…")
 	}
 	st := s.d.Settings()
 	// 「跑完关游戏」「跑完关助手」：常开常关，放在侧栏底部随手点（不进设置页）。

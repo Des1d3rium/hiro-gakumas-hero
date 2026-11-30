@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -365,5 +366,25 @@ func TestFooterKeepsGameLineWhileRunning(t *testing.T) {
 		if !ok || r.X+r.W > 200.5 {
 			t.Errorf("在跑时 %q 要完整显示：%v %q", want, r, tt.Texts())
 		}
+	}
+}
+
+// #276 CodeRabbit：「跑完关游戏」改的是当前连接状态，侧栏在跑时的「上次检测」照旧写真正那次试连的结果和时间。
+func TestFooterLastProbeNotOverwrittenByCloseGame(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	f.s = Settings{Provider: "deepseek", Model: "deepseek-chat", HasKey: true, WizardDone: true}
+	h := plugintest.New(map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`})
+	h.At = time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	s := New(f.deps())
+	p := s.Plugin()
+	s.Probe(h)
+	// 跑完关游戏那段做的事（closeGameAfter）：当前状态改成已关闭
+	off := false
+	s.device, s.deviceOK, s.probedAt = "游戏已关闭（点击重连）", &off, h.At.Add(30*time.Minute)
+	h.Live = "j2"
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Width(200).Children(func() { p.Footer(c, h) }) }, 232, 160)
+	tt.Frame()
+	if !tt.HasText("上次检测：已连接 10:00") {
+		t.Errorf("上次检测要是真正那次试连：%q", tt.Texts())
 	}
 }
