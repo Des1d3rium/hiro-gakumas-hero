@@ -123,7 +123,9 @@ func (a *App) homeModel() *HomeModel {
 		if j.EndedAt != nil {
 			at = *j.EndedAt
 		}
-		m.Recent = append(m.Recent, HomeRecent{Label: jobTitle(j), Kind: j.Kind, State: j.State, When: homeWhen(now, at)})
+		id := j.ID
+		m.Recent = append(m.Recent, HomeRecent{Label: jobTitle(j), Kind: j.Kind, State: j.State, When: homeWhen(now, at),
+			Open: func() { a.OpenPanel("cockpit", "job:"+id) }})
 		if len(m.Recent) == 3 {
 			break
 		}
@@ -282,30 +284,29 @@ func (a *App) homeFailed(now time.Time) *HomeAlert {
 	return al
 }
 
-// homeTitleAndTask 按状态写标题和状态行的「任务」一项（11-30 改后 critique 第 3 轮：标题和状态无关、看不出有没有任务在跑）。
+// homeTitleAndTask 按状态写标题和状态行的「任务」一项（11-30 改后 critique 第 3、4 轮）：
+// 标题写这个状态独有的信息（任务名、什么没做完、几件事等确认），下面的卡不再重复这一句；「任务」只在空闲时写（别的状态主卡已经写了）。
 func homeTitleAndTask(m *HomeModel) {
-	idle := HomeCheck{Name: "任务", Value: "没有任务在跑", OK: true}
 	switch m.State {
 	case HomeSetup:
 		m.Title = "先把游戏连上"
 		if len(m.Recent) > 0 {
 			m.Title = "游戏没连上"
 		}
-		m.Task = idle
 	case HomeRunning:
 		m.Title = "任务进行中"
-		v := "运行中"
-		if m.Live != nil && m.Live.Elapsed != "" {
-			v += " · " + m.Live.Elapsed
+		if m.Live != nil && m.Live.Title != "" {
+			m.Title, m.Live.Title = "正在跑："+m.Live.Title, ""
 		}
-		m.Task = HomeCheck{Name: "任务", Value: v, OK: true, Dot: kit.Brand}
 	case HomeFailed:
-		m.Title = "上一局没做完"
-		m.Task = HomeCheck{Name: "任务", Value: "上一局出错停下了", OK: true, Dot: kit.Bad}
+		if m.Alert != nil {
+			m.Title, m.Alert.Title = m.Alert.Title, "出错原因"
+		}
 	case HomePending:
-		m.Title = "有事等你确认"
-		m.Task = HomeCheck{Name: "任务", Value: "等你确认", OK: true, Dot: kit.Warn}
+		if m.Alert != nil {
+			m.Title, m.Alert.Title = m.Alert.Title, ""
+		}
 	default:
-		m.Task = idle
+		m.Task = HomeCheck{Name: "任务", Value: "没有任务在跑", OK: true}
 	}
 }

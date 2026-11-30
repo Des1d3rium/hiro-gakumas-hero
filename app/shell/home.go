@@ -75,6 +75,7 @@ type HomeEntry struct {
 // HomeRecent 是最近一局的一行。
 type HomeRecent struct {
 	Label, Kind, State, When string
+	Open                     func() // 点了看这一局（运行状态页的详情、成绩、复盘）
 }
 
 // HomeModel 是首页要画的全部东西。
@@ -103,10 +104,11 @@ func call(f func()) {
 
 // homeCheckRow 是一行准备状态：色点 + 名字 + 值 +（没好时）下一步。
 func homeCheckRow(c *ui.Context, key string, ch HomeCheck) {
-	dot, val := kit.Good, kit.Ink2
+	// 名字小、值大（11-30 critique 第 4 轮：名字和值同款，像一句话；游戏连上没有是首页第一问）
+	dot, val := kit.Good, kit.Ink
 	switch {
 	case !ch.OK && ch.Option:
-		dot = kit.Ink3
+		dot, val = kit.Ink3, kit.Ink2
 	case !ch.OK:
 		dot, val = kit.Bad, kit.Ink
 	}
@@ -115,8 +117,8 @@ func homeCheckRow(c *ui.Context, key string, ch HomeCheck) {
 	}
 	ui.Row(c).Key(key).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(8, 8).Radius(4).Background(dot).Shrink(0)
-		ui.Text(c, ch.Name).FontSize(kit.FSmall).TextColor(kit.Ink2).Shrink(0)
-		ui.Text(c, ch.Value).FontSize(kit.FSmall).TextColor(val).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(c, ch.Name).FontSize(kit.FNote).TextColor(kit.Ink3).Shrink(0)
+		ui.Text(c, ch.Value).FontSize(kit.FSmall).FontWeight(600).TextColor(val).SingleLine().Ellipsis("…").Shrink(1)
 		switch {
 		case ch.Busy:
 			ui.Text(c, "检测中…").FontSize(kit.FNote).TextColor(kit.Ink3).SingleLine()
@@ -191,7 +193,9 @@ func homeLiveBody(c *ui.Context, l *HomeLive) {
 				ui.Text(c, "已用时 "+l.Elapsed).FontSize(kit.FNote).TextColor(kit.Ink2).SingleLine()
 			}
 		})
-		ui.Text(c, l.Title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
+		if l.Title != "" { // 首页标题已经写了任务名时不再重复
+			ui.Text(c, l.Title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
+		}
 		ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, l.Phase).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).SingleLine()
 			if l.Source != "" {
@@ -216,7 +220,9 @@ func homeAlertCard(c *ui.Context, key string, a *HomeAlert, failed bool) {
 	ui.Row(c).Key(key).Gap(kit.S4).AlignItems(ui.Start).Padding(kit.S5).Radius(kit.R16).Background(bg).Border(kit.Hair, line).Children(func() {
 		ui.Icon(c, ic).FontSize(kit.IconL).TextColor(icc).Shrink(0)
 		ui.Column(c).Gap(kit.S2).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, a.Title).FontSize(kit.FLead).FontWeight(700).TextColor(kit.Ink).Wrap()
+			if a.Title != "" {
+				ui.Text(c, a.Title).FontSize(kit.FLead).FontWeight(700).TextColor(kit.Ink).Wrap()
+			}
 			if a.Reason != "" {
 				ui.Text(c, a.Reason).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
 			}
@@ -256,11 +262,15 @@ func homeRecentList(c *ui.Context, rs []HomeRecent) {
 	ui.Column(c).Gap(kit.S1).Children(func() {
 		kit.Section(c, "最近")
 		for i, r := range rs {
-			ui.Row(c).Key(fmt.Sprintf("home-recent-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S2, 0).Children(func() {
+			// 整行能点：看这一局的详情、成绩、复盘（11-30 critique：局后没有入口）
+			if kit.RowButton(c, fmt.Sprintf("home-recent-%d", i), r.Label, false).Children(func() {
 				kit.StatePillOf(c, r.Kind, r.State)
 				ui.Text(c, r.Label).FontSize(kit.FSmall).TextColor(kit.Ink).SingleLine().Ellipsis("…").Grow(1).Shrink(1)
 				ui.Text(c, r.When).FontSize(kit.FNote).TextColor(kit.Ink2).Shrink(0)
-			})
+				ui.Text(c, "›").FontSize(kit.FLead).TextColor(kit.Ink3).Shrink(0)
+			}).Clicked() {
+				call(r.Open)
+			}
 		}
 	})
 }
@@ -324,16 +334,15 @@ func drawHome(c *ui.Context, m *HomeModel) {
 		})
 		// 准备状态一行排开：游戏、AI 模型、任务（第一次用时游戏和模型在下面的清单里逐项写，这里只写任务）
 		checks := append(append([]HomeCheck{}, m.Checks...), m.Task)
-		if m.State == HomeSetup {
-			checks = []HomeCheck{m.Task}
-		}
-		ui.Row(c).Gap(kit.S6).Wrap().Padding(kit.S3, kit.S5).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line).Children(func() {
-			for i, ch := range checks {
-				if ch.Name != "" {
-					homeCheckRow(c, fmt.Sprintf("home-check-%d", i), ch)
+		if m.State != HomeSetup { // 第一次用时游戏和模型在下面的清单里写
+			ui.Row(c).Gap(kit.S6).Wrap().Padding(kit.S3, kit.S5).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line).Children(func() {
+				for i, ch := range checks {
+					if ch.Name != "" {
+						homeCheckRow(c, fmt.Sprintf("home-check-%d", i), ch)
+					}
 				}
-			}
-		})
+			})
+		}
 		switch m.State {
 		case HomeSetup:
 			if len(m.Recent) == 0 { // 老用户只是游戏没开：标题已经写了「游戏没连上」，不再像新手引导
