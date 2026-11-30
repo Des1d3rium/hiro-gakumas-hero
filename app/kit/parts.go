@@ -120,8 +120,18 @@ func StatePillOf(c *ui.Context, kind, state string) {
 	case "done":
 		fg = Good
 	}
+	// 浅底胶囊（11-30 critique：原来 11px 橙字压在 18px 标题旁边几乎看不见）
+	bg := Surface2
+	switch fg {
+	case Brand:
+		bg = BrandT
+	case Bad:
+		bg = BadT
+	case Good:
+		bg = GoodT
+	}
 	// 不收缩、不换行：挤在标题旁边时原来会被压成一列一个字（11-29 截图「进/行/中」）
-	ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Padding(S0, S3).Radius(99).Background(bg).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(4).Background(fg).Shrink(0)
 		ui.Text(c, labels.StateOf(kind, state)).FontSize(FTag).FontWeight(600).TextColor(InkOf(fg)).SingleLine()
 	})

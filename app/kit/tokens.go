@@ -5,32 +5,34 @@ import "github.com/egoist/mygo/ui"
 
 // 颜色（§4 的表）。
 var (
-	Bg       = ui.Hex("#FFFBF6") // 主区底（奶油白）
-	CardBg   = ui.Hex("#FFFFFF") // 卡片底
-	Side     = ui.Hex("#FBF0E3") // 侧栏、侧边面板底
-	Surface2 = ui.Hex("#FFF4E8") // 代码块、选中行
-	Line     = ui.Hex("#EFDFCB")
-	LineStr  = ui.Hex("#E2C9AA")
-	Ink      = ui.Hex("#2A1C10")
-	Ink2     = ui.Hex("#574332") // 11-30 加深（原 #6E5846），和 Ink3 拉开层级
-	Ink3     = ui.Hex("#76624F") // 11-30 加深（原 #A08B78 在奶油底上 3.2:1、侧栏 2.9:1），各底色都 ≥ 4.5
-	Primary_ = ui.Hex("#C3500F") // 主按钮底（11-30 用户定加深：原 #EE6A1F 上白字 3.13:1，现在 4.69:1 过 AA）；品牌亮橙 Brand 仍用在色点、描边、浅底
-	OnPrim   = ui.Hex("#FFFFFF")
-	Brand    = ui.Hex("#EE6A1F") // 运行中、「现在」、算法
-	BrandT   = ui.Hex("#FFE8D6") // 也是用户气泡底
-	Warn     = ui.Hex("#EE6A1F") // 确认卡描边
-	WarnT    = ui.Hex("#FFF1E6")
-	WarnInk  = ui.Hex("#9A3F0B")
-	Good     = ui.Hex("#2E9E5B")          // 色点、图形；字用 GoodInk
-	GoodT    = ui.RGBA(46, 158, 91, 0.12) // 插件来源标签的浅底
-	Bad      = ui.Hex("#D23B3B")          // 色点、描边；字用 BadInk
-	BadT     = ui.Hex("#FDECEC")
-	BadLine  = ui.RGBA(210, 59, 59, 0.35) // 出错提示块的描边
-	Blue     = ui.Hex("#3C82F0")          // 色点；字用 BlueInk
-	BlueT    = ui.RGBA(60, 130, 240, 0.12)
-	Vo       = ui.Hex("#F0508C")
-	Da       = ui.Hex("#3C82F0")
-	Vi       = ui.Hex("#E8B400")
+	Bg         = ui.Hex("#FFFBF6") // 主区底（奶油白）
+	CardBg     = ui.Hex("#FFFFFF") // 卡片底
+	Side       = ui.Hex("#FBF0E3") // 侧栏、侧边面板底
+	Surface2   = ui.Hex("#FFF4E8") // 代码块、选中行
+	Line       = ui.Hex("#EFDFCB")
+	LineStr    = ui.Hex("#E2C9AA")
+	Ink        = ui.Hex("#2A1C10")
+	Ink2       = ui.Hex("#574332") // 11-30 加深（原 #6E5846），和 Ink3 拉开层级
+	Ink3       = ui.Hex("#76624F") // 11-30 加深（原 #A08B78 在奶油底上 3.2:1、侧栏 2.9:1），各底色都 ≥ 4.5
+	Primary_   = ui.Hex("#C3500F") // 主按钮底（11-30 用户定加深：原 #EE6A1F 上白字 3.13:1，现在 4.69:1 过 AA）；品牌亮橙 Brand 仍用在色点、描边、浅底
+	OnPrim     = ui.Hex("#FFFFFF")
+	Brand      = ui.Hex("#EE6A1F") // 运行中、「现在」、算法
+	BrandT     = ui.Hex("#FFE8D6") // 也是用户气泡底
+	Warn       = ui.Hex("#EE6A1F") // 确认卡描边
+	WarnT      = ui.Hex("#FFF1E6")
+	WarnInk    = ui.Hex("#9A3F0B")
+	Good       = ui.Hex("#2E9E5B")          // 色点、图形；字用 GoodInk
+	GoodT      = ui.RGBA(46, 158, 91, 0.12) // 插件来源标签的浅底
+	Bad        = ui.Hex("#D23B3B")          // 色点、描边；字用 BadInk
+	BadT       = ui.Hex("#FDECEC")
+	BadLine    = ui.RGBA(210, 59, 59, 0.35) // 出错提示块的描边
+	ShadowWarm = ui.RGBA(120, 60, 10, 0.06) // 大卡的暖色淡阴影
+	FrameBg    = ui.Hex("#1E1510")          // 游戏画面横屏时上下留的边
+	Blue       = ui.Hex("#3C82F0")          // 色点；字用 BlueInk
+	BlueT      = ui.RGBA(60, 130, 240, 0.12)
+	Vo         = ui.Hex("#F0508C")
+	Da         = ui.Hex("#3C82F0")
+	Vi         = ui.Hex("#E8B400")
 )
 
 // 当字色用的深色（11-30 界面美化：亮橙 / 绿 / 红 / 蓝当字在浅底上只有 2.6–4.2:1，不到 AA）。

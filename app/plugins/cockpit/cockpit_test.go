@@ -60,7 +60,7 @@ func TestPanelHasFrameControlsButNoSteps(t *testing.T) {
 	if tt.HasText("声乐课「レッスン」：声乐离上限还差 210") {
 		t.Error("右侧面板不放步骤")
 	}
-	for _, s := range []string{"初 · 月村手毬", "运行中", "步数"} {
+	for _, s := range []string{"初 · 月村手毬", "运行中", "决策 3 次"} {
 		if !tt.HasText(s) {
 			t.Errorf("面板没有 %q：%q", s, tt.Texts())
 		}
@@ -287,7 +287,7 @@ func TestScanJobUsesTaskWording(t *testing.T) {
 		if !tt.HasText("回忆扫描：第 70 页，已读 204 格") || !tt.HasText("进行中") {
 			t.Errorf("应写做到哪了、状态「进行中」：%q", tt.Texts())
 		}
-		for _, bad := range []string{"游玩中", "0 步", "正在连游戏、开局…", "等第一张画面", "步数", "已打"} {
+		for _, bad := range []string{"游玩中", "0 步", "正在连游戏、开局…", "等第一张画面", "步数", "决策", "已打"} {
 			for _, s := range tt.Texts() {
 				if strings.Contains(s, bad) {
 					t.Errorf("扫描任务不该出现 %q：%q", bad, s)

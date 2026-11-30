@@ -66,7 +66,7 @@ func Callout(c *ui.Context, key, kind, title, body string, primary bool, next ..
 				ui.Text(c, title).FontSize(FLead).FontWeight(650).TextColor(Ink).Wrap() // 标题 15 / 正文 12：差 1.25 倍（scale.go，#264 CodeRabbit）；提示块常在卡里，标题不比卡标题大
 			}
 			if body != "" {
-				ui.Text(c, body).FontSize(FNote).TextColor(Ink).Wrap()
+				ui.Text(c, body).FontSize(FNote).TextColor(Ink).Wrap().Selectable() // 出错原因要能选中复制（#266 审查）
 			}
 			acts(c, key, next, primary)
 		})

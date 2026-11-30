@@ -299,3 +299,24 @@ func TestDisclosureLongSummaryEllipsis(t *testing.T) {
 		t.Errorf("摘要要最多两行：高 %v（一行 %v）", r.H, one.H)
 	}
 }
+
+// 提示块正文能选中复制（出错原因要能贴给别人，#266 审查）：三击选中整段，Cmd+C 进剪贴板。
+func TestCalloutBodySelectable(t *testing.T) {
+	const body = "领礼物后 60 秒没回到首页"
+	tt := ui.NewTester(func(c *ui.Context) {
+		Callout(c, "co", CalloutBad, "出错原因", body, false)
+	}, 500, 200)
+	tt.Frame()
+	r, ok := tt.Find(body)
+	if !ok {
+		t.Fatalf("没有正文：%q", tt.Texts())
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	for i := 0; i < 3; i++ {
+		tt.ClickAt(x, y)
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != body {
+		t.Errorf("正文要能选中复制：剪贴板 %q", got)
+	}
+}
