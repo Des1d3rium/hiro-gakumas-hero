@@ -323,3 +323,33 @@ func TestChatCardsSurviveNilJob(t *testing.T) {
 		t.Error("上下文不该为空")
 	}
 }
+
+// 11-30 界面美化：运行状态页。在跑时写「第 N / M 步」；几个数写成一行（不截断）；出错时给下一步（去日常页 / 开局页，只切页）。
+func TestStatusPolish(t *testing.T) {
+	h, p := liveHost(), New()
+	v := h.Job("j7")
+	turn, turns := 9, 13
+	v.Events = append(v.Events, plugin.JobEvent{Seq: 99, Type: "step", T: 2, Page: "CONSULT", Source: "gnrpa", Text: "买「青汁」", Turn: &turn, Turns: &turns})
+	tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
+	tt.Frame()
+	if !tt.HasText("第 9 / 13 步") {
+		t.Errorf("要写日程进度：%q", tt.Texts())
+	}
+	for _, x := range tt.Texts() {
+		if x == "步数" || x == "已用时" { // 原来的格子标题单独成一段字
+			t.Errorf("几个数要写成一行：%q", tt.Texts())
+		}
+	}
+
+	v.State, v.Job.State, v.Job.Kind, v.Job.Reason = "failed", "failed", "daily", "领礼物后 60 秒没回到首页"
+	tt.Frame()
+	if !tt.HasText("出错原因") || !tt.HasText("领礼物后 60 秒没回到首页") {
+		t.Fatalf("出错原因：%q", tt.Texts())
+	}
+	if err := tt.Click("去日常页重新开始"); err != nil {
+		t.Fatal(err)
+	}
+	if h.Panel != [2]string{"start", "daily"} || len(h.RunArgs_) != 0 {
+		t.Errorf("出错的下一步只切页，不发命令：%v %v", h.Panel, h.RunArgs_)
+	}
+}

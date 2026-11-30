@@ -224,7 +224,7 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 	}
 	steps := v.Steps()
 	ui.Column(c).MaxWidth(640).Radius(kit.R16).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Clip().Children(func() {
-		head := ui.ButtonBase(c).Key("run-head-"+id).Label(title(v, id)).Justify(ui.Start).AlignItems(ui.Center).Gap(10).Padding(10, 12).
+		head := ui.ButtonBase(c).Key("run-head-"+id).Label(title(v, id)).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S3).Padding(kit.S3, kit.S4).
 			BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0)
 		if head.Hovered() {
 			head = head.Background(kit.Surface2)
@@ -233,8 +233,8 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 			if plays(v) || v.LastFrame() != "" {
 				kit.Thumb(c, v.LastFrame(), 27, 48, 5)
 			}
-			ui.Column(c).Gap(3).Shrink(1).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
+				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title(v, id)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 					kit.StatePillOf(c, kindOf(v), v.State)
 				})
@@ -245,7 +245,7 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 		}).Clicked() {
 			h.OpenPanel("cockpit", "job:"+id)
 		}
-		ui.Column(c).Padding(4, 8, 8, 8).Children(func() {
+		ui.Column(c).Padding(kit.S1, kit.S3, kit.S3, kit.S3).Children(func() {
 			if len(streamRows(steps)) == 0 {
 				msg := "暂无步骤记录"
 				switch {
@@ -254,7 +254,7 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 				case v.Live(): // 开局前准备（读编成位、写编成）这段也有进度日志：显示最近一条，没有才说在连游戏（N78）
 					msg = progress(v)
 				}
-				ui.Text(c, msg).FontSize(kit.FNote).TextColor(kit.Ink3).Padding(8, 6)
+				ui.Text(c, msg).FontSize(kit.FNote).TextColor(kit.Ink3).Padding(kit.S3, kit.S2)
 				return
 			}
 			s.stream(c, id, v, MaxStreamSteps)
@@ -283,7 +283,7 @@ func pageRows(v *plugin.JobView, dropLast bool) []streamRow {
 func (s *state) streamBefore(c *ui.Context, id string, v *plugin.JobView, limit int, dropLast bool) {
 	rows := pageRows(v, dropLast)
 	if n := len(rows) - limit; n > 0 {
-		ui.Text(c, fmt.Sprintf("已折叠较早 %d 条（完整记录见复盘）", n)).FontSize(kit.FNote).TextColor(kit.Ink3).Padding(6, 6)
+		ui.Text(c, fmt.Sprintf("已折叠较早 %d 条（完整记录见复盘）", n)).FontSize(kit.FNote).TextColor(kit.Ink3).Padding(kit.S2, kit.S2)
 		rows = rows[n:]
 	}
 	for i, r := range rows {
@@ -300,7 +300,7 @@ func (s *state) streamBefore(c *ui.Context, id string, v *plugin.JobView, limit 
 func failLine(c *ui.Context, v *plugin.JobView) {
 	if done := v.DoneText(); done != "" {
 		// 做完的结果（日常每项做了什么），一项一行
-		ui.Column(c).Gap(4).Padding(10, 14).Background(kit.Surface2).Children(func() {
+		ui.Column(c).Gap(kit.S1).Padding(kit.S3, kit.S4).Background(kit.Surface2).Children(func() {
 			ui.Text(c, "结果").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
 			for _, part := range strings.Split(done, "；") {
 				ui.Text(c, part).FontSize(kit.FNote).TextColor(kit.Ink).Wrap()
@@ -312,7 +312,7 @@ func failLine(c *ui.Context, v *plugin.JobView) {
 	if why == "" {
 		return
 	}
-	ui.Row(c).Gap(8).Padding(10, 14).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
+	ui.Row(c).Gap(kit.S3).Padding(kit.S3, kit.S4).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, "出错原因").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
 		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
 	})
@@ -386,7 +386,7 @@ func (s *state) examRow(c *ui.Context, jobID string, steps []plugin.JobEvent, no
 		s.openExam = map[string]bool{}
 	}
 	open := s.openExam[key]
-	b := ui.ButtonBase(c).Key(key).Label("展开这场考试").Justify(ui.Start).Gap(10).Padding(8, 6).Radius(kit.R8)
+	b := ui.ButtonBase(c).Key(key).Label("展开这场考试").Justify(ui.Start).Gap(kit.S3).Padding(kit.S3, kit.S2).Radius(kit.R8)
 	if open {
 		b = b.Label("收起这场考试")
 	}
@@ -400,10 +400,10 @@ func (s *state) examRow(c *ui.Context, jobID string, steps []plugin.JobEvent, no
 		if now {
 			t = "现在"
 		}
-		ui.Text(c, t).FontSize(11.5).TextColor(kit.Ink3).Width(36).Shrink(0)
-		ui.Column(c).Gap(3).Shrink(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, labels.Page(steps[0].Page)).FontSize(12.5).FontWeight(600).TextColor(kit.Ink)
+		ui.Text(c, t).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(36).Shrink(0)
+		ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
+			ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, labels.Page(steps[0].Page)).FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink)
 				kit.SourceTag(c, steps[len(steps)-1].Source)
 			})
 			ui.Text(c, examSummary(steps)).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
@@ -418,7 +418,7 @@ func (s *state) examRow(c *ui.Context, jobID string, steps []plugin.JobEvent, no
 		s.openExam[key] = !open
 	}
 	if open {
-		ui.Column(c).Padding(0, 0, 0, 28).Children(func() {
+		ui.Column(c).Padding(0, 0, 0, kit.S7).Children(func() {
 			for _, e := range steps {
 				stepRow(c, e, false)
 			}
@@ -427,7 +427,7 @@ func (s *state) examRow(c *ui.Context, jobID string, steps []plugin.JobEvent, no
 }
 
 func stepRow(c *ui.Context, e plugin.JobEvent, now bool) {
-	r := ui.Row(c).Key(fmt.Sprintf("step-%d", e.Seq)).Gap(10).Padding(8, 6).Radius(kit.R8)
+	r := ui.Row(c).Key(fmt.Sprintf("step-%d", e.Seq)).Gap(kit.S3).Padding(kit.S3, kit.S2).Radius(kit.R8)
 	if now {
 		r = r.Background(kit.BrandT)
 	}
@@ -436,12 +436,12 @@ func stepRow(c *ui.Context, e plugin.JobEvent, now bool) {
 		if now {
 			t = "现在"
 		}
-		ui.Text(c, t).FontSize(11.5).TextColor(kit.Ink3).Width(36).Shrink(0)
-		ui.Column(c).Gap(3).Shrink(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, labels.Page(e.Page)).FontSize(12.5).FontWeight(600).TextColor(kit.Ink)
+		ui.Text(c, t).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(36).Shrink(0)
+		ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
+			ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, labels.Page(e.Page)).FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink)
 				if a := labels.Action(e.Action); a != "" && a != labels.Page(e.Page) {
-					ui.Text(c, "· "+a).FontSize(12).TextColor(kit.Ink3)
+					ui.Text(c, "· "+a).FontSize(kit.FNote).TextColor(kit.Ink3)
 				}
 				kit.SourceTag(c, e.Source)
 			})
@@ -460,12 +460,12 @@ func (s *state) pinned(c *ui.Context, h plugin.Host, id string) {
 		v = &plugin.JobView{}
 	}
 	steps := v.Steps()
-	b := ui.ButtonBase(c).Key("pinned-"+id).Label(title(v, id)).Justify(ui.Start).AlignItems(ui.Center).Gap(12).Padding(10, 12).
-		Radius(kit.R16-2).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Shadow(0, 4, 16, 0, ui.RGBA(120, 60, 10, 0.06))
+	b := ui.ButtonBase(c).Key("pinned-"+id).Label(title(v, id)).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S4).Padding(kit.S3, kit.S4).
+		Radius(kit.R16-2).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Shadow(0, 4, 16, 0, kit.ShadowWarm)
 	if b.Children(func() {
 		kit.Thumb(c, v.LastFrame(), 30, 54, 5)
-		ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).Gap(kit.S1).Grow(1).Shrink(1).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(kit.S3).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand).Shrink(0)
 				name, _ := splitTitle(title(v, id)) // 只写任务名：说明很长时原来会折成两行把用时挤歪（11-29）
 				ui.Text(c, name).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).SingleLine().Shrink(1)
@@ -475,7 +475,7 @@ func (s *state) pinned(c *ui.Context, h plugin.Host, id string) {
 			if n := len(steps); n > 0 {
 				last = labels.Page(steps[n-1].Page) + " · " + labels.Reason(steps[n-1].Text)
 			}
-			ui.Text(c, last).FontSize(12.5).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
+			ui.Text(c, last).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 		})
 		s.controls(c, h, v, id, true)
 	}).Clicked() {
@@ -506,7 +506,7 @@ func (s *state) controls(c *ui.Context, h plugin.Host, v *plugin.JobView, id str
 		bs = append(bs, btn{"resume", "继续", kit.IcPlay})
 	}
 	bs = append(bs, btn{"stop", "停止", kit.IcStop})
-	ui.Row(c).Gap(6).Wrap().Children(func() {
+	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
 		for _, b := range bs {
 			var el ui.Element
 			if compact && b.icon != nil {
@@ -532,7 +532,7 @@ func (s *state) control(h plugin.Host, id, action string) {
 }
 
 func scoreStrip(c *ui.Context, exams []plugin.ExamScore) {
-	ui.Row(c).Gap(24).Wrap().AlignItems(ui.End).Children(func() {
+	ui.Row(c).Gap(kit.S7).Wrap().AlignItems(ui.End).Children(func() {
 		for i, e := range exams {
 			if e.Score == nil {
 				continue
@@ -545,8 +545,8 @@ func scoreStrip(c *ui.Context, exams []plugin.ExamScore) {
 			if label == "" {
 				label = fmt.Sprintf("第 %d 场", i+1)
 			}
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, label).FontSize(11).TextColor(kit.Ink3)
+			ui.Column(c).Gap(kit.S0).Children(func() {
+				ui.Text(c, label).FontSize(kit.FTag).TextColor(kit.Ink3)
 				size, col := float32(20), kit.Ink
 				if i == len(exams)-1 {
 					size, col = 28, kit.WarnInk

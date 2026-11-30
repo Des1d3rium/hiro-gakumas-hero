@@ -37,8 +37,8 @@ const (
 )
 
 var (
-	frameDark = ui.Hex("#1E1510") // 横屏画面上下留的边
-	white     = ui.Hex("#FFFFFF")
+	frameDark = kit.FrameBg // 横屏画面上下留的边
+	white     = kit.OnPrim
 )
 
 // ---- 入口 ----
@@ -79,7 +79,7 @@ func routeJob(h plugin.Host, route string) string {
 
 func bigCard(c *ui.Context) ui.Element {
 	return ui.Column(c).Radius(kit.R16).Background(kit.CardBg).Border(kit.Hair, kit.Line).
-		Shadow(0, 6, 24, 0, ui.RGBA(120, 60, 10, 0.06)).Clip()
+		Shadow(0, 6, 24, 0, kit.ShadowWarm).Clip()
 }
 
 func (s *state) jobWide(c *ui.Context, h plugin.Host, id string) {
@@ -89,13 +89,13 @@ func (s *state) jobWide(c *ui.Context, h plugin.Host, id string) {
 		return
 	}
 	bigCard(c).Children(func() {
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Padding(16, 20).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
+		ui.Row(c).Gap(kit.S5).AlignItems(ui.Center).Padding(kit.S5, kit.S6).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 			titleBlock(c, v, id, 18)
 			s.controls(c, h, v, id, false)
 		})
-		ui.Row(c).Gap(28).AlignItems(ui.Start).Padding(20).Children(func() {
+		ui.Row(c).Gap(kit.S7).AlignItems(ui.Start).Padding(kit.S6).Children(func() {
 			ui.Column(c).Width(PageFrameWidth).Shrink(0).Children(func() { jobFrame(c, h, v, PageFrameWidth) })
-			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(18).Children(func() { s.details(c, h, v, id, true) })
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(kit.S5).Children(func() { s.details(c, h, v, id, true) })
 		})
 	})
 }
@@ -106,7 +106,7 @@ func (s *state) jobNarrow(c *ui.Context, h plugin.Host, id string) {
 		kit.Note(c, "正在读取任务…")
 		return
 	}
-	ui.Column(c).Gap(14).Children(func() {
+	ui.Column(c).Gap(kit.S4).Children(func() {
 		titleBlock(c, v, id, 15)
 		ui.Column(c).AlignItems(ui.Center).Children(func() { jobFrame(c, h, v, PanelFrameWidth) })
 		s.controls(c, h, v, id, false)
@@ -120,13 +120,13 @@ func titleBlock(c *ui.Context, v *plugin.JobView, id string, size float32) {
 	if st, note := stagePlan(detail); st != nil {
 		detail = note
 	}
-	ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Gap(kit.S1).Grow(1).Shrink(1).Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, name).FontSize(size).FontWeight(700).TextColor(kit.Ink).Shrink(1).MaxLines(2).Ellipsis("…")
 			kit.StatePillOf(c, kindOf(v), stateOf(v))
 		})
 		if detail != "" {
-			ui.Text(c, detail).FontSize(12.5).TextColor(kit.Ink3).MaxLines(2).Ellipsis("…")
+			ui.Text(c, detail).FontSize(kit.FNote).TextColor(kit.Ink3).MaxLines(2).Ellipsis("…")
 		}
 	})
 }
@@ -150,13 +150,9 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	if v.Live() {
 		nowBlock(c, v, wide)
 	} else {
-		resultBlock(c, v)
+		resultBlock(c, h, v)
 	}
-	cols := 4
-	if !wide {
-		cols = 2
-	}
-	tiles(c, jobTiles(h, v), cols)
+	tileLine(c, jobTiles(h, v))
 	if v.State == "takeover" {
 		kit.Note(c, "已暂停自动操作。在游戏内处理完成后点击「继续」恢复运行。")
 	}
@@ -195,8 +191,8 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 
 // block 是右栏的一节：小标题 + 内容。
 func block(c *ui.Context, label string, body func()) {
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(kit.Ink3)
+	ui.Column(c).Gap(kit.S3).Children(func() {
+		ui.Text(c, label).FontSize(kit.FLabel).FontWeight(600).TextColor(kit.Ink3)
 		body()
 	})
 }
@@ -229,11 +225,12 @@ func jobFrame(c *ui.Context, h plugin.Host, v *plugin.JobView, w float32) {
 	if v.Live() {
 		empty = "等待游戏画面…"
 	}
-	ui.Column(c).Gap(8).Width(w).Shrink(0).Children(func() {
-		frameBox(c, path, w, empty, false)
+	ui.Column(c).Gap(kit.S3).Width(w).Shrink(0).Children(func() {
+		// 新鲜度写在画面上面：画面高，窗口矮时写在下面会落到折线以下（11-30 critique）
 		if badge != "" {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() { frameCaption(c, badge, live) })
+			ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() { frameCaption(c, badge, live) })
 		}
+		frameBox(c, path, w, empty, false)
 	})
 }
 
@@ -246,7 +243,7 @@ func frameCaption(c *ui.Context, text string, live bool) {
 	if live {
 		col = kit.WarnInk
 	}
-	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(kit.InkOf(col)).SingleLine().Shrink(1)
+	ui.Text(c, text).FontSize(kit.FLabel).FontWeight(600).TextColor(kit.InkOf(col)).SingleLine().Shrink(1)
 }
 
 // frameBadge 是画面左上角的小标签：实时 / 多久没更新 / 最后一帧的时间。
@@ -299,8 +296,8 @@ func frameBox(c *ui.Context, path string, w float32, empty string, emptyBad bool
 			if emptyBad {
 				col = kit.Bad
 			}
-			ui.Column(c).Size(w, hgt).Center().Gap(10).Padding(0, 24).Children(func() {
-				ui.Icon(c, kit.IcGauge).FontSize(24).TextColor(kit.LineStr)
+			ui.Column(c).Size(w, hgt).Center().Gap(kit.S3).Padding(0, kit.S7).Children(func() {
+				ui.Icon(c, kit.IcGauge).FontSize(kit.IconL).TextColor(kit.LineStr)
 				ui.Text(c, empty).FontSize(kit.FNote).TextColor(kit.InkOf(col)).TextAlign(ui.Center).Wrap()
 			})
 		}
@@ -391,7 +388,7 @@ func stageBar(c *ui.Context, v *plugin.JobView, st []stage, wide bool) {
 	if cur < 0 && v.Live() {
 		cur = 0 // 还没打出「第 1/N 步」：就在第一步
 	}
-	ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Wrap().Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		for i, x := range st {
 			if i > 0 && wide {
 				ui.Box(c).Width(14).Height(1).Background(kit.LineStr).Shrink(0)
@@ -413,7 +410,7 @@ func stageChip(c *ui.Context, i int, x stage, cur int, state string) {
 	case done:
 		dot, mark, ink = kit.Good, "", kit.Ink2
 	}
-	r := ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 10, 4, 5).Radius(99).Background(chip).Shrink(0)
+	r := ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Padding(kit.S1, kit.S3, kit.S1, kit.S1).Radius(99).Background(chip).Shrink(0)
 	if x.note != "" {
 		r = r.Tooltip(x.label + "（" + x.note + "）")
 	}
@@ -424,16 +421,16 @@ func stageChip(c *ui.Context, i int, x stage, cur int, state string) {
 		}
 		d.Children(func() {
 			if done {
-				ui.Icon(c, kit.IcCheck).FontSize(11).TextColor(white)
+				ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(white)
 				return
 			}
 			col := white
 			if dot == ui.Color(kit.CardBg) {
 				col = kit.Ink3
 			}
-			ui.Text(c, mark).FontSize(10.5).FontWeight(700).TextColor(col)
+			ui.Text(c, mark).FontSize(kit.FMicro).FontWeight(700).TextColor(col)
 		})
-		ui.Text(c, x.label).FontSize(12.5).FontWeight(weight).TextColor(kit.InkOf(ink)).SingleLine()
+		ui.Text(c, x.label).FontSize(kit.FNote).FontWeight(weight).TextColor(kit.InkOf(ink)).SingleLine()
 	})
 }
 
@@ -460,7 +457,7 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 	block(c, "当前进度", func() {
 		if !plays(v) {
 			main, note := progressParts(progress(v))
-			ui.Text(c, main).FontSize(15).FontWeight(600).TextColor(kit.Ink).Wrap()
+			ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 			if note != "" {
 				ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
 			}
@@ -469,20 +466,27 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 		steps := v.Steps()
 		if len(steps) == 0 { // 开局前准备（读编成位、写编成）：写最近一条进度，没有日志时才是「正在连接游戏…」（N78）
 			main, note := progressParts(progress(v))
-			ui.Text(c, main).FontSize(15).FontWeight(600).TextColor(kit.Ink).Wrap()
+			ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 			if note != "" {
 				ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
 			}
 			return
 		}
 		e := steps[len(steps)-1]
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, labels.Page(e.Page)).FontSize(15).FontWeight(650).TextColor(kit.Ink)
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, labels.Page(e.Page)).FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 			if a := labels.Action(e.Action); a != "" && a != labels.Page(e.Page) {
 				ui.Text(c, a).FontSize(kit.FSmall).TextColor(kit.Ink2)
 			}
 			kit.SourceTag(c, e.Source)
 		})
+		// 培育日程进度（CLI #263 的 turn / turns）：「第 9 / 13 步」+ 进度条，答「跑到哪了」（11-30 critique）
+		if e.Turn != nil && e.Turns != nil && *e.Turns > 0 {
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf("第 %d / %d 步", *e.Turn, *e.Turns)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Shrink(0)
+				ui.Progress(c, float64(*e.Turn)/float64(*e.Turns)).Height(6).Grow(1)
+			})
+		}
 		// 窄版（对话右侧面板）不写理由：每一步的理由流进左边对话（DESIGN.md「右侧不放步骤」）
 		if text := labels.Reason(e.Text); wide && text != "" {
 			ui.Text(c, text).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
@@ -491,7 +495,7 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 }
 
 // resultBlock 是结束后的结果：做完的每项一行、出错的红底原因、停下的一句话。
-func resultBlock(c *ui.Context, v *plugin.JobView) {
+func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 	switch {
 	case v == nil:
 	case v.State == "failed":
@@ -499,13 +503,16 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 		if why == "" {
 			why = "没留下原因，看复盘或日志"
 		}
-		ui.Row(c).Gap(10).Padding(12, 14).Radius(kit.R12).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
-			ui.Icon(c, kit.IcAlert).FontSize(16).TextColor(kit.BadInk).Shrink(0)
-			ui.Column(c).Gap(4).Shrink(1).Children(func() {
-				ui.Text(c, "出错原因").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.BadInk)
-				ui.Text(c, why).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Selectable()
-			})
-		})
+		// 出错要给能点的下一步（11-30 critique）：去开局页 / 日常页重新开始（只是切页，不直接发命令）
+		route, again := "", "去开局页重新开始"
+		if kindOf(v) == "daily" {
+			route, again = "daily", "去日常页重新开始"
+		}
+		kit.Callout(c, "job-failed", kit.CalloutBad, "出错原因", why, false, kit.Act{Label: again, Do: func() {
+			if h != nil {
+				h.OpenPanel("start", route)
+			}
+		}})
 	case v.State == "done":
 		block(c, "结果", func() {
 			done := v.DoneText()
@@ -513,8 +520,8 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 				done = "做完了"
 			}
 			for _, part := range strings.Split(done, "；") {
-				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.GoodInk).Shrink(0).Margin(2, 0, 0, 0)
+				ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
+					ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(kit.GoodInk).Shrink(0).Margin(kit.S0, 0, 0, 0)
 					ui.Text(c, part).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
 				})
 			}
@@ -549,18 +556,17 @@ func jobTiles(h plugin.Host, v *plugin.JobView) [][2]string {
 	return out
 }
 
-func tiles(c *ui.Context, items [][2]string, cols int) {
+// tileLine 把几个数写成一行（「已用时 12 分钟 · 开始 14:29 · 步数 5」）：原来四个格子在 960 宽下截成「12…」、
+// 空闲时 3 列 4 格掉一格到第二行（11-30 critique）。能换行，不截断。
+func tileLine(c *ui.Context, items [][2]string) {
 	if len(items) == 0 {
 		return
 	}
-	ui.Grid(c).Columns(cols).Gap(8).Children(func() {
-		for _, it := range items {
-			ui.Column(c).Gap(3).Padding(10, 12).Radius(10).Background(kit.Surface2).Children(func() {
-				ui.Text(c, it[0]).FontSize(11).TextColor(kit.Ink3).SingleLine()
-				ui.Text(c, it[1]).FontSize(15).FontWeight(650).TextColor(kit.Ink).SingleLine()
-			})
-		}
-	})
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = it[0] + " " + it[1]
+	}
+	ui.Text(c, strings.Join(parts, " · ")).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
 }
 
 // ---- 进度记录（扫描、日常这类任务） ----
@@ -592,11 +598,11 @@ func logRows(v *plugin.JobView, n int) []plugin.JobEvent {
 }
 
 func logList(c *ui.Context, rows []plugin.JobEvent) {
-	ui.Column(c).Gap(2).Margin(0, -6).Children(func() {
+	ui.Column(c).Gap(kit.S0).Margin(0, -6).Children(func() {
 		for _, e := range rows {
-			ui.Row(c).Gap(10).Padding(6, 6).Radius(kit.R8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, labels.Clock(e.T)).FontSize(11.5).TextColor(kit.Ink3).Width(36).Shrink(0)
-				ui.Text(c, e.Text).FontSize(12.5).TextColor(kit.Ink2).Wrap().Shrink(1)
+			ui.Row(c).Gap(kit.S3).Padding(kit.S2, kit.S2).Radius(kit.R8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, labels.Clock(e.T)).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(36).Shrink(0)
+				ui.Text(c, e.Text).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Shrink(1)
 			})
 		}
 	})
@@ -677,9 +683,9 @@ func (s *state) idleFrame(c *ui.Context, h plugin.Host, w float32) {
 			empty = "暂无画面"
 		}
 	}
-	ui.Column(c).Gap(8).Width(w).Shrink(0).Children(func() {
+	ui.Column(c).Gap(kit.S3).Width(w).Shrink(0).Children(func() {
 		frameBox(c, path, w, empty, bad)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 			if badge != "" {
 				frameCaption(c, badge, false)
 			}
@@ -688,12 +694,12 @@ func (s *state) idleFrame(c *ui.Context, h plugin.Host, w float32) {
 			if s.shotGet {
 				label = "正在截…"
 			}
-			b := ui.ButtonBase(c).Key("shot-refresh").Label(label).Disabled(s.shotGet || shotBlocked(h)).Gap(5).AlignItems(ui.Center).Padding(4, 8).Radius(kit.R8).Shrink(0)
+			b := ui.ButtonBase(c).Key("shot-refresh").Label(label).Disabled(s.shotGet || shotBlocked(h)).Gap(kit.S1).AlignItems(ui.Center).Padding(kit.S1, kit.S3).Radius(kit.R8).Shrink(0)
 			if b.Hovered() {
 				b = b.Background(kit.Surface2)
 			}
 			if b.Children(func() {
-				ui.Icon(c, kit.IcRefresh).FontSize(12).TextColor(kit.WarnInk)
+				ui.Icon(c, kit.IcRefresh).FontSize(kit.IconS).TextColor(kit.WarnInk)
 				ui.Text(c, label).FontSize(kit.FNote).FontWeight(600).TextColor(kit.WarnInk).SingleLine()
 			}).Clicked() {
 				s.refreshShotNow(h, true)
@@ -701,20 +707,24 @@ func (s *state) idleFrame(c *ui.Context, h plugin.Host, w float32) {
 		})
 		switch {
 		case s.shotErr != "" && path != "":
-			ui.Text(c, s.shotErr).FontSize(11.5).TextColor(kit.BadInk).Wrap()
+			ui.Text(c, s.shotErr).FontSize(kit.FLabel).TextColor(kit.BadInk).Wrap()
 		case s.shot != "" && s.shotW > 0 && path == s.shot:
-			ui.Text(c, fmt.Sprintf("已连上游戏 · 画面 %d×%d", s.shotW, s.shotH)).FontSize(11.5).TextColor(kit.Ink3)
+			ui.Text(c, fmt.Sprintf("已连上游戏 · 画面 %d×%d", s.shotW, s.shotH)).FontSize(kit.FLabel).TextColor(kit.Ink3)
 		}
 	})
 }
 
-func idleTitle(c *ui.Context, size float32) {
-	ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+func idleTitle(c *ui.Context, size float32, last *plugin.Job) {
+	ui.Column(c).Gap(kit.S1).Grow(1).Shrink(1).Children(func() {
+		ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "当前无运行中的任务").FontSize(size).FontWeight(700).TextColor(kit.Ink)
-			kit.Tag(c, "空闲", kit.Ink3, kit.Surface2).Shrink(0)
+			if last != nil && (last.State == "failed" || last.State == "lost") { // 上一个任务出错：不写「空闲」（11-30 critique）
+				kit.Tag(c, "上一个任务出错停下了", kit.Bad, kit.BadT).Shrink(0)
+			} else {
+				kit.Tag(c, "空闲", kit.Ink3, kit.Surface2).Shrink(0)
+			}
 		})
-		ui.Text(c, "可在「开局」或「日常」发起，这里会显示游戏实时画面和进度。").FontSize(12.5).TextColor(kit.Ink3).Wrap()
+		ui.Text(c, "可在「开局」或「日常」发起，这里会显示游戏实时画面和进度。").FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
 	})
 }
 
@@ -722,12 +732,12 @@ func (s *state) idleWide(c *ui.Context, h plugin.Host) {
 	s.refreshRecent(h)
 	s.refreshShot(h)
 	bigCard(c).Children(func() {
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Padding(16, 20).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
-			idleTitle(c, 18)
+		ui.Row(c).Gap(kit.S5).AlignItems(ui.Center).Padding(kit.S5, kit.S6).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
+			idleTitle(c, kit.FHead, s.lastJob())
 		})
-		ui.Row(c).Gap(28).AlignItems(ui.Start).Padding(20).Children(func() {
+		ui.Row(c).Gap(kit.S7).AlignItems(ui.Start).Padding(kit.S6).Children(func() {
 			s.idleFrame(c, h, PageFrameWidth)
-			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(18).Children(func() { s.lastCard(c, h, true) })
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(kit.S5).Children(func() { s.lastCard(c, h, true) })
 		})
 	})
 }
@@ -735,8 +745,8 @@ func (s *state) idleWide(c *ui.Context, h plugin.Host) {
 func (s *state) idleNarrow(c *ui.Context, h plugin.Host) {
 	s.refreshRecent(h)
 	s.refreshShot(h)
-	ui.Column(c).Gap(14).Children(func() {
-		idleTitle(c, 15)
+	ui.Column(c).Gap(kit.S4).Children(func() {
+		idleTitle(c, kit.FLead, s.lastJob())
 		ui.Column(c).AlignItems(ui.Center).Children(func() { s.idleFrame(c, h, PanelFrameWidth) })
 		s.lastCard(c, h, false)
 	})
@@ -759,19 +769,15 @@ func (s *state) lastCard(c *ui.Context, h plugin.Host, wide bool) {
 		if s.recentErr != "" {
 			ui.Text(c, "刷新失败："+s.recentErr+"（显示缓存记录，稍后自动重试）").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
-		ui.Column(c).Gap(12).Padding(14, 16).Radius(kit.R12).Border(kit.Hair, kit.Line).Children(func() {
+		ui.Column(c).Gap(kit.S4).Padding(kit.S4, kit.S5).Radius(kit.R12).Border(kit.Hair, kit.Line).Children(func() {
 			name, _ := splitTitle(title(v, j.ID))
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(650).TextColor(kit.Ink).Shrink(1).MaxLines(1).Ellipsis("…")
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).FontSize(kit.FBody).FontWeight(650).TextColor(kit.Ink).Shrink(1).MaxLines(1).Ellipsis("…")
 				kit.StatePillOf(c, j.Kind, v.State)
 			})
-			resultBlock(c, v)
-			cols := 3
-			if !wide {
-				cols = 2
-			}
-			tiles(c, jobTiles(h, v), cols)
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			resultBlock(c, h, v)
+			tileLine(c, jobTiles(h, v))
+			ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
 				if kit.Secondary(c, "查看详情").Key("last-" + j.ID).Clicked() {
 					h.OpenPanel("cockpit", "job:"+j.ID)
 				}
