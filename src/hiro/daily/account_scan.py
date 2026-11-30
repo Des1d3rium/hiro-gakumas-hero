@@ -4,7 +4,7 @@
 最后回首页。信息库按プロデューサーID 分账号（hiro.cli.store），读到新的 ID 就切过去（11-25：Mac 在账号 2 / 3 之间切换后，
 信息库还是上一个账号的库存）。
 
-プロフィール页（720x1280，11-25 账号 2 实机 OCR）：左上标题「プロフィール」；「P-ID QWER5678」(43,543)–(236,564)
+プロフィール页（720x1280，11-25 账号 2 实机 OCR）：左上标题「プロフィール」；「P-ID XXXXXXXX」(43,543)–(236,564)
 （有时 ID 单独成框，在同一行右边）；名字在 P-ID 下面、「PLv 65」上面那一行的左半边。
 """
 
@@ -33,7 +33,7 @@ def _cy(b: Box) -> float:
 
 def parse_profile(boxes: list[Box]) -> dict | None:
     """プロフィール页 → {producer_id, name}；不是这一页（找不到 P-ID）返回 None。"""
-    # 不分大小写：RapidOCR 会读成「P-Id VrrL6gVW」（G1 第 4 轮 11-26 Mac：Vision 坏了换 RapidOCR，30 秒都认不出这一页）。
+    # 不分大小写：RapidOCR 会读成「P-Id QwEr5678」（G1 第 4 轮 11-26 Mac：Vision 坏了换 RapidOCR，30 秒都认不出这一页）。
     # 只认以 P-ID 开头的框（名字里带「pid」不算，#177 review），并且逐个候选试，读得出 ID 的那个才是标签
     pid = label = None
     for cand in (b for b in boxes if re.match(r"P-?ID", b[0].replace(" ", ""), re.I)):
