@@ -1263,6 +1263,9 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 	if s.tab != 3 {
 		s.data.seen = false // 下次打开运行环境页再查一次游戏数据
 	}
+	if s.tab != 3 {
+		s.reinstallAsk = false // 切走「运行环境」分页：等确认的重装提示收起（#272 复审）
+	}
 	switch s.tab {
 	case 0:
 		ui.Text(c, "界面").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
@@ -1313,7 +1316,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		}
 		if s.reinstallAsk {
 			kit.Callout(c, "reinstall-confirm", kit.CalloutWarn, "确认重装运行环境？",
-				"会重新跑一遍安装脚本（已经装好的步骤会跳过），要联网，可能要几分钟，装好之前不能开局。设置、游戏数据和对局记录都不动。", false,
+				"会重跑安装脚本（装好的步骤跳过），要联网，几分钟内不能开局。\n游戏数据顺带检查更新，设置和对局记录不动；中途失败要联网重试。", false,
 				kit.Act{Label: "确认重装", Do: func() {
 					s.reinstallAsk = false
 					if err := s.d.BootReset(); err == nil {

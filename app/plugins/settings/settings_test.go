@@ -1064,7 +1064,7 @@ func TestReinstallAsksFirst(t *testing.T) {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if resets != 0 || runs != 0 || !tt.HasText("确认重装运行环境？") || !tt.HasText("设置、游戏数据和对局记录都不动") {
+	if resets != 0 || runs != 0 || !tt.HasText("确认重装运行环境？") || !tt.HasText("游戏数据顺带检查更新") || !tt.HasText("中途失败要联网重试") {
 		t.Fatalf("点了先问、写清后果，不直接重装：reset %d run %d %q", resets, runs, tt.Texts())
 	}
 	if err := plugintest.ClickButton(tt, "取消"); err != nil {
@@ -1085,5 +1085,56 @@ func TestReinstallAsksFirst(t *testing.T) {
 	tt.Frame()
 	if resets != 1 || runs != 1 {
 		t.Errorf("确认后才重装：reset %d run %d", resets, runs)
+	}
+}
+
+// #272 复审：等确认的重装提示在安装中 / 游戏数据更新中自动收起；切走「运行环境」分页也收起。
+func TestReinstallAskCollapses(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	f.s = Settings{Provider: "deepseek", WizardDone: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	s := New(f.deps())
+	p := s.Plugin()
+	route := "env"
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, route) }), 560, 2400)
+	tt.Frame()
+	tt.Frame()
+	ask := func() {
+		t.Helper()
+		if err := plugintest.ClickButton(tt, "重装运行环境"); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		tt.Frame()
+		if !tt.HasText("确认重装") {
+			t.Fatalf("要先出确认：%q", tt.Texts())
+		}
+	}
+	for _, c := range []struct {
+		name string
+		set  func(bool)
+	}{
+		{"游戏数据更新中", func(v bool) { s.data.updating = v }},
+		{"安装中", func(v bool) { s.booting = v }},
+	} {
+		ask()
+		c.set(true)
+		tt.Frame()
+		if tt.HasText("确认重装") {
+			t.Errorf("%s：提示要收起", c.name)
+		}
+		c.set(false)
+		tt.Frame()
+		if tt.HasText("确认重装") {
+			t.Errorf("%s 结束后不该自己又冒出来", c.name)
+		}
+	}
+	ask()
+	route = "general"
+	tt.Frame()
+	route = "env"
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("确认重装") {
+		t.Error("切走分页再回来，提示要收起")
 	}
 }
