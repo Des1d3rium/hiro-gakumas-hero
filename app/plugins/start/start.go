@@ -314,6 +314,14 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 			}
 			does = func(id string) bool { return set[id] }
 			e.Rows = append(e.Rows, [2]string{"这次做", strings.Join(names, "、")})
+		} else { // 没带 --items 是全做：也列出来，确认前就知道会领什么（11-30 critique P1-3）
+			var names []string
+			for _, t := range dailyTasks {
+				if t.id != "shop" && t.id != "coin_gacha" { // 这两项下面单写买不买、抽不抽
+					names = append(names, t.name)
+				}
+			}
+			e.Rows = append(e.Rows, [2]string{"会领", strings.Join(names, "、")})
 		}
 		if does("contest") {
 			if v := r.Flags["contest-pick"]; v != "" && v != "lowest" {

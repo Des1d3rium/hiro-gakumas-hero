@@ -414,13 +414,13 @@ func TestDailyItemsOnlyChosenOptions(t *testing.T) {
 	if len(e.Rows) != 1 || e.Rows[0] != [2]string{"这次做", "活动费、礼物"} {
 		t.Errorf("确认卡只写这次做的：%v", e.Rows)
 	}
-	// 全做（不带 --items）时照旧写竞赛、商店、扭蛋
+	// 全做（不带 --items）时先列会领的几项（11-30 critique P1-3），再照旧写竞赛、商店、扭蛋
 	e, _ = p.Explain(h, hiroapi.Pending{Command: "hiro run start daily --contest-pick 2 --shop recommended --coin-gacha auto"})
 	var keys []string
 	for _, r := range e.Rows {
 		keys = append(keys, r[0])
 	}
-	if strings.Join(keys, ",") != "竞赛对手,金币商店,硬币扭蛋" {
+	if strings.Join(keys, ",") != "会领,竞赛对手,金币商店,硬币扭蛋" || e.Rows[0][1] != "活动费、礼物、工作派遣、竞赛、任务奖励、社团" {
 		t.Errorf("全做：%v", e.Rows)
 	}
 }

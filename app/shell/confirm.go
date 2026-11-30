@@ -158,25 +158,36 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 	if a.ui.inModal { // 页面上的确认框：弹窗本身就是框，卡不再描边、加阴影（卡里套卡，11-30 critique）
 		frame = frame.Radius(kit.R16).Background(ui.Transparent)
 	} else {
-		frame = frame.Border(1, kit.Warn).Shadow(0, 8, 28, 0, ui.RGBA(120, 60, 10, 0.08))
+		frame = frame.Border(1, kit.Warn).Shadow(0, 8, 28, 0, kit.ShadowWarm)
 	}
 	frame.Children(func() {
-		ui.Row(c).Gap(14).Padding(16).AlignItems(ui.Center).Gradient(kit.ConfirmHeadFrom, kit.ConfirmHeadTo, 90).Children(func() {
+		ui.Row(c).Gap(kit.S4).Padding(kit.S5).AlignItems(ui.Center).Gradient(kit.ConfirmHeadFrom, kit.ConfirmHeadTo, 90).Children(func() {
 			if e.Art != "" {
 				kit.Thumb(c, e.Art, 72, 72, 14)
+			} else { // 没有卡面：放一个图标占位，不留空的渐变带（11-30 critique P1-3）
+				ui.Column(c).Size(48, 48).Radius(kit.R12).Background(kit.CardBg).Center().Shrink(0).Children(func() {
+					ui.Icon(c, kit.IcSparkles).FontSize(kit.IconL).TextColor(kit.BrandInk)
+				})
 			}
-			ui.Column(c).Gap(4).Shrink(1).Children(func() {
-				ui.Text(c, e.Title).FontSize(17).FontWeight(700).TextColor(kit.Ink).Wrap()
+			ui.Column(c).Gap(kit.S1).Shrink(1).Children(func() {
+				ui.Text(c, e.Title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink).Wrap()
 				if e.Subtitle != "" {
-					ui.Text(c, e.Subtitle).FontSize(12.5).TextColor(kit.Ink2).Wrap()
+					ui.Text(c, e.Subtitle).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
 				}
-				ui.Row(c).Gap(6).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(kit.S2).Padding(kit.S1, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					kit.AttrTag(c, e.Attr)
-					ui.Text(c, "待确认").FontSize(11.5).FontWeight(600).TextColor(kit.WarnInk).Padding(3, 8).Radius(99).Background(kit.WarnT)
+					ui.Text(c, "待确认").FontSize(kit.FLabel).FontWeight(600).TextColor(kit.WarnInk).Padding(kit.S0, kit.S3).Radius(99).Background(kit.WarnT)
+					if left := expiresIn(a.d.Now(), p.ExpiresAt); left != "" { // 还剩多久过期（11-30 critique P1-4：原来到点悄悄变成「已过期」）
+						ink := kit.Ink2
+						if p.ExpiresAt-float64(a.d.Now().Unix()) <= 60 {
+							ink = kit.WarnInk
+						}
+						ui.Text(c, left).FontSize(kit.FNote).TextColor(kit.InkOf(ink))
+					}
 				})
 			})
 		})
-		ui.Column(c).Gap(8).Padding(14).Children(func() {
+		ui.Column(c).Gap(kit.S3).Padding(kit.S4).Children(func() {
 			for _, r := range e.Rows {
 				kit.KV(c, r[0], r[1])
 			}
@@ -186,7 +197,7 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 				}
 			}
 			if len(e.Thumbs) > 0 {
-				ui.Row(c).Gap(6).Padding(2, 0, 2, 56).Children(func() {
+				ui.Row(c).Gap(kit.S2).Padding(kit.S0, 0, kit.S0, kit.S9).Children(func() {
 					for _, th := range e.Thumbs {
 						kit.Thumb(c, th, 34, 34, 7)
 					}
@@ -198,27 +209,66 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 			if len(items) > 1 {
 				a.batchItems(c, card, items)
 			}
-			ui.Box(c).Height(4)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, e.Cost).FontSize(kit.FNote).TextColor(kit.Ink3).Shrink(1)
-				ui.Spacer(c)
-				if kit.Secondary(c, "取消").Key("cancel-" + p.ID).Disabled(busy).Clicked() {
-					a.resolve(m, card, "cancel")
-				}
-				ui.Text(c, "Esc").FontSize(10.5).TextColor(kit.Ink3)
-				start := "确认开始"
-				if len(items) > 1 {
-					start = "全部执行"
-				}
-				if kit.Primary(c, start).Key("confirm-" + p.ID).Disabled(busy).Clicked() {
-					a.resolve(m, card, "confirm")
-				}
-				if !a.ui.inModal {
-					ui.Text(c, "↵").FontSize(12).TextColor(kit.Ink3)
-				}
+			if note := a.confirmNote(); note != "" { // 提醒，不挡（确认流程不变）
+				kit.Callout(c, "confirm-note-"+p.ID, kit.CalloutWarn, "", note, false)
+			}
+			ui.Box(c).Height(kit.S1)
+			ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Wrap().Children(func() {
+				// 代价行是这张卡最想让人看到的一句（PRODUCT.md 原则 2）：盾牌 + 深一档的字（11-30 critique P1-3）
+				ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Shrink(1).Basis(200).Grow(1).Children(func() {
+					ui.Icon(c, kit.IcShield).FontSize(kit.IconM).TextColor(kit.GoodInk).Shrink(0)
+					ui.Text(c, e.Cost).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap().Shrink(1)
+				})
+				ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Children(func() { // 键位紧贴它管的按钮
+					if kit.Secondary(c, "取消").Key("cancel-" + p.ID).Disabled(busy).Clicked() {
+						a.resolve(m, card, "cancel")
+					}
+					kit.Kbd(c, "Esc")
+				})
+				ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Children(func() {
+					start := "确认开始"
+					if len(items) > 1 {
+						start = "全部执行"
+					}
+					label := start
+					if busy { // 点了以后写在干什么，不只是变灰（11-30 critique P1-4）
+						label = "正在开始…"
+					}
+					if kit.PrimaryOff(c, label, busy).Key("confirm-"+p.ID).Label(start).Clicked() && !busy {
+						a.resolve(m, card, "confirm")
+					}
+					if !a.ui.inModal {
+						kit.Kbd(c, "↵")
+					}
+				})
 			})
 		})
 	})
+}
+
+// expiresIn 是「还剩 8 分钟」（没有过期时间、已经过期时为空）。
+func expiresIn(now time.Time, at float64) string {
+	if at <= 0 {
+		return ""
+	}
+	left := at - float64(now.Unix())
+	switch {
+	case left <= 0 || left > 30*60: // 过期了，或者还远（确认一般 10 分钟过期；远的写出来没用）
+		return ""
+	case left < 60:
+		return "不到 1 分钟后过期"
+	}
+	return fmt.Sprintf("还剩 %d 分钟", int(left/60))
+}
+
+// confirmNote 是确认卡上的提醒：游戏没连上时说一声（不挡，确认流程不变；11-30 critique P1-4）。
+func (a *App) confirmNote() string {
+	for _, ch := range a.reg.Checks(a) {
+		if ch.Name == "游戏" && !ch.OK && !ch.Option {
+			return "游戏好像没连上（" + ch.Value + "）。先在左下角检测连接，连上了再确认。"
+		}
+	}
+	return ""
 }
 
 // explainGroup 是确认卡卡身里的一组：画法在 kit.Tiles（和对话里的编成方案卡共用）。
