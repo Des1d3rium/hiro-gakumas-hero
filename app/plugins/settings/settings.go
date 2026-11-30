@@ -161,6 +161,7 @@ type S struct {
 	connectAuto  bool
 	modelOK      bool
 	reinstallAsk bool   // 点了「重装运行环境」、在等确认
+	copiedURL    string // 刚点「复制」复制过的获取地址（按钮写「已复制」）
 	modelOKFor   string // 测通的是哪一份表单（formKey）：测通后又改了表单，就不算测通（#267 复审）
 	// axAskedAt 是点「打开系统设置」（申请辅助功能权限）的时间，之后一段时间内自动重测（N101）
 	axAskedAt time.Time
@@ -1066,10 +1067,18 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		}
 		ui.TextInput(c, &s.key).Password().Placeholder(ph).FontSize(kit.FSmall).Label("API Key")
 		if p.KeyURL != "" {
-			// 点开就去申请 Key 的页面（11-30 改后 critique P1：原来只能选中复制）；链接文字本身也能选中复制
+			// 点开就去申请 Key 的页面（11-30 改后 critique P1：原来只能选中复制）。链接文字选不中，旁边给「复制」（#271 审查）
 			ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, "获取地址：").FontSize(kit.FNote).TextColor(kit.Ink3)
 				ui.Link(c, p.KeyURL, p.KeyURL).FontSize(kit.FNote).TextColor(kit.BrandInk).Tooltip("在浏览器里打开")
+				label := "复制"
+				if s.copiedURL == p.KeyURL {
+					label = "已复制"
+				}
+				if kit.Ghost(c, label).Key("copy-key-url").Label("复制获取地址").Clicked() {
+					c.WriteClipboard(p.KeyURL)
+					s.copiedURL = p.KeyURL
+				}
 			})
 		}
 		kit.Note(c, "API Key 仅保存在本机，不会上传或写入日志。")

@@ -130,6 +130,14 @@ func TestWizardKeyURLOpens(t *testing.T) {
 	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != url {
 		t.Errorf("点了要打开申请页：%v", got)
 	}
+	// 链接选不中：旁边的「复制」把地址放进剪贴板（#271 审查）
+	if err := plugintest.ClickButton(tt, "复制获取地址"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.Clipboard() != url || !tt.HasText("已复制") {
+		t.Errorf("「复制」要把地址放进剪贴板：%q", tt.Clipboard())
+	}
 }
 
 // 没装游戏数据才出提示块，下一步按能不能装写准；装了不出。
