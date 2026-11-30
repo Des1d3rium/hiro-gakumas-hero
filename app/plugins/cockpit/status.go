@@ -301,7 +301,7 @@ func frameBox(c *ui.Context, path string, w float32, empty string, emptyBad bool
 			}
 			ui.Column(c).Size(w, hgt).Center().Gap(10).Padding(0, 24).Children(func() {
 				ui.Icon(c, kit.IcGauge).FontSize(24).TextColor(kit.LineStr)
-				ui.Text(c, empty).FontSize(kit.FNote).TextColor(col).TextAlign(ui.Center).Wrap()
+				ui.Text(c, empty).FontSize(kit.FNote).TextColor(kit.InkOf(col)).TextAlign(ui.Center).Wrap()
 			})
 		}
 	})
@@ -433,7 +433,7 @@ func stageChip(c *ui.Context, i int, x stage, cur int, state string) {
 			}
 			ui.Text(c, mark).FontSize(10.5).FontWeight(700).TextColor(col)
 		})
-		ui.Text(c, x.label).FontSize(12.5).FontWeight(weight).TextColor(ink).SingleLine()
+		ui.Text(c, x.label).FontSize(12.5).FontWeight(weight).TextColor(kit.InkOf(ink)).SingleLine()
 	})
 }
 

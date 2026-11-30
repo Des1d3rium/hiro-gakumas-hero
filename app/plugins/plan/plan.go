@@ -191,7 +191,7 @@ func spTag(attrs []string) string {
 }
 
 func pill(c *ui.Context, text string, bg, fg ui.Color) {
-	ui.Text(c, text).FontSize(11).TextColor(fg).Padding(1, 7).Radius(99).Background(bg).Shrink(0)
+	ui.Text(c, text).FontSize(11).TextColor(kit.InkOf(fg)).Padding(1, 7).Radius(99).Background(bg).Shrink(0)
 }
 
 func intStr(p *int) string {

@@ -58,12 +58,18 @@ const (
 // Callout 是一块提示：标题 + 原因 + 下一步。出错时写原因和能点的下一步（重试、去设置），不要只放程序原话。
 // 第一个下一步是主按钮的条件是 primary（一屏只一个橙色主按钮：页面上已有主按钮时给 false）。
 func Callout(c *ui.Context, key, kind, title, body string, primary bool, next ...Act) {
-	bg, line, ic, icc := Surface2, Line, IcAlert, Ink2
+	bg, line, ic, icc := Surface2, Line, IcSparkles, Ink2 // 信息（含不认识的 kind）：不用叹号，叹号留给注意 / 出错
 	switch kind {
+	case CalloutWarn, CalloutBad, CalloutGood, CalloutInfo:
+	default:
+		kind = CalloutInfo
+	}
+	switch kind {
+	case CalloutInfo:
 	case CalloutWarn:
-		bg, line, icc = WarnT, LineStr, WarnInk
+		bg, line, ic, icc = WarnT, LineStr, IcAlert, WarnInk
 	case CalloutBad:
-		bg, line, icc = BadT, BadLine, BadInk
+		bg, line, ic, icc = BadT, BadLine, IcAlert, BadInk
 	case CalloutGood:
 		bg, line, ic, icc = GoodT, Line, IcCheck, GoodInk
 	}
@@ -82,20 +88,39 @@ func Callout(c *ui.Context, key, kind, title, body string, primary bool, next ..
 }
 
 // Loading 是「正在读…」：转圈 + 一句在做什么。点了以后要等的地方都放它，别让界面看起来没反应。
+// 系统开了「减少动态效果」时画静止的图标（ui.Spinner 自己不读这个设置，#264 审查）。
 func Loading(c *ui.Context, text string) ui.Element {
 	return ui.Row(c).Gap(S3).AlignItems(ui.Center).Padding(S3, 0).Children(func() {
-		ui.Spinner(c).Size(IconM, IconM)
+		if c.Preferences().ReduceMotion {
+			ui.Icon(c, IcRefresh).FontSize(IconM).TextColor(Ink2)
+		} else {
+			ui.Spinner(c).Size(IconM, IconM)
+		}
 		ui.Text(c, text).FontSize(FSmall).TextColor(Ink2)
 	})
 }
 
 // Disclosure 是折叠的一组设置：收起时标题后面写当前摘要（「考试出牌 · 全部搜索」），点开才摊开选项。
-// 一页选项太多时把不常改的收进来。
+// 一页选项太多时把不常改的收进来。自己画（不用 ui.Collapsible）：展开不做动画，里面的按钮点了立刻生效；摘要太长省略。
 func Disclosure(c *ui.Context, key, title, summary string, open *bool, body func()) ui.Element {
 	label := title
 	if !*open && summary != "" {
 		label += " · " + summary
 	}
-	c.Key(key)
-	return ui.Collapsible(c, label, open, body).FontSize(FSmall).TextColor(Ink)
+	return ui.Column(c).Key(key).Gap(S2).Children(func() {
+		b := RowButton(c, key+"-head", label, false).Padding(S2, S1)
+		if b.Children(func() {
+			ic := IcChevronRight
+			if *open {
+				ic = IcChevronDown
+			}
+			ui.Icon(c, ic).FontSize(IconS).TextColor(Ink2).Shrink(0)
+			ui.Text(c, label).FontSize(FSmall).FontWeight(600).TextColor(Ink).MaxLines(2).Ellipsis("…").Shrink(1)
+		}).Clicked() {
+			*open = !*open
+		}
+		if *open {
+			ui.Column(c).Padding(0, 0, 0, S5).Children(body)
+		}
+	})
 }

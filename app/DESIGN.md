@@ -17,7 +17,8 @@
 | 次级底（代码、选中行） | `kit.Surface2` | `#FFF4E8` |
 | 线 / 强线 | `kit.Line` / `kit.LineStr` | `#EFDFCB` / `#E2C9AA`，宽 `kit.Hair`（0.5） |
 | 字：正文 / 说明 / 次要 | `kit.Ink` / `kit.Ink2` / `kit.Ink3` | `#2A1C10` / `#574332` / `#76624F`（11-30 加深到各浅底 ≥ 4.5:1） |
-| 主按钮、运行中、「现在」、算法 | `kit.Brand`，浅底 `kit.BrandT`（也是用户气泡） | `#EE6A1F` / `#FFE8D6` |
+| 主按钮底 | `kit.Primary_`（悬停 / 按下 `#B8480A` / `#A9420A`） | `#C3500F`（11-30 用户定加深：白字 4.69:1 过 AA；原 `#EE6A1F` 只有 3.13:1） |
+| 品牌橙：运行中的点、「现在」、选中描边、进度条 | `kit.Brand`，浅底 `kit.BrandT`（也是用户气泡） | `#EE6A1F` / `#FFE8D6`（只做色点、描边、填充，不当字色） |
 | 待确认 | `kit.Warn` 描边、`kit.WarnT` 底、`kit.WarnInk` 字 | `#EE6A1F` / `#FFF1E6` / `#9A3F0B` |
 | 状态 | `kit.Good` / `kit.Bad`（浅底 `kit.BadT`） | 颜色永远配文字 |
 | 写字用的深色 | `kit.BrandInk`（= WarnInk）/ `kit.GoodInk` / `kit.BadInk` / `kit.BlueInk`；`kit.InkOf(亮色)` 换算 | `#9A3F0B` / `#237845` / `#B42323` / `#1161DF`（11-30：亮橙 / 绿 / 红 / 蓝只做色点、描边、填充，写字一律用深色，各浅底 ≥ 4.5:1，`kit/states_test.go` 守着） |

@@ -611,7 +611,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 					if i < s.step {
 						bg, fg = kit.BrandT, kit.WarnInk
 					} else if i == s.step {
-						bg, fg = kit.Brand, kit.OnPrim
+						bg, fg = kit.Primary_, kit.OnPrim // 当前步：和主按钮同色（白字过 AA）
 					}
 					ui.Column(c).Size(22, 22).Radius(11).Background(bg).Border(kit.Hair, kit.LineStr).Center().Children(func() {
 						n := []string{"1", "2", "3", "4", "5", "6"}[i]
@@ -749,7 +749,7 @@ func (s *S) deviceLine(c *ui.Context, h plugin.Host) {
 	} else if s.deviceOK != nil {
 		col = kit.Bad
 	}
-	ui.Text(c, text).FontSize(kit.FSmall).TextColor(col)
+	ui.Text(c, text).FontSize(kit.FSmall).TextColor(kit.InkOf(col))
 	if it, ok := s.doctor["platform"]; ok && it.OK != nil && !*it.OK {
 		kit.Note(c, it.Detail+"　"+it.Next)
 		if it.NeedAccessibility {
@@ -843,7 +843,7 @@ func (s *S) ocrLine(c *ui.Context) {
 	if it.OK != nil && !*it.OK {
 		col = kit.Bad
 	}
-	ui.Text(c, "文字识别："+it.Detail).FontSize(kit.FSmall).TextColor(col).Wrap()
+	ui.Text(c, "文字识别："+it.Detail).FontSize(kit.FSmall).TextColor(kit.InkOf(col)).Wrap()
 	if it.Next != "" && it.OK != nil && !*it.OK {
 		kit.Note(c, it.Next)
 	}
@@ -1124,7 +1124,7 @@ func (s *S) noteLine(c *ui.Context) {
 	if s.noteBad {
 		col = kit.Bad
 	}
-	ui.Text(c, s.note).FontSize(kit.FNote).TextColor(col).Wrap()
+	ui.Text(c, s.note).FontSize(kit.FNote).TextColor(kit.InkOf(col)).Wrap()
 }
 
 // ---- 账号密码 ----

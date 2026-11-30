@@ -213,7 +213,7 @@ func choiceCard(c *ui.Context, h plugin.Host, card plugin.Card) {
 						}
 						ui.Row(c).Gap(6).Children(func() {
 							if rarity != "" {
-								ui.Text(c, rarity).FontSize(10.5).FontWeight(700).TextColor(rarityColor(rarity))
+								ui.Text(c, rarity).FontSize(10.5).FontWeight(700).TextColor(kit.InkOf(rarityColor(rarity)))
 							}
 							if plan != "" {
 								ui.Text(c, planName(plan)).FontSize(10.5).TextColor(kit.Ink3)
@@ -318,7 +318,7 @@ func formationRow(c *ui.Context, it map[string]any) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 0).Children(func() {
 		ui.Text(c, kind+" "+str(it, "set")+" 号").FontSize(kit.FSmall).TextColor(kit.Ink)
 		ui.Spacer(c)
-		ui.Text(c, state).FontSize(kit.FNote).FontWeight(600).TextColor(color)
+		ui.Text(c, state).FontSize(kit.FNote).FontWeight(600).TextColor(kit.InkOf(color))
 	})
 }
 
@@ -352,7 +352,7 @@ func idolRow(c *ui.Context, h plugin.Host, it map[string]any) {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, chara).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 				if r := str(it, "rarity"); r != "" {
-					ui.Text(c, r).FontSize(10.5).FontWeight(700).TextColor(rarityColor(r))
+					ui.Text(c, r).FontSize(10.5).FontWeight(700).TextColor(kit.InkOf(rarityColor(r)))
 				}
 			})
 			if title != "" {
@@ -473,7 +473,7 @@ func settingRow(c *ui.Context, it map[string]any) {
 	ui.Row(c).Padding(4, 0).Children(func() {
 		ui.Text(c, str(it, "item")).FontSize(kit.FSmall).TextColor(kit.Ink)
 		ui.Spacer(c)
-		ui.Text(c, text).FontSize(kit.FNote).FontWeight(700).TextColor(col)
+		ui.Text(c, text).FontSize(kit.FNote).FontWeight(700).TextColor(kit.InkOf(col))
 	})
 }
 

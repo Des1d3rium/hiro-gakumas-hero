@@ -1,8 +1,15 @@
 package kit
 
 import (
+	"bytes"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -29,7 +36,12 @@ func contrast(a, b ui.Color) float64 {
 // 11-30 界面美化：写字用的颜色在每种浅底上都要过 WCAG AA（4.5:1）。改色板时这里会红。
 func TestTextColorsMeetAA(t *testing.T) {
 	inks := map[string]ui.Color{"Ink": Ink, "Ink2": Ink2, "Ink3": Ink3, "BrandInk": BrandInk, "WarnInk": WarnInk, "GoodInk": GoodInk, "BadInk": BadInk, "BlueInk": BlueInk}
-	bgs := map[string]ui.Color{"Bg": Bg, "CardBg": CardBg, "Side": Side, "Surface2": Surface2, "BrandT": BrandT, "WarnT": WarnT, "BadT": BadT}
+	bgs := map[string]ui.Color{"Bg": Bg, "CardBg": CardBg, "Side": Side, "Surface2": Surface2, "BrandT": BrandT, "WarnT": WarnT, "BadT": BadT,
+		"GoodT（叠在卡片白底上）": GoodT.Over(CardBg), "BlueT（叠在卡片白底上）": BlueT.Over(CardBg)}
+	// 主按钮白字（11-30 用户定加深主按钮色）
+	if r := contrast(OnPrim, Primary_); r < 4.5 {
+		t.Errorf("主按钮白字 %.2f:1，不到 4.5", r)
+	}
 	for in, ic := range inks {
 		for bn, bc := range bgs {
 			if r := contrast(ic, bc); r < 4.5 {
@@ -122,5 +134,52 @@ func TestPrimaryOff(t *testing.T) {
 	}
 	if r := contrast(Ink2, Surface2); r < 4.5 {
 		t.Errorf("灰按钮字 %.2f", r)
+	}
+}
+
+// 防回潮（#264 审查）：kit 之外不直接拿亮色当字色（亮色只做色点、描边；写字用 *Ink 或 kit.InkOf）。
+func TestNoBrightTextColorOutsideKit(t *testing.T) {
+	bright := regexp.MustCompile(`TextColor\(kit\.(Good|Bad|Brand|Blue|Warn|Vo|Da|Vi)\)`)
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "kit" || d.Name() == "build" || strings.HasPrefix(d.Name(), ".")) && path != ".." {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if bright.MatchString(line) {
+				t.Errorf("%s:%d 拿亮色当字色：%s", path, i+1, strings.TrimSpace(line))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 「减少动态效果」时 Loading 不转圈（#264 审查）：连画两帧，开了的两帧一样，没开的会动。
+func TestLoadingReduceMotion(t *testing.T) {
+	frames := func(reduce bool) (a, b []byte) {
+		tt := ui.NewTesterWith(func(c *ui.Context) { Loading(c, "正在读…") }, 300, 80, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
+		tt.Frame()
+		a = append([]byte{}, tt.Image().Pix...)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		return a, tt.Image().Pix
+	}
+	if a, b := frames(true); !bytes.Equal(a, b) {
+		t.Error("减少动态效果时不该动")
+	}
+	if a, b := frames(false); bytes.Equal(a, b) {
+		t.Error("没开时应该在转（这条用来确认上面的比较有效）")
 	}
 }

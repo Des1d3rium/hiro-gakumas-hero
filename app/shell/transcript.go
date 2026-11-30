@@ -154,8 +154,8 @@ func (a *App) confirmLine(c *ui.Context, card plugin.Card) {
 		text = summary
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-		ui.Icon(c, kit.IcShield).FontSize(13).TextColor(col)
-		ui.Text(c, text).FontSize(kit.FNote).TextColor(col).Wrap()
+		ui.Icon(c, kit.IcShield).FontSize(13).TextColor(kit.InkOf(col))
+		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.InkOf(col)).Wrap()
 	})
 }
 

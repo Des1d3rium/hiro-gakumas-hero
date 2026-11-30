@@ -294,7 +294,7 @@ func homeSetupList(c *ui.Context, m *HomeModel) {
 					bg, fg = kit.BadT, kit.Bad
 				}
 				ui.Column(c).Size(28, 28).Radius(14).Background(bg).Center().Shrink(0).Children(func() {
-					ui.Text(c, mark).FontSize(kit.FSmall).FontWeight(700).TextColor(fg)
+					ui.Text(c, mark).FontSize(kit.FSmall).FontWeight(700).TextColor(kit.InkOf(fg))
 				})
 				ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
 					name := ch.Name
