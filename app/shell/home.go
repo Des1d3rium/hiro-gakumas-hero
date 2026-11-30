@@ -118,7 +118,7 @@ func homeCheckRow(c *ui.Context, key string, ch HomeCheck) {
 	ui.Row(c).Key(key).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(8, 8).Radius(4).Background(dot).Shrink(0)
 		ui.Text(c, ch.Name).FontSize(kit.FNote).TextColor(kit.Ink3).Shrink(0)
-		ui.Text(c, ch.Value).FontSize(kit.FSmall).FontWeight(600).TextColor(val).SingleLine().Ellipsis("…").Shrink(1)
+		ui.Text(c, ch.Value).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.InkOf(val)).SingleLine().Ellipsis("…").Shrink(1)
 		switch {
 		case ch.Busy:
 			ui.Text(c, "检测中…").FontSize(kit.FNote).TextColor(kit.Ink3).SingleLine()
@@ -167,7 +167,7 @@ func homeEntryCard(c *ui.Context, key string, e HomeEntry, compact, lead bool) {
 			})
 		}
 		ui.Column(c).Gap(kit.S1).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, e.Label).FontSize(kit.FLead).FontWeight(700).TextColor(homeEntryInk(e)).SingleLine()
+			ui.Text(c, e.Label).FontSize(kit.FLead).FontWeight(700).TextColor(kit.InkOf(homeEntryInk(e))).SingleLine()
 			sub := e.Sub
 			if e.Hint != "" {
 				sub = e.Hint

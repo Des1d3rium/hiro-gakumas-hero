@@ -246,7 +246,7 @@ func frameCaption(c *ui.Context, text string, live bool) {
 	if live {
 		col = kit.WarnInk
 	}
-	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(col).SingleLine().Shrink(1)
+	ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(kit.InkOf(col)).SingleLine().Shrink(1)
 }
 
 // frameBadge 是画面左上角的小标签：实时 / 多久没更新 / 最后一帧的时间。

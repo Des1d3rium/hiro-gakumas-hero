@@ -60,7 +60,7 @@ func (a *App) threadItem(c *ui.Context, t *Thread) {
 		fg = kit.Ink
 	}
 	b := kit.RowButton(c, "thread-"+t.ID, t.Title, on).Children(func() {
-		ui.Text(c, t.Title).FontSize(kit.FSmall).TextColor(fg).MaxLines(1).Ellipsis("…")
+		ui.Text(c, t.Title).FontSize(kit.FSmall).TextColor(kit.InkOf(fg)).MaxLines(1).Ellipsis("…")
 		ui.Spacer(c)
 	})
 	if b.Clicked() {

@@ -618,7 +618,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 						if i < s.step {
 							n = "✓"
 						}
-						ui.Text(c, n).FontSize(11.5).FontWeight(600).TextColor(fg)
+						ui.Text(c, n).FontSize(11.5).FontWeight(600).TextColor(kit.InkOf(fg))
 					})
 					ui.Text(c, st).FontSize(kit.FSmall).TextColor(kit.Ink)
 				})

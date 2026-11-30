@@ -21,7 +21,7 @@
 | 品牌橙：运行中的点、「现在」、选中描边、进度条 | `kit.Brand`，浅底 `kit.BrandT`（也是用户气泡） | `#EE6A1F` / `#FFE8D6`（只做色点、描边、填充，不当字色） |
 | 待确认 | `kit.Warn` 描边、`kit.WarnT` 底、`kit.WarnInk` 字 | `#EE6A1F` / `#FFF1E6` / `#9A3F0B` |
 | 状态 | `kit.Good` / `kit.Bad`（浅底 `kit.BadT`） | 颜色永远配文字 |
-| 写字用的深色 | `kit.BrandInk`（= WarnInk）/ `kit.GoodInk` / `kit.BadInk` / `kit.BlueInk`；`kit.InkOf(亮色)` 换算 | `#9A3F0B` / `#237845` / `#B42323` / `#1161DF`（11-30：亮橙 / 绿 / 红 / 蓝只做色点、描边、填充，写字一律用深色，各浅底 ≥ 4.5:1，`kit/states_test.go` 守着） |
+| 写字用的深色 | `kit.BrandInk`（= WarnInk）/ `kit.GoodInk` / `kit.BadInk` / `kit.BlueInk`；`kit.InkOf(亮色)` 换算 | `#9A3F0B` / `#1F6E3F` / `#B42323` / `#0F58CC`（11-30：亮橙 / 绿 / 红 / 蓝只做色点、描边、填充，写字一律用深色，各浅底 ≥ 4.5:1，绿 / 蓝标签的半透明浅底叠在白卡、奶油底、侧栏、选中行上都算；kit 外的字色只能是这几种深色或 `kit.InkOf(…)`，`kit/states_test.go` 守着） |
 | 属性 | `kit.Vo` `kit.Da` `kit.Vi`，`kit.AttrColor(attr)` | 视觉的黄只做色点，不当字色 |
 
 `kit.Theme` 把 mygo 控件的默认色换成这套。不做暗色。

@@ -39,7 +39,7 @@ func acts(c *ui.Context, key string, xs []Act, primary bool) {
 // 列表 / 页面没有数据时用它，不要只写一行灰字。
 func EmptyState(c *ui.Context, key, title, reason string, next ...Act) {
 	ui.Column(c).Key(key).Gap(S3).Padding(S6).Radius(R12).Background(CardBg).Border(Hair, Line).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, title).FontSize(FBody).FontWeight(650).TextColor(Ink)
+		ui.Text(c, title).FontSize(FHead).FontWeight(650).TextColor(Ink) // 标题 17 / 说明 13：差 ≥ 1.25 倍（scale.go，#264 CodeRabbit）
 		if reason != "" {
 			ui.Text(c, reason).FontSize(FSmall).TextColor(Ink2).Wrap()
 		}
@@ -58,33 +58,32 @@ const (
 // Callout 是一块提示：标题 + 原因 + 下一步。出错时写原因和能点的下一步（重试、去设置），不要只放程序原话。
 // 第一个下一步是主按钮的条件是 primary（一屏只一个橙色主按钮：页面上已有主按钮时给 false）。
 func Callout(c *ui.Context, key, kind, title, body string, primary bool, next ...Act) {
-	bg, line, ic, icc := Surface2, Line, IcSparkles, Ink2 // 信息（含不认识的 kind）：不用叹号，叹号留给注意 / 出错
-	switch kind {
-	case CalloutWarn, CalloutBad, CalloutGood, CalloutInfo:
-	default:
-		kind = CalloutInfo
-	}
-	switch kind {
-	case CalloutInfo:
-	case CalloutWarn:
-		bg, line, ic, icc = WarnT, LineStr, IcAlert, WarnInk
-	case CalloutBad:
-		bg, line, ic, icc = BadT, BadLine, IcAlert, BadInk
-	case CalloutGood:
-		bg, line, ic, icc = GoodT, Line, IcCheck, GoodInk
-	}
+	bg, line, ic, icc := calloutStyle(kind)
 	ui.Row(c).Key(key).Gap(S4).AlignItems(ui.Start).Padding(S4, S5).Radius(R12).Background(bg).Border(Hair, line).Children(func() {
 		ui.Icon(c, ic).FontSize(IconM).TextColor(icc).Shrink(0).Margin(S0, 0, 0, 0)
 		ui.Column(c).Gap(S2).Grow(1).Shrink(1).Children(func() {
 			if title != "" {
-				ui.Text(c, title).FontSize(FBody).FontWeight(650).TextColor(Ink).Wrap()
+				ui.Text(c, title).FontSize(FLead).FontWeight(650).TextColor(Ink).Wrap() // 标题 15 / 正文 12：差 1.25 倍（scale.go，#264 CodeRabbit）；提示块常在卡里，标题不比卡标题大
 			}
 			if body != "" {
-				ui.Text(c, body).FontSize(FSmall).TextColor(Ink).Wrap()
+				ui.Text(c, body).FontSize(FNote).TextColor(Ink).Wrap()
 			}
 			acts(c, key, next, primary)
 		})
 	})
+}
+
+// calloutStyle 是各种提示块的底色、描边、图标和图标色。信息（含不认识的 kind）不用叹号，叹号留给注意 / 出错。
+func calloutStyle(kind string) (bg, line ui.Color, ic *ui.SVG, icc ui.Color) {
+	switch kind {
+	case CalloutWarn:
+		return WarnT, LineStr, IcAlert, WarnInk
+	case CalloutBad:
+		return BadT, BadLine, IcAlert, BadInk
+	case CalloutGood:
+		return GoodT, Line, IcCheck, GoodInk
+	}
+	return Surface2, Line, IcSparkles, Ink2
 }
 
 // Loading 是「正在读…」：转圈 + 一句在做什么。点了以后要等的地方都放它，别让界面看起来没反应。

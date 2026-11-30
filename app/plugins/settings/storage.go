@@ -447,7 +447,7 @@ func (s *S) storageRow(c *ui.Context, j storageJob) {
 		ui.CheckboxBase(c, &on).Label("选中 " + jobWhen(j.ID) + " " + labels.Title(j.Summary)).Children(func() {
 			box := ui.Box(c).Width(18).Height(18).Radius(5).Border(1.5, kit.LineStr).Background(kit.CardBg).Center()
 			if on {
-				box = box.Background(kit.Brand).BorderColor(kit.Brand)
+				box = box.Background(kit.Primary_).BorderColor(kit.Primary_) // 和主按钮、向导当前步同色：白 ✓ 过 AA（#264 审查）
 			}
 			box.Children(func() {
 				if on {

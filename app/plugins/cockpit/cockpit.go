@@ -551,7 +551,7 @@ func scoreStrip(c *ui.Context, exams []plugin.ExamScore) {
 				if i == len(exams)-1 {
 					size, col = 28, kit.WarnInk
 				}
-				ui.Text(c, thousands(int64(*e.Score))).FontSize(size).FontWeight(700).Italic().TextColor(col)
+				ui.Text(c, thousands(int64(*e.Score))).FontSize(size).FontWeight(700).Italic().TextColor(kit.InkOf(col))
 			})
 		}
 	})
