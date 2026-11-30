@@ -21,11 +21,14 @@ type Job struct {
 
 // JobEvent 是 `hiro run events` 的一条事件。
 type JobEvent struct {
-	Seq    int      `json:"seq"`
-	T      float64  `json:"t"`
-	Type   string   `json:"type"`
-	Text   string   `json:"text"`
-	Step   *int     `json:"step,omitempty"`
+	Seq  int     `json:"seq"`
+	T    float64 `json:"t"`
+	Type string  `json:"type"`
+	Text string  `json:"text"`
+	Step *int    `json:"step,omitempty"`
+	// Turn / Turns 是培育日程走到第几步、一共几步（CLI 从培育状态和主数据给，#263；旧 CLI 没有，或总数未知时为 nil）。
+	Turn   *int     `json:"turn,omitempty"`
+	Turns  *int     `json:"turns,omitempty"`
 	Page   string   `json:"page,omitempty"`
 	Action string   `json:"action,omitempty"`
 	Source string   `json:"source,omitempty"`

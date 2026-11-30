@@ -29,6 +29,7 @@ type HomeCheck struct {
 	Fix    string // 没好时能点的下一步（检测连接 / 去填 Key）
 	DoFix  func()
 	Option bool // 可以先不弄（AI 模型：不填也能按规则打）
+	Busy   bool // 正在检测：下一步灰掉写「检测中…」
 }
 
 // HomeIdol 是首页的主角偶像：在跑的那局，或者上一局。
@@ -111,7 +112,10 @@ func homeCheckRow(c *ui.Context, key string, ch HomeCheck) {
 		ui.Box(c).Size(8, 8).Radius(4).Background(dot).Shrink(0)
 		ui.Text(c, ch.Name).FontSize(kit.FSmall).TextColor(kit.Ink2).Shrink(0)
 		ui.Text(c, ch.Value).FontSize(kit.FSmall).TextColor(val).SingleLine().Ellipsis("…").Shrink(1)
-		if !ch.OK && ch.Fix != "" {
+		switch {
+		case ch.Busy:
+			ui.Text(c, "检测中…").FontSize(kit.FNote).TextColor(kit.Ink3).SingleLine()
+		case !ch.OK && ch.Fix != "":
 			if kit.Ghost(c, ch.Fix+" ›").Key(key + "-fix").Clicked() {
 				call(ch.DoFix)
 			}
@@ -280,10 +284,13 @@ func homeSetupList(c *ui.Context, m *HomeModel) {
 				})
 				if !ch.OK && ch.Fix != "" {
 					var b ui.Element
-					if primary {
+					switch {
+					case ch.Busy && primary: // 正在检测：主按钮灰掉写「检测中…」，点了有反应
+						b, primary = kit.PrimaryOff(c, "检测中…", true), false
+					case primary:
 						b, primary = kit.Primary(c, ch.Fix), false
-					} else {
-						b = kit.Secondary(c, ch.Fix)
+					default:
+						b = kit.Secondary(c, ch.Fix).Disabled(ch.Busy)
 					}
 					if b.Key(fmt.Sprintf("home-setup-%d-fix", i)).Clicked() {
 						call(ch.DoFix)

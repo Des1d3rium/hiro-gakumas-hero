@@ -20,6 +20,16 @@ func PrimaryLook(c *ui.Context, label string) ui.Element {
 	return ui.Text(c, label).FontSize(FSmall).FontWeight(600).TextColor(OnPrim).Background(Primary_).Padding(7, 14).Radius(9).Shrink(0).SingleLine()
 }
 
+// PrimaryOff 是主按钮；off 时换成读得清的灰按钮（Surface2 底 + Ink2 字 + 描边），不再整体半透明
+// （11-30 critique：禁用的橙按钮白字约 1.5:1，看不出写的是什么）。点不了的原因写在按钮旁边。
+func PrimaryOff(c *ui.Context, label string, off bool) ui.Element {
+	if !off {
+		return Primary(c, label)
+	}
+	return ui.Button(c, label).FontSize(FSmall).FontWeight(600).Padding(7, 14).Radius(9).Background(Surface2).Border(Hair, LineStr).
+		TextColor(Ink2).Disabled(true).DimDisabled(false)
+}
+
 // Secondary 是描边按钮。
 func Secondary(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, label).FontSize(FSmall).Padding(7, 12).Radius(9).Background(CardBg).Border(Hair, LineStr).TextColor(Ink)

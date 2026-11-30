@@ -195,7 +195,7 @@ func polishResp(fx polishFx, frame string, sprite func(string) string) func(args
 			} else {
 				steps := [][3]string{{"EVENT_CHOICE", "rule", "选第 2 个选项（体力 +）"}, {"SELECT_DRINK", "deepseek", "画面没认出来，问了一下 LLM"}, {"SELECT_CARD", "gnrpa", "拿「アイドル宣言」，集中流核心"}, {"ACTION_SELECT", "gnrpa", "声乐课「レッスン」：声乐离上限还差 210"}, {"CONSULT", "gnrpa", "P 点数 241：买「青汁」，下周考试前回体力"}}
 				for i, s := range steps {
-					ev = append(ev, map[string]any{"seq": i, "t": ts(time.Duration(len(steps)-i) * 90 * time.Second), "type": "step", "step": i + 1, "page": s[0], "source": s[1], "text": s[2], "frame": frame})
+					ev = append(ev, map[string]any{"seq": i, "t": ts(time.Duration(len(steps)-i) * 90 * time.Second), "type": "step", "step": i + 1, "turn": 5 + i, "turns": 13, "page": s[0], "source": s[1], "text": s[2], "frame": frame})
 				}
 			}
 			state := "running"

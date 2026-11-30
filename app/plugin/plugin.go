@@ -155,6 +155,7 @@ type Check struct {
 	Value  string // 学マス（PlayCover）已连接 / 没找到游戏窗口
 	OK     bool
 	Option bool   // 可以先不弄（不影响开始）
+	Busy   bool   // 正在检测：下一步按钮灰掉、写「检测中…」
 	Fix    string // 没好时能点的下一步
 	Run    func(h Host)
 }

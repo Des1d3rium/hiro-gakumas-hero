@@ -79,7 +79,7 @@ func (a *App) homeModel() *HomeModel {
 		}
 	}
 	for _, ch := range a.reg.Checks(a) {
-		hc := HomeCheck{Name: ch.Name, Value: ch.Value, OK: ch.OK, Option: ch.Option, Fix: ch.Fix}
+		hc := HomeCheck{Name: ch.Name, Value: ch.Value, OK: ch.OK, Option: ch.Option, Fix: ch.Fix, Busy: ch.Busy}
 		if ch.Run != nil {
 			run := ch.Run
 			hc.DoFix = func() { run(a) }
@@ -171,8 +171,18 @@ func (a *App) homeLive(now time.Time) *HomeLive {
 			l.frame = e.Frame
 		}
 		if l.Phase == "" && e.Type == "step" {
-			// 总共几步不知道，「第 5 步」答不出跑到哪（11-30 改后 critique）：写现在在哪一页
-			l.Phase = "现在：" + labels.Page(e.Page)
+			// 有日程进度（CLI #263 的 turn / turns）时写「第 9 / 13 步 · 页面」+ 进度条；没有总数只写现在在哪一页
+			// （「第 5 步」没有分母答不出跑到哪，11-30 改后 critique）
+			page := labels.Page(e.Page)
+			switch {
+			case e.Turn != nil && e.Turns != nil && *e.Turns > 0:
+				l.Phase = fmt.Sprintf("第 %d / %d 步 · %s", *e.Turn, *e.Turns, page)
+				l.Progress = float64(*e.Turn) / float64(*e.Turns)
+			case e.Turn != nil:
+				l.Phase = fmt.Sprintf("第 %d 步 · %s", *e.Turn, page)
+			default:
+				l.Phase = "现在：" + page
+			}
 			l.Detail, l.Source = e.Text, e.Source
 		}
 		if l.Phase == "" && e.Type == "log" && e.Text != "" {

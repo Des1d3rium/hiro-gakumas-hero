@@ -15,6 +15,8 @@ import (
 // homeFx 是首页测试的假环境：一个插件报准备状态、给两个入口，run status 由 status 给。
 type homeFx struct {
 	gameOK bool
+	busy   bool   // 正在检测游戏连接
+	events string // 覆盖 run events
 	status string
 	fixed  []string // 被点的入口 / 下一步
 	probed int
@@ -28,7 +30,7 @@ func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 		Checks: func(plugin.Host) []plugin.Check {
 			g := plugin.Check{Name: "游戏", Value: "学マス（PlayCover）已连接", OK: true}
 			if !f.gameOK {
-				g = plugin.Check{Name: "游戏", Value: "没连上游戏", Fix: "检测连接", Run: func(plugin.Host) { f.probed++ }}
+				g = plugin.Check{Name: "游戏", Value: "没连上游戏", Fix: "检测连接", Busy: f.busy, Run: func(plugin.Host) { f.probed++ }}
 			}
 			return []plugin.Check{g, {Name: "AI 模型", Value: "DeepSeek", OK: true, Option: true}}
 		},
@@ -42,7 +44,11 @@ func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 	if status == "" {
 		status = `{"current":null,"recent":[]}`
 	}
-	call := &fakeCall{resp: map[string]hiroapi.Result{"run status": ok(status), "run events": ok(`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":3,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`)}}
+	events := f.events
+	if events == "" {
+		events = `{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":3,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`
+	}
+	call := &fakeCall{resp: map[string]hiroapi.Result{"run status": ok(status), "run events": ok(events)}}
 	run := &SyncRunner{}
 	a := New(Deps{Call: call.Call, Threads: newMem(), Run: run, Home: "/tmp/hiro-test", Now: func() time.Time { return fixedNow },
 		OpenIn: func() string { return "" }}, reg)
@@ -203,4 +209,35 @@ func countText(tt *ui.Tester, s string) int {
 		}
 	}
 	return n
+}
+
+// CLI 给了日程进度（#263 的 turn / turns）：写「第 9 / 13 步 · 页面」；只有 turn 时不写分母。
+func TestHomeRunningProgress(t *testing.T) {
+	st := fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初 · 月村手毬","started_at":%d},"recent":[]}`, at(12*time.Minute))
+	for _, c := range []struct{ ev, want string }{
+		{`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":30,"turn":9,"turns":13,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`, "第 9 / 13 步 · 相谈"},
+		{`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":30,"turn":9,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`, "第 9 步 · 相谈"},
+	} {
+		f := &homeFx{gameOK: true, status: st, events: c.ev}
+		a, run, _, tt := f.app(t)
+		a.PollJobs()
+		run.Drain()
+		tt.Frame()
+		if !tt.HasText(c.want) {
+			t.Errorf("要有 %q：%q", c.want, tt.Texts())
+		}
+	}
+}
+
+// 正在检测游戏连接：主按钮灰掉写「检测中…」，点了不再触发检测。
+func TestHomeSetupProbing(t *testing.T) {
+	f := &homeFx{busy: true}
+	_, _, _, tt := f.app(t)
+	if !tt.HasText("检测中…") {
+		t.Fatalf("检测中要写出来：%q", tt.Texts())
+	}
+	_ = plugintest.ClickButton(tt, "检测中…")
+	if f.probed != 0 {
+		t.Errorf("检测中不能再点：%d", f.probed)
+	}
 }
