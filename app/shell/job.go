@@ -107,12 +107,16 @@ func (a *App) PollJobs() {
 			for id, v := range a.jobs {
 				before[id] = v.State
 			}
-			a.live = ""
-			jobs := append([]plugin.Job{}, st.Recent...)
-			if st.Current != nil {
-				jobs = append(jobs, *st.Current)
-				if plugin.LiveStates[st.Current.State] {
-					a.live = st.Current.ID
+			// run status 读失败时不动在跑的任务和任务表（#262 审查：原来清空 a.live，在跑的首页闪回「空闲」、亮出「开始」）
+			var jobs []plugin.Job
+			if stErr == nil {
+				a.live = ""
+				jobs = append([]plugin.Job{}, st.Recent...)
+				if st.Current != nil {
+					jobs = append(jobs, *st.Current)
+					if plugin.LiveStates[st.Current.State] {
+						a.live = st.Current.ID
+					}
 				}
 			}
 			for i := range jobs {

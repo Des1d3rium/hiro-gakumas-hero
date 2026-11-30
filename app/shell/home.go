@@ -35,8 +35,8 @@ type HomeCheck struct {
 
 // HomeIdol 是首页的主角偶像：在跑的那局，或者上一局。
 type HomeIdol struct {
-	Art, Attr, Name string
-	Frame           string // 在跑时的游戏画面（9:16）
+	Art   string // 卡面
+	Frame string // 在跑时的游戏画面（9:16）
 }
 
 // HomeLive 是在跑的任务。
@@ -48,6 +48,7 @@ type HomeLive struct {
 	Elapsed  string  // 12 分钟
 	Progress float64 // 0..1；<0 不知道
 	Open     func()
+	State    string // running / paused / takeover / stopping
 	frame    string // 最新的游戏画面（首页主角图）
 }
 
@@ -66,7 +67,7 @@ type HomeAct struct {
 // HomeEntry 是一个入口（开始培育 / 领日常奖励）。
 type HomeEntry struct {
 	Label, Sub string
-	Art, Attr  string
+	Art        string
 	Icon       *ui.SVG
 	Hint       string // 现在还开始不了的原因（写在说明的位置、卡片变淡）；照样能点开弹窗看，弹窗里也写着原因
 	Do         func()
@@ -90,7 +91,6 @@ type HomeModel struct {
 	Alert  *HomeAlert
 	Start  HomeEntry
 	Daily  HomeEntry
-	More   []HomeAct // 别的入口：开局页、资料库……
 	Recent []HomeRecent
 }
 
@@ -188,7 +188,11 @@ func homeEntryCard(c *ui.Context, key string, e HomeEntry, compact, lead bool) {
 func homeLiveBody(c *ui.Context, l *HomeLive) {
 	ui.Column(c).Gap(kit.S2).Grow(1).Shrink(1).Children(func() {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-			kit.StatePill(c, "running")
+			state := l.State
+			if state == "" {
+				state = "running"
+			}
+			kit.StatePill(c, state) // 暂停 / 接手 / 停止中照实写（#262 审查：原来写死运行中）
 			if l.Elapsed != "" {
 				ui.Text(c, "已用时 "+l.Elapsed).FontSize(kit.FNote).TextColor(kit.Ink2).SingleLine()
 			}
@@ -364,10 +368,19 @@ func drawHome(c *ui.Context, m *HomeModel) {
 				homeAlertCard(c, "home-alert", m.Alert, m.State == HomeFailed)
 			}
 		}
-		ui.Grid(c).Columns(2).Gap(kit.S4).Children(func() {
-			homeEntryCard(c, "home-start", m.Start, m.State != HomeIdle, m.State == HomeIdle)
-			homeEntryCard(c, "home-daily", m.Daily, m.State != HomeIdle, false)
-		})
+		var entries []HomeEntry // 没有入口（没有插件给 Starters）时不画空卡
+		for _, e := range []HomeEntry{m.Start, m.Daily} {
+			if e.Label != "" {
+				entries = append(entries, e)
+			}
+		}
+		if len(entries) > 0 {
+			ui.Grid(c).Columns(2).Gap(kit.S4).Children(func() {
+				for i, e := range entries {
+					homeEntryCard(c, fmt.Sprintf("home-entry-%d", i), e, m.State != HomeIdle, m.State == HomeIdle && i == 0 && e.Label == m.Start.Label)
+				}
+			})
+		}
 		homeRecentList(c, m.Recent)
 	})
 }

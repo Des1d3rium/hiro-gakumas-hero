@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
+	"github.com/matto49/hiro-gakumas-hero/app/labels"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
@@ -36,7 +37,7 @@ func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 		},
 		Starters: func(plugin.Host) []plugin.Starter {
 			return []plugin.Starter{
-				{Label: "开始培育", Sub: "上次：初 · 藤田ことね", Idol: "藤田ことね", Run: func(plugin.Host) { f.fixed = append(f.fixed, "开始培育") }},
+				{Label: "开始培育", Sub: "上次：初 · 藤田ことね", Run: func(plugin.Host) { f.fixed = append(f.fixed, "开始培育") }},
 				{Label: "领日常奖励", Sub: "已选 6 项", Run: func(plugin.Host) { f.fixed = append(f.fixed, "领日常奖励") }},
 			}
 		}})
@@ -211,21 +212,97 @@ func countText(tt *ui.Tester, s string) int {
 	return n
 }
 
-// CLI 给了日程进度（#263 的 turn / turns）：写「第 9 / 13 步 · 页面」；只有 turn 时不写分母。
+// CLI 给了日程进度（#263 的 turn / turns）：只在 1 ≤ turn ≤ turns 时写「第 N / M 步」，否则退回「现在：页面」（#262 审查）。
 func TestHomeRunningProgress(t *testing.T) {
 	st := fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初 · 月村手毬","started_at":%d},"recent":[]}`, at(12*time.Minute))
-	for _, c := range []struct{ ev, want string }{
-		{`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":30,"turn":9,"turns":13,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`, "第 9 / 13 步 · 相谈"},
-		{`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":30,"turn":9,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`, "第 9 步 · 相谈"},
+	ev := func(turn string) string {
+		return `{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":30,` + turn + `"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`
+	}
+	for _, c := range []struct{ turn, want, not string }{
+		{`"turn":9,"turns":13,`, "第 9 / 13 步 · 相谈", ""},
+		{`"turn":9,`, "现在：相谈", "第 9"},
+		{`"turn":14,"turns":13,`, "现在：相谈", "第 14"},
+		{`"turn":0,"turns":13,`, "现在：相谈", "第 0"},
+		{``, "现在：相谈", "第"},
 	} {
-		f := &homeFx{gameOK: true, status: st, events: c.ev}
+		f := &homeFx{gameOK: true, status: st, events: ev(c.turn)}
 		a, run, _, tt := f.app(t)
 		a.PollJobs()
 		run.Drain()
 		tt.Frame()
-		if !tt.HasText(c.want) {
-			t.Errorf("要有 %q：%q", c.want, tt.Texts())
+		if !tt.HasText(c.want) || (c.not != "" && tt.HasText(c.not)) {
+			t.Errorf("%s：要有 %q、不要 %q：%q", c.turn, c.want, c.not, tt.Texts())
 		}
+	}
+}
+
+// 首页状态的优先级（#262 审查）：在跑 > 对话待确认 > 上一局出错 > 第一次用 > 空闲；自动开始了的确认卡不算待确认；lost 算出错。
+func TestHomeStatePriority(t *testing.T) {
+	running := fmt.Sprintf(`{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d}`, at(time.Minute))
+	failed := func(state string) string {
+		return fmt.Sprintf(`{"id":"j6","kind":"daily","state":"%s","started_at":%d,"ended_at":%d}`, state, at(time.Hour), at(time.Hour))
+	}
+	cases := []struct {
+		name    string
+		f       *homeFx
+		pending string // "" / "wait" / "auto"
+		want    string
+	}{
+		{"在跑压过出错和待确认", &homeFx{gameOK: true, status: `{"current":` + running + `,"recent":[` + failed("failed") + `]}`}, "wait", HomeRunning},
+		{"待确认压过出错", &homeFx{gameOK: true, status: `{"current":null,"recent":[` + failed("failed") + `]}`}, "wait", HomePending},
+		{"自动开始的确认卡不算", &homeFx{gameOK: true, status: `{"current":null,"recent":[` + failed("failed") + `]}`}, "auto", HomeFailed},
+		{"lost 算出错", &homeFx{gameOK: true, status: `{"current":null,"recent":[` + failed("lost") + `]}`}, "", HomeFailed},
+		{"出错压过第一次用", &homeFx{status: `{"current":null,"recent":[` + failed("failed") + `]}`}, "", HomeFailed},
+		{"没连游戏是第一次用", &homeFx{}, "", HomeSetup},
+		{"空闲", &homeFx{gameOK: true}, "", HomeIdle},
+	}
+	for _, c := range cases {
+		a, run, _, _ := c.f.app(t)
+		if c.pending != "" {
+			th := a.NewThread()
+			card := ConfirmCard(hiroapi.Pending{ID: "p1", Command: "run start", Summary: "开一局初", ExpiresAt: 4102444800})
+			if c.pending == "auto" {
+				card["auto"] = "read"
+			}
+			th.Messages = append(th.Messages, &Message{ID: "m1", Role: "agent", Cards: []plugin.Card{card}})
+			a.SetMode(ModePages)
+		}
+		a.PollJobs()
+		run.Drain()
+		if got := a.homeModel().State; got != c.want {
+			t.Errorf("%s：%s，要 %s", c.name, got, c.want)
+		}
+	}
+}
+
+// run status 读失败时首页保持在跑（#262 审查：原来清空 a.live，闪回空闲、亮出「开始」），最近也留着上次的。
+func TestHomeKeepsLiveWhenStatusFails(t *testing.T) {
+	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[{"id":"j5","kind":"hajime","state":"done","summary":"初 · 藤田ことね","started_at":%d}]}`, at(time.Minute), at(3*time.Hour))}
+	a, run, call, tt := f.app(t)
+	a.PollJobs()
+	run.Drain()
+	call.resp["run status"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "timeout", Message: "读超时"}}
+	a.PollJobs()
+	run.Drain()
+	tt.Frame()
+	if a.LiveJob() != "j7" || a.homeModel().State != HomeRunning || len(a.homeModel().Recent) != 1 {
+		t.Errorf("读失败要保持在跑、留着最近：live=%q state=%s", a.LiveJob(), a.homeModel().State)
+	}
+}
+
+// 在跑卡的状态照实写：暂停时写「已暂停」，不写死运行中（#262 审查 / CodeRabbit）。
+func TestHomeLivePillFollowsState(t *testing.T) {
+	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"paused","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute)),
+		events: `{"state":"paused","events":[]}`}
+	a, run, _, tt := f.app(t)
+	a.PollJobs()
+	run.Drain()
+	tt.Frame()
+	if a.homeModel().Live == nil || a.homeModel().Live.State != "paused" {
+		t.Fatalf("要读到暂停：%+v", a.homeModel().Live)
+	}
+	if !tt.HasText(labels.StateOf("hajime", "paused")) {
+		t.Errorf("暂停要照实写：%q", tt.Texts())
 	}
 }
 

@@ -73,8 +73,6 @@ type Starter struct {
 	Page func(h Host)
 	// Action 是首页大卡右下角那句「点了会怎样」（「选择并开始」）；空时不写。
 	Action string
-	// Idol 是 Art 那张卡面的偶像名（首页把它当主角时写在卡面下面），可空。
-	Idol string
 }
 
 // NavItem 是侧栏插件列表里的一项（打开面板的 Route）。

@@ -55,8 +55,8 @@ func homeElapsed(now time.Time, start float64) string {
 }
 
 func jobTitle(j plugin.Job) string {
-	if j.Summary != "" {
-		return j.Summary
+	if t := labels.Title(j.Summary); t != "" { // 和通知、对局卡同一种写法（#262 审查）
+		return t
 	}
 	if k := labels.Kind(j.Kind); k != "" {
 		return k
@@ -65,7 +65,7 @@ func jobTitle(j plugin.Job) string {
 }
 
 // produceKinds 是培育类任务（出错后「重新开始」走「开始培育」弹窗）。
-var produceKinds = map[string]bool{"hif": true, "hajime": true, "nia": true, "tower": true}
+var produceKinds = map[string]bool{"hif": true, "hajime": true, "nia": true, "tower": true, "main-task": true, "story": true}
 
 // homeModel 是首页现在要画的东西。
 func (a *App) homeModel() *HomeModel {
@@ -90,13 +90,13 @@ func (a *App) homeModel() *HomeModel {
 	acts := a.HomeActions()
 	entry := func(x HomeAction) HomeEntry {
 		run := x.Run
-		return HomeEntry{Label: x.Label, Sub: x.Sub, Art: x.Art, Attr: x.Attr, Icon: x.Icon, Do: func() { run(a) }}
+		return HomeEntry{Label: x.Label, Sub: x.Sub, Art: x.Art, Icon: x.Icon, Do: func() { run(a) }}
 	}
 	for _, x := range acts {
 		switch x.Label {
 		case "开始培育":
 			m.Start = entry(x)
-			m.Idol = HomeIdol{Art: x.Art, Attr: x.Attr, Name: x.Idol}
+			m.Idol = HomeIdol{Art: x.Art}
 		case "领日常奖励":
 			m.Daily = entry(x)
 		}
@@ -109,10 +109,6 @@ func (a *App) homeModel() *HomeModel {
 	}
 	if m.Daily.Icon == nil && m.Daily.Art == "" {
 		m.Daily.Icon = kit.IcSparkles
-	}
-	m.More = []HomeAct{
-		{Label: "去开局页选模式、偶像和难度", Do: func() { a.OpenPanel("start", "") }},
-		{Label: "扫描支援卡、回忆", Do: func() { a.OpenPanel("library", "scan") }},
 	}
 	// 最近（不含在跑的）
 	for _, j := range a.recent {
@@ -162,43 +158,49 @@ func (a *App) homeModel() *HomeModel {
 // homeLive 是在跑的那局：最近一步写成「第 N 步 · 页面」+ 那一步的理由；最新的画面当主角。
 func (a *App) homeLive(now time.Time) *HomeLive {
 	v := a.Job(a.live)
-	l := &HomeLive{Progress: -1, Open: func() { a.OpenPanel("cockpit", "job:"+a.live) }}
+	l := &HomeLive{Progress: -1, State: v.State, Open: func() { a.OpenPanel("cockpit", "job:"+a.live) }}
 	if v.Job != nil {
 		l.Title, l.Elapsed = jobTitle(*v.Job), homeElapsed(now, v.Job.StartedAt)
 	} else {
 		l.Title = "任务进行中"
 	}
+	// 最新的一步优先（#262 审查：更新的 log 事件原来会先占住「现在」，这一步的页面 / 理由要等下一步才出来）；没有步时用最新的日志
+	var step, log *plugin.JobEvent
 	for i := len(v.Events) - 1; i >= 0; i-- {
-		e := v.Events[i]
+		e := &v.Events[i]
 		if l.frame == "" && e.Frame != "" {
 			l.frame = e.Frame
 		}
-		if l.Phase == "" && e.Type == "step" {
-			// 有日程进度（CLI #263 的 turn / turns）时写「第 9 / 13 步 · 页面」+ 进度条；没有总数只写现在在哪一页
-			// （「第 5 步」没有分母答不出跑到哪，11-30 改后 critique）
-			page := labels.Page(e.Page)
-			switch {
-			case e.Turn != nil && e.Turns != nil && *e.Turns > 0:
-				l.Phase = fmt.Sprintf("第 %d / %d 步 · %s", *e.Turn, *e.Turns, page)
-				l.Progress = float64(*e.Turn) / float64(*e.Turns)
-			case e.Turn != nil:
-				l.Phase = fmt.Sprintf("第 %d 步 · %s", *e.Turn, page)
-			default:
-				l.Phase = "现在：" + page
-			}
-			l.Detail, l.Source = e.Text, e.Source
+		if step == nil && e.Type == "step" {
+			step = e
 		}
-		if l.Phase == "" && e.Type == "log" && e.Text != "" {
-			l.Phase = e.Text
+		if log == nil && e.Type == "log" && e.Text != "" {
+			log = e
 		}
-		if l.frame != "" && l.Phase != "" {
+		if l.frame != "" && step != nil {
 			break
 		}
 	}
-	if l.Phase == "" {
+	switch {
+	case step != nil:
+		l.Phase, l.Progress = stepPhase(*step)
+		l.Detail, l.Source = step.Text, step.Source
+	case log != nil:
+		l.Phase = log.Text
+	default:
 		l.Phase = "刚开始，等第一步"
 	}
 	return l
+}
+
+// stepPhase 是一步的「跑到哪了」：日程进度在 1 ≤ turn ≤ turns 时写「第 9 / 13 步 · 页面」和进度（0..1），
+// 否则（旧 CLI 没有、总数未知、数不对）只写「现在：页面」、进度 -1（#262 审查：14 / 13、0、只有 turn 都不画分母和条）。
+func stepPhase(e plugin.JobEvent) (string, float64) {
+	page := labels.Page(e.Page)
+	if e.Turn != nil && e.Turns != nil && *e.Turn >= 1 && *e.Turn <= *e.Turns {
+		return fmt.Sprintf("第 %d / %d 步 · %s", *e.Turn, *e.Turns, page), float64(*e.Turn) / float64(*e.Turns)
+	}
+	return "现在：" + page, -1
 }
 
 // homePending 是对话里还在等你确认的事（页面上发起的会直接弹确认框，不算在这里）。

@@ -115,7 +115,9 @@ func StatePillOf(c *ui.Context, kind, state string) {
 // KV 是「键 值」一行（确认卡、设置）。
 func KV(c *ui.Context, k, v string) {
 	ui.Row(c).Gap(12).Children(func() {
-		ui.Text(c, k).FontSize(12.5).TextColor(Ink3).MinWidth(44).Shrink(0).SingleLine() // 11-30：原来定宽 44，「竞赛对手」折成两行
+		// 键列定宽 64（四个字放得下），同一组的值左边缘对齐；更长的键省略、悬停看全名
+		// （11-30：原来定宽 44 把「竞赛对手」折成两行；#262 审查：改成 MinWidth 后同组值对不齐）
+		ui.Text(c, k).FontSize(FLabel).TextColor(Ink3).Width(64).Shrink(0).SingleLine().Ellipsis("…").Tooltip(k)
 		ui.Text(c, v).FontSize(FSmall).TextColor(Ink).Wrap()
 	})
 }

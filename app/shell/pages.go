@@ -290,7 +290,6 @@ type HomeAction struct {
 	Icon       *ui.SVG
 	Attr       string
 	Action     string // 卡右下角「点了会怎样」（选择并开始 ›）
-	Idol       string // Art 那张卡面的偶像名
 	Run        func(h plugin.Host)
 }
 
@@ -307,7 +306,7 @@ func (a *App) HomeActions() []HomeAction {
 			continue
 		}
 		seen[s.Label] = true
-		out = append(out, HomeAction{Label: s.Label, Sub: s.Sub, Art: s.Art, Icon: s.Icon, Attr: s.Attr, Action: s.Action, Idol: s.Idol, Run: run})
+		out = append(out, HomeAction{Label: s.Label, Sub: s.Sub, Art: s.Art, Icon: s.Icon, Attr: s.Attr, Action: s.Action, Run: run})
 	}
 	for _, ch := range a.reg.Chips() {
 		if ch.Run == nil || seen[ch.Label] {
