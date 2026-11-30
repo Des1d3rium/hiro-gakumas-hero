@@ -268,3 +268,12 @@ def test_unreadable_explicit_plan_file_is_not_no_plan(run_cli, hiro_home, tmp_pa
     _code, env = run_cli("run", "start", "hajime", "--idol", KOTONE, "--difficulty", "master")
     assert env["ok"] is False and env["error"]["code"] == "plan_unreadable"
     assert str(bad) in env["error"]["hint"]
+
+
+def test_write_formation_unreadable_plan_is_plan_unreadable(run_cli, hiro_home):
+    """CodeRabbit #270：write-formation 正式写入时方案文件读不出来，报 plan_unreadable，不当成空方案。"""
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    (hiro_home / "formation-plan.json").write_text("{坏的", encoding="utf-8")
+    _code, env = run_cli("run", "start", "write-formation", "--scenario", "hajime")
+    assert env["ok"] is False and env["error"]["code"] == "plan_unreadable"
+    assert "formation-plan.json" in env["error"]["hint"]

@@ -76,8 +76,13 @@ def _precheck(a: dict) -> None:
         if not a.get("dry_run"):
             try:
                 plan = json.loads(paths.plan_path(hiro_home()).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                plan = {}
+            except (OSError, ValueError) as e:
+                # 文件在、但读不出来：和 plan show / run start 一样报 plan_unreadable，不当成空方案（CodeRabbit #270）
+                raise CliError(
+                    "plan_unreadable",
+                    f"编成方案文件读不出来（{e}）",
+                    f"文件在 {paths.plan_path(hiro_home())}；到「编成方案」页重新生成会覆盖它",
+                ) from e
             what = [
                 w.strip() for w in (a.get("what") or "support,memory").split(",") if w.strip() in ("support", "memory")
             ]
