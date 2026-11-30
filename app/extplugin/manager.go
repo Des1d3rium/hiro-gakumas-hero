@@ -22,8 +22,8 @@ import (
 )
 
 // PluginTrustNote 是「插件」页上的说明：说实话，插件不是沙箱。
-const PluginTrustNote = "外部插件以你本人的权限在本地运行，可读写本地文件，请仅安装可信来源。" +
-	"声明的游戏操作指令须经授权，每次执行仍需二次确认（不支持跳过确认）。"
+const PluginTrustNote = "外部插件以你本人的权限在电脑上运行，能读写你的文件，只装信得过的来源。" +
+	"插件要操作游戏时，每次都会先问你，不能关掉确认。"
 
 // Manager 管 HIRO_HOME/plugins 下装的外部插件：读清单、同意记录（approved.json）、启用 / 卸载、「管理插件」页。
 type Manager struct {
@@ -65,6 +65,7 @@ type Manager struct {
 	repo      string
 	pre       bool
 	note      string
+	noteBad   bool            // note 是出错（画红色提示块）还是做完了（绿色）
 	confirmRm string          // 正在问「要不要连数据一起删」的插件
 	confirmIn *installConfirm // 正在问「要不要覆盖已装的同 id 插件」
 }
@@ -121,7 +122,7 @@ func (m *Manager) Load() {
 		// 程序启动时没有在做的装 / 更新：上次没做完留下的下载临时目录删掉，换目录到一半不见了的插件放回去
 		_ = os.RemoveAll(m.stagingDir())
 		if notes := m.recoverDirsLocked(); len(notes) > 0 {
-			m.note = strings.Join(notes, "")
+			m.note, m.noteBad = strings.Join(notes, ""), false
 		}
 	}
 	eligible := map[string]bool{}

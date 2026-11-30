@@ -58,20 +58,21 @@ type storageState struct {
 	saveErr string // 「保存什么」没存上的原因
 	live    string // 上次画的时候在跑的任务：变了（任务开始 / 结束）就重读占用
 	stale   bool   // 读占用的途中任务开始 / 结束了：这次读回来的作废，再读一次（CodeRabbit #215）
+	prefs   bool   // 「自动保存与清理设置」展开了（缺省收起：来这页多半是要腾空间，11-30 critique）
 }
 
-// storageCats 是每类的名字、说明、标签、颜色（顺序同工具层）。
+// storageCats 是每类的名字、说明、标签、颜色（顺序同工具层；颜色取 kit 的色板，只做色块不写字）。
 var storageCats = map[string]struct {
 	name, what, tag string
 	color           ui.Color
 	del             bool
 }{
 	"shots":  {"对局截图", "培育和日常每一步的画面。复盘页看画面用，平时用不到", "可以删", kit.Brand, true},
-	"logs":   {"运行日志", "每局的文字日志，查问题用", "按天数自动删", ui.Hex("#E0A458"), true},
-	"cache":  {"缓存", "识别用的索引，删了下次用到时重建", "可以清", ui.Hex("#7FA7D9"), true},
-	"review": {"复盘页", "每局打完生成的网页，删了能从对局记录重新生成", "可以删", ui.Hex("#B98BD6"), true},
-	"record": {"对局记录", "每步的决策、考试记忆、分数、刷回忆结果。续打和成绩要用", "整局删时才删", ui.Hex("#5FA77B"), false},
-	"other":  {"资料库和设置", "扫描结果、编成方案、设置", "不删", ui.Hex("#A89584"), false},
+	"logs":   {"运行日志", "每局的文字日志，查问题用", "按天数自动删", kit.Vi, true},
+	"cache":  {"缓存", "识别用的索引，删了下次用到时重建", "可以清", kit.Blue, true},
+	"review": {"复盘页", "每局打完生成的网页，删了能从对局记录重新生成", "可以删", kit.Vo, true},
+	"record": {"对局记录", "每步的决策、考试记忆、分数、刷回忆结果。续打和成绩要用", "整局删时才删", kit.Good, false},
+	"other":  {"资料库和设置", "扫描结果、编成方案、设置", "不删", kit.LineStr, false},
 }
 
 // SizeText 是字节数的白话（GB 两位小数，MB 取整，小的写 KB）。
@@ -191,20 +192,20 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 		}
 	})
 	if st.err != "" {
-		ui.Text(c, "读不到占用："+st.err).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
-		if kit.Secondary(c, "再读一次").Key("storage-retry").Clicked() {
-			st.err = ""
-		}
+		kit.Callout(c, "storage-err", kit.CalloutBad, "读不到占用", st.err, false, kit.Act{Label: "再读一次", Do: func() { st.err = "" }})
 		return
 	}
 	d := st.data
 	if d == nil {
-		kit.Note(c, "正在算占了多少…")
+		kit.Loading(c, "正在算占了多少…")
 		return
 	}
-	s.storageTotals(c, d)
-	s.storagePrefs(c)
+	// 顺序（11-30 critique：来这页多半是硬盘快满了，腾空间的动作原来被设置挡在下面）：总量 + 一键清理 → 按任务看 → 设置（收起）
+	s.storageTotals(c, h, d)
 	s.storageJobs(c, h, d)
+	kit.Disclosure(c, "storage-prefs", "自动保存与清理设置", s.storagePrefsSummary(), &st.prefs, func() {
+		ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() { s.storagePrefs(c) })
+	})
 	kit.Section(c, "其他")
 	cache := int64(0)
 	for _, x := range d.Categories {
@@ -224,7 +225,26 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, "资料库、扫描结果、设置、编成方案不在这里删。")
 }
 
-func (s *S) storageTotals(c *ui.Context, d *storageData) {
+// oldJobs 是 7 天前结束、不在跑、还占着地方的局（kind 是「按任务看」的分类，0 = 全部）；shots 是能腾出的截图 + 复盘页大小。
+func oldJobs(h plugin.Host, d *storageData, kind int) (ids map[string]bool, shots int64) {
+	cut := float64(h.Now().Add(-7 * 24 * time.Hour).Unix())
+	ids = map[string]bool{}
+	for _, j := range d.Jobs {
+		end := j.StartedAt
+		if j.EndedAt != nil {
+			end = *j.EndedAt
+		}
+		// 只选当前分类里看得到的（筛「日常」时不连带选上培育，CodeRabbit #215）
+		if !j.Running && end < cut && j.Total > 0 && (kind == 0 || kindGroup(j.Kind) == kind) {
+			ids[j.ID] = true
+			shots += j.Shots + j.Review
+		}
+	}
+	return ids, shots
+}
+
+func (s *S) storageTotals(c *ui.Context, h plugin.Host, d *storageData) {
+	st := &s.storage
 	kit.Card(c).Key("storage-total").Children(func() {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, "一共占了").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
@@ -260,7 +280,22 @@ func (s *S) storageTotals(c *ui.Context, d *storageData) {
 				ui.Text(c, SizeText(x.Bytes)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).SingleLine()
 			})
 		}
+		// 这页唯一的主按钮：清理 7 天前的截图（选上那些局、走同一个确认框，11-30 critique）
+		if ids, shots := oldJobs(h, d, 0); shots > 0 {
+			if kit.Primary(c, "清理 7 天前的截图（约 "+SizeText(shots)+"）").Key("storage-clean-old").AlignSelf(ui.Start).Disabled(st.busy).Clicked() && !st.busy {
+				st.kind, st.sel, st.ask, st.askOpen = 0, ids, "shots", true
+			}
+		}
 	})
+}
+
+// storagePrefsSummary 是「自动保存与清理设置」收起时的一行（「截图不保存 · 日志 30 天 · 上限 2 GB」）。
+func (s *S) storagePrefsSummary() string {
+	cur := s.d.Settings()
+	shots := []string{"截图不保存", "截图留 7 天", "截图全保存"}[choiceIndex(cur.Shots, shotChoices, 0)]
+	logs := []string{"日志 7 天", "日志 30 天", "日志一直留"}[choiceIndex(cur.LogDays, []string{"7", "", "0"}, 1)]
+	capv := []string{"上限 1 GB", "上限 2 GB", "上限 5 GB", "上限 10 GB", "上限 20 GB", "不自动清理"}[choiceIndex(cur.StorageCap, []string{"1", "", "5", "10", "20", "0"}, 1)]
+	return shots + " · " + logs + " · " + capv
 }
 
 var shotChoices = []string{"off", "7d", "all"}
@@ -284,7 +319,6 @@ func choiceIndex(v string, choices []string, def int) int {
 func (s *S) storagePrefs(c *ui.Context) {
 	cur := s.d.Settings()
 	st := cur
-	kit.Section(c, "保存什么")
 	shots := choiceIndex(cur.Shots, shotChoices, 0)
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("shots").Children(func() {
 		ui.Text(c, "对局截图").FontSize(kit.FSmall).TextColor(kit.Ink2)
@@ -358,19 +392,8 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 			// 换了分类：清掉之前勾的，不然看不见的那一类也会被「整局删掉」一起删（确认框只显示数量；CodeRabbit #215）
 			st.sel = map[string]bool{}
 		}
-		if kit.Secondary(c, "选 7 天前的").Key("storage-old").Clicked() {
-			cut := float64(h.Now().Add(-7 * 24 * time.Hour).Unix())
-			st.sel = map[string]bool{}
-			for _, j := range d.Jobs {
-				end := j.StartedAt
-				if j.EndedAt != nil {
-					end = *j.EndedAt
-				}
-				// 只选当前分类里看得到的（筛「日常」时不连带选上培育，CodeRabbit #215）
-				if !j.Running && end < cut && j.Total > 0 && (st.kind == 0 || kindGroup(j.Kind) == st.kind) {
-					st.sel[j.ID] = true
-				}
-			}
+		if kit.Ghost(c, "只选 7 天前的").Key("storage-old").Clicked() { // 主按钮在上面的总量卡里，这里降成小按钮
+			st.sel, _ = oldJobs(h, d, st.kind)
 		}
 	})
 	shown := 0
@@ -397,15 +420,19 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 			}
 		}
 	}
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S3, kit.S3).Radius(10).Background(kit.Side).Key("storage-bar").Children(func() {
-		ui.Text(c, fmt.Sprintf("已选 %d 项 · 截图 %s · 合计 %s", n, SizeText(shots), SizeText(total))).FontSize(kit.FSmall).TextColor(kit.Ink).Grow(1)
-		if kit.Secondary(c, "只删截图").Key("storage-del-shots").Disabled(n == 0 || st.busy).Clicked() {
-			st.ask, st.askOpen = "shots", true
-		}
-		if kit.Secondary(c, "整局删掉").Key("storage-del-all").Disabled(n == 0 || st.busy).TextColor(kit.BadInk).Clicked() {
-			st.ask, st.askOpen = "all", true
-		}
-	})
+	if n == 0 { // 没勾时不画操作条（两个灰按钮占位置还点不了，11-30 critique）
+		kit.Note(c, "勾选要清理的局，再选「只删截图」或「整局删掉」。")
+	} else {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S3, kit.S3).Radius(kit.R8).Background(kit.Side).Key("storage-bar").Children(func() {
+			ui.Text(c, fmt.Sprintf("已选 %d 项 · 截图 %s · 合计 %s", n, SizeText(shots), SizeText(total))).FontSize(kit.FSmall).TextColor(kit.Ink).Grow(1)
+			if kit.Secondary(c, "只删截图").Key("storage-del-shots").Disabled(n == 0 || st.busy).Clicked() {
+				st.ask, st.askOpen = "shots", true
+			}
+			if kit.Secondary(c, "整局删掉").Key("storage-del-all").Disabled(n == 0 || st.busy).TextColor(kit.BadInk).Clicked() {
+				st.ask, st.askOpen = "all", true
+			}
+		})
+	}
 	if st.note != "" {
 		kit.Note(c, st.note)
 	}

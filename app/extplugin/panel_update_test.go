@@ -251,3 +251,30 @@ func TestPanelGitHubInstallErrorKeepsInput(t *testing.T) {
 		t.Errorf("失败时写原因、留着仓库名：%q %q", tt.Texts(), m.repo)
 	}
 }
+
+// 11-30 critique：「插件以你的权限运行」是页首的警示提示块；装 / 更新的结果画在页首（原来在整页最底），出错标「没做成」、能关掉。
+func TestPanelTrustAndResultOnTop(t *testing.T) {
+	m := &Manager{Home: t.TempDir(), Reg: (&pluginRegistry{}).r()}
+	h := plugintest.New(nil)
+	tt := panelTester(m, h)
+	mustText(t, tt, "只装信得过的插件", "能读写你的文件", "每次都会先问你")
+	m.src = filepath.Join(t.TempDir(), "没有这个目录")
+	tt.Frame()
+	var local ui.AccessInfo // 页面上两个「安装」：点「从文件夹安装」那个（在下面）
+	for _, x := range tt.AccessAll() {
+		if x.Role == ui.RoleButton && x.Name == "安装" && x.Bounds.Y > local.Bounds.Y {
+			local = x
+		}
+	}
+	tt.ClickAt(local.Bounds.X+local.Bounds.W/2, local.Bounds.Y+local.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	mustText(t, tt, "没做成")
+	note, ok1 := tt.Find("没做成")
+	gh, ok2 := tt.Find("从文件夹安装")
+	if !ok1 || !ok2 || note.Y > gh.Y {
+		t.Errorf("结果要在页首（在「从文件夹安装」上面）：%v %v", note, gh)
+	}
+	click(t, tt, "知道了")
+	noText(t, tt, "没做成")
+}

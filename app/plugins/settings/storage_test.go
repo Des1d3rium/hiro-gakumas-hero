@@ -3,6 +3,7 @@ package settings
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -37,7 +38,7 @@ func storageTester(t *testing.T) (*fake, *plugintest.Host, *ui.Tester) {
 // 用户 11-28：看得到占了多少、都是什么。
 func TestStorageShowsTotalsAndJobs(t *testing.T) {
 	_, _, tt := storageTester(t)
-	for _, s := range []string{"一共占了", "1.10 GB", "对局截图", "1.00 GB", "运行日志", "对局记录", "能接着打", "2059 张截图", "502 MB", "不保存（缺省）"} {
+	for _, s := range []string{"一共占了", "1.10 GB", "对局截图", "1.00 GB", "运行日志", "对局记录", "能接着打", "2059 张截图", "502 MB", "截图不保存 · 日志 30 天 · 上限 2 GB"} {
 		if !tt.HasText(s) {
 			t.Errorf("没有 %q", s)
 		}
@@ -47,12 +48,8 @@ func TestStorageShowsTotalsAndJobs(t *testing.T) {
 // 勾一局 → 只删截图 → 确认框 → 删除：调 storage delete，删完重读。
 func TestStorageDeleteShotsAsksFirst(t *testing.T) {
 	_, h, tt := storageTester(t)
-	if err := plugintest.ClickButton(tt, "只删截图"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if h.Called("storage delete") {
-		t.Fatal("没选就删了")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "只删截图"); ok || !tt.HasText("勾选要清理的局") {
+		t.Fatal("没勾时不画操作条，写一句提示")
 	}
 	a, ok := tt.AccessByRole(ui.RoleCheckBox, "选中 11-27 22:20 接着打进行中的「初」培育（刷回忆）")
 	if !ok {
@@ -92,6 +89,13 @@ func TestStorageDeleteShotsAsksFirst(t *testing.T) {
 // 「保存什么」改了就存进 settings.json（Python 端读 shots / daily_shots / log_days / storage_cap）。
 func TestStoragePrefsSave(t *testing.T) {
 	f, _, tt := storageTester(t)
+	if tt.HasText("全部保存（开发用）") {
+		t.Fatal("设置缺省收起")
+	}
+	if err := plugintest.ClickButton(tt, "自动保存与清理设置 · 截图不保存 · 日志 30 天 · 上限 2 GB"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("全部保存（开发用）"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,5 +163,48 @@ func TestStorageKindSwitchClearsSelection(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("已选 1 项") {
 		t.Error("换了分类还留着之前勾的")
+	}
+}
+
+// 11-30 critique：总量卡里唯一的主按钮「清理 7 天前的截图」：选上 7 天前的局、走同一个确认框；没有 7 天前的就不画。
+func TestStorageCleanOldFromTotals(t *testing.T) {
+	_, h, tt := storageTester(t)
+	h.At = time.Unix(1795837757, 0).Add(3 * 24 * time.Hour) // 三局都不到 7 天：不画
+	tt.Frame()
+	for _, x := range tt.AccessAll() {
+		if x.Role == ui.RoleButton && strings.HasPrefix(x.Name, "清理 7 天前的截图") {
+			t.Fatalf("没有 7 天前的局时不画：%q", x.Name)
+		}
+	}
+	h.At = time.Unix(1795837757, 0).Add(8 * 24 * time.Hour) // 三局都超过 7 天
+	tt.Frame()
+	var btn string
+	for _, x := range tt.AccessAll() {
+		if x.Role == ui.RoleButton && strings.HasPrefix(x.Name, "清理 7 天前的截图") {
+			btn = x.Name
+		}
+	}
+	if btn == "" {
+		t.Fatalf("要有「清理 7 天前的截图」：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, btn); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("删掉 3 项的截图？") || h.Called("storage delete") {
+		t.Fatalf("先弹确认框：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	var got string
+	for _, c := range h.Calls {
+		if strings.HasPrefix(strings.Join(c, " "), "storage delete") {
+			got = strings.Join(c, " ")
+		}
+	}
+	if !strings.Contains(got, "--what shots") || strings.Count(got, "20261127-") != 3 {
+		t.Errorf("清理 7 天前的截图：%q", got)
 	}
 }
