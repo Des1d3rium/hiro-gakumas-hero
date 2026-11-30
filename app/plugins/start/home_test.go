@@ -193,10 +193,10 @@ func TestProduceDialogNoPreselectAndLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("有任务在跑，跑完再开始") {
+	if !tt.HasText("有任务在跑，跑完再开始") || !tt.HasText("接着打") { // 选了接着打：主按钮写「接着打」
 		t.Errorf("有任务在跑：%q", tt.Texts())
 	}
-	_ = plugintest.ClickButton(tt, "开始培育")
+	_ = plugintest.ClickButton(tt, "接着打")
 	tt.Frame()
 	if len(h.RunArgs_) != 0 {
 		t.Errorf("有任务在跑不能开始：%v", h.RunArgs_)
@@ -236,7 +236,10 @@ func TestProduceDialogSameIdolTwoCards(t *testing.T) {
 			t.Errorf("没有 %q：%q", s, tt.Texts())
 		}
 	}
-	pickAndStart(t, tt, "再打一把 初 · 【Luna say maybe】月村手毬", "开始培育")
+	if n := countTexts(tt, "用 1 次培育"); n != 2 { // 同一偶像两张卡：两行再打一把各标一个（#265 审查）
+		t.Errorf("用 1 次培育要标 2 个：%d", n)
+	}
+	pickAndStart(t, tt, "再打一把 初 · 【Luna say maybe】月村手毬", "再打一把")
 	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--idol i_card-skin-ttmr-3-0012") {
 		t.Errorf("要用第一张卡开：%v", h.RunArgs_)
 	}
@@ -290,13 +293,13 @@ func TestProduceDialogRereadsOnOpen(t *testing.T) {
 	if !tt.HasText("正在读最近几局…") {
 		t.Errorf("重读完之前要等：%q", tt.Texts())
 	}
-	_ = plugintest.ClickButton(tt, "开始培育")
+	_ = plugintest.ClickButton(tt, "接着打")
 	if len(h2.RunArgs_) != 0 {
 		t.Fatalf("重读完之前不能按旧列表开始：%v", h2.RunArgs_)
 	}
 	flush()
 	tt.Frame()
-	_ = plugintest.ClickButton(tt, "开始培育")
+	_ = plugintest.ClickButton(tt, "接着打")
 	tt.Frame()
 	if len(h2.RunArgs_) != 1 || !strings.Contains(strings.Join(h2.RunArgs_[0], " "), "run start hajime --command resume") {
 		t.Errorf("读完后按最新一局（初）接着打：%v", h2.RunArgs_)
@@ -441,4 +444,65 @@ func TestLiveJobStartersAndDailyPanel(t *testing.T) {
 	if len(h.RunArgs_) != 0 {
 		t.Errorf("有任务在跑不能开始日常：%v", h.RunArgs_)
 	}
+}
+
+// 11-30 界面美化：日常清单整行能点（点说明文字也能切换）；开始培育弹窗每项标「用 1 次培育」，主按钮写这一下做什么。
+func TestDialogsPolish(t *testing.T) {
+	_, tt, _ := dailyDialogOf(t, t.TempDir())
+	if !tt.HasText("已选 6 / 8 项") {
+		t.Fatalf("前提：%q", tt.Texts())
+	}
+	if err := tt.Click("一键领取礼物箱"); err != nil { // 礼物那一行的说明
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("已选 5 / 8 项") {
+		t.Errorf("点说明也要能切换：%q", tt.Texts())
+	}
+
+	h, p := host(), New()
+	pt := produceDialog(t, h, p)
+	n := 0
+	for _, x := range pt.Texts() {
+		if x == "用 1 次培育" {
+			n++
+		}
+	}
+	rows := map[string]bool{} // Texts 里每行名字出现两次（文字 + 无障碍标签），按名字去重
+	for _, x := range pt.Texts() {
+		if strings.HasPrefix(x, "再打一把 ") {
+			rows[x] = true
+		}
+	}
+	replays := len(rows)
+	if replays == 0 || n != replays { // 只有再打一把标（接着打不另用培育次数，用户 11-30 定）
+		t.Errorf("用 1 次培育只标在再打一把上：%d 个标签、%d 个再打一把 %q", n, replays, pt.Texts())
+	}
+	for _, c := range []struct{ pick, primary, has, not string }{
+		{"再打一把 初 · 月村手毬", "再打一把", "会用掉 1 次培育", "不另用"},
+		{"接着游戏里正在进行的培育", "接着打", "不另用培育次数", "会用掉"},
+		{"选别的偶像", "去开局页", "", "培育次数"}, // 去开局页：两种说法都不写
+	} {
+		if err := plugintest.ClickButton(pt, c.pick); err != nil {
+			t.Fatal(err)
+		}
+		pt.Frame()
+		if !pt.HasText(c.primary) {
+			t.Errorf("选 %s 后主按钮写 %q：%q", c.pick, c.primary, pt.Texts())
+		}
+		if (c.has != "" && !pt.HasText(c.has)) || pt.HasText(c.not) || (c.has == "" && pt.HasText("会用掉")) {
+			t.Errorf("选 %s 后底部要有 %q、不要 %q：%q", c.pick, c.has, c.not, pt.Texts())
+		}
+	}
+}
+
+// countTexts 数一模一样的字出现几次。
+func countTexts(tt *ui.Tester, s string) int {
+	n := 0
+	for _, x := range tt.Texts() {
+		if x == s {
+			n++
+		}
+	}
+	return n
 }

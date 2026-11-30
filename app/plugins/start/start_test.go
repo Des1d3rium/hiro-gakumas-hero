@@ -231,7 +231,7 @@ func TestStartersFromRecentRuns(t *testing.T) {
 	if len(h.RunArgs_) != 0 {
 		t.Fatalf("点首页卡不能直接开局：%v", h.RunArgs_)
 	}
-	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "开始培育")
+	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "再打一把")
 	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "run start hajime --idol i_card-skin-ttmr-3-0012") {
 		t.Errorf("再打一把：%v", h.RunArgs_)
 	}
@@ -290,7 +290,7 @@ func TestReplayResumeWithoutDifficulty(t *testing.T) {
 		{"id":"r1","kind":"hajime","state":"done","started_at":1764000000,"params":{"idol":"i_card-skin-ttmr-3-0012","command":"resume"}},
 		{"id":"j1","kind":"hajime","state":"done","started_at":1763900000,"params":{"idol":"i_card-skin-ttmr-3-0012","command":"new","difficulty":"pro"}}]}`)
 	tt := produceDialog(t, h, p)
-	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "开始培育")
+	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "再打一把")
 	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--difficulty pro") {
 		t.Errorf("按那局的难度开：%q", h.RunArgs_)
 	}
