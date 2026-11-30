@@ -108,8 +108,8 @@ func isPrimary(t *testing.T, tt *ui.Tester, label string) bool {
 	return hi-lo > 80
 }
 
-// 获取 Key 的地址能选中复制。
-func TestWizardKeyURLSelectable(t *testing.T) {
+// 获取 Key 的地址是链接，点了在浏览器里打开（改后 critique P1：原来只能选中复制）。
+func TestWizardKeyURLOpens(t *testing.T) {
 	const url = "https://platform.example.com/api_keys"
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
@@ -121,16 +121,14 @@ func TestWizardKeyURLSelectable(t *testing.T) {
 	s.step, s.provider = 3, "deepseek"
 	tt.Frame()
 	tt.Frame()
-	r, ok := tt.Find("获取地址：" + url)
+	a, ok := tt.AccessByRole(ui.RoleLink, url)
 	if !ok {
-		t.Fatalf("没有获取地址：%q", tt.Texts())
+		t.Fatalf("获取地址要是链接：%q", tt.Texts())
 	}
-	for i := 0; i < 3; i++ {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	}
-	tt.Key(ui.Cmd, ui.KeyC)
-	if !strings.Contains(tt.Clipboard(), url) {
-		t.Errorf("获取地址要能选中复制：剪贴板 %q", tt.Clipboard())
+	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.Frame()
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != url {
+		t.Errorf("点了要打开申请页：%v", got)
 	}
 }
 

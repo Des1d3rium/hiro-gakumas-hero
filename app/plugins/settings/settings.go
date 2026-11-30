@@ -1066,7 +1066,11 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		}
 		ui.TextInput(c, &s.key).Password().Placeholder(ph).FontSize(kit.FSmall).Label("API Key")
 		if p.KeyURL != "" {
-			kit.Note(c, "获取地址："+p.KeyURL).Selectable() // 能选中复制
+			// 点开就去申请 Key 的页面（11-30 改后 critique P1：原来只能选中复制）；链接文字本身也能选中复制
+			ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, "获取地址：").FontSize(kit.FNote).TextColor(kit.Ink3)
+				ui.Link(c, p.KeyURL, p.KeyURL).FontSize(kit.FNote).TextColor(kit.BrandInk).Tooltip("在浏览器里打开")
+			})
 		}
 		kit.Note(c, "API Key 仅保存在本机，不会上传或写入日志。")
 	}
