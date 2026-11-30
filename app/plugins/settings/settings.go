@@ -679,10 +679,14 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 						}
 					}
 				}
-				// N5：模型这一步填了 Key（或已存过）就能点「下一步」：没测通时先存、再测，测通了自己进下一步
-				modelReady := s.modelOK || strings.TrimSpace(s.key) != "" || s.d.Settings().HasKeys[s.provider] ||
+				// N5：模型这一步填了 Key（或已存过）就能点「下一步」：没测通时先存、再测，测通了自己进下一步。
+				// 不要 Key 的（Codex / Claude 命令行、不使用模型）直接能点：点了先存再往下走（#267 审查：去掉「保存」后这三种存不下来）
+				modelReady := s.modelOK || !needsKey(s.provider) || strings.TrimSpace(s.key) != "" || s.d.Settings().HasKeys[s.provider] ||
 					(s.d.Settings().HasKey && s.d.Settings().Provider == s.provider)
 				canNext := []bool{s.boot.Ready, true, s.sound, modelReady && !s.busy, true}[s.step]
+				if s.step == 3 && !canNext && !s.busy { // 点不了要写原因（11-30 critique）；放在按钮行上面，窄窗口不撑断按钮行（#267 审查）
+					kit.Note(c, "先粘贴 API Key，或点「跳过」")
+				}
 				ui.Row(c).Gap(kit.S3).Padding(kit.S3, 0, 0, 0).Children(func() {
 					if s.step > 0 && kit.Secondary(c, "上一步").Clicked() {
 						s.step--
@@ -698,11 +702,13 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 						} else {
 							next = kit.PrimaryOff(c, "下一步", !canNext).Key("wizard-next")
 						}
-						if s.step == 3 && !canNext && !s.busy { // 点不了要写原因（11-30 critique）
-							kit.Note(c, "先粘贴 API Key，或点「跳过」")
-						}
 						if next.Clicked() && canNext {
-							if s.step == 3 && !s.modelOK {
+							if s.step == 3 && !needsKey(s.provider) { // 不要 Key：存下选择就往下走（不使用模型没什么可测）
+								s.saveModel()
+								if !s.noteBad {
+									s.step++
+								}
+							} else if s.step == 3 && !s.modelOK {
 								s.saveAndTest(h, true)
 							} else {
 								s.step++
