@@ -1,5 +1,6 @@
 """读首页数值 + プロデューサーID（hiro.daily.account_scan）：首页读 PLv / AP / ジュエル，再从菜单进プロフィール读 P-ID 和名字。"""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -36,7 +37,11 @@ def test_parse_profile_real_frame():
 
     import cv2
 
-    assert account_scan.parse_profile(Frame(cv2.imread(str(PROFILE)), 0).boxes)["producer_id"] == "QWER5678"
+    pid = account_scan.parse_profile(Frame(cv2.imread(str(PROFILE)), 0).boxes)["producer_id"]
+    assert re.fullmatch(r"[A-Z0-9]{8}", pid or "")  # 实机截图里的真实 P-ID 不写进仓库
+    expected = PROFILE.with_suffix(".pid")  # 私有夹具旁边可放一份预期 ID（不进仓库），有就精确比对
+    if expected.exists():
+        assert pid == expected.read_text(encoding="utf-8").strip()
 
 
 def test_run_reads_home_then_profile(monkeypatch):
@@ -82,8 +87,8 @@ def test_scan_account_job_uses_account_scan():
 
 
 def test_parse_profile_rapidocr_mixed_case():
-    """G1 第 4 轮 11-26（Mac，Vision 坏了换 RapidOCR）：这一行读成「P-Id VrrL6gVW」，原来区分大小写认不出，30 秒超时。"""
-    boxes = [(t, 1.0, b) if t != "P-ID QWER5678" else ("P-Id VrrL6gVW", 1.0, b) for t, _, b in PROFILE_BOXES]
+    """G1 第 4 轮 11-26（Mac，Vision 坏了换 RapidOCR）：这一行读成「P-Id QwEr5678」，原来区分大小写认不出，30 秒超时。"""
+    boxes = [(t, 1.0, b) if t != "P-ID QWER5678" else ("P-Id QwEr5678", 1.0, b) for t, _, b in PROFILE_BOXES]
     assert account_scan.parse_profile(boxes)["producer_id"] == "QWER5678"
 
 
