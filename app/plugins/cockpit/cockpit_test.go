@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
+	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/labels"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
@@ -383,5 +384,101 @@ func TestRunCardShowsPrestartProgress(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { s.runCard(c, h, "j1") }, 800, 600)
 	if !tt.HasText("编成位：回忆编成 7：4 格有东西") || tt.HasText("正在连接游戏…") {
 		t.Errorf("开局前准备要显示进度：%q", tt.Texts())
+	}
+}
+
+// 用户 12-01 定：「停止」要二次确认。点一下变成「再点一次停止」、不发命令；5 秒内再点才停；过了 5 秒作废，再点只是重新进入待确认。
+func TestStopNeedsSecondClick(t *testing.T) {
+	h, p := liveHost(), New()
+	h.At = time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
+	tt.Frame()
+	stops := func() int {
+		n := 0
+		for _, c := range h.Calls {
+			if strings.HasPrefix(strings.Join(c, " "), "run stop") {
+				n++
+			}
+		}
+		return n
+	}
+	click := func(name string) {
+		t.Helper()
+		if err := plugintest.ClickButton(tt, name); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click("停止")
+	if stops() != 0 || !tt.HasText("再点一次停止") {
+		t.Fatalf("第一下不停：%d %q", stops(), tt.Texts())
+	}
+	h.At = h.At.Add(6 * time.Second) // 过了时间作废
+	tt.Frame()
+	if tt.HasText("再点一次停止") {
+		t.Fatal("过了 5 秒要复原")
+	}
+	click("停止")
+	if stops() != 0 {
+		t.Fatal("过期后再点只是重新待确认")
+	}
+	h.At = h.At.Add(100 * time.Millisecond) // 双击：第二下太近不算
+	click("再点一次停止")
+	if stops() != 0 || !tt.HasText("再点一次停止") {
+		t.Fatalf("双击不该停：%d", stops())
+	}
+	h.At = h.At.Add(2 * time.Second)
+	click("再点一次停止")
+	if stops() != 1 {
+		t.Errorf("5 秒内第二下才停：%d", stops())
+	}
+}
+
+// #279 复核：点了第一下「停止」又去点暂停，就不再等第二下。
+func TestStopArmClearedByOtherControl(t *testing.T) {
+	h, p := liveHost(), New()
+	h.At = time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
+	tt.Frame()
+	for _, name := range []string{"停止", "暂停"} {
+		if err := plugintest.ClickButton(tt, name); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	if tt.HasText("再点一次停止") {
+		t.Error("点了暂停，停止要复原")
+	}
+}
+
+// #279 复核：置顶卡（只有图标）也要点两下；待确认时字短，不把任务名挤没。
+func TestPinnedStopNeedsSecondClick(t *testing.T) {
+	h, p := liveHost(), New()
+	h.At = time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	tt := ui.NewTester(func(c *ui.Context) { p.Cards["run-pinned"](c, h, plugin.Card{"type": "run-pinned", "jobId": "j7"}) }, 420, 400)
+	tt.Frame()
+	stops := func() (n int) {
+		for _, c := range h.Calls {
+			if strings.HasPrefix(strings.Join(c, " "), "run stop") {
+				n++
+			}
+		}
+		return
+	}
+	// 卡片整张是按钮，里面的图标按钮不进读屏树：按位置点最右边的「停止」（28×28，离右边一个内边距）
+	card, _ := tt.AccessByRole(ui.RoleButton, "初 · 月村手毬")
+	tt.ClickAt(card.Bounds.X+card.Bounds.W-float32(kit.S4)-14, card.Bounds.Y+card.Bounds.H/2)
+	tt.Frame()
+	if stops() != 0 || !tt.HasText("确认停止") || h.Panel[0] != "" {
+		t.Fatalf("第一下不停、不开面板、写「确认停止」：%d %v %q", stops(), h.Panel, tt.Texts())
+	}
+	if r, ok := tt.Find("初 · 月村手毬"); !ok || r.W < 40 {
+		t.Errorf("任务名被挤没了：%+v %v", r, ok)
+	}
+	h.At = h.At.Add(time.Second)
+	r, _ := tt.Find("确认停止")
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	if stops() != 1 {
+		t.Errorf("第二下才停：%d", stops())
 	}
 }
