@@ -288,3 +288,145 @@ func TestGameSettingsFixButton(t *testing.T) {
 		t.Error("都是要的状态，不该给「一键修正」")
 	}
 }
+
+// 11-30 界面美化：概况是三行可点的库存（点进列表），没扫过的那行去扫描页；账号数值一行。
+func TestOverviewRowsOpenLists(t *testing.T) {
+	h, p := host(), New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
+	tt.Frame()
+	tt.Frame()
+	for _, s := range []string{"PLv 52 · AP 120/150", "88 张 · 11-20 扫过", "40 张 · 11-18 扫过", "没扫描过 · 去扫描"} {
+		if !tt.HasText(s) {
+			t.Errorf("概况没有 %q：%q", s, tt.Texts())
+		}
+	}
+	if err := plugintest.ClickButton(tt, "支援卡：88 张 · 11-20 扫过"); err != nil {
+		t.Fatal(err)
+	}
+	if h.Panel != [2]string{"library", "supports"} {
+		t.Errorf("点支援卡那行去支援卡列表：%v", h.Panel)
+	}
+	if err := plugintest.ClickButton(tt, "偶像卡：没扫描过 · 去扫描"); err != nil {
+		t.Fatal(err)
+	}
+	if h.Panel != [2]string{"library", "scan"} {
+		t.Errorf("没扫过的去扫描页：%v", h.Panel)
+	}
+}
+
+// 库存全空：空状态说为什么，主按钮「一键全收集」（发起走确认），另一个去扫描页。
+func TestOverviewEmptyOffersCollectAll(t *testing.T) {
+	h, p := host(), New()
+	h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"account":null,"kinds":{}}`)}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("库存还是空的") || !tt.HasText("首页数值还没读过") {
+		t.Fatalf("空状态：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "一键全收集"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.RunArgs_) != 1 || !strings.HasSuffix(strings.Join(h.RunArgs_[0], " "), "run start collect-all") {
+		t.Errorf("一键全收集：%v", h.RunArgs_)
+	}
+}
+
+// 概况读不到：写原因、给重试（原来整块空白）；重试成功后出库存。
+func TestOverviewErrorRetries(t *testing.T) {
+	h, p := host(), New()
+	good := h.Resp["info summary"]
+	h.Resp["info summary"] = hiroapi.Result{Error: &hiroapi.CliError{Code: "db", Message: "信息库打不开"}}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("读不到库存") || !tt.HasText("信息库打不开") {
+		t.Fatalf("出错：%q", tt.Texts())
+	}
+	h.Resp["info summary"] = good
+	if err := plugintest.ClickButton(tt, "重试"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("读不到库存") || !tt.HasText("88 张 · 11-20 扫过") {
+		t.Errorf("重试后出库存：%q", tt.Texts())
+	}
+}
+
+// 列表空：空状态 +「去扫描」；列表读不到：原因 + 重试。
+func TestListEmptyAndError(t *testing.T) {
+	h, p := host(), New()
+	h.Resp["info idols"] = hiroapi.Result{OK: true, Data: []byte(`{"items":[],"scanned_at":null}`)}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "idols") }), 640, 800)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("还没有偶像卡的记录") {
+		t.Fatalf("空列表：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "去扫描"); err != nil {
+		t.Fatal(err)
+	}
+	if h.Panel != [2]string{"library", "scan"} {
+		t.Errorf("去扫描页：%v", h.Panel)
+	}
+
+	h2, p2 := host(), New()
+	h2.Resp["info memories"] = hiroapi.Result{Error: &hiroapi.CliError{Code: "db", Message: "信息库打不开"}}
+	t2 := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p2.Panel(c, h2, "memories") }), 640, 800)
+	t2.Frame()
+	t2.Frame()
+	if !t2.HasText("读不到回忆") || !t2.HasText("信息库打不开") {
+		t.Fatalf("列表出错：%q", t2.Texts())
+	}
+	n := 0
+	for _, c := range h2.Calls {
+		if strings.Join(c, " ") == "info memories" {
+			n++
+		}
+	}
+	if err := plugintest.ClickButton(t2, "重试"); err != nil {
+		t.Fatal(err)
+	}
+	t2.Frame()
+	m := 0
+	for _, c := range h2.Calls {
+		if strings.Join(c, " ") == "info memories" {
+			m++
+		}
+	}
+	if m != n+1 {
+		t.Errorf("重试要再读一次：%d → %d", n, m)
+	}
+}
+
+// 搜索：按钮也能搜；出错写「搜索出错」和原因，不说成「没找到」。
+func TestSearchErrorIsNotNotFound(t *testing.T) {
+	h, p := host(), New()
+	h.Resp["catalog search 好调 --lang zh"] = hiroapi.Result{Error: &hiroapi.CliError{Code: "no_catalog", Message: "资料库还没同步"}}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "search") }), 640, 800)
+	tt.Frame()
+	if a, ok := tt.AccessByRole(ui.RoleButton, "开始搜索"); !ok || !a.Disabled {
+		t.Errorf("没填词时「搜索」点不动")
+	}
+	f, ok := tt.AccessByRole(ui.RoleTextField, "")
+	for _, x := range tt.AccessAll() {
+		if x.Role == ui.RoleTextField {
+			f, ok = x, true
+		}
+	}
+	if !ok {
+		t.Fatal("没有搜索框")
+	}
+	tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2)
+	tt.Type("好调")
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "开始搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("搜索出错") || !tt.HasText("资料库还没同步") || tt.HasText("没找到") {
+		t.Errorf("出错要写原因：%q", tt.Texts())
+	}
+}
