@@ -22,8 +22,8 @@ import (
 )
 
 // PluginTrustNote 是「插件」页上的说明：说实话，插件不是沙箱。
-const PluginTrustNote = "外部插件以你本人的权限在电脑上运行，能读写你的文件，只装信得过的来源。" +
-	"插件要操作游戏时，每次都会先问你，不能关掉确认。"
+const PluginTrustNote = "外部插件以你本人的权限在电脑上运行，能读写你的文件。" +
+	"要操作游戏的插件，先要你同意它的权限；之后每次操作游戏也会先问你，不能关掉确认。"
 
 // Manager 管 HIRO_HOME/plugins 下装的外部插件：读清单、同意记录（approved.json）、启用 / 卸载、「管理插件」页。
 type Manager struct {

@@ -74,7 +74,7 @@ func TestPanelOfficialGroup(t *testing.T) {
 	tt := panelTester(m, h)
 	mustText(t, tt, "官方", "已安装", "官方的示例", "me/demo", "尚未安装外部插件。")
 	click(t, tt, "安装")
-	mustText(t, tt, "已安装 0.1.0", "已安装「示例插件」0.1.0，请确认权限后启用。", "GitHub me/demo", "未授权")
+	mustText(t, tt, "已安装 0.1.0", "已安装「示例插件」0.1.0，请确认权限后启用。", "GitHub me/demo", "未授权", "好了") // 做完标「好了」（#275 复核）
 }
 
 // 端到端（离屏界面 + 假 GitHub）：从 GitHub 装 v0.1.0 → 查到更新 → 更新到 v0.2.0（权限变多，停在「权限已变更」）
@@ -258,7 +258,7 @@ func TestPanelTrustAndResultOnTop(t *testing.T) {
 	m := &Manager{Home: t.TempDir(), Reg: (&pluginRegistry{}).r()}
 	h := plugintest.New(nil)
 	tt := panelTester(m, h)
-	mustText(t, tt, "只装信得过的插件", "能读写你的文件", "每次都会先问你")
+	mustText(t, tt, "只装信得过的插件", "能读写你的文件", "先要你同意它的权限", "每次操作游戏也会先问你")
 	m.src = filepath.Join(t.TempDir(), "没有这个目录")
 	tt.Frame()
 	var local ui.AccessInfo // 页面上两个「安装」：点「从文件夹安装」那个（在下面）

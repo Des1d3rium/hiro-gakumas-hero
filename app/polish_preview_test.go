@@ -247,7 +247,13 @@ func polishResp(fx polishFx, frame string, sprite func(string) string) func(args
 			}
 			return okJSON(`{"jobs":[{"job":"20261129-071500-aaaa","kind":"hajime","summary":"初 · 藤田ことね","calls":14,"total":208000,"cost":{"CNY":0.13}},{"job":"20261128-220000-cccc","kind":"nia","summary":"N.I.A · 月村手毬","calls":31,"total":402000,"cost":{"CNY":0.27}}],"prices_checked":"2026-11-25"}`)
 		case strings.HasPrefix(key, "storage usage"):
-			return okJSON(`{"total":1830000000,"cap":2000000000,"groups":[{"id":"shots","label":"截图","bytes":1500000000},{"id":"cache","label":"缓存","bytes":330000000}],"jobs":[]}`)
+			// 和 hiro storage usage 一样的结构（categories / jobs）；两局 7 天前的，预览里看得到「清理 7 天前的截图」
+			return okJSON(fmt.Sprintf(`{"home":"/Users/you/Library/Application Support/hiro","total":1830000000,`+
+				`"categories":[{"id":"shots","bytes":1500000000},{"id":"logs","bytes":120000000},{"id":"cache","bytes":150000000},{"id":"review","bytes":30000000},{"id":"record","bytes":20000000},{"id":"other","bytes":10000000}],`+
+				`"jobs":[{"id":"20261128-200000-aaaa","kind":"hajime","state":"done","summary":"初 · 藤田ことね","started_at":%d,"ended_at":%d,"running":false,"resumable":false,"shots":480000000,"shot_count":1900,"record":4000000,"review":2400000,"total":486400000},`+
+				`{"id":"20261119-210000-bbbb","kind":"hif","state":"done","summary":"H.I.F · 篠澤広","started_at":%d,"ended_at":%d,"running":false,"resumable":false,"shots":520000000,"shot_count":2100,"record":5000000,"review":2600000,"total":527600000},`+
+				`{"id":"20261110-090000-cccc","kind":"daily","state":"done","summary":"领日常奖励","started_at":%d,"ended_at":%d,"running":false,"resumable":false,"shots":3000000,"shot_count":16,"record":10000,"review":0,"total":3010000}]}`,
+				ts(2*24*time.Hour), ts(2*24*time.Hour-time.Hour), ts(11*24*time.Hour), ts(11*24*time.Hour-time.Hour), ts(20*24*time.Hour), ts(20*24*time.Hour-10*time.Minute)))
 		case strings.HasPrefix(key, "doctor"):
 			if fx.gameOff {
 				return okJSON(`{"items":[{"id":"platform","ok":false,"detail":"学マス（PlayCover）：没找到游戏窗口"}]}`)

@@ -597,3 +597,25 @@ func TestScanPanelVerbsLastScanAndLive(t *testing.T) {
 		}
 	}
 }
+
+// #274 复核：库存空、有任务在跑 / 在等确认时，概况不给「一键全收集」，写原因；扫描页在等确认时也点不动。
+func TestOverviewEmptyNoCollectWhileBusy(t *testing.T) {
+	for _, busy := range []func(h *plugintest.Host){func(h *plugintest.Host) { h.Live = "j1" }, func(h *plugintest.Host) { h.Pending_ = true }} {
+		h, p := host(), New()
+		h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"account":null,"kinds":{}}`)}
+		busy(h)
+		tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleButton, "一键全收集"); ok || !tt.HasText("有任务在跑，跑完再全收集") {
+			t.Errorf("在忙时不给一键全收集：%q", tt.Texts())
+		}
+	}
+	h, p := host(), New()
+	h.Pending_ = true
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "scan") }), 640, 1000)
+	tt.Frame()
+	if a, ok := tt.AccessByRole(ui.RoleButton, "扫描支援卡"); !ok || !a.Disabled {
+		t.Error("在等确认时扫描点不动")
+	}
+}
