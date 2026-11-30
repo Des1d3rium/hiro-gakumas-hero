@@ -26,3 +26,10 @@ const (
 	S8 float32 = 32
 	S9 float32 = 40
 )
+
+// 图标尺寸（ui.Icon 的 FontSize）：行内小图标、按钮里的图标、提示块的图标。
+const (
+	IconS float32 = 13
+	IconM float32 = 16
+	IconL float32 = 20
+)

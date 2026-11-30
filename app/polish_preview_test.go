@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
+	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/shell"
 )
 
@@ -23,7 +24,7 @@ import (
 // 卡面图、游戏画面放 HIRO_PREVIEW_ASSETS（<asset>.webp|png|jpg、frame.jpg），游戏图不进仓库。
 //
 //	HIRO_PREVIEW_OUT=../.temp/polish/before HIRO_PREVIEW_ASSETS=<目录> go test -run TestPreviewPolish .
-//	HIRO_PREVIEW_ONLY=home 只画名字带 home 的场景；HIRO_PREVIEW_HOME_VARIANT=A|B|C 首页按方案画（接真数据）
+//	HIRO_PREVIEW_ONLY=home 只画名字带 home 的场景
 func TestPreviewPolish(t *testing.T) {
 	out := os.Getenv("HIRO_PREVIEW_OUT")
 	if out == "" {
@@ -104,6 +105,13 @@ func polishScenes() []polishScene {
 			p.settle()
 		}},
 		{name: "home-6-gameoff", fx: polishFx{gameOff: true}, do: home},
+		{name: "home-7-chatpending", do: func(p *polishCtx) { // 对话里的确认卡还在等：首页提醒去确认
+			th := p.app.NewThread()
+			th.Title = "帮我用手毬打一把初"
+			th.Messages = append(th.Messages, &shell.Message{ID: "m1", Role: "agent", Cards: []plugin.Card{shell.ConfirmCard(hiroapi.Pending{ID: "p9", Command: "run start", Summary: "开一局「初」：月村手毬 · REGULAR", ExpiresAt: 4102444800})}})
+			p.app.SetMode(shell.ModePages)
+			p.settle()
+		}},
 		// 首页弹窗
 		{name: "dialog-1-produce", do: func(p *polishCtx) { p.click("开始培育") }},
 		{name: "dialog-2-daily", do: func(p *polishCtx) { p.click("领日常奖励") }},
@@ -286,8 +294,7 @@ func renderPolishScene(t *testing.T, sc polishScene, w, h int) image.Image {
 	_ = a.Save(st, key)
 	run := &shell.SyncRunner{}
 	app := buildApp(appDeps{Home: home, Call: func(_ context.Context, args []string) hiroapi.Result { return resp(args) },
-		Assistant: a, Bootstrap: &Bootstrap{Home: home, Hiro: &Hiro{}}, Run: run, Ready: func(context.Context) bool { return true },
-		HomeVariant: os.Getenv("HIRO_PREVIEW_HOME_VARIANT")})
+		Assistant: a, Bootstrap: &Bootstrap{Home: home, Hiro: &Hiro{}}, Run: run, Ready: func(context.Context) bool { return true }})
 	tt := ui.NewTester(app.View, w, h)
 	tt.SetScale(2)
 	settle := func() {

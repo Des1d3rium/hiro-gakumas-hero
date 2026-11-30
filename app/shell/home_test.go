@@ -14,11 +14,10 @@ import (
 
 // homeFx 是首页测试的假环境：一个插件报准备状态、给两个入口，run status 由 status 给。
 type homeFx struct {
-	gameOK  bool
-	status  string
-	fixed   []string // 被点的入口 / 下一步
-	probed  int
-	variant string
+	gameOK bool
+	status string
+	fixed  []string // 被点的入口 / 下一步
+	probed int
 }
 
 func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
@@ -44,13 +43,9 @@ func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 		status = `{"current":null,"recent":[]}`
 	}
 	call := &fakeCall{resp: map[string]hiroapi.Result{"run status": ok(status), "run events": ok(`{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":3,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"}]}`)}}
-	v := f.variant
-	if v == "" {
-		v = "B"
-	}
 	run := &SyncRunner{}
 	a := New(Deps{Call: call.Call, Threads: newMem(), Run: run, Home: "/tmp/hiro-test", Now: func() time.Time { return fixedNow },
-		OpenIn: func() string { return "" }, HomeVariant: v}, reg)
+		OpenIn: func() string { return "" }}, reg)
 	tt := ui.NewTester(a.View, 1280, 800)
 	a.PollJobs()
 	run.Drain()
@@ -85,14 +80,17 @@ func TestHomeSetupGivesNextStep(t *testing.T) {
 	}
 }
 
-// 空闲：「一切就绪」，主按钮开始培育（走插件的入口，先弹窗，不直接发命令）。
+// 空闲：准备状态一行写清（游戏已连接），两个入口；点开始培育走插件的入口（先弹窗，不直接发命令）。
 func TestHomeIdle(t *testing.T) {
 	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j5","kind":"hajime","state":"done","summary":"初 · 藤田ことね","started_at":%d,"ended_at":%d}]}`, at(3*time.Hour), at(2*time.Hour))}
 	_, _, call, tt := f.app(t)
-	for _, s := range []string{"一切就绪", "藤田ことね", "最近", "初 · 藤田ことね", "昨天 23:30"} {
+	for _, s := range []string{"学マス（PlayCover）已连接", "上次：初 · 藤田ことね", "最近", "初 · 藤田ことね", "昨天 23:30"} {
 		if !tt.HasText(s) {
 			t.Errorf("空闲首页没有 %q：%q", s, tt.Texts())
 		}
+	}
+	if n := countText(tt, "开始"); n != 1 { // 空闲时开始培育那张卡就是主操作，只这一个
+		t.Errorf("空闲时要有且只有一个主操作「开始」：%d", n)
 	}
 	if err := plugintest.ClickButton(tt, "开始培育"); err != nil {
 		t.Fatal(err)
@@ -102,20 +100,23 @@ func TestHomeIdle(t *testing.T) {
 	}
 }
 
-// 有任务在跑：写「正在打」、最近一步，「查看运行状态」去运行状态页；顶上的进度条不再画第二遍。
+// 有任务在跑：主卡写这局、最近一步和谁定的，「查看运行状态」去运行状态页；两个入口写为什么现在开始不了。
 func TestHomeRunning(t *testing.T) {
 	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初 · 月村手毬","started_at":%d},"recent":[]}`, at(12*time.Minute))}
 	a, run, _, tt := f.app(t)
 	a.PollJobs()
 	run.Drain()
 	tt.Frame()
-	for _, s := range []string{"正在打：初 · 月村手毬", "第 3 步 · 相谈", "买「青汁」", "已用时 12 分钟", "任务进行中，跑完再开始"} {
+	for _, s := range []string{"运行中", "初 · 月村手毬", "现在：相谈", "算法", "买「青汁」", "已用时 12 分钟", "任务进行中，跑完再开始"} {
 		if !tt.HasText(s) {
 			t.Errorf("在跑没有 %q：%q", s, tt.Texts())
 		}
 	}
 	if tt.HasText("藤田ことね") {
 		t.Error("在跑时不写上一局的偶像")
+	}
+	if tt.HasText("任务运行中 · 查看") {
+		t.Error("首页自己画在跑的那局，顶上的进度条不再画第二遍")
 	}
 	if err := plugintest.ClickButton(tt, "查看运行状态"); err != nil {
 		t.Fatal(err)
@@ -146,7 +147,7 @@ func TestHomeFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("领日常奖励没做完") || !tt.HasText("一切就绪") {
+	if tt.HasText("领日常奖励没做完") || tt.HasText("查看出错经过") {
 		t.Errorf("知道了之后不再提醒：%q", tt.Texts())
 	}
 	_ = a
@@ -179,19 +180,27 @@ func TestHomePendingGoesToChat(t *testing.T) {
 	}
 }
 
-// 三个方案五种状态都画得出来（不 panic、有主按钮以外的关键字）。
-func TestHomeVariantsAllStates(t *testing.T) {
-	for _, v := range []string{"A", "B", "C"} {
-		for _, f := range []*homeFx{
-			{variant: v},
-			{variant: v, gameOK: true},
-			{variant: v, gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))},
-			{variant: v, gameOK: true, status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j6","kind":"hif","state":"failed","started_at":%d,"ended_at":%d}]}`, at(time.Hour), at(time.Hour))},
-		} {
-			_, _, _, tt := f.app(t)
-			if !tt.HasText("开始培育") {
-				t.Errorf("方案 %s 没画入口：%q", v, tt.Texts())
-			}
+// 四种状态都画得出来，入口都在。
+func TestHomeAllStates(t *testing.T) {
+	for _, f := range []*homeFx{
+		{},
+		{gameOK: true},
+		{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))},
+		{gameOK: true, status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j6","kind":"hif","state":"failed","started_at":%d,"ended_at":%d}]}`, at(time.Hour), at(time.Hour))},
+	} {
+		_, _, _, tt := f.app(t)
+		if !tt.HasText("开始培育") || !tt.HasText("领日常奖励") {
+			t.Errorf("没画入口：%q", tt.Texts())
 		}
 	}
+}
+
+func countText(tt *ui.Tester, s string) int {
+	n := 0
+	for _, x := range tt.Texts() {
+		if x == s {
+			n++
+		}
+	}
+	return n
 }

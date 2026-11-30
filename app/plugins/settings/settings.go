@@ -408,8 +408,11 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 	s.devMu.Unlock()
 	game := plugin.Check{Name: "游戏", Value: text, Fix: "检测连接", Run: func(h plugin.Host) { s.Probe(h) }}
 	switch {
-	case h.LiveJob() != "":
-		game.OK, game.Value = true, "任务进行中"
+	case h.LiveJob() != "": // 任务在跑时不检测（会抢游戏）：连过就照写，没连过只说在跑
+		game.OK = true
+		if ok == nil || !*ok {
+			game.Value = "任务进行中，暂不检测"
+		}
 	case ok != nil && *ok:
 		game.OK = true
 	case probing || ok == nil:

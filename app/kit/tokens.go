@@ -25,6 +25,7 @@ var (
 	GoodT    = ui.RGBA(46, 158, 91, 0.12) // 插件来源标签的浅底
 	Bad      = ui.Hex("#D23B3B")
 	BadT     = ui.Hex("#FDECEC")
+	BadLine  = ui.RGBA(210, 59, 59, 0.35) // 出错提示块的描边
 	Blue     = ui.Hex("#3C82F0")
 	BlueT    = ui.RGBA(60, 130, 240, 0.12)
 	Vo       = ui.Hex("#F0508C")

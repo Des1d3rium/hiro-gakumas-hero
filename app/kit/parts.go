@@ -14,6 +14,12 @@ func Primary(c *ui.Context, label string) ui.Element {
 	return ui.PrimaryButton(c, label).FontSize(FSmall).FontWeight(600).Padding(7, 14).Radius(9)
 }
 
+// PrimaryLook 是长得和 Primary 一样、但自己不接点击的块：放在整张可点的卡里当「这一下就是主操作」的标记
+// （按钮里不能再套按钮，11-30 首页空闲态）。
+func PrimaryLook(c *ui.Context, label string) ui.Element {
+	return ui.Text(c, label).FontSize(FSmall).FontWeight(600).TextColor(OnPrim).Background(Primary_).Padding(7, 14).Radius(9).Shrink(0).SingleLine()
+}
+
 // Secondary 是描边按钮。
 func Secondary(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, label).FontSize(FSmall).Padding(7, 12).Radius(9).Background(CardBg).Border(Hair, LineStr).TextColor(Ink)
@@ -99,7 +105,7 @@ func StatePillOf(c *ui.Context, kind, state string) {
 // KV 是「键 值」一行（确认卡、设置）。
 func KV(c *ui.Context, k, v string) {
 	ui.Row(c).Gap(12).Children(func() {
-		ui.Text(c, k).FontSize(12.5).TextColor(Ink3).Width(44).Shrink(0)
+		ui.Text(c, k).FontSize(12.5).TextColor(Ink3).MinWidth(44).Shrink(0).SingleLine() // 11-30：原来定宽 44，「竞赛对手」折成两行
 		ui.Text(c, v).FontSize(FSmall).TextColor(Ink).Wrap()
 	})
 }

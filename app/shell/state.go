@@ -45,9 +45,6 @@ type Deps struct {
 	HasModel func() bool
 	// Notice 是首页顶部要提醒的一句话（程序和界面版本不一致等，G5）；nil 或 "" 不画。
 	Notice func() string
-	// HomePreview 不为 nil 时首页按它画（界面美化的方案预览用，规程 console-polish-20261130）；HomeVariant 选方案 A / B / C。
-	HomePreview func() *HomeModel
-	HomeVariant string
 	// Gate 画在主界面之前（第一次使用）：返回 true 表示它画了整个窗口。
 	Gate func(c *ui.Context, h plugin.Host) bool
 	// Permission 是用户选的操作权限档（PermAsk / PermRead / …）；nil 或空是「允许读操作」。

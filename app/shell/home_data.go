@@ -171,12 +171,8 @@ func (a *App) homeLive(now time.Time) *HomeLive {
 			l.frame = e.Frame
 		}
 		if l.Phase == "" && e.Type == "step" {
-			page := labels.Page(e.Page)
-			if e.Step != nil {
-				l.Phase = fmt.Sprintf("第 %d 步 · %s", *e.Step, page)
-			} else {
-				l.Phase = page
-			}
+			// 总共几步不知道，「第 5 步」答不出跑到哪（11-30 改后 critique）：写现在在哪一页
+			l.Phase = "现在：" + labels.Page(e.Page)
 			l.Detail, l.Source = e.Text, e.Source
 		}
 		if l.Phase == "" && e.Type == "log" && e.Text != "" {

@@ -1,14 +1,12 @@
 package shell
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/kit"
-	"github.com/matto49/hiro-gakumas-hero/app/labels"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
@@ -225,7 +223,7 @@ func (a *App) pageNav(c *ui.Context, key string, icon *ui.SVG, label string, on,
 
 // pageLiveBar 是有任务在跑时主区顶上那条（不在游戏运行现状页时）：点它去看这一局。
 func (a *App) pageLiveBar(c *ui.Context) {
-	if a.live == "" || a.ui.pagePlugin == "cockpit" || (a.ui.pagePlugin == "" && a.d.HomeVariant != "") { // 新首页自己画在跑的那局
+	if a.live == "" || a.ui.pagePlugin == "cockpit" || a.ui.pagePlugin == "" { // 首页自己画在跑的那局（11-30），不再画第二遍
 		return
 	}
 	ui.Column(c).Shrink(0).Padding(10, 24).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
@@ -321,98 +319,19 @@ func (a *App) HomeActions() []HomeAction {
 	return out
 }
 
-// pageHome 是首页（11-30 重做）：问候 + 账号数值小标签、正在跑的那局、两张大卡（开始培育、领日常奖励，点了先弹窗选）。
+// pageHome 是首页（11-30 界面美化，方案 A，见 home.go）。
 func (a *App) pageHome(c *ui.Context) {
-	if a.d.HomePreview != nil {
-		drawHome(c, a.d.HomeVariant, a.d.HomePreview())
-		return
-	}
-	if a.d.HomeVariant != "" {
-		drawHome(c, a.d.HomeVariant, a.homeModel())
-		return
-	}
-	greet := a.reg.Greeting(a)
-	ui.Column(c).Gap(10).Children(func() {
-		ui.Text(c, WelcomeTitle).FontSize(20).FontWeight(700).TextColor(kit.Ink)
-		if greet != "" {
-			// 各插件的问候用「 · 」连着（PLv 65 · AP 87/100 · 本月 约 ¥0.00015）：拆成一个个小标签
-			ui.Row(c).Gap(8).Wrap().Children(func() {
-				for _, part := range strings.Split(greet, " · ") {
-					if part = strings.TrimSpace(part); part != "" {
-						ui.Text(c, part).FontSize(12.5).TextColor(kit.Ink2).Padding(4, 10).Radius(99).Background(kit.Surface2).Border(kit.Hair, kit.Line).SingleLine()
-					}
-				}
-			})
-		}
-	})
 	if a.d.Notice != nil {
 		if t := a.d.Notice(); t != "" {
-			ui.Column(c).Gap(8).Padding(12, 14).Radius(kit.R16).Background(kit.WarnT).Border(kit.Hair, kit.LineStr).Children(func() {
+			ui.Column(c).Gap(kit.S3).Padding(kit.S4, kit.S5).Radius(kit.R16).Background(kit.WarnT).Border(kit.Hair, kit.LineStr).Children(func() {
 				ui.Text(c, t).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
-				if kit.Primary(c, "去设置更新").Key("home-notice-go").Clicked() {
+				if kit.Secondary(c, "去设置更新").Key("home-notice-go").Clicked() { // 首页每屏只一个橙色主按钮
 					a.ui.pagePlugin, a.ui.pageRoute = "settings", "env"
 				}
 			})
 		}
 	}
-	if a.live != "" {
-		kit.Section(c, "进行中")
-		if _, v := a.reg.CardView("run-pinned"); v != nil {
-			v(c, a, plugin.Card{"type": "run-pinned", "jobId": a.live})
-		}
-	}
-	acts := a.HomeActions()
-	if len(acts) > 0 {
-		ui.Grid(c).Columns(2).Gap(14).Padding(6, 0, 0, 0).Children(func() {
-			for i, x := range acts {
-				a.homeAction(c, i, x)
-			}
-		})
-	}
-}
-
-// homeAction 是首页的一张大卡：左上图（卡面或图标）、名字、说明，右下写点了会怎样（选择并开始 ›）。
-func (a *App) homeAction(c *ui.Context, i int, x HomeAction) {
-	b := ui.ButtonBase(c).Key(fmt.Sprintf("home-act-%d", i)).Label(x.Label).Justify(ui.Start).AlignItems(ui.Stretch).Gap(10).
-		MinHeight(168).Padding(18, 18, 14, 18).Radius(kit.R16).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).
-		Shadow(0, 2, 10, 0, ui.RGBA(120, 60, 10, 0.04))
-	if b.Hovered() {
-		b = b.Border(1, kit.Brand).Background(ui.Hex("#FFF8F1"))
-	}
-	if b.Children(func() {
-		ui.Column(c).Gap(10).Grow(1).Children(func() {
-			switch {
-			case x.Art != "":
-				kit.Thumb(c, x.Art, 56, 56, 14)
-			case x.Icon != nil:
-				ui.Column(c).Size(56, 56).Radius(14).Background(kit.BrandT).Center().Shrink(0).Children(func() {
-					ui.Icon(c, x.Icon).FontSize(24).TextColor(kit.Brand)
-				})
-			}
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, x.Label).FontSize(17).FontWeight(700).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if x.Attr != "" {
-						// 颜色不作唯一区分：色点旁边写属性（CodeRabbit #138）
-						ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(x.Attr)).Shrink(0)
-						ui.Text(c, labels.Attr(x.Attr)).FontSize(11.5).TextColor(kit.Ink3).Shrink(0)
-					}
-					if x.Sub != "" {
-						ui.Text(c, x.Sub).FontSize(kit.FNote).TextColor(kit.Ink3).MaxLines(2).Ellipsis("…").Shrink(1)
-					}
-				})
-			})
-			ui.Spacer(c)
-			if x.Action != "" {
-				ui.Row(c).Children(func() {
-					ui.Spacer(c)
-					ui.Text(c, x.Action+" ›").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.WarnInk)
-				})
-			}
-		})
-	}).Clicked() {
-		x.Run(a)
-	}
+	drawHome(c, a.homeModel())
 }
 
 // pageWaiting 是页面记录里最新一张在等确认的卡（自动开始了、正在发的不算）。
