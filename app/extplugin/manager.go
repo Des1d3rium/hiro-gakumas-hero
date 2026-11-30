@@ -66,6 +66,7 @@ type Manager struct {
 	pre       bool
 	note      string
 	noteBad   bool            // note 是出错（画红色提示块）还是做完了（绿色）
+	toasted   string          // 已经弹过提示条的 note（每条结果只弹一次）
 	confirmRm string          // 正在问「要不要连数据一起删」的插件
 	confirmIn *installConfirm // 正在问「要不要覆盖已装的同 id 插件」
 }

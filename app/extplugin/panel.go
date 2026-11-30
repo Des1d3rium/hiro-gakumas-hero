@@ -93,9 +93,14 @@ func (m *Manager) Panel(c *ui.Context, h plugin.Host) {
 	kit.Callout(c, "plugin-trust", kit.CalloutWarn, "只装信得过的插件", PluginTrustNote, false)
 	// 装 / 更新 / 退回 / 卸载的结果画在页首（11-30 critique：原来在整页最底，点完「安装」看不到反应）
 	if m.note != "" {
-		kind, title := kit.CalloutGood, "好了"
+		kind, title, typ := kit.CalloutGood, "好了", "success"
 		if m.noteBad {
-			kind, title = kit.CalloutBad, "没做成"
+			kind, title, typ = kit.CalloutBad, "没做成", "error"
+		}
+		// 点按钮的地方可能在页面下面、页首的块看不见：新结果再弹一次提示条（改后 critique P1）
+		if m.toasted != m.note {
+			m.toasted = m.note
+			c.AddToast(ui.Toast{ID: "plugin-note", Title: "插件：" + title, Description: m.note, Type: typ, Timeout: 8 * time.Second})
 		}
 		kit.Callout(c, "plugin-note", kind, title, m.note, false, kit.Act{Label: "知道了", Do: func() { m.note, m.noteBad = "", false }})
 	}
@@ -248,7 +253,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 		}
 		ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
 			if ci.blocked == "" && (!ci.approved || !ci.ap.Covers(man)) &&
-				kit.Primary(c, ci.approveLabel).Key("approve-"+id).Disabled(locked).Clicked() {
+				kit.Secondary(c, ci.approveLabel).Key("approve-"+id).Disabled(locked).Clicked() { // 卡里不用橙色主按钮：几张卡同时等同意 / 有更新时一屏会有好几个（改后 critique P1）
 				if err := m.Approve(id); err != nil {
 					m.note, m.noteBad = err.Error(), true
 				}
@@ -317,7 +322,7 @@ func (m *Manager) updateBox(c *ui.Context, h plugin.Host, ci cardInfo, live, bus
 			ui.Text(c, u.Blocked+"，先更新初星助手再更新这个插件。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
-			if u.Blocked == "" && kit.Primary(c, "更新到 "+u.Version).Key("update-btn-"+id).Disabled(live || busy).Clicked() {
+			if u.Blocked == "" && kit.Secondary(c, "更新到 "+u.Version).Key("update-btn-"+id).Disabled(live || busy).Clicked() {
 				m.startUpdate(h, id, u.Version, u.Tag)
 			}
 			if kit.Secondary(c, "跳过这个版本").Key("skip-" + id).Disabled(busy).Clicked() {

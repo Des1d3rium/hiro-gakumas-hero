@@ -249,6 +249,13 @@ func (s *S) storageTotals(c *ui.Context, h plugin.Host, d *storageData) {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, "一共占了").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
 			ui.Text(c, SizeText(d.Total)).FontSize(kit.FTitle).FontWeight(700).TextColor(kit.Ink)
+			ui.Spacer(c)
+			// 这页唯一的主按钮：清理 7 天前的截图（选上那些局、走同一个确认框，11-30 critique）；放在总量旁边，不压在分类说明下面（改后 critique P1）
+			if ids, shots := oldJobs(h, d, 0); shots > 0 {
+				if kit.Primary(c, "清理 7 天前的截图（约 "+SizeText(shots)+"）").Key("storage-clean-old").Disabled(st.busy).Clicked() && !st.busy {
+					st.kind, st.sel, st.ask, st.askOpen = 0, ids, "shots", true
+				}
+			}
 		})
 		ui.Text(c, "放在 "+d.Home).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap().Selectable()
 		if d.Total > 0 {
@@ -279,12 +286,6 @@ func (s *S) storageTotals(c *ui.Context, h plugin.Host, d *storageData) {
 				})
 				ui.Text(c, SizeText(x.Bytes)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).SingleLine()
 			})
-		}
-		// 这页唯一的主按钮：清理 7 天前的截图（选上那些局、走同一个确认框，11-30 critique）
-		if ids, shots := oldJobs(h, d, 0); shots > 0 {
-			if kit.Primary(c, "清理 7 天前的截图（约 "+SizeText(shots)+"）").Key("storage-clean-old").AlignSelf(ui.Start).Disabled(st.busy).Clicked() && !st.busy {
-				st.kind, st.sel, st.ask, st.askOpen = 0, ids, "shots", true
-			}
 		}
 	})
 }

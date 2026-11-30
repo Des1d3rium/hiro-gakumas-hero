@@ -187,6 +187,10 @@ func TestStorageCleanOldFromTotals(t *testing.T) {
 	if btn == "" {
 		t.Fatalf("要有「清理 7 天前的截图」：%q", tt.Texts())
 	}
+	b, _ := tt.AccessByRole(ui.RoleButton, btn)
+	if cat, ok := tt.Find("对局记录"); !ok || b.Bounds.Y > cat.Y { // 放在总量旁边，不压在分类说明下面（改后 critique P1）
+		t.Errorf("主按钮要在分类说明上面：%v %v", b.Bounds, cat)
+	}
 	if err := plugintest.ClickButton(tt, btn); err != nil {
 		t.Fatal(err)
 	}

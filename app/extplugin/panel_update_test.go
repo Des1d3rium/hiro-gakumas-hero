@@ -275,6 +275,11 @@ func TestPanelTrustAndResultOnTop(t *testing.T) {
 	if !ok1 || !ok2 || note.Y > gh.Y {
 		t.Errorf("结果要在页首（在「从文件夹安装」上面）：%v %v", note, gh)
 	}
+	mustText(t, tt, "插件：没做成") // 按钮可能在页面下面：同时弹提示条（改后 critique P1）
 	click(t, tt, "知道了")
-	noText(t, tt, "没做成")
+	for _, x := range tt.Texts() {
+		if x == "没做成" {
+			t.Errorf("点「知道了」后页首的块要关掉：%q", tt.Texts())
+		}
+	}
 }
