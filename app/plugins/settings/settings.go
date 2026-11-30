@@ -160,6 +160,7 @@ type S struct {
 	connectSeen  bool
 	connectAuto  bool
 	modelOK      bool
+	modelOKFor   string // 测通的是哪一份表单（formKey）：测通后又改了表单，就不算测通（#267 复审）
 	// axAskedAt 是点「打开系统设置」（申请辅助功能权限）的时间，之后一段时间内自动重测（N101）
 	axAskedAt time.Time
 	axSince   time.Time // 第一次发现缺辅助功能权限的时间：向导里的自动重测从这时起最多等 accessibilityWait
@@ -386,7 +387,7 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		st = s.d.Settings()
 	}
 	label := ProviderLabel(st.Provider)
-	if st.Model != "" {
+	if st.Model != "" && needsKey(st.Provider) { // 只有 API 类有模型名
 		label += " · " + st.Model
 	}
 	if needsKey(st.Provider) && !st.HasKey {
@@ -442,7 +443,7 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 	}
 	st := s.d.Settings()
 	label := ProviderLabel(st.Provider)
-	if st.Model != "" {
+	if st.Model != "" && needsKey(st.Provider) { // 只有 API 类有模型名
 		label += " · " + st.Model
 	}
 	model := plugin.Check{Name: "AI 模型", Value: label, OK: true, Option: true}
@@ -681,7 +682,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				}
 				// N5：模型这一步填了 Key（或已存过）就能点「下一步」：没测通时先存、再测，测通了自己进下一步。
 				// 不要 Key 的（Codex / Claude 命令行、不使用模型）直接能点：点了先存再往下走（#267 审查：去掉「保存」后这三种存不下来）
-				modelReady := s.modelOK || !needsKey(s.provider) || strings.TrimSpace(s.key) != "" || s.d.Settings().HasKeys[s.provider] ||
+				modelReady := s.testedOK() || !needsKey(s.provider) || strings.TrimSpace(s.key) != "" || s.d.Settings().HasKeys[s.provider] ||
 					(s.d.Settings().HasKey && s.d.Settings().Provider == s.provider)
 				canNext := []bool{s.boot.Ready, true, s.sound, modelReady && !s.busy, true}[s.step]
 				if s.step == 3 && !canNext && !s.busy { // 点不了要写原因（11-30 critique）；放在按钮行上面，窄窗口不撑断按钮行（#267 审查）
@@ -708,7 +709,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 								if !s.noteBad {
 									s.step++
 								}
-							} else if s.step == 3 && !s.modelOK {
+							} else if s.step == 3 && !s.testedOK() { // 测通后改过表单也重新存、再测（不然改动被丢）
 								s.saveAndTest(h, true)
 							} else {
 								s.step++
@@ -1092,7 +1093,7 @@ func (s *S) saveAndTest(h plugin.Host, advance bool) {
 		ok, msg := s.d.Test(context.Background())
 		return func() {
 			same := s.formKey() == tested
-			s.busy, s.modelOK, s.note, s.noteBad = false, ok && same, msg, !ok
+			s.busy, s.modelOK, s.modelOKFor, s.note, s.noteBad = false, ok && same, tested, msg, !ok
 			if ok && !same {
 				s.note = "测试期间改了设置，再点一次「下一步」测新的"
 			}
@@ -1109,9 +1110,17 @@ func (s *S) formKey() string {
 	return s.provider + "\x00" + strings.TrimSpace(s.model) + "\x00" + strings.TrimSpace(s.baseURL) + "\x00" + strings.TrimSpace(s.key)
 }
 
+// testedOK：测通了，而且测的就是现在这一份表单。
+func (s *S) testedOK() bool {
+	return s.modelOK && s.modelOKFor == s.formKey()
+}
+
 func (s *S) saveModel() {
 	st := s.d.Settings()
 	st.Provider, st.Model, st.BaseURL = s.provider, strings.TrimSpace(s.model), strings.TrimSpace(s.baseURL)
+	if !needsKey(s.provider) { // 命令行类、不使用模型没有模型名这一项：别带着上一家的模型名存（侧栏会写「不使用模型 · deepseek-chat」，#267 复审）
+		st.Model, st.BaseURL = "", ""
+	}
 	key := strings.TrimSpace(s.key)
 	s.key = ""
 	if err := s.d.Save(st, key); err != nil {

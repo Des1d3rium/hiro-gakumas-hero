@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"context"
+	"errors"
 	"image/color"
 	"strings"
 	"testing"
@@ -17,8 +19,15 @@ import (
 func TestWizardModelNoKeyProvidersSaveAndAdvance(t *testing.T) {
 	for _, prov := range []string{"none", "codex", "claude"} {
 		f := &fake{secrets: map[string]string{}, ready: true}
+		f.s = Settings{Provider: "deepseek", Model: "deepseek-chat"} // 先前选过 DeepSeek
 		h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
-		s, tt := wizardAt(t, f, h, 3)
+		d := f.deps()
+		d.Test = func(context.Context) (bool, string) { return false, "测不通" } // 不要 Key 的不靠测试往下走
+		s := New(d)
+		tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+		tt.Frame()
+		s.step = 3
+		tt.Frame() // 表单先按存着的设置（DeepSeek）填好，再换服务商
 		s.provider, s.key = prov, ""
 		tt.Frame()
 		if tt.HasText("先粘贴 API Key") {
@@ -28,8 +37,8 @@ func TestWizardModelNoKeyProvidersSaveAndAdvance(t *testing.T) {
 			t.Fatalf("%s：%v", prov, err)
 		}
 		tt.Frame()
-		if f.s.Provider != prov || s.step != 4 {
-			t.Errorf("%s：要存下选择并进下一步：存的 %q，第 %d 步", prov, f.s.Provider, s.step)
+		if f.s.Provider != prov || f.s.Model != "" || s.step != 4 {
+			t.Errorf("%s：要存下选择（不带上一家的模型名）并进下一步：存的 %q %q，第 %d 步", prov, f.s.Provider, f.s.Model, s.step)
 		}
 	}
 }
@@ -155,5 +164,100 @@ func TestUpdateSectionExplainsNoAutoUpdate(t *testing.T) {
 	tt, _, _ = dataPanel(t, dataLatest, func(d *Deps) { d.AppUpdate = &fakeUpdater{enabled: false} })
 	if !tt.HasText("这个包不能自己更新") {
 		t.Errorf("不能自己更新的包：%q", tt.Texts())
+	}
+}
+
+// 存不上（比如钥匙串写不进）：留在这一步，写出原因。
+func TestWizardModelNoKeySaveErrorStays(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	d := f.deps()
+	d.Save = func(Settings, string) error { return errors.New("写不进设置文件") }
+	s := New(d)
+	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+	tt.Frame()
+	s.step = 3
+	tt.Frame()
+	s.provider = "none"
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.step != 3 || !tt.HasText("写不进设置文件") {
+		t.Errorf("存不上要留在这一步并写原因：第 %d 步 %q", s.step, tt.Texts())
+	}
+}
+
+// 测通以后又改了表单（换模型），「下一步」要把改动存下来再测，不能直接往下走把改动丢掉（#267 复审）。
+func TestWizardModelEditAfterTestSavesAgain(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	d := f.deps()
+	d.Save = func(st Settings, key string) error { // 和真的一样：存过 Key 就记 HasKey
+		if key != "" {
+			st.HasKey = true
+		}
+		f.s = st
+		return nil
+	}
+	s := New(d)
+	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+	tt.Frame()
+	s.step = 3
+	tt.Frame()
+	s.provider, s.model, s.key = "deepseek", "deepseek-chat", "sk-test-not-real"
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "测试连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !s.testedOK() || s.step != 3 {
+		t.Fatalf("测试连接测通、不自己往下走：%v 第 %d 步", s.testedOK(), s.step)
+	}
+	s.model = "deepseek-reasoner"
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if f.s.Model != "deepseek-reasoner" || s.step != 4 {
+		t.Errorf("改过的模型要存下来再往下走：存的 %q，第 %d 步", f.s.Model, s.step)
+	}
+}
+
+// 侧栏、首页的模型一行：只有 API 类写模型名。
+func TestModelLabelOnlyApiHasModel(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	f.s = Settings{Provider: "codex", Model: "deepseek-chat", WizardDone: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	s := New(f.deps())
+	p := s.Plugin()
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { p.Footer(c, h) }) }, 232, 120)
+	tt.Frame()
+	if tt.HasText("deepseek-chat") {
+		t.Errorf("Codex 不写上一家的模型名：%q", tt.Texts())
+	}
+	for _, ch := range p.Checks(h) {
+		if strings.Contains(ch.Value, "deepseek-chat") {
+			t.Errorf("首页的模型一项也不写：%q", ch.Value)
+		}
+	}
+}
+
+// 检查失败时（下面没有「更新」按钮）缺数据提示叫人重试检查（#267 复审 / CodeRabbit）。
+func TestDataMissingCalloutWhenCheckFails(t *testing.T) {
+	none := `{"current":{},"latest":{"short":"edc305a"},"update_available":true,"can_update":true,"blocked":null}`
+	tt, h, _ := dataPanel(t, none, nil)
+	h.Resp["data check"] = hiroapi.Result{Error: &hiroapi.CliError{Code: "network", Message: "读不到最新版本"}}
+	if err := plugintest.ClickButton(tt, "检查数据更新"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("检查没成功，点下面的「检查数据更新」重试") || tt.HasText("点下面的「更新」下载") {
+		t.Errorf("检查失败：%q", tt.Texts())
 	}
 }

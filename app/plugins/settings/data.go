@@ -181,7 +181,7 @@ func (s *S) dataSection(c *ui.Context, h plugin.Host) {
 	}
 	if d.check != nil && d.check.Current.Short == "" && d.check.Current.Commit == "" && !d.updating {
 		// 没装：写后果和下一步（11-30 critique：只写「未安装」，没说缺了会怎样）
-		kit.Callout(c, "data-missing", kit.CalloutWarn, "游戏数据还没装", "资料库、编成方案和考试模拟都要用它。"+d.check.missingNext(), false)
+		kit.Callout(c, "data-missing", kit.CalloutWarn, "游戏数据还没装", "资料库、编成方案和考试模拟都要用它。"+d.check.missingNext(d.checkErr), false)
 	}
 	ui.Row(c).Key("data-row").Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "游戏数据："+cur).FontSize(kit.FSmall).TextColor(kit.Ink)
@@ -243,8 +243,10 @@ func (s *S) dataSection(c *ui.Context, h plugin.Host) {
 }
 
 // missingNext 是没装游戏数据时的下一步（#267 审查：原来一律写「点检查数据更新下载」，其实还要再点「更新」，装不了时也没有「更新」）。
-func (ck *dataCheck) missingNext() string {
+func (ck *dataCheck) missingNext(checkErr string) string {
 	switch {
+	case checkErr != "": // 检查失败时下面没有「更新」（#267 复审 / CodeRabbit）
+		return "检查没成功，点下面的「检查数据更新」重试。"
 	case ck.UpdateAvailable && ck.Blocked != nil && ck.Blocked.Code != "job_running":
 		return "现在这里装不了，原因写在下面。"
 	case ck.UpdateAvailable:
