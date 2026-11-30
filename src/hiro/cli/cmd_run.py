@@ -283,6 +283,14 @@ def _check_formation_plan(a: dict) -> None:
         if not idol:
             _check_plan_file(paths.plan_path(home), idol, kind, given)
             return
+        key = fp.plan_key_path(home, idol, kind)
+        if key.is_file() and fp.load(key) is None:
+            # 这张卡在这个模式的方案文件在、但读不出来：别当成没方案自动出一份覆盖它（CodeRabbit #270 cmd_run.py:281）
+            raise CliError(
+                "plan_unreadable",
+                "这张偶像卡在这个模式的编成方案读不出来",
+                f"文件是 {key}，自动出新方案会覆盖它；要留着先备份或修好，不要了就删掉它再开局",
+            )
         from hiro.cli.cmd_plan import make_plan
         from hiro.cli.registry import CliError as _E
 

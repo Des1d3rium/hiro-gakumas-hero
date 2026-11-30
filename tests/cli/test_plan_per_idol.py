@@ -185,3 +185,15 @@ def test_explicit_set_beats_inherited_and_only_rest_needs_writing(run_cli, hiro_
     fp.mark_written(hiro_home / "formation-plan.json", "hajime", ("memory",))  # 只写了回忆
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--support-set", "3")
     assert code == 3 and env["data"]["pending"], env
+
+
+def test_unreadable_per_mode_plan_is_not_overwritten(run_cli, hiro_home, fake_build):
+    """这张卡在这个模式的方案文件坏了：开局报 plan_unreadable，不自动出新方案把它盖掉（CodeRabbit #270）。"""
+    _inventory(run_cli)
+    per = hiro_home / "plans" / "hajime" / f"{KOTONE}.json"
+    per.parent.mkdir(parents=True, exist_ok=True)
+    per.write_text("{坏的", encoding="utf-8")
+    _code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert env["ok"] is False and env["error"]["code"] == "plan_unreadable"
+    assert str(per) in env["error"]["hint"]
+    assert per.read_text(encoding="utf-8") == "{坏的" and not fake_build  # 没出新方案、文件没被盖
