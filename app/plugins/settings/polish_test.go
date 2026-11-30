@@ -350,9 +350,20 @@ func TestFooterKeepsGameLineWhileRunning(t *testing.T) {
 	p := s.Plugin()
 	s.Probe(h)
 	h.Live = "j1"
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { p.Footer(c, h) }) }, 400, 120)
+	// 侧栏真实宽度（shell.SidebarWidth 232，减去内边距）：两行各自放得下，不会被截掉（#276 审查）
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Width(200).Children(func() { p.Footer(c, h) }) }, 232, 160)
 	tt.Frame()
-	if !tt.HasText("已连接 · 任务进行中") {
-		t.Errorf("在跑时连接行：%q", tt.Texts())
+	for _, want := range []string{"任务进行中", "上次检测：已连接 "} {
+		r, ok := tt.Find(want)
+		if !ok {
+			for _, x := range tt.Texts() {
+				if strings.HasPrefix(x, want) {
+					r, ok = tt.Find(x)
+				}
+			}
+		}
+		if !ok || r.X+r.W > 200.5 {
+			t.Errorf("在跑时 %q 要完整显示：%v %q", want, r, tt.Texts())
+		}
 	}
 }

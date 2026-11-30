@@ -488,3 +488,27 @@ func TestWelcomeNoStartWhileRunning(t *testing.T) {
 		}
 	}
 }
+
+// #276 审查：标题栏在检测中时是灰色文字（不是红色「点此检测」）；在跑时「开始培育」那张卡写原因；输入框空时发送键点不动。
+func TestChatHeaderBusyAndWelcomeRunning(t *testing.T) {
+	f := &homeFx{busy: true}
+	a, _, _, tt := f.app(t)
+	a.SetMode(ModeChat)
+	tt.Frame()
+	if !tt.HasText("没连上游戏") || tt.HasText("点此检测连接") {
+		t.Errorf("检测中不催人点：%q", tt.Texts())
+	}
+	if b, ok := tt.AccessByRole(ui.RoleButton, "发送"); !ok || !b.Disabled {
+		t.Error("输入框空时发送键点不动")
+	}
+
+	f2 := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))}
+	a2, run, _, t2 := f2.app(t)
+	a2.SetMode(ModeChat)
+	a2.PollJobs()
+	run.Drain()
+	t2.Frame()
+	if !t2.HasText("任务进行中，跑完再开始") {
+		t.Errorf("在跑时第一张卡写原因：%q", t2.Texts())
+	}
+}

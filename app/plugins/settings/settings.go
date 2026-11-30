@@ -352,8 +352,6 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	s.dataFooter(c, h)
 	dot, text := kit.Ink3, s.device
 	switch {
-	case h.LiveJob() != "" && s.deviceOK != nil && *s.deviceOK: // 在跑时连接那行照写，后面补一句（11-30 critique P1-1：原来整行换成「任务进行中」，看不到游戏还连着没有）
-		dot, text = kit.Brand, s.device+" · 任务进行中"
 	case h.LiveJob() != "":
 		dot, text = kit.Brand, "任务进行中"
 	case s.deviceOK != nil && *s.deviceOK:
@@ -368,6 +366,14 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
 		s.Probe(h)
+	}
+	// 在跑时不重测连接（会抢游戏）：上次检测的结果另起一行小字、写明是几点测的（11-30 critique P1-1；#276 审查：拼在一行里会被截掉、也可能是旧结果）
+	if h.LiveJob() != "" && s.deviceOK != nil && !s.probedAt.IsZero() {
+		last := "没连上"
+		if *s.deviceOK {
+			last = "已连接"
+		}
+		ui.Text(c, "上次检测："+last+" "+s.probedAt.Format("15:04")).FontSize(kit.FTag).TextColor(kit.Ink3).Padding(0, 0, 0, kit.S4).MaxLines(1).Ellipsis("…")
 	}
 	st := s.d.Settings()
 	// 「跑完关游戏」「跑完关助手」：常开常关，放在侧栏底部随手点（不进设置页）。

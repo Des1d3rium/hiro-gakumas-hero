@@ -112,19 +112,25 @@ func (a *App) headerStatus(c *ui.Context) {
 		if ch.Name != "游戏" {
 			continue
 		}
-		dot, ink, text := kit.Good, kit.Ink2, ch.Value
-		if !ch.OK {
-			dot, ink = kit.Bad, kit.BadInk
-			if ch.Fix != "" && !ch.Busy {
-				text += "，点此" + ch.Fix
-			}
-		}
 		run := ch.Run
-		if kit.RowButton(c, "hdr-game", text, false).Padding(kit.S1, kit.S2).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
-			ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.InkOf(ink)).MaxLines(1).Ellipsis("…")
-		}).Clicked() && !ch.OK && run != nil && !ch.Busy {
-			run(a)
+		switch {
+		case !ch.OK && !ch.Busy && ch.Fix != "" && run != nil: // 真没连上：红色、点了去检测
+			text := ch.Value + "，点此" + ch.Fix
+			if kit.RowButton(c, "hdr-game", text, false).Padding(kit.S1, kit.S2).Children(func() {
+				ui.Box(c).Size(7, 7).Radius(4).Background(kit.Bad).Shrink(0)
+				ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.BadInk).MaxLines(1).Ellipsis("…")
+			}).Clicked() {
+				run(a)
+			}
+		default: // 连着（绿）、检测中 / 还不知道（灰）：纯文字，不是点了没反应的按钮（#276 审查）
+			dot := kit.Good
+			if !ch.OK {
+				dot = kit.Ink3
+			}
+			ui.Row(c).Key("hdr-game").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S1, kit.S2).Children(func() {
+				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
+				ui.Text(c, ch.Value).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
+			})
 		}
 		return
 	}

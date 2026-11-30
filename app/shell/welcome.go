@@ -23,17 +23,15 @@ const WelcomeTitle = "制作人，今天也来培育吧"
 func (a *App) welcome(c *ui.Context) {
 	starters := a.reg.Starters(a)
 	greet := a.reg.Greeting(a)
-	art := ""
-	for _, s := range starters {
-		if s.Art != "" {
-			art = s.Art
-			break
+	lead := 0 // 「开始培育」那张整行宽、当主操作（按名字认，不靠顺序）
+	for i, s := range starters {
+		if s.Label == "开始培育" {
+			lead = i
 		}
 	}
-	_ = art // 卡面只在「开始培育」那张卡上出现一次（11-30 critique P1-2：原来 hero 和卡上各一张）
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Fill().MinHeight(560).Justify(ui.Center).AlignItems(ui.Center).Padding(kit.S8, a.chatPad()).Gap(kit.S5).Children(func() {
-			hero(c, "")
+			hero(c) // 卡面只在「开始培育」那张卡上出现一次（11-30 critique P1-2：原来 hero 和卡上各一张）
 			ui.Column(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, WelcomeTitle).FontSize(kit.FTitle).FontWeight(700).TextColor(kit.Ink)
 				sub := "点下面的卡开始，或者在输入框里说要做什么（/ 调用命令）"
@@ -45,8 +43,13 @@ func (a *App) welcome(c *ui.Context) {
 			// 新手不用打字也能用（PRODUCT.md 原则 4）：引导卡在输入框上面；第一张（开始培育）整行宽、带「开始」，另两张并排（1 + 2）
 			if len(starters) > 0 {
 				ui.Row(c).Width(welcomeWidth).Shrink(1).Gap(kit.S3).Wrap().Children(func() {
+					if lead < len(starters) {
+						a.starterCard(c, lead, starters[lead], true)
+					}
 					for i, s := range starters {
-						a.starterCard(c, i, s, i == 0 && a.live == "") // 任务在跑时开始不了：不给「开始」、不亮橙边
+						if i != lead {
+							a.starterCard(c, i, s, false)
+						}
 					}
 				})
 			}
@@ -64,14 +67,10 @@ func (a *App) welcome(c *ui.Context) {
 // welcomeWidth 是新对话页内容的宽（引导卡一行、输入框）；窄窗口时跟着缩。
 const welcomeWidth = 680
 
-// hero 是标题上方那块：偶像卡面（圆角、橙色细边），没有卡面时是初星助手的标志（探头的广）；下面一条 Vo / Da / Vi 三色。
-func hero(c *ui.Context, art string) {
+// hero 是标题上方那块：初星助手的标志（探头的广），下面一条 Vo / Da / Vi 三色。
+func hero(c *ui.Context) {
 	ui.Column(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Padding(kit.S0).Radius(26).Background(kit.CardBg).Border(1.5, kit.Brand).Shadow(0, 8, 24, 0, kit.ShadowWarm).Children(func() {
-			if b := kit.Bitmap(art); b != nil {
-				ui.Image(c, b).Size(84, 84).Fit(ui.Cover).Radius(22)
-				return
-			}
 			kit.Logo(c, 84)
 		})
 		ui.Row(c).Gap(kit.S1).Children(func() {
@@ -82,10 +81,14 @@ func hero(c *ui.Context, art string) {
 	})
 }
 
-// starterCard 是一张引导卡；lead 是第一张（整行宽、橙描边、右边「开始」：这一屏唯一的主操作）。
-func (a *App) starterCard(c *ui.Context, i int, s plugin.Starter, lead bool) {
+// starterCard 是一张引导卡；top 是「开始培育」那张（整行宽；任务没在跑时橙描边、右边「开始」：这一屏唯一的主操作）。
+func (a *App) starterCard(c *ui.Context, i int, s plugin.Starter, top bool) {
+	lead := top && a.live == "" // 任务在跑时开始不了：不给「开始」、不亮橙边
+	if top && a.live != "" {
+		s.Sub = "任务进行中，跑完再开始" // 灰掉的卡写原因（#276 审查）
+	}
 	w := float32(welcomeWidth-kit.S3) / 2
-	if i == 0 {
+	if top {
 		w = welcomeWidth
 	}
 	b := ui.ButtonBase(c).Key(fmt.Sprintf("starter-%d", i)).Label(s.Label).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S3).
@@ -97,7 +100,7 @@ func (a *App) starterCard(c *ui.Context, i int, s plugin.Starter, lead bool) {
 		b = b.Border(1, kit.Brand).Background(kit.Surface2)
 	}
 	size := float32(40)
-	if i == 0 {
+	if top {
 		size = 56
 	}
 	if b.Children(func() {

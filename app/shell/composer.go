@@ -58,7 +58,7 @@ func (a *App) inputBox(c *ui.Context) {
 					send = ui.PrimaryButton(c, "").Label("发送").Size(30, 30).Padding(0).Radius(15).
 						Children(func() { ui.Icon(c, kit.IcArrowUp).FontSize(kit.IconM) })
 				}
-				if send.Clicked() && !off {
+				if send.Clicked() {
 					text := a.input
 					a.input = ""
 					a.submit(text)
