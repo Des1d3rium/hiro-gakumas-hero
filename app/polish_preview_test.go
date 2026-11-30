@@ -124,6 +124,10 @@ func polishScenes() []polishScene {
 		{name: "plan-2-empty", fx: polishFx{empty: true}, do: func(p *polishCtx) { p.open("plan", "") }},
 		{name: "library-1-supports", do: func(p *polishCtx) { p.open("library", "") }},
 		{name: "library-2-empty", fx: polishFx{empty: true}, do: func(p *polishCtx) { p.open("library", "") }},
+		{name: "library-3-list", do: func(p *polishCtx) { p.open("library", "supports") }},
+		{name: "library-4-scan", do: func(p *polishCtx) { p.open("library", "scan") }},
+		{name: "library-5-search", do: func(p *polishCtx) { p.open("library", "search") }},
+		{name: "library-6-list-empty", fx: polishFx{empty: true}, do: func(p *polishCtx) { p.open("library", "supports") }},
 		// 运行状态
 		{name: "status-1-running", fx: polishFx{running: true}, do: func(p *polishCtx) { p.open("cockpit", "") }},
 		{name: "status-2-failed", fx: polishFx{failed: true}, do: func(p *polishCtx) { p.open("cockpit", "") }},
