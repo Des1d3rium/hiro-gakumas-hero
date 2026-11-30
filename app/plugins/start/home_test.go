@@ -236,6 +236,9 @@ func TestProduceDialogSameIdolTwoCards(t *testing.T) {
 			t.Errorf("没有 %q：%q", s, tt.Texts())
 		}
 	}
+	if n := countTexts(tt, "用 1 次培育"); n != 2 { // 同一偶像两张卡：两行再打一把各标一个（#265 审查）
+		t.Errorf("用 1 次培育要标 2 个：%d", n)
+	}
 	pickAndStart(t, tt, "再打一把 初 · 【Luna say maybe】月村手毬", "再打一把")
 	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--idol i_card-skin-ttmr-3-0012") {
 		t.Errorf("要用第一张卡开：%v", h.RunArgs_)
@@ -475,7 +478,11 @@ func TestDialogsPolish(t *testing.T) {
 	if replays == 0 || n != replays { // 只有再打一把标（接着打不另用培育次数，用户 11-30 定）
 		t.Errorf("用 1 次培育只标在再打一把上：%d 个标签、%d 个再打一把 %q", n, replays, pt.Texts())
 	}
-	for _, c := range []struct{ pick, primary string }{{"再打一把 初 · 月村手毬", "再打一把"}, {"接着游戏里正在进行的培育", "接着打"}, {"选别的偶像", "去开局页"}} {
+	for _, c := range []struct{ pick, primary, has, not string }{
+		{"再打一把 初 · 月村手毬", "再打一把", "会用掉 1 次培育", "不另用"},
+		{"接着游戏里正在进行的培育", "接着打", "不另用培育次数", "会用掉"},
+		{"选别的偶像", "去开局页", "", "培育次数"}, // 去开局页：两种说法都不写
+	} {
 		if err := plugintest.ClickButton(pt, c.pick); err != nil {
 			t.Fatal(err)
 		}
@@ -483,5 +490,19 @@ func TestDialogsPolish(t *testing.T) {
 		if !pt.HasText(c.primary) {
 			t.Errorf("选 %s 后主按钮写 %q：%q", c.pick, c.primary, pt.Texts())
 		}
+		if (c.has != "" && !pt.HasText(c.has)) || pt.HasText(c.not) || (c.has == "" && pt.HasText("会用掉")) {
+			t.Errorf("选 %s 后底部要有 %q、不要 %q：%q", c.pick, c.has, c.not, pt.Texts())
+		}
 	}
+}
+
+// countTexts 数一模一样的字出现几次。
+func countTexts(tt *ui.Tester, s string) int {
+	n := 0
+	for _, x := range tt.Texts() {
+		if x == s {
+			n++
+		}
+	}
+	return n
 }

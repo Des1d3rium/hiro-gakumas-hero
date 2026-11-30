@@ -114,6 +114,7 @@ func polishScenes() []polishScene {
 		}},
 		// 首页弹窗
 		{name: "dialog-1-produce", do: func(p *polishCtx) { p.click("开始培育") }},
+		{name: "dialog-1b-resume", do: func(p *polishCtx) { p.click("开始培育"); p.click("接着游戏里正在进行的培育") }}, // 底部文案在 1280 宽不折行（#265 审查）
 		{name: "dialog-2-daily", do: func(p *polishCtx) { p.click("领日常奖励") }},
 		// 开局 / 日常
 		{name: "start-1-hajime", do: func(p *polishCtx) { p.open("start", "") }},

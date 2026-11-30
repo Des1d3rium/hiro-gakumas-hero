@@ -446,9 +446,9 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	case live:
 		foot, disabled = "有任务在跑，跑完再开始", true
 	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
-		foot = "接着游戏里那一局打，不另用培育次数；除了「全自动」档，开始后还会再确认一次"
+		foot = "接着游戏里那一局，不另用培育次数；非「全自动」档开始后还会再确认"
 	default:
-		foot = "会用掉 1 次培育；除了「全自动」档，开始后还会再确认一次"
+		foot = "会用掉 1 次培育；非「全自动」档开始后还会再确认"
 	}
 	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
 		func() {
