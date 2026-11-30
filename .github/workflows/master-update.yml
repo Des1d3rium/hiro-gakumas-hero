@@ -76,7 +76,7 @@ jobs:
         env:
           COMMIT: ${{ steps.check.outputs.commit }}
         run: |
-          pip install pyyaml==6.0.3
+          pip install pyyaml==6.0.4
           python vendor/gakumas-player/scripts/fetch_master.py "$COMMIT" --from-yaml
       - name: 取回已发的整库（补传：按表文件必须从同一份库导出）
         if: steps.check.outputs.state == 'supplement'
@@ -183,7 +183,7 @@ jobs:
 
       - name: 装依赖
         if: steps.bump.outputs.updated == 'true'
-        run: pip install -e ".[dev]" pyyaml==6.0.3
+        run: pip install -e ".[dev]" pyyaml==6.0.4
 
       - name: 旧主数据下跑一遍测试（对照）
         if: steps.bump.outputs.updated == 'true'
