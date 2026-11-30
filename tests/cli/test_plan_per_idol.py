@@ -197,3 +197,17 @@ def test_unreadable_per_mode_plan_is_not_overwritten(run_cli, hiro_home, fake_bu
     assert env["ok"] is False and env["error"]["code"] == "plan_unreadable"
     assert str(per) in env["error"]["hint"]
     assert per.read_text(encoding="utf-8") == "{坏的" and not fake_build  # 没出新方案、文件没被盖
+
+
+def test_unreadable_per_mode_plan_not_overwritten_when_current_is_same(run_cli, hiro_home, fake_build):
+    """CodeRabbit #273：当前方案（formation-plan.json）就是这张卡这个模式的，模式方案文件却坏了：
+    find_plan 会退回当前方案，原来检查走不到，之后 save_plan 会把坏文件盖掉。现在 find_plan 之前就拦下。"""
+    _inventory(run_cli)
+    run_cli("plan", "formation", "--idol", KOTONE_SKIN, "--mode", "hajime")  # 出一份：存模式文件 + 设为当前方案
+    per = hiro_home / "plans" / "hajime" / f"{KOTONE}.json"
+    assert per.is_file() and (hiro_home / "formation-plan.json").is_file()
+    per.write_text("{坏的", encoding="utf-8")
+    n = len(fake_build)
+    _code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert env["ok"] is False and env["error"]["code"] == "plan_unreadable", env
+    assert per.read_text(encoding="utf-8") == "{坏的" and len(fake_build) == n
