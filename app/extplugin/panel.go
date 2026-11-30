@@ -58,10 +58,10 @@ func (m *Manager) run(h plugin.Host, key, label string, work func() (string, err
 		return func() {
 			delete(m.busy, key)
 			if err != nil {
-				m.note, m.noteBad = err.Error(), true
+				m.setNote(err.Error(), true)
 				return
 			}
-			m.note, m.noteBad = msg, false
+			m.setNote(msg, false)
 			for _, f := range ok {
 				f()
 			}
@@ -98,8 +98,8 @@ func (m *Manager) Panel(c *ui.Context, h plugin.Host) {
 			kind, title, typ = kit.CalloutBad, "没做成", "error"
 		}
 		// 点按钮的地方可能在页面下面、页首的块看不见：新结果再弹一次提示条（改后 critique P1）
-		if m.toasted != m.note {
-			m.toasted = m.note
+		if m.toasted != m.noteSeq {
+			m.toasted = m.noteSeq
 			c.AddToast(ui.Toast{ID: "plugin-note", Title: "插件：" + title, Description: m.note, Type: typ, Timeout: 8 * time.Second})
 		}
 		kit.Callout(c, "plugin-note", kind, title, m.note, false, kit.Act{Label: "知道了", Do: func() { m.note, m.noteBad = "", false }})
@@ -255,20 +255,20 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 			if ci.blocked == "" && (!ci.approved || !ci.ap.Covers(man)) &&
 				kit.Secondary(c, ci.approveLabel).Key("approve-"+id).Disabled(locked).Clicked() { // 卡里不用橙色主按钮：几张卡同时等同意 / 有更新时一屏会有好几个（改后 critique P1）
 				if err := m.Approve(id); err != nil {
-					m.note, m.noteBad = err.Error(), true
+					m.setNote(err.Error(), true)
 				}
 			}
 			if ci.backup != "" && kit.Secondary(c, "退回 "+ci.backup).Key("rollback-"+id).Disabled(live || locked).Clicked() {
 				// 只换目录、不下载：就在界面线程上做，看没开局和换目录之间不留空
 				if got, err := m.Rollback(id, h); err != nil {
-					m.note, m.noteBad = err.Error(), true
+					m.setNote(err.Error(), true)
 				} else {
-					m.note, m.noteBad = "已退回「"+got.Name+"」"+got.Version+"，之后不再提示 "+man.Version+"。", false
+					m.setNote("已退回「"+got.Name+"」"+got.Version+"，之后不再提示 "+man.Version+"。", false)
 				}
 			}
 			if github && ci.src.Pinned && kit.Secondary(c, "取消固定").Key("unpin-"+id).Disabled(locked).Clicked() {
 				if err := m.SetPinned(id, false); err != nil {
-					m.note, m.noteBad = err.Error(), true
+					m.setNote(err.Error(), true)
 				}
 			}
 			if github {
@@ -278,19 +278,19 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 				}
 				if kit.Secondary(c, label).Key("channel-" + id).Disabled(locked).Clicked() {
 					if err := m.SetChannel(id, next); err != nil {
-						m.note, m.noteBad = err.Error(), true
+						m.setNote(err.Error(), true)
 					}
 				}
 			}
 			if kit.Secondary(c, "卸载").Key("remove-" + id).Disabled(locked || live).Clicked() {
 				switch {
 				case liveJob(h):
-					m.note, m.noteBad = errLiveChange.Error(), true
+					m.setNote(errLiveChange.Error(), true)
 				case hasData(m.Home, id):
 					m.confirmRm = id
 				default:
 					if err := m.Remove(id); err != nil {
-						m.note, m.noteBad = err.Error(), true
+						m.setNote(err.Error(), true)
 					}
 				}
 			}
@@ -327,12 +327,12 @@ func (m *Manager) updateBox(c *ui.Context, h plugin.Host, ci cardInfo, live, bus
 			}
 			if kit.Secondary(c, "跳过这个版本").Key("skip-" + id).Disabled(busy).Clicked() {
 				if err := m.SkipVersion(id, u.Version); err != nil {
-					m.note, m.noteBad = err.Error(), true
+					m.setNote(err.Error(), true)
 				}
 			}
 			if kit.Secondary(c, "固定在当前版本").Key("pin-" + id).Disabled(busy).Clicked() {
 				if err := m.SetPinned(id, true); err != nil {
-					m.note, m.noteBad = err.Error(), true
+					m.setNote(err.Error(), true)
 				}
 			}
 		})
@@ -347,7 +347,7 @@ func (m *Manager) startUpdate(h plugin.Host, id, version, tag string) {
 		m.busy = map[string]string{}
 	}
 	if liveJob(h) {
-		m.note, m.noteBad = ErrLiveJob.Error(), true
+		m.setNote(ErrLiveJob.Error(), true)
 		return
 	}
 	if m.busy[id] != "" {
@@ -357,9 +357,9 @@ func (m *Manager) startUpdate(h plugin.Host, id, version, tag string) {
 	done := func(msg string, err error) {
 		delete(m.busy, id)
 		if err != nil {
-			m.note, m.noteBad = err.Error(), true
+			m.setNote(err.Error(), true)
 		} else {
-			m.note, m.noteBad = msg, false
+			m.setNote(msg, false)
 		}
 	}
 	h.Go(func() func() {
@@ -440,12 +440,12 @@ func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, loc
 	kit.Note(c, "「"+man.Name+"」在 plugin-data/"+id+" 里存了自己的数据。要一起删掉吗？")
 	uninstall := func(withData bool) {
 		if liveJob(h) {
-			m.note, m.noteBad = errLiveChange.Error(), true
+			m.setNote(errLiveChange.Error(), true)
 			return
 		}
 		m.confirmRm = ""
 		if err := m.Uninstall(id, withData); err != nil {
-			m.note, m.noteBad = err.Error(), true
+			m.setNote(err.Error(), true)
 		}
 	}
 	ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
@@ -555,7 +555,7 @@ func (m *Manager) dropConfirm() {
 // 没撞就看一眼没开局、紧接着在界面线程上换目录。
 func (m *Manager) startGitHubInstall(h plugin.Host, repo, channel string, ok func()) {
 	if liveJob(h) {
-		m.note, m.noteBad = errLiveChange.Error(), true
+		m.setNote(errLiveChange.Error(), true)
 		return
 	}
 	if m.busy == nil {
@@ -571,7 +571,7 @@ func (m *Manager) startGitHubInstall(h plugin.Host, repo, channel string, ok fun
 		return func() {
 			delete(m.busy, busyGitHub)
 			if err != nil {
-				m.note, m.noteBad = err.Error(), true
+				m.setNote(err.Error(), true)
 				return
 			}
 			if p.replaces != nil {
@@ -589,15 +589,15 @@ func (m *Manager) startGitHubInstall(h plugin.Host, repo, channel string, ok fun
 func (m *Manager) finishGitHubInstall(h plugin.Host, p *preparedInstall, dropData bool, ok func()) {
 	if liveJob(h) {
 		_ = os.RemoveAll(p.stage)
-		m.note, m.noteBad = errLiveChange.Error(), true
+		m.setNote(errLiveChange.Error(), true)
 		return
 	}
 	got, err := m.finishInstall(p, dropData)
 	if err != nil {
-		m.note, m.noteBad = err.Error(), true
+		m.setNote(err.Error(), true)
 		return
 	}
-	m.note, m.noteBad = installedNote(got, p.weak), false
+	m.setNote(installedNote(got, p.weak), false)
 	if ok != nil {
 		ok()
 	}
@@ -606,7 +606,7 @@ func (m *Manager) finishGitHubInstall(h plugin.Host, p *preparedInstall, dropDat
 // startLocalInstall 是点了从文件夹「安装」：id 和已装的撞了、又不是从同一个文件夹装的（重装同一个文件夹是改插件时的常事），先问要不要覆盖。
 func (m *Manager) startLocalInstall(h plugin.Host, src string) {
 	if liveJob(h) {
-		m.note, m.noteBad = errLiveChange.Error(), true
+		m.setNote(errLiveChange.Error(), true)
 		return
 	}
 	m.dropConfirm()
@@ -624,15 +624,15 @@ func (m *Manager) startLocalInstall(h plugin.Host, src string) {
 
 func (m *Manager) finishLocalInstall(h plugin.Host, src string, dropData bool) {
 	if liveJob(h) {
-		m.note, m.noteBad = errLiveChange.Error(), true
+		m.setNote(errLiveChange.Error(), true)
 		return
 	}
 	man, err := m.install(src, dropData)
 	if err != nil {
-		m.note, m.noteBad = err.Error(), true
+		m.setNote(err.Error(), true)
 		return
 	}
-	m.note, m.noteBad = "已安装「"+man.Name+"」，请确认权限后启用。", false
+	m.setNote("已安装「"+man.Name+"」，请确认权限后启用。", false)
 	m.src = ""
 }
 
@@ -656,7 +656,7 @@ func (m *Manager) installConfirmBox(c *ui.Context, h plugin.Host, live, busy boo
 	data := hasData(m.Home, id)
 	do := func(dropData bool) {
 		if liveJob(h) {
-			m.note, m.noteBad = errLiveChange.Error(), true
+			m.setNote(errLiveChange.Error(), true)
 			return
 		}
 		m.confirmIn = nil

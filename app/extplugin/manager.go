@@ -65,8 +65,9 @@ type Manager struct {
 	repo      string
 	pre       bool
 	note      string
-	noteBad   bool            // note 是出错（画红色提示块）还是做完了（绿色）
-	toasted   string          // 已经弹过提示条的 note（每条结果只弹一次）
+	noteBad   bool // note 是出错（画红色提示块）还是做完了（绿色）
+	noteSeq   int  // 每设一次结果加一：提示条按它去重（同一次结果重画不重复弹，新操作同样的文字照样弹，#275 CodeRabbit）
+	toasted   int
 	confirmRm string          // 正在问「要不要连数据一起删」的插件
 	confirmIn *installConfirm // 正在问「要不要覆盖已装的同 id 插件」
 }
@@ -123,7 +124,7 @@ func (m *Manager) Load() {
 		// 程序启动时没有在做的装 / 更新：上次没做完留下的下载临时目录删掉，换目录到一半不见了的插件放回去
 		_ = os.RemoveAll(m.stagingDir())
 		if notes := m.recoverDirsLocked(); len(notes) > 0 {
-			m.note, m.noteBad = strings.Join(notes, ""), false
+			m.setNote(strings.Join(notes, ""), false)
 		}
 	}
 	eligible := map[string]bool{}
@@ -587,4 +588,10 @@ func uniqueTools(in []AgentTool) []AgentTool {
 		}
 	}
 	return out
+}
+
+// setNote 记下一次操作的结果（出错 / 做完），页首画出来、弹一次提示条。
+func (m *Manager) setNote(text string, bad bool) {
+	m.note, m.noteBad = text, bad
+	m.noteSeq++
 }

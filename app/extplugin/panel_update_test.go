@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -282,4 +283,12 @@ func TestPanelTrustAndResultOnTop(t *testing.T) {
 			t.Errorf("点「知道了」后页首的块要关掉：%q", tt.Texts())
 		}
 	}
+	tt.Advance(10 * time.Second) // 提示条到时消失
+	tt.Frame()
+	noText(t, tt, "插件：没做成")
+	// 再装一次、同样的错：照样弹（去重按每次结果，不按文字，#275 CodeRabbit）
+	tt.ClickAt(local.Bounds.X+local.Bounds.W/2, local.Bounds.Y+local.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	mustText(t, tt, "插件：没做成")
 }
