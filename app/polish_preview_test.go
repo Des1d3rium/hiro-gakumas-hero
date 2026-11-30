@@ -138,6 +138,7 @@ func polishScenes() []polishScene {
 		{name: "settings-2-model", do: func(p *polishCtx) { p.open("settings", "model") }},
 		{name: "settings-3-game", do: func(p *polishCtx) { p.open("settings", "game") }},
 		{name: "settings-4-env", do: func(p *polishCtx) { p.open("settings", "env") }},
+		{name: "settings-5-reinstall", do: func(p *polishCtx) { p.open("settings", "env"); p.click("重装运行环境…") }}, // 重装前先确认（用户 11-30 定）
 		// 向导
 		{name: "wizard-2-connect", fx: polishFx{wizardStep: 2, gameOff: true, noKey: true}, do: home},
 		{name: "wizard-4-model", fx: polishFx{wizardStep: 4, noKey: true}, do: home},

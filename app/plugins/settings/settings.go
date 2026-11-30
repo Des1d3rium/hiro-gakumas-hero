@@ -160,6 +160,7 @@ type S struct {
 	connectSeen  bool
 	connectAuto  bool
 	modelOK      bool
+	reinstallAsk bool   // 点了「重装运行环境」、在等确认
 	modelOKFor   string // 测通的是哪一份表单（formKey）：测通后又改了表单，就不算测通（#267 复审）
 	// axAskedAt 是点「打开系统设置」（申请辅助功能权限）的时间，之后一段时间内自动重测（N101）
 	axAskedAt time.Time
@@ -1303,11 +1304,24 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		s.envSection(c, h)
 		// 游戏数据正在更新时也不能重装：重装会换掉 .venv，还会撞上 hiro data update 的锁（#230 复审）
 		reBusy := s.booting || s.data.updating
-		if s.boot.Ready && kit.Secondary(c, "重装运行环境").Key("reinstall").AlignSelf(ui.Start).Disabled(reBusy).Clicked() && !reBusy {
-			if err := s.d.BootReset(); err == nil {
-				s.boot.Ready = false
-				s.installEnv(h)
-			}
+		if !s.boot.Ready || reBusy {
+			s.reinstallAsk = false
+		}
+		// 重装要先确认（用户 11-30 定：原来一点就开始重跑安装脚本，和旁边的普通按钮长得一样）
+		if s.boot.Ready && !s.reinstallAsk && kit.Secondary(c, "重装运行环境…").Key("reinstall").Label("重装运行环境").AlignSelf(ui.Start).Disabled(reBusy).Clicked() && !reBusy {
+			s.reinstallAsk = true
+		}
+		if s.reinstallAsk {
+			kit.Callout(c, "reinstall-confirm", kit.CalloutWarn, "确认重装运行环境？",
+				"会重新跑一遍安装脚本（已经装好的步骤会跳过），要联网，可能要几分钟，装好之前不能开局。设置、游戏数据和对局记录都不动。", false,
+				kit.Act{Label: "确认重装", Do: func() {
+					s.reinstallAsk = false
+					if err := s.d.BootReset(); err == nil {
+						s.boot.Ready = false
+						s.installEnv(h)
+					}
+				}},
+				kit.Act{Label: "取消", Do: func() { s.reinstallAsk = false }})
 		}
 	}
 }

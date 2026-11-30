@@ -365,6 +365,10 @@ func TestReinstallRefreshesTheOcrLine(t *testing.T) {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
+	if err := plugintest.ClickButton(tt, "确认重装"); err != nil { // 用户 11-30 定：重装要先确认
+		t.Fatalf("%v %q", err, tt.Texts())
+	}
+	tt.Frame()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("文字识别：SIMD PaddleOCR") || tt.HasText("SIMD 没装好") {
@@ -1039,5 +1043,47 @@ func TestWizardPolish(t *testing.T) {
 	}
 	if exact || !tt.HasText("先粘贴 API Key，或点「跳过」") {
 		t.Errorf("配置模型：%q", tt.Texts())
+	}
+}
+
+// 用户 11-30 定：「重装运行环境」点了先问一次，写清后果；取消什么都不做，确认才重跑安装。
+func TestReinstallAsksFirst(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	f.s = Settings{Provider: "deepseek", WizardDone: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	resets, runs := 0, 0
+	d := f.deps()
+	d.BootReset = func() error { resets++; return nil }
+	d.BootRun = func(context.Context, func(string)) error { runs++; f.ready = true; return nil }
+	s := New(d)
+	p := s.Plugin()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "env") }), 560, 2400)
+	tt.Frame()
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "重装运行环境"); err != nil {
+		t.Fatalf("%v %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if resets != 0 || runs != 0 || !tt.HasText("确认重装运行环境？") || !tt.HasText("设置、游戏数据和对局记录都不动") {
+		t.Fatalf("点了先问、写清后果，不直接重装：reset %d run %d %q", resets, runs, tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if resets != 0 || runs != 0 || tt.HasText("确认重装运行环境？") {
+		t.Errorf("取消什么都不做：reset %d run %d", resets, runs)
+	}
+	if err := plugintest.ClickButton(tt, "重装运行环境"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "确认重装"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if resets != 1 || runs != 1 {
+		t.Errorf("确认后才重装：reset %d run %d", resets, runs)
 	}
 }
