@@ -570,7 +570,8 @@ def _check_plan_file(path: Path, idol: str, kind: str, given: dict) -> None:
     try:
         plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise CliError("no_plan", "开局编成方案读不出来", hint) from None
+        # 文件在、但读不出来：不算「没方案」（no_plan 会被当成该生成一份新的，把它覆盖掉，#270 复审）
+        raise CliError("plan_unreadable", "开局编成方案读不出来", f"文件是 {path}，重新生成会覆盖它。{hint}") from None
     want = (plan.get("idol") or {}).get("idol_card_id")
     if idol and want and idol != want:
         name = (plan.get("idol") or {}).get("name") or want

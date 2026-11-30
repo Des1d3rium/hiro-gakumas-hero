@@ -354,6 +354,14 @@ func TestPlanNoPlanRefreshAndErrors(t *testing.T) {
 	if tt.HasText("SP 卡至少：主属性") {
 		t.Error("用户收起后要收得起来")
 	}
+	if err := plugintest.ClickButton(tt, "刷新"); err != nil { // 收起后点刷新（还是没方案）：仍收着（#270 复审）
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("SP 卡至少：主属性") {
+		t.Error("收起后刷新不该重新展开")
+	}
 	shows := func() int {
 		n := 0
 		for _, c := range h.Calls {
@@ -394,13 +402,13 @@ func TestPlanNoPlanRefreshAndErrors(t *testing.T) {
 	tt2 := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p2.Panel(c, h2, "") }), 900, 3000)
 	tt2.Frame()
 	tt2.Frame()
-	h2.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "io", Message: "方案文件读不出来"}}
+	h2.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "plan_unreadable", Message: "方案文件读不出来", Hint: "重新生成会覆盖它；要留着先备份 /x/formation-plan.json"}}
 	if err := plugintest.ClickButton(tt2, "刷新"); err != nil {
 		t.Fatal(err)
 	}
 	tt2.Frame()
 	tt2.Frame()
-	if !tt2.HasText("方案文件读不出来") || !tt2.HasText("再读一次") || tt2.HasText("还没有编成方案") {
+	if !tt2.HasText("方案文件读不出来") || !tt2.HasText("要留着先备份 /x/formation-plan.json") || !tt2.HasText("再读一次") || tt2.HasText("还没有编成方案") {
 		t.Errorf("读出别的错要显示错误：%q", tt2.Texts())
 	}
 }
@@ -413,5 +421,18 @@ func TestPlanLoadErrorClearsNoPlan(t *testing.T) {
 	s.load(h)
 	if s.noPlan || s.err == "" {
 		t.Errorf("读出别的错：noPlan=%v err=%q", s.noPlan, s.err)
+	}
+}
+
+// #270 复审：方案读不出来时，给 AI 的上下文不说「还没有方案」（否则会引导重新生成、把坏文件覆盖掉）。
+func TestSummaryTextUnreadable(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "plan_unreadable", Message: "编成方案文件读不出来", Hint: "重新生成会覆盖它"}}
+	if got := summaryText(context.Background(), h); strings.Contains(got, "还没有") || !strings.Contains(got, "读不出来") {
+		t.Errorf("读不出来：%q", got)
+	}
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}}
+	if got := summaryText(context.Background(), h); got != "还没有编成方案。" {
+		t.Errorf("没方案：%q", got)
 	}
 }

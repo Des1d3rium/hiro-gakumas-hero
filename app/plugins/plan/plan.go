@@ -88,6 +88,7 @@ type state struct {
 	loading  bool
 	err      string
 	noPlan   bool   // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
+	genInit  bool   // 「生成设置」已按「没方案」缺省展开过一次：之后刷新、重读都不再动用户的收起（#270 复审）
 	cardSeen string // 没方案时对话里出过的方案卡（Created）：每张只触发一次重读，读回来还是 no_plan 也不会每帧重读
 	scenario int
 	modeSet  bool // 编成页的模式已经按读到的方案定过（或用户自己选过）：不再跟着方案改
@@ -443,14 +444,17 @@ func (s *state) load(h plugin.Host) {
 		return func() {
 			s.loading = false
 			if !r.OK && r.Error != nil && r.Error.Code == "no_plan" {
-				if !s.noPlan {
-					s.genOpen = true // 没方案时「生成设置」缺省展开（只在确认没方案时设一次，用户能收起）
+				if !s.genInit {
+					s.genOpen, s.genInit = true, true // 没方案时「生成设置」缺省展开（只设一次，用户收起后刷新也不再展开）
 				}
 				s.err, s.plan, s.noPlan = "", nil, true
 				return
 			}
 			if err != nil {
 				s.err, s.noPlan = err.Error(), false
+				if r.Error != nil && r.Error.Hint != "" { // 读不出来时 CLI 写了覆盖警告和备份路径，一起给人看（#270 CodeRabbit）
+					s.err += "。" + r.Error.Hint
+				}
 				return
 			}
 			s.err, s.plan, s.noPlan = "", &p, false
@@ -667,7 +671,18 @@ func (s *state) genSummary() string {
 
 func summaryText(ctx context.Context, h plugin.Host) string {
 	var p Summary
-	if h.Call(ctx, []string{"plan", "show"}).Decode(&p) != nil || (p.Idol.ID == "" && p.Idol.Name == "") {
+	r := h.Call(ctx, []string{"plan", "show"})
+	if err := r.Decode(&p); err != nil {
+		if r.Error != nil && r.Error.Code != "no_plan" { // 读不出来不是「没方案」：别让 AI 引导重新生成把它覆盖掉（#270 复审）
+			msg := "编成方案读不出来：" + r.Error.Message
+			if r.Error.Hint != "" {
+				msg += "（" + r.Error.Hint + "）"
+			}
+			return msg + "。"
+		}
+		return "还没有编成方案。"
+	}
+	if p.Idol.ID == "" && p.Idol.Name == "" {
 		return "还没有编成方案。"
 	}
 	name := p.Idol.Name
