@@ -182,7 +182,7 @@ func (s *state) dailyChecklist(c *ui.Context, h plugin.Host) {
 	if s.dailyErr != "" {
 		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("已选 %d / %d 项", len(s.dailyChosen()), len(dailyTasks))).FontSize(kit.FNote).TextColor(kit.Ink3)
 		ui.Spacer(c)
 		if kit.Ghost(c, "全选").Key("daily-all").Tooltip("要花金币 / 硬币的商店和扭蛋不动，按你设好的来").Clicked() {
@@ -207,21 +207,36 @@ func (s *state) dailyChecklist(c *ui.Context, h plugin.Host) {
 
 func (s *state) taskRow(c *ui.Context, t dailyTask) {
 	on := s.taskOn(t.id)
-	ui.Column(c).Key("task-"+t.id).Gap(8).Padding(10, 14).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			v := on
-			ui.Checkbox(c, &v, t.name).FontWeight(600)
-			if v != on {
-				s.setTask(t.id, v)
-				on = v
+	// 整行都能点（勾选框、名字、说明），说明写在名字下面；没有子选项的行不占多余高度（11-30 critique：行高不齐、只有框能点）
+	ui.Column(c).Key("task-"+t.id).Gap(kit.S2).Padding(kit.S2, kit.S3).Children(func() {
+		v := on
+		row := ui.CheckboxBase(c, &v).Label(t.name).Gap(kit.S4).AlignItems(ui.Center).Padding(kit.S2).Radius(kit.R8)
+		if row.Hovered() {
+			row = row.Background(kit.Surface2)
+		}
+		row.Children(func() {
+			box := ui.Column(c).Size(18, 18).Radius(5).Center().Shrink(0).Border(1.5, kit.LineStr).Background(kit.CardBg)
+			if v {
+				box = box.Border(1.5, kit.Primary_).Background(kit.Primary_)
 			}
-			ui.Spacer(c)
-			ui.Text(c, t.desc).FontSize(kit.FNote).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
+			box.Children(func() {
+				if v {
+					ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(kit.OnPrim)
+				}
+			})
+			ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, t.name).FontSize(kit.FBody).FontWeight(600).TextColor(kit.Ink)
+				ui.Text(c, t.desc).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
+			})
 		})
-		if !on {
+		if v != on {
+			s.setTask(t.id, v)
+			on = v
+		}
+		if !on || (t.id != "contest" && t.id != "shop" && t.id != "coin_gacha") {
 			return
 		}
-		ui.Column(c).Gap(8).Padding(0, 0, 2, 28).Children(func() {
+		ui.Column(c).Gap(kit.S3).Padding(0, 0, kit.S0, kit.S9).Children(func() { // 38：和名字对齐（框 18 + 间距 12 + 行内边距 8）
 			switch t.id {
 			case "contest":
 				ui.Segmented(c, &s.contestPick, "综合力最低", "第 1 位", "第 2 位", "第 3 位")
@@ -242,7 +257,7 @@ func (s *state) taskRow(c *ui.Context, t dailyTask) {
 
 // shopOptions 是「商店」勾上以后的选项：金币商店买不买、额外买什么、免费刷新、体力商店。
 func (s *state) shopOptions(c *ui.Context) {
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "金币商店").FontSize(kit.FNote).TextColor(kit.Ink2).Width(56).Shrink(0)
 		ui.Row(c).Key("shop-mode").Children(func() {
 			ui.Segmented(c, &s.shopMode, "不买", "推荐", "全部")
@@ -256,9 +271,9 @@ func (s *state) shopOptions(c *ui.Context) {
 			ui.Checkbox(c, &s.shopRefresh, "使用每日免费刷新")
 		}).Tooltip("仅在右上角显示「リスト更新:1回無料」时触发；若弹出付费确认框会自动取消，绝不消耗钻石。")
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "体力商店").FontSize(kit.FNote).TextColor(kit.Ink2).Width(56).Shrink(0).Padding(2, 0, 0, 0)
-		ui.Row(c).GapX(14).GapY(4).Wrap().Shrink(1).Children(func() {
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, "体力商店").FontSize(kit.FNote).TextColor(kit.Ink2).Width(56).Shrink(0).Padding(kit.S0, 0, 0, 0)
+		ui.Row(c).GapX(kit.S4).GapY(kit.S1).Wrap().Shrink(1).Children(func() {
 			for i, it := range apItems {
 				ui.Row(c).Key("ap-" + it[0]).Children(func() { ui.Checkbox(c, &s.shopAP[i], it[1]) })
 			}
@@ -273,7 +288,7 @@ func (s *state) gachaOptions(c *ui.Context) {
 	ui.Segmented(c, &mode, "自动 1 次", "自定义")
 	s.gachaMode = mode + 1
 	if s.gachaMode == 2 {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			for i, p := range gachaPools {
 				ui.Text(c, p[1]).FontSize(kit.FNote).TextColor(kit.Ink2)
 				ui.Row(c).Key("gacha-" + p[0]).Width(48).Children(func() {
@@ -305,24 +320,25 @@ func dialog(c *ui.Context, open *bool, key, title, note string, body func(), pri
 	clicked := false
 	ui.Modal(c, open, func() {
 		ui.Column(c).Key(key).Width(600).MaxHeight(720).Radius(kit.R20).Background(kit.Bg).Clip().Children(func() {
-			ui.Column(c).Gap(4).Padding(18, 22, 14, 22).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(17).FontWeight(700).TextColor(kit.Ink)
+			ui.Column(c).Gap(kit.S1).Padding(kit.S5, kit.S6, kit.S4, kit.S6).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Shrink(0).Children(func() {
+				ui.Text(c, title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink)
 				if note != "" {
-					ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
+					ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 				}
 			})
 			ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).Gap(12).Padding(16, 22).Children(body)
+				ui.Column(c).Gap(kit.S4).Padding(kit.S5, kit.S6).Children(body)
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12, 22).BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Shrink(0).Children(func() {
-				if foot != "" {
-					ui.Text(c, foot).FontSize(kit.FNote).TextColor(kit.Ink3).Shrink(1).MaxLines(2).Ellipsis("…")
-				}
+			// 底部：说明 / 点不了的原因紧挨着按钮（11-30 critique：原来在对面，隔了整个弹窗宽）
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S4, kit.S6).BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Shrink(0).Children(func() {
 				ui.Spacer(c)
+				if foot != "" {
+					ui.Text(c, foot).FontSize(kit.FNote).TextColor(kit.Ink2).Shrink(1).MaxLines(2).Ellipsis("…")
+				}
 				if kit.Secondary(c, "取消").Key(key + "-cancel").Clicked() {
 					*open = false
 				}
-				if kit.Primary(c, primary).Key(key + "-go").Disabled(disabled).Clicked() {
+				if kit.PrimaryOff(c, primary, disabled).Key(key+"-go").Clicked() && !disabled {
 					clicked = true
 				}
 			})
@@ -374,7 +390,7 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 		out = append(out, produceOpt{key: "replay:" + r.job, title: "再打一把 " + r.label, sub: "按上次的设置新开一局（" + r.when + "）", art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
 	}
 	kind := recentProduceKind(s.recent)
-	sub := "按「" + modeName(kind) + "」接着打（看最近一局的模式）；游戏里要停在培育中"
+	sub := "按「" + modeName(kind) + "」接着打；游戏里要先停在培育中"
 	switch {
 	case s.recentFail && !s.recentOK:
 		sub = "读不到最近几局，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
@@ -416,6 +432,13 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 		foot, disabled = "先选一种开始方式", true
 	case pick.goStart:
 		primary, foot = "去开局页", "到开局页选好以后再开始"
+	case strings.HasPrefix(pick.key, "replay:"): // 主按钮写这一下做什么（11-30 critique：「开始培育」和标题重复）
+		primary = "再打一把"
+	case pick.key == "resume":
+		primary = "接着打"
+	}
+	switch {
+	case pick == nil, pick.goStart:
 	case loading:
 		foot, disabled = "正在读最近几局…", true
 	case pick.unknown:
@@ -427,7 +450,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	}
 	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
 		func() {
-			ui.Column(c).Gap(8).Children(func() {
+			ui.Column(c).Gap(kit.S3).Children(func() {
 				for _, o := range opts {
 					s.produceRow(c, o)
 				}
@@ -444,11 +467,11 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 
 func (s *state) produceRow(c *ui.Context, o produceOpt) {
 	on := o.key == s.produceKey
-	b := ui.ButtonBase(c).Key("produce-opt-"+o.key).Label(o.title).Justify(ui.Start).AlignItems(ui.Center).Gap(12).
+	b := ui.ButtonBase(c).Key("produce-opt-"+o.key).Label(o.title).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S4).
 		Padding(10, 14).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line)
 	switch {
 	case on:
-		b = b.Border(1.5, kit.Brand).Background(ui.Hex("#FFF8F1"))
+		b = b.Border(1.5, kit.Brand).Background(kit.WarnT)
 	case b.Hovered():
 		b = b.Border(kit.Hair, kit.LineStr)
 	}
@@ -467,19 +490,22 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 			kit.Thumb(c, o.art, 40, 40, 10)
 		} else {
 			ui.Column(c).Size(40, 40).Radius(10).Background(kit.BrandT).Center().Shrink(0).Children(func() {
-				ui.Icon(c, o.icon).FontSize(17).TextColor(kit.BrandInk)
+				ui.Icon(c, o.icon).FontSize(kit.IconM).TextColor(kit.BrandInk)
 			})
 		}
-		ui.Column(c).Gap(3).Shrink(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
+			ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 				if o.attr != "" {
 					ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.attr))
-					ui.Text(c, labels.Attr(o.attr)).FontSize(11).TextColor(kit.Ink3)
+					ui.Text(c, labels.Attr(o.attr)).FontSize(kit.FTag).TextColor(kit.Ink3)
 				}
 				ui.Text(c, o.title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
 			})
-			ui.Text(c, o.sub).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
+			ui.Text(c, o.sub).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		})
+		if !o.goStart { // 开局、续打都用掉培育次数：选之前就看得到（11-30 critique）
+			kit.Tag(c, "用 1 次培育", kit.WarnInk, kit.WarnT).Shrink(0)
+		}
 	}).Clicked() {
 		s.produceKey = o.key
 	}

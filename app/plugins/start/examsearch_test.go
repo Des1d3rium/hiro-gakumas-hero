@@ -112,7 +112,7 @@ func resumeViaChip(t *testing.T, h *plugintest.Host) *ui.Tester {
 	}
 	tt := ui.NewTester(func(c *ui.Context) { p.Overlay(c, h) }, 900, 900)
 	tt.Frame()
-	pickAndStart(t, tt, "接着游戏里正在进行的培育", "开始培育")
+	pickAndStart(t, tt, "接着游戏里正在进行的培育", "接着打")
 	return tt
 }
 
