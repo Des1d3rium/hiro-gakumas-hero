@@ -64,6 +64,8 @@ _PHRASES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         ),
         (r"^\w*(?:Error|Exception): (.*)", r"程序出错停下了：\1"),  # 直接 raise Exception 也算（#130 review）
         (r"^[A-Za-z]\w*(?:Page|Blocked): (.*)", r"\1"),  # UnhandledPage / ResumeBlocked 的说明本来就是白话
+        # 夹在句中括号里的也去掉（日常「礼物出错（ResumeBlocked: 回首页：60s 没完成）」，11-30 首页出错卡露出原话）
+        (r"（[A-Za-z]\w*(?:Page|Blocked): ", "（"),
         (r"LIVE 页面和画面 (\d+)s 没变化，停机", r"LIVE 画面 \1 秒没变化，任务已停下"),
         (r"判页 / 处理器抛了异常（连续第 (\d+) 次，到 \d+ 次停机）", r"程序处理页面连续出错 \1 次，任务已停下"),
         (r"未接管的页面 / 钩子：.*?。已存帧，停止运行", "遇到程序还不会处理的页面，已存下画面并停下"),

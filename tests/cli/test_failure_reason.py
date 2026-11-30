@@ -109,6 +109,7 @@ def test_card_ids_stay_when_catalog_not_downloaded(hiro_home):
         ("判页 / 处理器抛了异常（连续第 2 次，到 10 次停机）", "程序处理页面连续出错 2 次，任务已停下"),
         ("未接管的页面 / 钩子：X：Y。已存帧，停止运行", "遇到程序还不会处理的页面，已存下画面并停下"),
         ("编成格子不够放方案的卡：缺 [1, 2]，可换的格子 [0]", "游戏编成里能换的格子不够放下方案里的卡"),
+        ("礼物出错（ResumeBlocked: 回首页：60s 没完成）", "礼物出错（回首页：60s 没完成）"),
     ],
 )
 def test_common_reasons_in_plain_words(hiro_home, raw, plain):

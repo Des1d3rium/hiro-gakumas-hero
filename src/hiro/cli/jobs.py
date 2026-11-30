@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -105,13 +106,39 @@ def failure_reason(lines: list[str]) -> str | None:
     return why if len(why) <= REASON_MAX else why[: REASON_MAX - 1] + "…"
 
 
+def _turns(produce_id: object) -> int | None:
+    """这种培育一共几步（主数据 Produce.steps）；没有主数据或认不出模式给 None。"""
+    if not isinstance(produce_id, str) or not produce_id:
+        return None
+    return _turns_of(produce_id)
+
+
+@functools.lru_cache(maxsize=32)
+def _turns_of(produce_id: str) -> int | None:
+    """按培育 id 记住（run events 每次轮询每一步都要问；没主数据时也别每步抛一次异常）。"""
+    try:
+        from hiro.state import modes
+
+        n = modes.steps(produce_id)
+    except Exception:  # noqa: BLE001  没有主数据、模式不认识：不写总数
+        return None
+    return n if isinstance(n, int) and n > 0 else None
+
+
 def step_event(rec: dict, trace: Path) -> dict:
-    """trace 的一步（steps.jsonl 一行）→ 事件字段：页面、动作、理由、谁定的（规则 / 算法 / LLM / 兜底）、截图。"""
+    """trace 的一步（steps.jsonl 一行）→ 事件字段：页面、动作、理由、谁定的（规则 / 算法 / LLM / 兜底）、截图，
+    培育时再带日程走到第几步（turn）和一共几步（turns），界面画「第 9 / 13 步」和进度条（11-30 界面美化）。"""
     obs = rec.get("observation") or {}
     dec = rec.get("decision") or {}
     seq = rec.get("seq")
     frame = trace / "frames" / f"{int(seq):05d}.jpg" if isinstance(seq, int) or str(seq).isdigit() else None
+    produce = (rec.get("state") or {}).get("produce") or {}
+    turn = produce.get("step")
+    turn = turn if isinstance(turn, int) and turn > 0 else None
+    turns = _turns(produce.get("mode")) if turn is not None else None
     return {
+        "turn": turn,
+        "turns": turns if turns is not None and turns >= (turn or 0) else None,
         "step": seq,
         "page": ((obs.get("page") or {}).get("name")),
         "action": ((dec.get("action") or {}).get("kind")),
