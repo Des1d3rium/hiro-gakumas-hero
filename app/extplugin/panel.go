@@ -113,7 +113,7 @@ func (m *Manager) Panel(c *ui.Context, h plugin.Host) {
 	brokenIDs := slices.Sorted(maps.Keys(broken))
 	for _, id := range brokenIDs {
 		if m.ShowInList == nil || m.ShowInList(h, id) {
-			ui.Text(c, id+"："+broken[id]).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, id+"："+broken[id]).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 	}
 
@@ -225,7 +225,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 			kit.KV(c, "版本", "已固定在 "+man.Version+"，不提示更新")
 		}
 		if ci.blocked != "" {
-			ui.Text(c, ci.blocked+"，所以没有启用。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, ci.blocked+"，所以没有启用。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		if ci.checkErr != "" {
 			kit.Note(c, "上次检查更新没查到："+ci.checkErr)
@@ -308,7 +308,7 @@ func (m *Manager) updateBox(c *ui.Context, h plugin.Host, ci cardInfo, live, bus
 			kit.Note(c, "要的权限有变化，更新后先不启用，等你重新同意。")
 		}
 		if u.Blocked != "" {
-			ui.Text(c, u.Blocked+"，先更新初星助手再更新这个插件。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, u.Blocked+"，先更新初星助手再更新这个插件。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			if u.Blocked == "" && kit.Primary(c, "更新到 "+u.Version).Key("update-btn-"+id).Disabled(live || busy).Clicked() {

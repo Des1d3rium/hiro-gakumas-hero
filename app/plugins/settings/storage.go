@@ -191,7 +191,7 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 		}
 	})
 	if st.err != "" {
-		ui.Text(c, "读不到占用："+st.err).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "读不到占用："+st.err).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		if kit.Secondary(c, "再读一次").Key("storage-retry").Clicked() {
 			st.err = ""
 		}
@@ -344,7 +344,7 @@ func (s *S) storagePrefs(c *ui.Context) {
 		}
 	}
 	if e := s.storage.saveErr; e != "" {
-		ui.Text(c, "设置没存上："+e+"。再改一次会重新保存。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "设置没存上："+e+"。再改一次会重新保存。").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 }
 
@@ -402,7 +402,7 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 		if kit.Secondary(c, "只删截图").Key("storage-del-shots").Disabled(n == 0 || st.busy).Clicked() {
 			st.ask, st.askOpen = "shots", true
 		}
-		if kit.Secondary(c, "整局删掉").Key("storage-del-all").Disabled(n == 0 || st.busy).TextColor(kit.Bad).Clicked() {
+		if kit.Secondary(c, "整局删掉").Key("storage-del-all").Disabled(n == 0 || st.busy).TextColor(kit.BadInk).Clicked() {
 			st.ask, st.askOpen = "all", true
 		}
 	})

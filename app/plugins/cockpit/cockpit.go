@@ -313,7 +313,7 @@ func failLine(c *ui.Context, v *plugin.JobView) {
 		return
 	}
 	ui.Row(c).Gap(8).Padding(10, 14).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "出错原因").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Bad).Shrink(0)
+		ui.Text(c, "出错原因").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
 		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
 	})
 }
@@ -593,7 +593,7 @@ func (s *state) reviewButton(c *ui.Context, h plugin.Host, id string) {
 		})
 	}
 	if e := s.reviewE[id]; e != "" {
-		ui.Text(c, e).FontSize(kit.FNote).TextColor(kit.Bad)
+		ui.Text(c, e).FontSize(kit.FNote).TextColor(kit.BadInk)
 	}
 }
 

@@ -50,13 +50,13 @@ func (a *App) permMenu(c *ui.Context) {
 			}
 		}
 	}).Label("操作权限："+PermName[cur]).Tooltip("操作权限：控制哪些操作跳过确认直接执行").
-		FontSize(kit.FNote).TextColor(kit.Ink2).Padding(4, 8).Radius(kit.R8).Background(ui.RGBA(0, 0, 0, 0))
+		FontSize(kit.FNote).TextColor(kit.Ink2).Padding(kit.S1, kit.S3).Radius(kit.R8).Background(ui.Transparent)
 	if a.confirmAll {
 		ui.Modal(c, &a.confirmAll, func() {
-			ui.Column(c).Width(420).Gap(12).Padding(20).Radius(kit.R16).Background(kit.CardBg).Children(func() {
-				ui.Text(c, "确认切换为全自动？").FontSize(16).FontWeight(700).TextColor(kit.Ink)
+			ui.Column(c).Width(420).Gap(kit.S4).Padding(kit.S6).Radius(kit.R16).Background(kit.CardBg).Children(func() {
+				ui.Text(c, "确认切换为全自动？").FontSize(kit.FLead).FontWeight(700).TextColor(kit.Ink)
 				kit.Note(c, "开启后，培育开局、续打与初星课题将直接执行（消耗 AP 与培育次数）。花钻石与放弃培育始终禁止。可随时改回。")
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(kit.S3).Children(func() {
 					ui.Spacer(c)
 					if kit.Secondary(c, "取消").Key("perm-all-cancel").Clicked() {
 						a.confirmAll = false
@@ -70,7 +70,7 @@ func (a *App) permMenu(c *ui.Context) {
 					}
 				})
 				if a.permErr != "" {
-					ui.Text(c, a.permErr).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+					ui.Text(c, a.permErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 				}
 			})
 		})
@@ -92,7 +92,7 @@ func (a *App) choosePermission(level string) {
 // permError 是输入框下面一行：上次换档没存上的原因（换档成功后清掉）。
 func (a *App) permError(c *ui.Context) {
 	if a.permErr != "" && !a.confirmAll {
-		ui.Text(c, a.permErr).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, a.permErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 }
 

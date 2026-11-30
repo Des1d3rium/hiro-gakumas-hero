@@ -152,12 +152,12 @@ func (a *App) pagesView(c *ui.Context) {
 }
 
 func (a *App) pagesSidebar(c *ui.Context) {
-	ui.Column(c).Width(SidebarWidth).Shrink(0).FillHeight().Background(kit.Side).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Padding(14, 12).Gap(2).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 6, 12, 6).Children(func() {
+	ui.Column(c).Width(SidebarWidth).Shrink(0).FillHeight().Background(kit.Side).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Padding(kit.S4, kit.S4).Gap(kit.S0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(kit.S3).Padding(kit.S1, kit.S2, kit.S4, kit.S2).Children(func() {
 			kit.Logo(c, 24)
-			ui.Text(c, "初星助手").FontSize(14.5).FontWeight(650).TextColor(kit.Ink)
+			ui.Text(c, "初星助手").FontSize(kit.FBody).FontWeight(650).TextColor(kit.Ink)
 		})
-		ui.Scroll(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+		ui.Scroll(c).Grow(1).Shrink(1).Gap(kit.S0).Children(func() {
 			a.pageNav(c, "page-home", kit.IcHome, "首页", a.ui.pagePlugin == "", false, func() { a.ui.pagePlugin, a.ui.pageRoute = "", "" })
 			for _, p := range a.reg.All() {
 				for _, n := range p.Navs() {
@@ -167,18 +167,18 @@ func (a *App) pagesSidebar(c *ui.Context) {
 					})
 				}
 			}
-			ui.Box(c).Height(kit.Hair).Background(kit.Line).Margin(8, 6)
+			ui.Box(c).Height(kit.Hair).Background(kit.Line).Margin(kit.S3, kit.S2)
 			a.pageNav(c, "page-ai", kit.IcChat, "AI 助手", false, false, func() { a.SetMode(ModeChat) })
 		})
-		ui.Column(c).Shrink(0).Gap(6).Padding(10, 8, 2, 8).BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
+		ui.Column(c).Shrink(0).Gap(kit.S2).Padding(kit.S3, kit.S3, kit.S0, kit.S3).BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
 			for _, p := range a.reg.All() {
 				if p.Footer != nil {
 					p.Footer(c, a)
 				}
 			}
 			// 操作权限：对话界面里在输入框左下角，页面模式没有输入框，放这里
-			ui.Row(c).Key("page-perm").Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, kit.IcShield).FontSize(12).TextColor(kit.Ink3)
+			ui.Row(c).Key("page-perm").Gap(kit.S1).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, kit.IcShield).FontSize(kit.IconS).TextColor(kit.Ink3)
 				a.permMenu(c)
 			})
 		})
@@ -207,13 +207,13 @@ func (a *App) pageOn(p *plugin.Plugin, n plugin.NavItem) bool {
 func (a *App) pageNav(c *ui.Context, key string, icon *ui.SVG, label string, on, live bool, click func()) {
 	b := kit.RowButton(c, key, label, on).TextColor(kit.Ink2).Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).FontSize(15)
+			ui.Icon(c, icon).FontSize(kit.IconM)
 		}
 		ui.Text(c, label).FontSize(kit.FSmall).SingleLine()
 		ui.Spacer(c)
 		if live {
 			ui.Box(c).Size(6, 6).Radius(3).Background(kit.Brand)
-			ui.Text(c, "运行中").FontSize(11).TextColor(kit.Brand)
+			ui.Text(c, "运行中").FontSize(kit.FTag).TextColor(kit.BrandInk)
 		}
 	})
 	if b.Clicked() {
@@ -226,7 +226,7 @@ func (a *App) pageLiveBar(c *ui.Context) {
 	if a.live == "" || a.ui.pagePlugin == "cockpit" || a.ui.pagePlugin == "" { // 首页自己画在跑的那局（11-30），不再画第二遍
 		return
 	}
-	ui.Column(c).Shrink(0).Padding(10, 24).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
+	ui.Column(c).Shrink(0).Padding(kit.S3, kit.S7).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 		ui.Column(c).MaxWidth(PageWideMaxWidth).Children(func() {
 			if _, v := a.reg.CardView("run-pinned"); v != nil {
 				v(c, a, plugin.Card{"type": "run-pinned", "jobId": a.live})
@@ -262,13 +262,13 @@ func (a *App) pageBody(c *ui.Context) {
 		}
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 28, 32, 28).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(width).Gap(12).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 6, 0).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(kit.S6, kit.S7, kit.S8, kit.S7).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(width).Gap(kit.S4).Children(func() {
+				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(0, 0, kit.S2, 0).Children(func() {
 					if icon != nil {
-						ui.Icon(c, icon).FontSize(17).TextColor(kit.Ink2)
+						ui.Icon(c, icon).FontSize(kit.IconM).TextColor(kit.Ink2)
 					}
-					ui.Text(c, title).FontSize(18).FontWeight(700).TextColor(kit.Ink)
+					ui.Text(c, title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink)
 				})
 				switch {
 				case p == nil:
@@ -402,8 +402,8 @@ func (a *App) cancelStalePages(keep plugin.Card) {
 
 // backToPages 是对话界面侧栏顶上回页面的那一项。
 func (a *App) backToPages(c *ui.Context) {
-	if kit.RowButton(c, "back-pages", "返回面板", false).Padding(7, 10).TextColor(kit.Ink2).Children(func() {
-		ui.Icon(c, kit.IcBack).FontSize(15)
+	if kit.RowButton(c, "back-pages", "返回面板", false).Padding(kit.S2, kit.S3).TextColor(kit.Ink2).Children(func() {
+		ui.Icon(c, kit.IcBack).FontSize(kit.IconM)
 		ui.Text(c, "返回面板").FontSize(kit.FSmall).SingleLine()
 	}).Clicked() {
 		a.SetMode(ModePages)

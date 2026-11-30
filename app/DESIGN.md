@@ -16,10 +16,11 @@
 | 侧栏、侧边面板 | `kit.Side` | `#FBF0E3` |
 | 次级底（代码、选中行） | `kit.Surface2` | `#FFF4E8` |
 | 线 / 强线 | `kit.Line` / `kit.LineStr` | `#EFDFCB` / `#E2C9AA`，宽 `kit.Hair`（0.5） |
-| 字：正文 / 说明 / 次要 | `kit.Ink` / `kit.Ink2` / `kit.Ink3` | `#2A1C10` / `#6E5846` / `#A08B78` |
+| 字：正文 / 说明 / 次要 | `kit.Ink` / `kit.Ink2` / `kit.Ink3` | `#2A1C10` / `#574332` / `#76624F`（11-30 加深到各浅底 ≥ 4.5:1） |
 | 主按钮、运行中、「现在」、算法 | `kit.Brand`，浅底 `kit.BrandT`（也是用户气泡） | `#EE6A1F` / `#FFE8D6` |
 | 待确认 | `kit.Warn` 描边、`kit.WarnT` 底、`kit.WarnInk` 字 | `#EE6A1F` / `#FFF1E6` / `#9A3F0B` |
 | 状态 | `kit.Good` / `kit.Bad`（浅底 `kit.BadT`） | 颜色永远配文字 |
+| 写字用的深色 | `kit.BrandInk`（= WarnInk）/ `kit.GoodInk` / `kit.BadInk` / `kit.BlueInk`；`kit.InkOf(亮色)` 换算 | `#9A3F0B` / `#237845` / `#B42323` / `#1161DF`（11-30：亮橙 / 绿 / 红 / 蓝只做色点、描边、填充，写字一律用深色，各浅底 ≥ 4.5:1，`kit/states_test.go` 守着） |
 | 属性 | `kit.Vo` `kit.Da` `kit.Vi`，`kit.AttrColor(attr)` | 视觉的黄只做色点，不当字色 |
 
 `kit.Theme` 把 mygo 控件的默认色换成这套。不做暗色。
@@ -47,6 +48,8 @@
 | `Tag` / `SourceTag` / `AttrTag` / `StatePill` | 小标签 / 谁定的（规则灰、算法橙、LLM 蓝、兜底红）/ 属性 / 任务状态 |
 | `KV` / `Code` / `Card` / `Section` / `Note` | 键值行 / 等宽命令 / 白底细线卡 / 面板小节标题 / 灰色说明 |
 | `Thumb` / `Bitmap` | 卡面小图（取不到时浅色占位，不留空白）/ 读本机图 |
+| `PrimaryOff` / `PrimaryLook` | 点不了的主按钮（灰底深字，不靠半透明，原因写在旁边）/ 整张卡可点时卡里「主操作」的样子 |
+| `EmptyState` / `Callout` / `Loading` / `Disclosure` | 空状态（是什么空了、为什么、点哪补）/ 提示块（信息、注意、出错、完成；原因 + 下一步）/ 正在读…（转圈 + 一句话）/ 折叠的一组设置（收起时标题后写摘要） |
 
 插件共用的资料库名字和小图缓存在 `plugins/common`（`common.Shared.Get` / `Sprite`，在后台查，查到后界面重画）。
 

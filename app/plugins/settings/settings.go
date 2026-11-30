@@ -783,7 +783,7 @@ func (s *S) envSection(c *ui.Context, h plugin.Host) {
 	b := s.boot
 	if b.Ready {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, kit.IcCheck).FontSize(14).TextColor(kit.Good)
+			ui.Icon(c, kit.IcCheck).FontSize(14).TextColor(kit.GoodInk)
 			ui.Text(c, "运行环境已就绪").FontSize(kit.FSmall).TextColor(kit.Ink)
 		})
 		s.ocrLine(c)
@@ -812,7 +812,7 @@ func (s *S) envSection(c *ui.Context, h plugin.Host) {
 		ui.Text(c, "· "+st).FontSize(kit.FSmall).TextColor(kit.Ink2)
 	}
 	if b.Err != "" {
-		ui.Text(c, b.Err).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, b.Err).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	label := "安装"
 	if s.booting {

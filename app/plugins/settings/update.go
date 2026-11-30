@@ -138,15 +138,15 @@ func (s *S) updateSection(c *ui.Context, h plugin.Host) {
 	case s.upd.checking:
 		ui.Text(c, "正在检查更新…").FontSize(kit.FSmall).TextColor(kit.Ink2)
 	case s.upd.err != "":
-		ui.Text(c, "检查失败："+s.upd.err).FontSize(kit.FSmall).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "检查失败："+s.upd.err).FontSize(kit.FSmall).TextColor(kit.BadInk).Wrap()
 	case s.upd.upToDate:
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, kit.IcCheck).FontSize(14).TextColor(kit.Good)
+			ui.Icon(c, kit.IcCheck).FontSize(14).TextColor(kit.GoodInk)
 			ui.Text(c, "已是最新版本（"+s.upd.at.Format("15:04")+" 查的）").FontSize(kit.FSmall).TextColor(kit.Ink)
 		})
 	}
 	if s.upd.installErr != "" {
-		ui.Text(c, "更新失败："+s.upd.installErr+"（当前版本不受影响）").FontSize(kit.FSmall).TextColor(kit.Bad).Wrap()
+		ui.Text(c, "更新失败："+s.upd.installErr+"（当前版本不受影响）").FontSize(kit.FSmall).TextColor(kit.BadInk).Wrap()
 	}
 	if s.upd.found == nil && !s.upd.installing && !s.upd.ready {
 		if kit.Secondary(c, "检查更新").Key("check-update").Disabled(s.upd.checking).Clicked() {
@@ -280,7 +280,7 @@ func (s *S) updateFooter(c *ui.Context, h plugin.Host) {
 	}
 	text := "有新版本 " + s.upd.found.Version + "（点击更新）"
 	if kit.RowButton(c, "update-available", text, false).Padding(3, 0).Children(func() {
-		ui.Icon(c, kit.IcArrowUp).FontSize(12).TextColor(kit.Brand)
+		ui.Icon(c, kit.IcArrowUp).FontSize(12).TextColor(kit.BrandInk)
 		ui.Text(c, text).FontSize(kit.FNote).FontWeight(600).TextColor(kit.WarnInk).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
 		s.lastRoute = ""               // 设置页已开着、路由还是 env 但被切到别的标签时，也要切回「运行环境」（#224 评审）

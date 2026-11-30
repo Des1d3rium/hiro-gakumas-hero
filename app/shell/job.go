@@ -491,7 +491,7 @@ func (a *App) pinned(c *ui.Context) {
 				title = labels.Kind(v.Job.Kind)
 			}
 		}
-		if kit.RowButton(c, "pinned-"+a.live, title, false).Padding(10, 12).Radius(kit.R16-2).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Children(func() {
+		if kit.RowButton(c, "pinned-"+a.live, title, false).Padding(kit.S3, kit.S4).Radius(kit.R16-2).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand)
 			ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 			kind := ""

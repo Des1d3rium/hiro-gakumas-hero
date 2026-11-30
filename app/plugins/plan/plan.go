@@ -241,7 +241,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	// 11-26：编成号没定时开局会失败（「new 开局要编成号」），卡上要先说
 	if p.Support.Set == nil || p.Memory.Set == nil {
 		ui.Row(c).Gap(8).Padding(8, 10).Radius(kit.R8).Background(kit.BadT).Children(func() {
-			ui.Text(c, "未指定编成位").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Bad).Shrink(0)
+			ui.Text(c, "未指定编成位").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
 			ui.Text(c, "尚未指定游戏内编成位，暂无法直接开局。请先在「编成方案」页指定空位后重出方案。").
 				FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
 		})
@@ -262,7 +262,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	}
 	kit.Section(c, "支援卡")
 	if p.Support.Error != "" {
-		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, o := range p.Support.Own {
 		ui.Row(c).Key(fmt.Sprintf("sup-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -325,7 +325,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			kit.Note(c, strings.Join(have, " · ")+"（全属性 SP 两边都算）")
 		}
 		for _, x := range p.Support.Shortages {
-			ui.Text(c, x).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, x).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		if p.Support.ShareSource != "" {
 			kit.Note(c, "推荐率来自"+p.Support.ShareSource+"：按推荐率排、取前 5 张，SP 卡不够时把排名靠后的换成 SP 卡。")
@@ -356,7 +356,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	}
 	kit.Section(c, "回忆")
 	if p.Memory.Error != "" {
-		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	for i, m := range p.Memory.Chosen {
 		ui.Row(c).Key(fmt.Sprintf("mem-%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -380,7 +380,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 // 回忆按 card_id 取图，鼠标停上去看效果（11-26 真窗口：原来「租借：名字」一行一张、回忆没图标）。
 func compactTiles(c *ui.Context, h plugin.Host, p *Summary, names map[string]*common.Entry, zh func(id, ja string) string) {
 	if p.Support.Error != "" {
-		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, p.Support.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	var sup []kit.Tile
 	for _, o := range p.Support.Own {
@@ -406,7 +406,7 @@ func compactTiles(c *ui.Context, h plugin.Host, p *Summary, names map[string]*co
 		kit.Tiles(c, "plan-sup", "支援卡", sup)
 	}
 	if p.Memory.Error != "" {
-		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, p.Memory.Error).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	var mem []kit.Tile
 	for _, m := range p.Memory.Chosen {
@@ -589,7 +589,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.TextInput(c, &s.name).Placeholder("留空自动命名，如 Hiro HIF Da").FontSize(kit.FSmall).Width(260).Label("编成名")
 	})
 	if why := CheckName(s.name); why != "" {
-		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
 	s.mySlots(c, h, sc, scenarios[s.scenario][1])

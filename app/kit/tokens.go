@@ -12,8 +12,8 @@ var (
 	Line     = ui.Hex("#EFDFCB")
 	LineStr  = ui.Hex("#E2C9AA")
 	Ink      = ui.Hex("#2A1C10")
-	Ink2     = ui.Hex("#6E5846")
-	Ink3     = ui.Hex("#A08B78")
+	Ink2     = ui.Hex("#574332") // 11-30 加深（原 #6E5846），和 Ink3 拉开层级
+	Ink3     = ui.Hex("#76624F") // 11-30 加深（原 #A08B78 在奶油底上 3.2:1、侧栏 2.9:1），各底色都 ≥ 4.5
 	Primary_ = ui.Hex("#EE6A1F") // 主按钮底
 	OnPrim   = ui.Hex("#FFFFFF")
 	Brand    = ui.Hex("#EE6A1F") // 运行中、「现在」、算法
@@ -21,16 +21,25 @@ var (
 	Warn     = ui.Hex("#EE6A1F") // 确认卡描边
 	WarnT    = ui.Hex("#FFF1E6")
 	WarnInk  = ui.Hex("#9A3F0B")
-	Good     = ui.Hex("#2E9E5B")
+	Good     = ui.Hex("#2E9E5B")          // 色点、图形；字用 GoodInk
 	GoodT    = ui.RGBA(46, 158, 91, 0.12) // 插件来源标签的浅底
-	Bad      = ui.Hex("#D23B3B")
+	Bad      = ui.Hex("#D23B3B")          // 色点、描边；字用 BadInk
 	BadT     = ui.Hex("#FDECEC")
 	BadLine  = ui.RGBA(210, 59, 59, 0.35) // 出错提示块的描边
-	Blue     = ui.Hex("#3C82F0")
+	Blue     = ui.Hex("#3C82F0")          // 色点；字用 BlueInk
 	BlueT    = ui.RGBA(60, 130, 240, 0.12)
 	Vo       = ui.Hex("#F0508C")
 	Da       = ui.Hex("#3C82F0")
 	Vi       = ui.Hex("#E8B400")
+)
+
+// 当字色用的深色（11-30 界面美化：亮橙 / 绿 / 红 / 蓝当字在浅底上只有 2.6–4.2:1，不到 AA）。
+// 亮色只给色点、描边、填充；写字一律用这几个（每种浅底上都 ≥ 4.5）。
+var (
+	BrandInk = WarnInk           // 橙系字：运行中、算法、选中项、链接
+	GoodInk  = ui.Hex("#237845") // 完成、已连接
+	BadInk   = ui.Hex("#B42323") // 出错、失败
+	BlueInk  = ui.Hex("#1161DF") // LLM
 )
 
 // 圆角。

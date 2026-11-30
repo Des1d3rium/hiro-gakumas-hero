@@ -500,9 +500,9 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 			why = "没留下原因，看复盘或日志"
 		}
 		ui.Row(c).Gap(10).Padding(12, 14).Radius(kit.R12).Background(kit.BadT).AlignItems(ui.Start).Children(func() {
-			ui.Icon(c, kit.IcAlert).FontSize(16).TextColor(kit.Bad).Shrink(0)
+			ui.Icon(c, kit.IcAlert).FontSize(16).TextColor(kit.BadInk).Shrink(0)
 			ui.Column(c).Gap(4).Shrink(1).Children(func() {
-				ui.Text(c, "出错原因").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Bad)
+				ui.Text(c, "出错原因").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.BadInk)
 				ui.Text(c, why).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Selectable()
 			})
 		})
@@ -514,7 +514,7 @@ func resultBlock(c *ui.Context, v *plugin.JobView) {
 			}
 			for _, part := range strings.Split(done, "；") {
 				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.Good).Shrink(0).Margin(2, 0, 0, 0)
+					ui.Icon(c, kit.IcCheck).FontSize(13).TextColor(kit.GoodInk).Shrink(0).Margin(2, 0, 0, 0)
 					ui.Text(c, part).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
 				})
 			}
@@ -701,7 +701,7 @@ func (s *state) idleFrame(c *ui.Context, h plugin.Host, w float32) {
 		})
 		switch {
 		case s.shotErr != "" && path != "":
-			ui.Text(c, s.shotErr).FontSize(11.5).TextColor(kit.Bad).Wrap()
+			ui.Text(c, s.shotErr).FontSize(11.5).TextColor(kit.BadInk).Wrap()
 		case s.shot != "" && s.shotW > 0 && path == s.shot:
 			ui.Text(c, fmt.Sprintf("已连上游戏 · 画面 %d×%d", s.shotW, s.shotH)).FontSize(11.5).TextColor(kit.Ink3)
 		}
@@ -747,7 +747,7 @@ func (s *state) lastCard(c *ui.Context, h plugin.Host, wide bool) {
 	j := s.lastJob()
 	if j == nil {
 		if s.recentErr != "" {
-			ui.Text(c, "读不到最近的任务："+s.recentErr).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, "读不到最近的任务："+s.recentErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		return
 	}
@@ -757,7 +757,7 @@ func (s *state) lastCard(c *ui.Context, h plugin.Host, wide bool) {
 	}
 	block(c, "最近一次任务", func() {
 		if s.recentErr != "" {
-			ui.Text(c, "刷新失败："+s.recentErr+"（显示缓存记录，稍后自动重试）").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+			ui.Text(c, "刷新失败："+s.recentErr+"（显示缓存记录，稍后自动重试）").FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
 		ui.Column(c).Gap(12).Padding(14, 16).Radius(kit.R12).Border(kit.Hair, kit.Line).Children(func() {
 			name, _ := splitTitle(title(v, j.ID))

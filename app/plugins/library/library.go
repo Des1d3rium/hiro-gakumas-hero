@@ -551,7 +551,7 @@ func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
 		}
 	})
 	if e := s.errs[kind]; e != "" {
-		ui.Text(c, e).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		ui.Text(c, e).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	if l == nil {
 		return
