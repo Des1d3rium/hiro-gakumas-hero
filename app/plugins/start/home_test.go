@@ -465,8 +465,15 @@ func TestDialogsPolish(t *testing.T) {
 			n++
 		}
 	}
-	if n < 2 { // 再打一把（至少一项）+ 接着打；选别的偶像不标
-		t.Errorf("每项要标用 1 次培育：%d %q", n, pt.Texts())
+	rows := map[string]bool{} // Texts 里每行名字出现两次（文字 + 无障碍标签），按名字去重
+	for _, x := range pt.Texts() {
+		if strings.HasPrefix(x, "再打一把 ") {
+			rows[x] = true
+		}
+	}
+	replays := len(rows)
+	if replays == 0 || n != replays { // 只有再打一把标（接着打不另用培育次数，用户 11-30 定）
+		t.Errorf("用 1 次培育只标在再打一把上：%d 个标签、%d 个再打一把 %q", n, replays, pt.Texts())
 	}
 	for _, c := range []struct{ pick, primary string }{{"再打一把 初 · 月村手毬", "再打一把"}, {"接着游戏里正在进行的培育", "接着打"}, {"选别的偶像", "去开局页"}} {
 		if err := plugintest.ClickButton(pt, c.pick); err != nil {

@@ -236,7 +236,7 @@ func (s *state) taskRow(c *ui.Context, t dailyTask) {
 		if !on || (t.id != "contest" && t.id != "shop" && t.id != "coin_gacha") {
 			return
 		}
-		ui.Column(c).Gap(kit.S3).Padding(0, 0, kit.S0, kit.S9).Children(func() { // 38：和名字对齐（框 18 + 间距 12 + 行内边距 8）
+		ui.Column(c).Gap(kit.S3).Padding(0, 0, kit.S0, 18+kit.S4+kit.S2).Children(func() { // 和名字对齐：框 18 + 间距 12 + 行内边距 6
 			switch t.id {
 			case "contest":
 				ui.Segmented(c, &s.contestPick, "综合力最低", "第 1 位", "第 2 位", "第 3 位")
@@ -445,8 +445,10 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 		foot, disabled = "读不到最近几局，不知道接哪种培育；去开局页选模式", true
 	case live:
 		foot, disabled = "有任务在跑，跑完再开始", true
+	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
+		foot = "接着游戏里那一局打，不另用培育次数；除了「全自动」档，开始后还会再确认一次"
 	default:
-		foot = "会用掉培育次数；除了「全自动」档，开始后还会再确认一次"
+		foot = "会用掉 1 次培育；除了「全自动」档，开始后还会再确认一次"
 	}
 	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
 		func() {
@@ -468,7 +470,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 func (s *state) produceRow(c *ui.Context, o produceOpt) {
 	on := o.key == s.produceKey
 	b := ui.ButtonBase(c).Key("produce-opt-"+o.key).Label(o.title).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S4).
-		Padding(10, 14).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line)
+		Padding(kit.S3, kit.S4).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line)
 	switch {
 	case on:
 		b = b.Border(1.5, kit.Brand).Background(kit.WarnT)
@@ -503,8 +505,12 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 			})
 			ui.Text(c, o.sub).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		})
-		if !o.goStart { // 开局、续打都用掉培育次数：选之前就看得到（11-30 critique）
-			kit.Tag(c, "用 1 次培育", kit.WarnInk, kit.WarnT).Shrink(0)
+		if strings.HasPrefix(o.key, "replay:") { // 再打一把会用掉培育次数，选之前就看得到（接着打不会，用户 11-30 定）
+			bg := kit.WarnT
+			if on { // 选中行底色也是浅橙：标签换白底，不然看不出是个标签
+				bg = kit.CardBg
+			}
+			kit.Tag(c, "用 1 次培育", kit.WarnInk, bg).Shrink(0)
 		}
 	}).Clicked() {
 		s.produceKey = o.key
