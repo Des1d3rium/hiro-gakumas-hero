@@ -66,11 +66,16 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 		return
 	}
 	a.ui.resolving[p.ID] = true
+	if a.ui.resolvingAct == nil {
+		a.ui.resolvingAct = map[string]string{}
+	}
+	a.ui.resolvingAct[p.ID] = action
 	t, call := a.threadOf(m), a.d.Call
 	a.d.Run.Go(func() func() {
 		r := call(a.ctx, []string{action, p.ID})
 		return func() {
 			delete(a.ui.resolving, p.ID)
+			delete(a.ui.resolvingAct, p.ID)
 			switch {
 			case !r.OK:
 				card["status"] = "failed"
@@ -220,7 +225,11 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 					ui.Text(c, e.Cost).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap().Shrink(1)
 				})
 				ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Children(func() { // 键位紧贴它管的按钮
-					if kit.Secondary(c, "取消").Key("cancel-" + p.ID).Disabled(busy).Clicked() {
+					cancelLabel := "取消"
+					if busy && a.ui.resolvingAct[p.ID] == "cancel" {
+						cancelLabel = "正在取消…"
+					}
+					if kit.Secondary(c, cancelLabel).Key("cancel-" + p.ID).Label("取消").Disabled(busy).Clicked() {
 						a.resolve(m, card, "cancel")
 					}
 					kit.Kbd(c, "Esc")
@@ -231,7 +240,7 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 						start = "全部执行"
 					}
 					label := start
-					if busy { // 点了以后写在干什么，不只是变灰（11-30 critique P1-4）
+					if busy && a.ui.resolvingAct[p.ID] == "confirm" { // 点了确认以后写在干什么（11-30 critique P1-4）；点的是取消就不写（#277 审查）
 						label = "正在开始…"
 					}
 					if kit.PrimaryOff(c, label, busy).Key("confirm-"+p.ID).Label(start).Clicked() && !busy {
@@ -264,8 +273,9 @@ func expiresIn(now time.Time, at float64) string {
 // confirmNote 是确认卡上的提醒：游戏没连上时说一声（不挡，确认流程不变；11-30 critique P1-4）。
 func (a *App) confirmNote() string {
 	for _, ch := range a.reg.Checks(a) {
-		if ch.Name == "游戏" && !ch.OK && !ch.Option {
-			return "游戏好像没连上（" + ch.Value + "）。先在左下角检测连接，连上了再确认。"
+		// 检测中、还不知道（没有修复动作）时不提醒：「好像没连上（正在检测…）」自相矛盾（#277 审查）
+		if ch.Name == "游戏" && !ch.OK && !ch.Option && !ch.Busy && ch.Fix != "" {
+			return "游戏还没连上。先在左下角检测连接，连上了再确认。"
 		}
 	}
 	return ""

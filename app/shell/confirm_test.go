@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 	"testing"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
 func confirmApp(t *testing.T, expires float64) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
@@ -199,7 +199,8 @@ func TestConfirmCardPolish(t *testing.T) {
 		t.Errorf("Esc 要紧贴「取消」：%v %v", esc, cancel.Bounds)
 	}
 	_ = run
-	a.ui.resolving = map[string]bool{"p1": true} // 点了、在等服务回话
+	a.ui.resolving = map[string]bool{"p1": true} // 点了确认、在等服务回话
+	a.ui.resolvingAct = map[string]string{"p1": "confirm"}
 	tt.Frame()
 	if !tt.HasText("正在开始…") {
 		t.Errorf("处理中要写在干什么：%q", tt.Texts())
@@ -244,7 +245,7 @@ func TestConfirmCardWarnsGameOff(t *testing.T) {
 	a.Send("开一局")
 	run.Drain()
 	tt.Frame()
-	if !tt.HasText("先在左下角检测连接") {
+	if !tt.HasText("游戏还没连上。先在左下角检测连接") {
 		t.Fatalf("要提醒游戏没连上：%q", tt.Texts())
 	}
 	if err := plugintest.ClickButton(tt, "确认开始"); err != nil {
@@ -253,5 +254,40 @@ func TestConfirmCardWarnsGameOff(t *testing.T) {
 	run.Drain()
 	if !call.called("confirm p1") {
 		t.Error("提醒不挡：照样能确认")
+	}
+}
+
+// #277 审查：点的是「取消」时，在等回话期间取消键写「正在取消…」，主按钮不写「正在开始…」（不让人以为要开局了）。
+func TestConfirmCardCancelingLabel(t *testing.T) {
+	a, _, _, tt := confirmApp(t, 4102444800)
+	a.ui.resolving = map[string]bool{"p1": true}
+	a.ui.resolvingAct = map[string]string{"p1": "cancel"}
+	tt.Frame()
+	if !tt.HasText("正在取消…") || tt.HasText("正在开始…") {
+		t.Errorf("取消中：%q", tt.Texts())
+	}
+}
+
+// #277 审查：游戏连接检测中 / 还不知道时，确认卡不提醒「没连上」。
+func TestConfirmCardNoWarnWhileProbing(t *testing.T) {
+	for _, ch := range []plugin.Check{
+		{Name: "游戏", Value: "正在检测游戏连接…", Busy: true, Fix: "检测连接"},
+		{Name: "游戏", Value: "还没检测"},
+	} {
+		ch := ch
+		call := &fakeCall{resp: map[string]hiroapi.Result{}}
+		ask := func(context.Context, []Turn, string, string, func(string, string)) (Reply, error) {
+			return Reply{Text: "要开这一局吗？", Cards: []plugin.Card{ConfirmCard(hiroapi.Pending{ID: "p1", Command: "hiro run start hajime", Summary: "初", ExpiresAt: 4102444800})}}, nil
+		}
+		reg := viewReg()
+		reg.Add(&plugin.Plugin{ID: "game", Checks: func(plugin.Host) []plugin.Check { return []plugin.Check{ch} }})
+		a, run := newTestApp(newMem(), call, ask, reg)
+		tt := ui.NewTester(a.View, 1280, 800)
+		a.Send("开一局")
+		run.Drain()
+		tt.Frame()
+		if tt.HasText("游戏还没连上") {
+			t.Errorf("%q：检测中 / 不知道时不提醒", ch.Value)
+		}
 	}
 }
