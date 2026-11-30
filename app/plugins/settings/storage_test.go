@@ -1,12 +1,14 @@
 package settings
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
@@ -195,8 +197,8 @@ func TestStorageCleanOldFromTotals(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("删掉 3 项的截图？") || h.Called("storage delete") {
-		t.Fatalf("先弹确认框：%q", tt.Texts())
+	if !tt.HasText("删掉 3 项的截图？") || !tt.HasText("不进回收站") || h.Called("storage delete") {
+		t.Fatalf("先弹确认框、写清删了不能恢复：%q", tt.Texts())
 	}
 	if err := plugintest.ClickButton(tt, "删除"); err != nil {
 		t.Fatal(err)
@@ -211,4 +213,49 @@ func TestStorageCleanOldFromTotals(t *testing.T) {
 	if !strings.Contains(got, "--what shots") || strings.Count(got, "20261127-") != 3 {
 		t.Errorf("清理 7 天前的截图：%q", got)
 	}
+}
+
+// #275 复核：在跑的局不算「7 天前的」。
+func TestOldJobsSkipRunning(t *testing.T) {
+	d := &storageData{Jobs: []storageJob{
+		{ID: "old", StartedAt: 1795000000, Total: 10, Shots: 8},
+		{ID: "run", StartedAt: 1795000000, Total: 10, Shots: 8, Running: true},
+	}}
+	h := plugintest.New(nil)
+	h.At = time.Unix(1795000000, 0).Add(30 * 24 * time.Hour)
+	ids, shots := oldJobs(h, d, 0)
+	if !ids["old"] || ids["run"] || shots != 8 {
+		t.Errorf("在跑的局不选：%v %d", ids, shots)
+	}
+}
+
+// #275 复核：总量占比条上真的画出彩色分段（原来色块高度是 0，条上一片空白）。
+func TestStorageBarShowsSegments(t *testing.T) {
+	_, _, tt := storageTester(t)
+	r, ok := tt.Find("放在 C:/hiro")
+	if !ok {
+		t.Fatalf("没有路径行：%q", tt.Texts())
+	}
+	img := tt.Image()
+	sc := float32(img.Bounds().Dx()) / 820
+	same := func(x, y int, want ui.Color) bool {
+		c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+		return c.R == want.R && c.G == want.G && c.B == want.B
+	}
+	left, row := int((r.X+60)*sc), -1 // 截图占了九成，条的左段是品牌橙
+	for y := int((r.Y + r.H) * sc); y < int((r.Y+r.H+40)*sc) && row < 0; y++ {
+		if same(left, y, kit.Brand) {
+			row = y
+		}
+	}
+	if row < 0 {
+		t.Fatal("占比条左段没有截图的颜色")
+	}
+	// 同一行往右扫：截图后面要接着日志（Vi，约 4%）——不撑满时只有底色、没有别的分段
+	for x := left; x < img.Bounds().Dx(); x++ {
+		if same(x, row, kit.Vi) {
+			return
+		}
+	}
+	t.Error("占比条右段没有日志的颜色")
 }

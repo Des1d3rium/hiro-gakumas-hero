@@ -259,13 +259,14 @@ func (s *S) storageTotals(c *ui.Context, h plugin.Host, d *storageData) {
 		})
 		ui.Text(c, "放在 "+d.Home).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap().Selectable()
 		if d.Total > 0 {
-			ui.Row(c).Height(12).Radius(6).Clip().Background(kit.Surface2).Margin(kit.S2, 0).
+			ui.Row(c).Height(12).Radius(kit.R8).Clip().Background(kit.Surface2).Margin(kit.S2, 0).
 				Label("各类内容占的比例").Children(func() {
 				for _, x := range d.Categories {
 					if x.Bytes*400 < d.Total { // 不到 0.25% 的不画（画出来也看不见）
 						continue
 					}
-					ui.Box(c).Key("bar-" + x.ID).Grow(float32(x.Bytes) / float32(d.Total)).Basis(0).Background(storageCats[x.ID].color)
+					// FillHeight：不撑满时色块高度是 0，条上看不到彩色分段（#275 复核）
+					ui.Box(c).Key("bar-" + x.ID).Grow(float32(x.Bytes) / float32(d.Total)).Basis(0).FillHeight().Background(storageCats[x.ID].color)
 				}
 			})
 		}
@@ -276,7 +277,7 @@ func (s *S) storageTotals(c *ui.Context, h plugin.Host, d *storageData) {
 				fg, bg = kit.WarnInk, kit.WarnT
 			}
 			ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Padding(kit.S1, 0).Key("cat-" + x.ID).Children(func() {
-				ui.Box(c).Width(10).Height(10).Radius(3).Margin(kit.S1, 0, 0, 0).Background(m.color)
+				ui.Box(c).Width(kit.S4).Height(kit.S4).Radius(kit.S1).Margin(kit.S0, 0, 0, 0).Background(m.color)
 				ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
 					ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, m.name).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
@@ -467,7 +468,7 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 func (s *S) storageRow(c *ui.Context, j storageJob) {
 	st := &s.storage
 	on := st.sel[j.ID]
-	row := ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S2, kit.S1).Radius(8).Key("job-" + j.ID)
+	row := ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S2, kit.S1).Radius(kit.R8).Key("job-" + j.ID)
 	if on {
 		row = row.Background(kit.Surface2)
 	}

@@ -588,12 +588,34 @@ func TestScanPanelVerbsLastScanAndLive(t *testing.T) {
 	}
 	h.Live = "j1"
 	tt.Frame()
-	if !tt.HasText("有任务在跑，跑完再扫描") {
+	if !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再扫描") {
 		t.Errorf("在跑要写原因：%q", tt.Texts())
 	}
 	for _, name := range []string{"一键全收集", "扫描支援卡"} {
 		if a, ok := tt.AccessByRole(ui.RoleButton, name); !ok || !a.Disabled {
 			t.Errorf("在跑时 %s 要点不动", name)
 		}
+	}
+}
+
+// #274 复核：库存空、有任务在跑 / 在等确认时，概况不给「一键全收集」，写原因；扫描页在等确认时也点不动。
+func TestOverviewEmptyNoCollectWhileBusy(t *testing.T) {
+	for _, busy := range []func(h *plugintest.Host){func(h *plugintest.Host) { h.Live = "j1" }, func(h *plugintest.Host) { h.Pending_ = true }} {
+		h, p := host(), New()
+		h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"account":null,"kinds":{}}`)}
+		busy(h)
+		tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 640, 800)
+		tt.Frame()
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleButton, "一键全收集"); ok || !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再全收集") {
+			t.Errorf("在忙时不给一键全收集：%q", tt.Texts())
+		}
+	}
+	h, p := host(), New()
+	h.Pending_ = true
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "scan") }), 640, 1000)
+	tt.Frame()
+	if a, ok := tt.AccessByRole(ui.RoleButton, "扫描支援卡"); !ok || !a.Disabled || !tt.HasText("有任务在跑或在等你确认：先处理完（确认或取消），再扫描") {
+		t.Errorf("在等确认时扫描点不动、写清楚先处理确认：%q", tt.Texts())
 	}
 }
