@@ -73,7 +73,7 @@ func (a *App) PollJobs() {
 	call := a.d.Call
 	a.d.Run.Go(func() func() {
 		var st statusData
-		_ = call(a.ctx, []string{"run", "status"}).Decode(&st)
+		stErr := call(a.ctx, []string{"run", "status"}).Decode(&st)
 		got := map[string]eventsData{}
 		seen := map[string]bool{}
 		read := func(id string, next int) {
@@ -100,6 +100,9 @@ func (a *App) PollJobs() {
 		}
 		return func() {
 			a.polling = false
+			if stErr == nil { // 首页的「上一局」「最近」：读失败时留着上次的
+				a.recent, a.recentOK = sortedRecent(st.Recent), true
+			}
 			before := map[string]string{}
 			for id, v := range a.jobs {
 				before[id] = v.State

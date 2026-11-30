@@ -236,6 +236,7 @@ func (s *S) Plugin() *plugin.Plugin {
 		Tools:        []string{"doctor"},
 		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
 		Footer:       func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
+		Checks:       func(h plugin.Host) []plugin.Check { return s.checks(h) },
 		OnJobEnd:     func(h plugin.Host, id string, v *plugin.JobView) { s.closeGameAfter(h, v) },
 		ContextTitle: "游戏",
 		Context:      func(context.Context, plugin.Host) string { return s.deviceContext() },
@@ -398,6 +399,35 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	}).Clicked() {
 		h.OpenPanel("settings", "model")
 	}
+}
+
+// checks 是首页的两项准备状态：游戏连接（读侧栏底部同一份检测结果）、AI 模型。
+func (s *S) checks(h plugin.Host) []plugin.Check {
+	s.devMu.Lock()
+	text, ok, probing := s.device, s.deviceOK, s.probing
+	s.devMu.Unlock()
+	game := plugin.Check{Name: "游戏", Value: text, Fix: "检测连接", Run: func(h plugin.Host) { s.Probe(h) }}
+	switch {
+	case h.LiveJob() != "":
+		game.OK, game.Value = true, "任务进行中"
+	case ok != nil && *ok:
+		game.OK = true
+	case probing || ok == nil:
+		game.Value, game.Fix = "正在检测游戏连接…", ""
+	default:
+		game.Value = "没连上游戏：打开学マス并停在首页，Mac 需在 PlayCover 里启用 maaTools"
+	}
+	st := s.d.Settings()
+	label := ProviderLabel(st.Provider)
+	if st.Model != "" {
+		label += " · " + st.Model
+	}
+	model := plugin.Check{Name: "AI 模型", Value: label, OK: true, Option: true}
+	if needsKey(st.Provider) && !st.HasKey {
+		model = plugin.Check{Name: "AI 模型", Value: "还没填 Key：认不出的画面交给 AI 处理；不填也能按规则打", Option: true, Fix: "去填 Key",
+			Run: func(h plugin.Host) { h.OpenPanel("settings", "model") }}
+	}
+	return []plugin.Check{game, model}
 }
 
 // CloseGameSupported 是这个平台能不能自动关游戏（game close 只支持 Windows 上的 DMM / MuMu / 雷电；测试里可改）。

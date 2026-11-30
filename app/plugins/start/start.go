@@ -889,7 +889,7 @@ func (s *state) starters(h plugin.Host, cat *common.Catalog) []plugin.Starter {
 		Sub: "再打一把上次的偶像、接着游戏里的培育，或选别的偶像"}
 	if rs := s.replays(h, cat); len(rs) > 0 {
 		st.Sub = "上次：" + rs[0].label + " · " + strings.TrimPrefix(rs[0].when, "上次 ")
-		st.Art, st.Attr = rs[0].art, rs[0].attr
+		st.Art, st.Attr, st.Idol = rs[0].art, rs[0].attr, rs[0].idol
 	}
 	daily := plugin.Starter{Label: "领日常奖励", Sub: s.dailyBrief(h), Icon: kit.IcSparkles, Action: "勾选并开始", Run: s.openDaily}
 	if h.LiveJob() != "" { // 有任务在跑：弹窗能打开、改选项，但开始不了（#248 复审）

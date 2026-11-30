@@ -225,7 +225,7 @@ func (a *App) pageNav(c *ui.Context, key string, icon *ui.SVG, label string, on,
 
 // pageLiveBar 是有任务在跑时主区顶上那条（不在游戏运行现状页时）：点它去看这一局。
 func (a *App) pageLiveBar(c *ui.Context) {
-	if a.live == "" || a.ui.pagePlugin == "cockpit" {
+	if a.live == "" || a.ui.pagePlugin == "cockpit" || (a.ui.pagePlugin == "" && a.d.HomeVariant != "") { // 新首页自己画在跑的那局
 		return
 	}
 	ui.Column(c).Shrink(0).Padding(10, 24).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
@@ -292,6 +292,7 @@ type HomeAction struct {
 	Icon       *ui.SVG
 	Attr       string
 	Action     string // 卡右下角「点了会怎样」（选择并开始 ›）
+	Idol       string // Art 那张卡面的偶像名
 	Run        func(h plugin.Host)
 }
 
@@ -308,7 +309,7 @@ func (a *App) HomeActions() []HomeAction {
 			continue
 		}
 		seen[s.Label] = true
-		out = append(out, HomeAction{Label: s.Label, Sub: s.Sub, Art: s.Art, Icon: s.Icon, Attr: s.Attr, Action: s.Action, Run: run})
+		out = append(out, HomeAction{Label: s.Label, Sub: s.Sub, Art: s.Art, Icon: s.Icon, Attr: s.Attr, Action: s.Action, Idol: s.Idol, Run: run})
 	}
 	for _, ch := range a.reg.Chips() {
 		if ch.Run == nil || seen[ch.Label] {
@@ -322,6 +323,14 @@ func (a *App) HomeActions() []HomeAction {
 
 // pageHome 是首页（11-30 重做）：问候 + 账号数值小标签、正在跑的那局、两张大卡（开始培育、领日常奖励，点了先弹窗选）。
 func (a *App) pageHome(c *ui.Context) {
+	if a.d.HomePreview != nil {
+		drawHome(c, a.d.HomeVariant, a.d.HomePreview())
+		return
+	}
+	if a.d.HomeVariant != "" {
+		drawHome(c, a.d.HomeVariant, a.homeModel())
+		return
+	}
 	greet := a.reg.Greeting(a)
 	ui.Column(c).Gap(10).Children(func() {
 		ui.Text(c, WelcomeTitle).FontSize(20).FontWeight(700).TextColor(kit.Ink)

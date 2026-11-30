@@ -504,6 +504,7 @@ type replayItem struct {
 	job                    string // 任务编号：弹窗里按它选（同一偶像两张卡、同模式时 label 会一样，#248 复审）
 	label, when, art, attr string
 	full                   string // 带【卡名】的全名：label 重名时换成它
+	idol                   string // 偶像名（首页卡面下面写）
 	run                    func(h plugin.Host)
 }
 
@@ -538,7 +539,7 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		if key == "" { // 老记录没有编号：卡 + 模式（seen 保证不重复）
 			key = id + "@" + j.Kind
 		}
-		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
+		it := replayItem{job: key, idol: name, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
 		if e != nil {
 			it.art, it.attr = cat.Sprite(h, e.Asset), e.Attr
 		}

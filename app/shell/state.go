@@ -45,6 +45,9 @@ type Deps struct {
 	HasModel func() bool
 	// Notice 是首页顶部要提醒的一句话（程序和界面版本不一致等，G5）；nil 或 "" 不画。
 	Notice func() string
+	// HomePreview 不为 nil 时首页按它画（界面美化的方案预览用，规程 console-polish-20261130）；HomeVariant 选方案 A / B / C。
+	HomePreview func() *HomeModel
+	HomeVariant string
 	// Gate 画在主界面之前（第一次使用）：返回 true 表示它画了整个窗口。
 	Gate func(c *ui.Context, h plugin.Host) bool
 	// Permission 是用户选的操作权限档（PermAsk / PermRead / …）；nil 或空是「允许读操作」。
@@ -82,7 +85,10 @@ type App struct {
 	pageSessionKey string // 页面模式里上一次算 PanelSession 时显示的插件页（插件 + 路由）
 
 	jobs     map[string]*plugin.JobView
-	live     string // 活着的任务编号
+	live     string          // 活着的任务编号
+	recent   []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
+	recentOK bool            // 读到过一次 run status
+	homeSeen map[string]bool // 首页上点过「知道了」的出错任务
 	polling  bool
 	hidden   atomic.Bool // 窗口隐藏（轮询降速）
 	busyJobs atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）

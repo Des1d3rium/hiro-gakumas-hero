@@ -40,6 +40,9 @@ type appDeps struct {
 	Quit func()
 	// Updater 是界面本身的更新（mygo 自动更新）；nil：测试里不接，设置页只写版本。
 	Updater settings.AppUpdater
+	// HomePreview / HomeVariant：首页方案预览（测试里用），见 shell.Deps。
+	HomePreview func() *shell.HomeModel
+	HomeVariant string
 }
 
 // buildApp 注册内置插件，搭出主界面。
@@ -84,10 +87,12 @@ func buildApp(d appDeps) *shell.App {
 		return out
 	}
 	app = shell.New(shell.Deps{
-		Call:    d.Call,
-		Threads: &Threads{Home: d.Home},
-		Run:     d.Run,
-		Home:    d.Home,
+		HomePreview: d.HomePreview,
+		HomeVariant: d.HomeVariant,
+		Call:        d.Call,
+		Threads:     &Threads{Home: d.Home},
+		Run:         d.Run,
+		Home:        d.Home,
 		Ask: func(ctx context.Context, history []shell.Turn, text, extra string, onTool func(string, string)) (shell.Reply, error) {
 			h := make([]Turn, len(history))
 			for i, t := range history {

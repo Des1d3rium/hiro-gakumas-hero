@@ -73,6 +73,8 @@ type Starter struct {
 	Page func(h Host)
 	// Action 是首页大卡右下角那句「点了会怎样」（「选择并开始」）；空时不写。
 	Action string
+	// Idol 是 Art 那张卡面的偶像名（首页把它当主角时写在卡面下面），可空。
+	Idol string
 }
 
 // NavItem 是侧栏插件列表里的一项（打开面板的 Route）。
@@ -143,6 +145,18 @@ type Plugin struct {
 	// Overlay 每帧画在窗口最上层（页面、对话两种界面都画，在宿主的确认框之前），插件用它画自己的弹窗
 	// （首页「开始培育」「领日常奖励」先选再开，11-30）。插件仍然不能自己确认任务：发起照常走 h.RunArgs。
 	Overlay func(c *ui.Context, h Host)
+	// Checks 是插件报给首页的准备状态（游戏连上没有、模型配了没有，11-30 界面美化），首页按它判断「第一次用」并给下一步。
+	Checks func(h Host) []Check
+}
+
+// Check 是首页上的一项准备状态。
+type Check struct {
+	Name   string // 游戏 / AI 模型
+	Value  string // 学マス（PlayCover）已连接 / 没找到游戏窗口
+	OK     bool
+	Option bool   // 可以先不弄（不影响开始）
+	Fix    string // 没好时能点的下一步
+	Run    func(h Host)
 }
 
 // Navs 是插件在侧栏里的入口。
