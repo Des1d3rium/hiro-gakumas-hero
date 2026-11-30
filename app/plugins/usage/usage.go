@@ -485,7 +485,7 @@ func (s *state) footer(c *ui.Context, h plugin.Host) {
 	s.refreshFoot(h)
 	text := ""
 	switch {
-	case h.LiveJob() != "" && s.live != nil && s.liveID == h.LiveJob():
+	case h.LiveJob() != "" && s.live != nil && s.liveID == h.LiveJob() && s.live.Calls > 0: // 本局还没调用过：不写「本局 0 次」（11-30 critique P1-1）
 		text = "本局 " + short(*s.live)
 		if s.live.Calls > 0 && Cost(*s.live) != "" {
 			text += fmt.Sprintf(" · %d 次", s.live.Calls)
