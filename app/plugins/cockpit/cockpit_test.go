@@ -385,3 +385,45 @@ func TestRunCardShowsPrestartProgress(t *testing.T) {
 		t.Errorf("开局前准备要显示进度：%q", tt.Texts())
 	}
 }
+
+// 用户 12-01 定：「停止」要二次确认。点一下变成「再点一次停止」、不发命令；5 秒内再点才停；过了 5 秒作废，再点只是重新进入待确认。
+func TestStopNeedsSecondClick(t *testing.T) {
+	h, p := liveHost(), New()
+	h.At = time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
+	tt.Frame()
+	stops := func() int {
+		n := 0
+		for _, c := range h.Calls {
+			if strings.HasPrefix(strings.Join(c, " "), "run stop") {
+				n++
+			}
+		}
+		return n
+	}
+	click := func(name string) {
+		t.Helper()
+		if err := plugintest.ClickButton(tt, name); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click("停止")
+	if stops() != 0 || !tt.HasText("再点一次停止") {
+		t.Fatalf("第一下不停：%d %q", stops(), tt.Texts())
+	}
+	h.At = h.At.Add(6 * time.Second) // 过了时间作废
+	tt.Frame()
+	if tt.HasText("再点一次停止") {
+		t.Fatal("过了 5 秒要复原")
+	}
+	click("停止")
+	if stops() != 0 {
+		t.Fatal("过期后再点只是重新待确认")
+	}
+	h.At = h.At.Add(2 * time.Second)
+	click("再点一次停止")
+	if stops() != 1 {
+		t.Errorf("5 秒内第二下才停：%d", stops())
+	}
+}

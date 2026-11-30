@@ -22,7 +22,9 @@ import (
 const MaxStreamSteps = 30
 
 type state struct {
-	busy    map[string]bool // 正在发控制命令的任务
+	busy map[string]bool // 正在发控制命令的任务
+	// stopArm 是点过一次「停止」、在等第二下的任务和点的时间（用户 12-01 定：停止要二次确认，误点会停掉一局 40 分钟的培育）
+	stopArm map[string]time.Time
 	review  map[string]string
 	reviewE map[string]string
 	// openExam 是对局卡里点开了逐回合的那几场考试
@@ -508,8 +510,8 @@ func (s *state) controls(c *ui.Context, h plugin.Host, v *plugin.JobView, id str
 	case "paused", "takeover":
 		bs = append(bs, btn{"resume", "继续", kit.IcPlay})
 	}
-	bs = append(bs, btn{"stop", "停止", kit.IcStop})
-	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
+	armed := s.stopArmed(h, id)
+	ui.Row(c).Gap(kit.S2).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, b := range bs {
 			var el ui.Element
 			if compact && b.icon != nil {
@@ -523,7 +525,49 @@ func (s *state) controls(c *ui.Context, h plugin.Host, v *plugin.JobView, id str
 				s.control(h, id, b.action)
 			}
 		}
+		// 停止和暂停拉开一点、红字；点一下先变成「再点一次停止」，几秒内再点才停
+		ui.Box(c).Width(kit.S3)
+		label, aria := "停止", "停止"
+		if armed {
+			label, aria = "再点一次停止", "再点一次停止"
+		}
+		var stop ui.Element
+		if compact && !armed {
+			stop = kit.IconButton(c, kit.IcStop, "停止").Border(kit.Hair, kit.BadLine)
+		} else {
+			stop = kit.Secondary(c, label).TextColor(kit.BadInk).Border(kit.Hair, kit.BadLine)
+			if armed {
+				stop = stop.Background(kit.BadT)
+			}
+		}
+		if stop.Key("ctl-" + id + "-stop").Label(aria).Disabled(s.busy[id]).Clicked() {
+			if s.stopArmed(h, id) {
+				delete(s.stopArm, id)
+				s.control(h, id, "stop")
+			} else {
+				if s.stopArm == nil {
+					s.stopArm = map[string]time.Time{}
+				}
+				s.stopArm[id] = h.Now()
+			}
+		}
 	})
+}
+
+// stopConfirmWindow 是点了第一下「停止」后，第二下在多久之内算数。
+const stopConfirmWindow = 5 * time.Second
+
+// stopArmed：这个任务的「停止」点过第一下、还在等第二下（过了时间就作废）。
+func (s *state) stopArmed(h plugin.Host, id string) bool {
+	at, ok := s.stopArm[id]
+	if !ok {
+		return false
+	}
+	if h.Now().Sub(at) > stopConfirmWindow {
+		delete(s.stopArm, id)
+		return false
+	}
+	return true
 }
 
 func (s *state) control(h plugin.Host, id, action string) {
