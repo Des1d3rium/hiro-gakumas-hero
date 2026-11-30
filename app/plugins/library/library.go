@@ -57,6 +57,8 @@ type state struct {
 	searched  string
 	searching bool
 	searchErr string   // 搜索出错（原来吞掉、说成「未找到」）
+	route     string   // 上一帧画的是哪个标签
+	pendingQ  string   // 搜索中又提交的词：这次搜完接着搜它
 	sum       *summary // 概况：账号数值和三类库存（s.lists["_summary"] 是「读过了」的标记，任务结束删掉就重读）
 
 	greet        string
@@ -115,6 +117,7 @@ var jobListings = map[string][]string{
 	"scan-formations": {"formations", "_summary"},
 	"check-settings":  {"game_settings", "_summary"},
 	"write-formation": {"formations", "_summary"},
+	"collect-all":     {"supports", "memories", "idols", "formations", "game_settings", "_summary"}, // 一键全收集结束：概况和各列表都重读（#274 审查）
 }
 
 func str(m map[string]any, k string) string {
@@ -523,6 +526,14 @@ func (s *state) tabs(c *ui.Context, h plugin.Host, route string) {
 }
 
 func (s *state) panel(c *ui.Context, h plugin.Host, route string) {
+	if route != s.route { // 换了标签 / 重新打开：这一页上次的读取错误作废，再读一次（CLI 第一次没就绪时不会一直卡在错误，#274 审查）
+		s.route = route
+		key := route
+		if key == "" {
+			key = "_summary"
+		}
+		delete(s.errs, key)
+	}
 	s.tabs(c, h, route)
 	switch route {
 	case "supports", "memories", "idols", "affection", "game_settings", "formations":
@@ -540,6 +551,9 @@ func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
 	l := s.load(h, kind, false)
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		meta := "读取中…"
+		if l == nil && s.errs[kind] != "" {
+			meta = "读取失败" // 和下面的出错块一致（#274 审查）
+		}
 		if l != nil {
 			meta = fmt.Sprintf("共 %d 条", len(l.Items))
 			if l.ScannedAt != nil {
@@ -610,6 +624,20 @@ func (s *state) settingsFix(c *ui.Context, h plugin.Host, items []map[string]any
 	})
 }
 
+var scanVerb = map[string]string{"scan-supports": "扫支援卡", "scan-memories": "扫回忆", "scan-idols": "扫偶像卡", "scan-account": "读数值", "check-settings": "检查"}
+
+// lastScan 是扫描页每行的「上次 11-29 扫过（3 天前）」（概况读到过才有）。
+func (s *state) lastScan(job string) string {
+	kind := map[string]string{"scan-supports": "supports", "scan-memories": "memories", "scan-idols": "idols"}[job]
+	if kind == "" || s.sum == nil {
+		return ""
+	}
+	if info, ok := s.sum.Kinds[kind]; ok && info.ScannedAt != nil {
+		return "上次 " + shortDate(*info.ScannedAt) + " 扫过"
+	}
+	return "还没扫过"
+}
+
 var scans = [][3]string{
 	{"scan-supports", "扫描支援卡", "读取支援卡等级与突破"},
 	{"scan-memories", "扫描回忆", "读取技能卡、属性与能力（开启增量扫描时仅补扫新增）"},
@@ -619,7 +647,12 @@ var scans = [][3]string{
 }
 
 func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
-	kit.Note(c, "扫描仅读取游戏画面，不修改数据。")
+	s.loadSum(h) // 每行写上次哪天扫过
+	live := h.LiveJob() != ""
+	kit.Note(c, "扫描只读游戏画面，不改数据。开始前让游戏停在首页。")
+	if live { // 点不了要写原因（改后 critique P1）
+		kit.Note(c, "有任务在跑，跑完再扫描。")
+	}
 	// 设计 5.7：一键全收集（首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆 12 组全读），放在最上面
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 		ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
@@ -627,7 +660,7 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, "按顺序扫描首页数值、偶像卡、支援卡、编成与回忆（约 30 分钟，支持中途停止并保留已扫结果）。")
 		})
 		ui.Spacer(c)
-		if kit.Primary(c, "一键全收集").Key("scan-collect-all").Label("一键全收集").Clicked() {
+		if kit.PrimaryOff(c, "一键全收集", live).Key("scan-collect-all").Label("一键全收集").Clicked() && !live {
 			h.RunArgs("一键全收集", []string{"run", "start", "collect-all"})
 		}
 	})
@@ -635,10 +668,15 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 			ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 				ui.Text(c, sc[1]).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
-				kit.Note(c, sc[2])
+				note := sc[2]
+				if when := s.lastScan(sc[0]); when != "" {
+					note += "。" + when
+				}
+				kit.Note(c, note)
 			})
 			ui.Spacer(c)
-			if kit.Secondary(c, "开始扫描").Key("scan-" + sc[0]).Label(sc[1]).Clicked() {
+			// 按钮写做什么（改后 critique P1：原来五个都叫「开始扫描」）
+			if kit.Secondary(c, scanVerb[sc[0]]).Key("scan-"+sc[0]).Label(sc[1]).Disabled(live).Clicked() && !live {
 				h.RunArgs(sc[1], []string{"run", "start", sc[0]})
 			}
 		})
@@ -655,25 +693,20 @@ func (s *state) searchPanel(c *ui.Context, h plugin.Host) {
 			submit = true
 		}
 	})
-	if submit && !s.searching && strings.TrimSpace(s.query) != "" {
-		q := strings.TrimSpace(s.query)
-		s.searched, s.searching, s.searchErr = q, true, ""
-		h.Go(func() func() {
-			var d struct {
-				Items []map[string]any `json:"items"`
-			}
-			err := h.Call(context.Background(), []string{"catalog", "search", q, "--lang", "zh"}).Decode(&d)
-			return func() {
-				s.searching, s.results = false, d.Items
-				if err != nil { // 出错不说成「未找到」（11-30 critique）
-					s.results, s.searchErr = nil, err.Error()
-				}
-			}
-		})
+	if submit && strings.TrimSpace(s.query) != "" {
+		if s.searching { // 搜索中又提交：记下，这次搜完接着搜（#274 审查：原来静默丢掉）
+			s.pendingQ = strings.TrimSpace(s.query)
+		} else {
+			s.search(h, strings.TrimSpace(s.query))
+		}
 	}
 	switch {
 	case s.searching:
 		kit.Loading(c, "正在搜「"+s.searched+"」…")
+		if s.pendingQ != "" && s.pendingQ != s.searched {
+			kit.Note(c, "搜完接着搜「"+s.pendingQ+"」")
+		}
+		return // 搜索中不画上一次的结果（#274 审查）
 	case s.searchErr != "":
 		kit.Callout(c, "search-err", kit.CalloutBad, "搜索出错", s.searchErr, false, kit.Act{Label: "去更新资料库", Do: func() { h.OpenPanel("settings", "env") }})
 	case s.searched != "" && len(s.results) == 0:
@@ -692,6 +725,26 @@ func (s *state) searchPanel(c *ui.Context, h plugin.Host) {
 	}
 }
 
+// search 搜一个词；搜完如果搜索中又提交过新词，接着搜它。
+func (s *state) search(h plugin.Host, q string) {
+	s.searched, s.searching, s.searchErr, s.results, s.pendingQ = q, true, "", nil, ""
+	h.Go(func() func() {
+		var d struct {
+			Items []map[string]any `json:"items"`
+		}
+		err := h.Call(context.Background(), []string{"catalog", "search", q, "--lang", "zh"}).Decode(&d)
+		return func() {
+			s.searching, s.results = false, d.Items
+			if err != nil { // 出错不说成「未找到」（11-30 critique）
+				s.results, s.searchErr = nil, err.Error()
+			}
+			if next := s.pendingQ; next != "" && next != q {
+				s.search(h, next)
+			}
+		}
+	})
+}
+
 type summary struct {
 	Account *struct {
 		PLv   *int `json:"plv"`
@@ -706,7 +759,8 @@ type summary struct {
 }
 
 // overview 是资料库概况：账号数值一行 + 三类库存各一行（点进列表）；库存全空时给扫描按钮（11-30 critique：原来两行字、没有下一步）。
-func (s *state) overview(c *ui.Context, h plugin.Host) {
+// loadSum 读概况（账号数值和三类库存扫到哪天）；读过、在读、出过错（等重试）都不再读。
+func (s *state) loadSum(h plugin.Host) {
 	if s.lists["_summary"] == nil && !s.loading["_summary"] && s.errs["_summary"] == "" {
 		s.loading["_summary"] = true
 		h.Go(func() func() {
@@ -723,6 +777,10 @@ func (s *state) overview(c *ui.Context, h plugin.Host) {
 			}
 		})
 	}
+}
+
+func (s *state) overview(c *ui.Context, h plugin.Host) {
+	s.loadSum(h)
 	if e := s.errs["_summary"]; e != "" {
 		kit.Callout(c, "summary-err", kit.CalloutBad, "读不到库存", e, false, kit.Act{Label: "重试", Do: func() { delete(s.errs, "_summary") }})
 		return
@@ -754,7 +812,7 @@ func (s *state) overview(c *ui.Context, h plugin.Host) {
 			info, ok := d.Kinds[k]
 			value, route := "没扫描过 · 去扫描", "scan"
 			if ok && info.ScannedAt != nil {
-				value, route = fmt.Sprintf("%d 张 · %s 扫过", info.Count, shortDate(*info.ScannedAt)), k
+				value, route = fmt.Sprintf("%d 张 · %s 扫过%s", info.Count, shortDate(*info.ScannedAt), ago(h, *info.ScannedAt)), k
 			}
 			if kit.RowButton(c, "summary-"+k, kindName[k]+"："+value, false).Padding(kit.S3, kit.S3).Children(func() {
 				ui.Text(c, kindName[k]).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Width(64).Shrink(0)
@@ -765,6 +823,25 @@ func (s *state) overview(c *ui.Context, h plugin.Host) {
 			}
 		}
 	})
+}
+
+// ago 是「（3 天前）」；一周以上写「（12 天前，可以重扫了）」（改后 critique P1：只写日期看不出旧没旧）。读不出日期时为空。
+func ago(h plugin.Host, scanned string) string {
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", scanned, h.Now().Location())
+	if err != nil {
+		return ""
+	}
+	y, m, d := h.Now().Date()
+	days := int(time.Date(y, m, d, 0, 0, 0, 0, h.Now().Location()).Sub(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())).Hours() / 24)
+	switch {
+	case days <= 0:
+		return "（今天）"
+	case days == 1:
+		return "（昨天）"
+	case days >= 7:
+		return fmt.Sprintf("（%d 天前，可以重扫了）", days)
+	}
+	return fmt.Sprintf("（%d 天前）", days)
 }
 
 // accountLine 是首页数值一行（「PLv 52 · AP 120/150」），没读过时说一声。

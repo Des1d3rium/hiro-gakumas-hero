@@ -31,6 +31,8 @@ type Host struct {
 	Busy_    bool            // 助手正在回复
 	Pending_ bool            // 有确认卡在等 / 正在确认
 	OnGo     func()          // 每次 Go 之前调（测试里模拟「过了一会儿」状态变了）
+	Hold     bool            // Go 的活先排着不跑（测「进行中」的样子），Release 再跑
+	held     []func() func()
 	HomeDir  string
 	At       time.Time
 }
@@ -72,8 +74,24 @@ func (h *Host) Go(work func() func()) {
 	if h.OnGo != nil {
 		h.OnGo()
 	}
+	if h.Hold {
+		h.held = append(h.held, work)
+		return
+	}
 	if apply := work(); apply != nil {
 		apply()
+	}
+}
+
+// Release 跑完 Hold 时排着的活（按顺序），并取消 Hold。
+func (h *Host) Release() {
+	h.Hold = false
+	held := h.held
+	h.held = nil
+	for _, work := range held {
+		if apply := work(); apply != nil {
+			apply()
+		}
 	}
 }
 func (h *Host) Ask(text string)                    { h.Asked = append(h.Asked, text) }
