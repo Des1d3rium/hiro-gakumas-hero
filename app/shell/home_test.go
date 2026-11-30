@@ -241,3 +241,38 @@ func TestHomeSetupProbing(t *testing.T) {
 		t.Errorf("检测中不能再点：%d", f.probed)
 	}
 }
+
+// 11-30 改后 critique 第 3 轮：标题随状态换，状态行第三项写有没有任务在跑；没连上的那项标「未连接」，老用户掉线不像新手引导。
+func TestHomeTitleAndTaskByState(t *testing.T) {
+	done := fmt.Sprintf(`{"current":null,"recent":[{"id":"j5","kind":"hajime","state":"done","summary":"初","started_at":%d,"ended_at":%d}]}`, at(3*time.Hour), at(2*time.Hour))
+	cases := []struct {
+		name string
+		f    *homeFx
+		want []string
+		not  []string
+	}{
+		{"第一次用", &homeFx{}, []string{"先把游戏连上", "开始前还差这几步", "未连接", "没有任务在跑"}, nil},
+		{"老用户掉线", &homeFx{status: done}, []string{"游戏没连上", "未连接"}, []string{"开始前还差这几步"}},
+		{"空闲", &homeFx{gameOK: true, status: done}, []string{"制作人，今天也来培育吧", "没有任务在跑"}, nil},
+		{"在跑", &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(12*time.Minute))},
+			[]string{"任务进行中", "运行中 · 12 分钟"}, []string{"没有任务在跑"}},
+		{"出错", &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j6","kind":"daily","state":"failed","started_at":%d,"ended_at":%d}]}`, at(time.Hour), at(time.Hour))},
+			[]string{"上一局没做完", "上一局出错停下了"}, nil},
+	}
+	for _, c := range cases {
+		a, run, _, tt := c.f.app(t)
+		a.PollJobs()
+		run.Drain()
+		tt.Frame()
+		for _, s := range c.want {
+			if !tt.HasText(s) {
+				t.Errorf("%s：没有 %q：%q", c.name, s, tt.Texts())
+			}
+		}
+		for _, s := range c.not {
+			if tt.HasText(s) {
+				t.Errorf("%s：不该有 %q", c.name, s)
+			}
+		}
+	}
+}

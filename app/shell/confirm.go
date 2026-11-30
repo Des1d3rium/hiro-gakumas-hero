@@ -154,8 +154,13 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 		e.Subtitle = src
 	}
 	busy := a.ui.resolving[p.ID]
-	ui.Column(c).MaxWidth(560).Radius(kit.R20).Background(kit.CardBg).Border(1, kit.Warn).Clip().
-		Shadow(0, 8, 28, 0, ui.RGBA(120, 60, 10, 0.08)).Children(func() {
+	frame := ui.Column(c).MaxWidth(560).Radius(kit.R20).Background(kit.CardBg).Clip()
+	if a.ui.inModal { // 页面上的确认框：弹窗本身就是框，卡不再描边、加阴影（卡里套卡，11-30 critique）
+		frame = frame.Radius(kit.R16).Background(ui.Transparent)
+	} else {
+		frame = frame.Border(1, kit.Warn).Shadow(0, 8, 28, 0, ui.RGBA(120, 60, 10, 0.08))
+	}
+	frame.Children(func() {
 		ui.Row(c).Gap(14).Padding(16).AlignItems(ui.Center).Gradient(kit.ConfirmHeadFrom, kit.ConfirmHeadTo, 90).Children(func() {
 			if e.Art != "" {
 				kit.Thumb(c, e.Art, 72, 72, 14)

@@ -129,6 +129,7 @@ func (a *App) homeModel() *HomeModel {
 		}
 	}
 
+	defer homeTitleAndTask(m)
 	switch {
 	case a.live != "":
 		m.State = HomeRunning
@@ -279,4 +280,32 @@ func (a *App) homeFailed(now time.Time) *HomeAlert {
 			a.homeSeen[j.ID] = true
 		}})
 	return al
+}
+
+// homeTitleAndTask 按状态写标题和状态行的「任务」一项（11-30 改后 critique 第 3 轮：标题和状态无关、看不出有没有任务在跑）。
+func homeTitleAndTask(m *HomeModel) {
+	idle := HomeCheck{Name: "任务", Value: "没有任务在跑", OK: true}
+	switch m.State {
+	case HomeSetup:
+		m.Title = "先把游戏连上"
+		if len(m.Recent) > 0 {
+			m.Title = "游戏没连上"
+		}
+		m.Task = idle
+	case HomeRunning:
+		m.Title = "任务进行中"
+		v := "运行中"
+		if m.Live != nil && m.Live.Elapsed != "" {
+			v += " · " + m.Live.Elapsed
+		}
+		m.Task = HomeCheck{Name: "任务", Value: v, OK: true, Dot: kit.Brand}
+	case HomeFailed:
+		m.Title = "上一局没做完"
+		m.Task = HomeCheck{Name: "任务", Value: "上一局出错停下了", OK: true, Dot: kit.Bad}
+	case HomePending:
+		m.Title = "有事等你确认"
+		m.Task = HomeCheck{Name: "任务", Value: "等你确认", OK: true, Dot: kit.Warn}
+	default:
+		m.Task = idle
+	}
 }

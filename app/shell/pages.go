@@ -366,7 +366,7 @@ func (a *App) pageConfirm(c *ui.Context) {
 	p, _ := pendingOf(card)
 	open := true
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(600).MaxHeight(720).Children(func() {
+		ui.Column(c).Width(560).MaxHeight(720).Children(func() { // 和确认卡同宽（卡最大 560），不留偏左的空
 			a.ui.inModal = true
 			ui.Scroll(c).Children(func() { a.confirmCard(c, m, card) })
 			a.ui.inModal = false

@@ -28,8 +28,9 @@ type HomeCheck struct {
 	OK     bool
 	Fix    string // 没好时能点的下一步（检测连接 / 去填 Key）
 	DoFix  func()
-	Option bool // 可以先不弄（AI 模型：不填也能按规则打）
-	Busy   bool // 正在检测：下一步灰掉写「检测中…」
+	Option bool     // 可以先不弄（AI 模型：不填也能按规则打）
+	Busy   bool     // 正在检测：下一步灰掉写「检测中…」
+	Dot    ui.Color // 色点（不给时按 OK / Option 定：绿 / 灰 / 红）
 }
 
 // HomeIdol 是首页的主角偶像：在跑的那局，或者上一局。
@@ -82,6 +83,7 @@ type HomeModel struct {
 	Title  string   // 制作人，今天也来培育吧
 	Chips  []string // PLv 65 / AP 87/100 / 本月 约 ¥3.24
 	Checks []HomeCheck
+	Task   HomeCheck // 第三项：有没有任务在跑（空闲 / 运行中 · N 分钟 / 上一局出错 / 等你确认）
 	Idol   HomeIdol
 	Live   *HomeLive
 	Alert  *HomeAlert
@@ -107,6 +109,9 @@ func homeCheckRow(c *ui.Context, key string, ch HomeCheck) {
 		dot = kit.Ink3
 	case !ch.OK:
 		dot, val = kit.Bad, kit.Ink
+	}
+	if ch.Dot != (ui.Color{}) {
+		dot = ch.Dot
 	}
 	ui.Row(c).Key(key).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(8, 8).Radius(4).Background(dot).Shrink(0)
@@ -268,8 +273,11 @@ func homeSetupList(c *ui.Context, m *HomeModel) {
 			ui.Row(c).Key(fmt.Sprintf("home-setup-%d", i)).Gap(kit.S4).AlignItems(ui.Center).Padding(kit.S4, kit.S5).
 				BorderColor(kit.Line).BorderWidth(map[bool]float32{true: 0, false: kit.Hair}[i == 0], 0, 0, 0).Children(func() {
 				bg, fg, mark := kit.Surface2, kit.Ink2, fmt.Sprint(i+1)
-				if ch.OK {
+				switch {
+				case ch.OK:
 					bg, fg, mark = kit.GoodT, kit.Good, "✓"
+				case !ch.Option: // 必须先弄好的：红圈
+					bg, fg = kit.BadT, kit.Bad
 				}
 				ui.Column(c).Size(28, 28).Radius(14).Background(bg).Center().Shrink(0).Children(func() {
 					ui.Text(c, mark).FontSize(kit.FSmall).FontWeight(700).TextColor(fg)
@@ -279,7 +287,12 @@ func homeSetupList(c *ui.Context, m *HomeModel) {
 					if ch.Option && !ch.OK {
 						name += "（可以先跳过）"
 					}
-					ui.Text(c, name).FontSize(kit.FBody).FontWeight(650).TextColor(kit.Ink)
+					ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, name).FontSize(kit.FBody).FontWeight(650).TextColor(kit.Ink)
+						if !ch.OK && !ch.Option && !ch.Busy {
+							kit.Tag(c, "未连接", kit.Bad, kit.BadT)
+						}
+					})
 					ui.Text(c, ch.Value).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(2).Ellipsis("…")
 				})
 				if !ch.OK && ch.Fix != "" {
@@ -309,17 +322,23 @@ func drawHome(c *ui.Context, m *HomeModel) {
 			ui.Text(c, m.Title).FontSize(kit.FTitle).FontWeight(700).TextColor(kit.Ink)
 			homeChips(c, m.Chips)
 		})
-		// 准备状态一行排开（第一次用时下面的清单已经逐项写了，不重复）
-		if m.State != HomeSetup {
-			ui.Row(c).Gap(kit.S6).Wrap().Padding(kit.S3, kit.S5).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line).Children(func() {
-				for i, ch := range m.Checks {
+		// 准备状态一行排开：游戏、AI 模型、任务（第一次用时游戏和模型在下面的清单里逐项写，这里只写任务）
+		checks := append(append([]HomeCheck{}, m.Checks...), m.Task)
+		if m.State == HomeSetup {
+			checks = []HomeCheck{m.Task}
+		}
+		ui.Row(c).Gap(kit.S6).Wrap().Padding(kit.S3, kit.S5).Radius(kit.R12).Background(kit.CardBg).Border(kit.Hair, kit.Line).Children(func() {
+			for i, ch := range checks {
+				if ch.Name != "" {
 					homeCheckRow(c, fmt.Sprintf("home-check-%d", i), ch)
 				}
-			})
-		}
+			}
+		})
 		switch m.State {
 		case HomeSetup:
-			kit.Section(c, "开始前还差这几步")
+			if len(m.Recent) == 0 { // 老用户只是游戏没开：标题已经写了「游戏没连上」，不再像新手引导
+				kit.Section(c, "开始前还差这几步")
+			}
 			homeSetupList(c, m)
 		case HomeRunning:
 			if m.Live != nil {
