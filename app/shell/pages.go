@@ -281,6 +281,12 @@ func (a *App) pageBody(c *ui.Context) {
 			})
 		})
 	})
+	if p != nil && p.ActionBar != nil {
+		ui.Column(c).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(kit.S3, kit.S7).Background(kit.Bg).
+			BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(width).Children(func() { p.ActionBar(c, a, a.ui.pageRoute) })
+		})
+	}
 }
 
 // HomeAction 是首页「常用」里的一个按钮。

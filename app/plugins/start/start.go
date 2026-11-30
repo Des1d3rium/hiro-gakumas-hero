@@ -226,6 +226,14 @@ func New() *plugin.Plugin {
 			}
 			s.panel(c, h)
 		},
+		// 「开始」「开始日常」钉在页面底部：偶像列表、日常清单再长也不用滚到底才能点（11-30 改后 critique P1）
+		ActionBar: func(c *ui.Context, h plugin.Host, route string) {
+			if route == "daily" {
+				s.dailyBar(c, h)
+				return
+			}
+			s.startBar(c, h)
+		},
 		OnJobEnd: func(_ plugin.Host, _ string, v *plugin.JobView) {
 			if v != nil && v.Job != nil && v.Job.Kind == "scan-idols" {
 				s.pick.Reload() // 扫完偶像卡：下次画面板重读列表（原来只读一次，要重开程序才看得到）
@@ -543,8 +551,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
 	}
 	// 顺序：模式 → 偶像卡 → 阶段 / 难度 → 更多设置（11-30 critique：最关键的「选偶像卡」原来排在最后，一次摊开 7 个决定）
-	needIdol := (produce && !s.resume) || m.id == "tower" || (m.id == "hajime" && s.farm)
-	if needIdol {
+	if s.needIdol() {
 		s.pick.Draw(c, h, "start")
 	}
 	if m.id == "hif" {
@@ -587,6 +594,18 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			})
 		})
 	}
+}
+
+// needIdol：这一模式要不要选偶像卡（新开的培育、偶像之路、刷回忆；接着打不用）。
+func (s *state) needIdol() bool {
+	id := modes[s.mode].id
+	produce := id == "hif" || id == "hajime" || id == "nia"
+	return (produce && !s.resume) || id == "tower" || (id == "hajime" && s.farm)
+}
+
+// startBar 是开局页底部钉住的那一行：这一局是什么（或为什么开始不了）+「开始」。
+func (s *state) startBar(c *ui.Context, h plugin.Host) {
+	needIdol := s.needIdol()
 	args, label := s.args()
 	live := h.LiveJob() != ""
 	ready := args != nil && !live
@@ -647,9 +666,21 @@ func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
 		}
 	}
 	s.dailyChecklist(c, h)
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0, 0, 0).Children(func() {
+}
+
+// dailyBar 是日常页底部钉住的那一行：点不了时写原因 +「开始日常」。
+func (s *state) dailyBar(c *ui.Context, h plugin.Host) {
+	n, live := len(s.dailyChosen()), h.LiveJob() != ""
+	off := n == 0 || live
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Spacer(c)
-		if kit.Primary(c, "开始日常").Key("daily-go").Disabled(len(s.dailyChosen()) == 0 || h.LiveJob() != "").Clicked() {
+		switch {
+		case live:
+			ui.Text(c, "有任务在跑，跑完再开始").FontSize(kit.FNote).TextColor(kit.Ink2)
+		case n == 0:
+			ui.Text(c, "至少勾选一项").FontSize(kit.FNote).TextColor(kit.Ink2)
+		}
+		if kit.PrimaryOff(c, "开始日常", off).Key("daily-go").Clicked() && !off {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})

@@ -87,6 +87,7 @@ type state struct {
 	plan     *Summary
 	loading  bool
 	err      string
+	noPlan   bool // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
 	scenario int
 	modeSet  bool // 编成页的模式已经按读到的方案定过（或用户自己选过）：不再跟着方案改
 	attr     int  // 0 自动 1 Vo 2 Da 3 Vi
@@ -433,14 +434,19 @@ func (s *state) load(h plugin.Host) {
 	s.loading = true
 	h.Go(func() func() {
 		var p Summary
-		err := h.Call(context.Background(), []string{"plan", "show"}).Decode(&p)
+		r := h.Call(context.Background(), []string{"plan", "show"})
+		err := r.Decode(&p)
 		return func() {
 			s.loading = false
+			if !r.OK && r.Error != nil && r.Error.Code == "no_plan" {
+				s.err, s.plan, s.noPlan = "", nil, true
+				return
+			}
 			if err != nil {
 				s.err = err.Error()
 				return
 			}
-			s.err, s.plan = "", &p
+			s.err, s.plan, s.noPlan = "", &p, false
 			if !s.modeSet && p.Mode != "" {
 				// 模式缺省跟着现在的方案走（自检：原来缺省是初，H.I.F 用户不改就点「重新生成」会出一份初的）
 				for i, x := range scenarios {
@@ -495,11 +501,11 @@ func (s *state) setInputs(c *ui.Context, h plugin.Host) {
 }
 
 func (s *state) panel(c *ui.Context, h plugin.Host) {
-	if s.plan == nil && s.err == "" {
+	if s.plan == nil && s.err == "" && !s.noPlan {
 		s.load(h)
 	}
 	// 顺序（11-30 critique：看方案、生成、写入三件事平铺，模式在最下面、主按钮首屏看不到）：
-	// 模式 → 当前方案（或空状态 / 出错）→ 生成（参数收进「生成设置」）→ 写入游戏
+	// 模式 → 当前方案 + 写入游戏（或空状态 / 出错）→ 生成（参数收进「生成设置」）→ 游戏里的编成位
 	names := make([]string, len(scenarios))
 	for i, x := range scenarios {
 		names[i] = x[1]
@@ -511,7 +517,10 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		s.modeSet = true
 	}
 	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
+	sc := scenarios[s.scenario][0]
 	switch {
+	case s.noPlan: // 还没生成过：说清楚下一步，主按钮是下面的「生成方案」（不在这里再放一个橙色按钮）
+		kit.EmptyState(c, "plan-empty", "还没有编成方案", "选一张偶像卡，点下面的「生成方案」：按排行榜推荐率配好支援卡和回忆，再写入游戏。")
 	case s.err != "":
 		kit.Callout(c, "plan-err", kit.CalloutBad, "没读到编成方案", s.err, false, kit.Act{Label: "再读一次", Do: func() {
 			s.err = ""
@@ -528,6 +537,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 				s.load(h)
 			}
 		})
+		s.writeBlock(c, h, sc) // 有方案时下一步就是写入：紧跟在方案下面，不放页底（11-30 改后 critique P1）
 	}
 	has := s.plan != nil
 	kit.Section(c, map[bool]string{true: "重新生成方案", false: "生成编成方案"}[has])
@@ -603,27 +613,26 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if s.genErr != "" {
 		ui.Text(c, s.genErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
-	kit.Section(c, "写入游戏（"+scenarios[s.scenario][1]+"）")
-	sc := scenarios[s.scenario][0]
-	ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
-		if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").Clicked() {
-			h.RunArgs("读取 "+scenarios[s.scenario][1]+" 编成位", []string{"run", "start", "scan-formations", "--scenario", sc})
-		}
-		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
-			h.RunArgs("对比 "+scenarios[s.scenario][1]+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
-		}
-		var w ui.Element
-		if s.plan != nil {
-			w = kit.Primary(c, "写入游戏")
-		} else { // 没方案时不抢主按钮（11-30 critique：没方案时它是页面唯一的橙色按钮）
-			w = kit.Secondary(c, "写入游戏")
-		}
-		if w.Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
+	kit.Section(c, "游戏里的编成位（"+scenarios[s.scenario][1]+"）")
+	if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").AlignSelf(ui.Start).Clicked() {
+		h.RunArgs("读取 "+scenarios[s.scenario][1]+" 编成位", []string{"run", "start", "scan-formations", "--scenario", sc})
+	}
+	s.mySlots(c, h, sc, scenarios[s.scenario][1])
+}
+
+// writeBlock 是方案下面的「写入游戏」：对比差异、写入（主按钮）、编成名。只在有方案时画。
+func (s *state) writeBlock(c *ui.Context, h plugin.Host, sc string) {
+	name := scenarios[s.scenario][1]
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("plan-write").Children(func() {
+		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入"+name+"的编成位").Disabled(CheckName(s.name) != "").Clicked() && CheckName(s.name) == "" {
 			args := []string{"run", "start", "write-formation", "--scenario", sc}
 			if n := strings.TrimSpace(s.name); n != "" {
 				args = append(args, "--name="+n) // 一个参数：「-」开头的名字不会被 argparse 当成选项（#213 review）
 			}
-			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", args)
+			h.RunArgs("写入 "+name+" 编成", args)
+		}
+		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
+			h.RunArgs("对比 "+name+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
 		}
 	})
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Key("plan-name").Children(func() {
@@ -634,7 +643,6 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 	}
 	kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
-	s.mySlots(c, h, sc, scenarios[s.scenario][1])
 }
 
 // genSummary 是「生成设置」收起时写在标题后面的一句（主属性、SP、编成号）。

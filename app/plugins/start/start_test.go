@@ -152,7 +152,7 @@ func TestExplainOtherKinds(t *testing.T) {
 
 func TestPanelStartsWithChosenIdol(t *testing.T) {
 	h, p := host(), New()
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestIdolPickerShowsChineseName(t *testing.T) {
 	h, p := host(), New()
 	h.Resp["catalog lookup"] = hiroapi.Result{OK: true, Data: []byte(`{"items":{"i_card-skin-kcna-3-0099":{"kind":"idols","name":"【荆棘之路】仓本千奈","rarity":"SSR","asset":"idol-i_card-kcna-3-0099"}}}`)}
 	h.Resp["info idols"] = hiroapi.Result{OK: true, Data: []byte(`{"items":[{"id":"i_card-skin-kcna-3-0099","name":"【ガラクタロード】倉本千奈","rarity":"SSR"}]}`)}
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestIdolPickerShowsChineseName(t *testing.T) {
 
 func TestScanIdolsEndReloadsList(t *testing.T) {
 	h, p := host(), New()
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +638,7 @@ func TestExplainHajimeLegend(t *testing.T) {
 func TestStartPagePolish(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 900, 1400)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 900, 1400)
 	tt.Frame()
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
@@ -658,5 +658,28 @@ func TestStartPagePolish(t *testing.T) {
 	_ = plugintest.ClickButton(tt, "开始")
 	if len(h.RunArgs_) != 0 {
 		t.Errorf("有任务在跑不能开始：%v", h.RunArgs_)
+	}
+}
+
+// 改后 critique P1：「开始」「开始日常」钉在页面底部，窗口再矮也不用滚到底；日常一项没勾时写原因、点不动。
+func TestStartButtonsPinned(t *testing.T) {
+	h, p := host(), New()
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 420)
+	tt.Frame()
+	if a, ok := tt.AccessByRole(ui.RoleButton, "开始"); !ok || a.Bounds.Y+a.Bounds.H > 420 {
+		t.Errorf("开局页：「开始」要在窗口里：%v %v", ok, a.Bounds)
+	}
+	td := ui.NewTester(plugintest.PageView(p, h, "daily"), 560, 360)
+	td.Frame()
+	a, ok := td.AccessByRole(ui.RoleButton, "开始日常")
+	if !ok || a.Bounds.Y+a.Bounds.H > 360 {
+		t.Fatalf("日常页：「开始日常」要在窗口里：%v %v", ok, a.Bounds)
+	}
+	if err := td.Click("全不选"); err != nil {
+		t.Fatal(err)
+	}
+	td.Frame()
+	if a, _ := td.AccessByRole(ui.RoleButton, "开始日常"); !a.Disabled || !td.HasText("至少勾选一项") {
+		t.Errorf("一项没勾：点不动、写原因：%v %q", a.Disabled, td.Texts())
 	}
 }

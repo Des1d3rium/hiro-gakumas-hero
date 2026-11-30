@@ -124,8 +124,11 @@ type Plugin struct {
 	// Panel 画侧边面板的一页；route 是插件自己的子页（"" 为首页）。
 	Panel func(c *ui.Context, h Host, route string)
 	// Page 是页面模式（整页、更宽）下的画法，可选；没有就用 Panel。
-	Page     func(c *ui.Context, h Host, route string)
-	Settings func(c *ui.Context, h Host)
+	Page func(c *ui.Context, h Host, route string)
+	// ActionBar 是钉在这一页底部、不随内容滚动的一行（开局、日常的「开始」），可选：
+	// 页面模式和对话右侧面板都画在滚动区下面，内容再长主按钮也在眼前（11-30 改后 critique）。
+	ActionBar func(c *ui.Context, h Host, route string)
+	Settings  func(c *ui.Context, h Host)
 	// Starters 是新对话页的引导卡（按最近几局等生成；view 里每帧调用，要快，慢的东西自己缓存）。
 	Starters func(h Host) []Starter
 	// Greeting 是新对话页问候语下面那行小字里的一段（「PLv 52 · AP 120/150」），没有返回 ""。

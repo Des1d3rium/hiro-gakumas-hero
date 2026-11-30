@@ -434,7 +434,7 @@ func TestLiveJobStartersAndDailyPanel(t *testing.T) {
 	if st[0].Action != "任务进行中，跑完再开始" || st[1].Action != "任务进行中，可先勾选" {
 		t.Errorf("卡上要写任务进行中：%q %q", st[0].Action, st[1].Action)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "daily") }, 900, 1400)
+	tt := ui.NewTester(plugintest.PageView(p, h, "daily"), 900, 1400)
 	tt.Frame()
 	if !tt.HasText("开始日常") {
 		t.Fatalf("日常页：%q", tt.Texts())

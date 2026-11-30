@@ -221,7 +221,7 @@ func polishResp(fx polishFx, frame string, sprite func(string) string) func(args
 				`{"id":"s_card-2-0001","name":"一緒に行こう！","rarity":"SSR","attr":"Vo","level":50},{"id":"s_card-3-0012","name":"放課後の約束","rarity":"SSR","attr":"Da","level":45},{"id":"s_card-3-0027","name":"止まらないドキドキ","rarity":"SR","attr":"Vi","level":40}]}`)
 		case key == "plan show":
 			if fx.empty {
-				return hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "not_found", Message: "还没有编成方案"}}
+				return hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}} // 和 CLI 一样（cmd_plan.py）
 			}
 			return okJSON(`{"created":"2026-11-29 20:00","idol":{"id":"i_card-skin-ttmr-3-0012","name":"月村手毬"},"main_attr":"Vo","support":{"set":2,"own":[{"id":"s_card-2-0001","name":"一緒に行こう！","attr":"Vo","level":50,"why":["Vo 主力"]},{"id":"s_card-3-0012","name":"放課後の約束","attr":"Vo","level":50,"why":["集中"]},{"id":"s_card-3-0027","name":"止まらないドキドキ","attr":"Da","level":45,"why":[]},{"id":"s_card-3-0044","name":"集中タイム","attr":"Vo","level":60,"why":[]},{"id":"s_card-3-0070","name":"光に向かって","attr":"Vi","level":50,"why":[]}],"rental":{"id":"s_card-3-0000","name":"あなたにも作ってあげる！","attr":"Vo","estimated":true}},"memory":{"set":1,"chosen":[{"name":"アイドル宣言","upgrade":1,"timing":"start"},{"name":"成長痛","upgrade":0,"timing":"mid"},{"name":"仕切り直し","upgrade":1,"timing":"mid"},{"name":"輝くキミへ","upgrade":1,"timing":"final"}]},"notes":["主属性按初定 Vo"]}`)
 		case strings.HasPrefix(key, "info idols"):

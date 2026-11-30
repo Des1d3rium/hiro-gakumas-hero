@@ -271,7 +271,7 @@ func TestReplanModeFollowsCurrentPlan(t *testing.T) {
 			got = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(got, "--mode hif") || !tt.HasText("写入游戏（H.I.F）") {
+	if !strings.Contains(got, "--mode hif") || !tt.HasText("游戏里的编成位（H.I.F）") {
 		t.Errorf("模式没跟着方案：%q", got)
 	}
 }
@@ -289,5 +289,42 @@ func TestPlanPagePolish(t *testing.T) {
 	}
 	if !tt.HasText("生成方案") || !tt.HasText("先在上面选一张偶像卡") {
 		t.Errorf("没方案时主按钮是生成方案、写原因：%q", tt.Texts())
+	}
+}
+
+// 改后 critique P1：还没生成过方案（CLI 的 no_plan）是空状态，引导去生成，不画成红色出错、不给「再读一次」；
+// 没方案时没有「写入游戏」，有方案时「写入游戏」紧跟在方案下面（在「重新生成方案」之前）。
+func TestPlanEmptyStateAndWriteNextToPlan(t *testing.T) {
+	h := plugintest.New(map[string]string{"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}}
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("还没有编成方案") || tt.HasText("没读到编成方案") || tt.HasText("再读一次") {
+		t.Errorf("没方案是空状态，不是出错：%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "写入游戏"); ok {
+		t.Error("没方案时不给「写入游戏」")
+	}
+	n := 0
+	for _, c := range h.Calls {
+		if strings.Join(c, " ") == "plan show" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("没方案时不要每帧重读：读了 %d 次", n)
+	}
+
+	h2 := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	p2 := New()
+	tt2 := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p2.Panel(c, h2, "") }), 900, 3000)
+	tt2.Frame()
+	tt2.Frame()
+	w, ok1 := tt2.AccessByRole(ui.RoleButton, "写入游戏")
+	g, ok2 := tt2.Find("重新生成方案")
+	if !ok1 || !ok2 || w.Bounds.Y > g.Y {
+		t.Errorf("有方案时「写入游戏」紧跟方案（在重新生成之前）：%v %v", w.Bounds, g)
 	}
 }
