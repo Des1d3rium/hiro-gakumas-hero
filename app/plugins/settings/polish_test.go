@@ -151,6 +151,13 @@ func TestWizardKeyURLOpens(t *testing.T) {
 	if tt.HasText("已复制") {
 		t.Errorf("换服务商后不该还写已复制：%q", tt.Texts())
 	}
+	if err := plugintest.ClickButton(tt, ProviderLabel("deepseek")); err != nil { // 再换回来：也是没复制过的样子
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已复制") {
+		t.Errorf("换回原来的服务商也不该还写已复制：%q", tt.Texts())
+	}
 }
 
 // 没装游戏数据才出提示块，下一步按能不能装写准；装了不出。
