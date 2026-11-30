@@ -633,3 +633,30 @@ func TestExplainHajimeLegend(t *testing.T) {
 		t.Errorf("解读 %+v", e)
 	}
 }
+
+// 11-30 界面美化：开局页「考试出牌」「刷回忆」收进「更多设置」（收起时写摘要）；有任务在跑时「开始」灰掉、写原因。
+func TestStartPagePolish(t *testing.T) {
+	h, p := host(), New()
+	h.HomeDir = t.TempDir()
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 900, 1400)
+	tt.Frame()
+	if err := tt.Click("初"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("更多设置 · 考试出牌：") || tt.HasText("BAD 育成刷回忆（目标评价 B）") {
+		t.Errorf("收起时写摘要、不摊开选项：%q", tt.Texts())
+	}
+	if !tt.HasText("先选一张偶像卡") && !tt.HasText("先选好上面的设置") {
+		t.Errorf("没选偶像时写原因：%q", tt.Texts())
+	}
+	h.Live = "j9"
+	tt.Frame()
+	if !tt.HasText("有任务在跑，跑完再开始") {
+		t.Errorf("有任务在跑：%q", tt.Texts())
+	}
+	_ = plugintest.ClickButton(tt, "开始")
+	if len(h.RunArgs_) != 0 {
+		t.Errorf("有任务在跑不能开始：%v", h.RunArgs_)
+	}
+}

@@ -93,6 +93,8 @@ type state struct {
 	spMain   int  // 主属性 SP 卡至少几张（缺省 2）
 	spSub    int  // 副属性 SP 卡至少几张（缺省 1）
 	busy     bool
+	genOpen  bool   // 「生成设置」展开了（没有方案时自动展开）
+	genErr   string // 生成时的错误（编成号写错等）：写在生成按钮旁边，不放页顶
 	// 重新出方案时填的编成号（CodeRabbit #88：按钮路径也要能补编成号）；slots 是读过的编成位现状
 	supSet, memSet string
 	slots          []slotRow
@@ -496,19 +498,8 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if s.plan == nil && s.err == "" {
 		s.load(h)
 	}
-	if s.err != "" {
-		kit.Note(c, s.err)
-	}
-	if kit.Ghost(c, "刷新").Key("plan-reload").Clicked() {
-		s.err = ""
-		s.load(h)
-	}
-	if s.plan != nil {
-		view(c, h, s.plan, false)
-		if s.plan.Created != "" {
-			kit.Note(c, "生成时间 "+s.plan.Created)
-		}
-	}
+	// 顺序（11-30 critique：看方案、生成、写入三件事平铺，模式在最下面、主按钮首屏看不到）：
+	// 模式 → 当前方案（或空状态 / 出错）→ 生成（参数收进「生成设置」）→ 写入游戏
 	names := make([]string, len(scenarios))
 	for i, x := range scenarios {
 		names[i] = x[1]
@@ -520,7 +511,26 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		s.modeSet = true
 	}
 	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
-	kit.Section(c, "生成编成方案")
+	switch {
+	case s.err != "":
+		kit.Callout(c, "plan-err", kit.CalloutBad, "没读到编成方案", s.err, false, kit.Act{Label: "再读一次", Do: func() {
+			s.err = ""
+			s.load(h)
+		}})
+	case s.plan != nil:
+		view(c, h, s.plan, false)
+		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+			if s.plan.Created != "" {
+				kit.Note(c, "生成时间 "+s.plan.Created)
+			}
+			if kit.Ghost(c, "刷新").Key("plan-reload").Clicked() {
+				s.err = ""
+				s.load(h)
+			}
+		})
+	}
+	has := s.plan != nil
+	kit.Section(c, map[bool]string{true: "重新生成方案", false: "生成编成方案"}[has])
 	s.pick.Draw(c, h, "plan")
 	idol := s.pick.Chosen.ID
 	if idol == "" && s.plan != nil {
@@ -529,17 +539,34 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, "未选择时沿用当前方案偶像。")
 		}
 	}
-	ui.Segmented(c, &s.attr, "主属性自动", "Vo", "Da", "Vi")
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, "SP 卡至少：主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &s.spMain, "0", "1", "2", "3", "4")
-		ui.Text(c, "副属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &s.spSub, "0", "1", "2", "3")
+	if !has {
+		s.genOpen = true
+	}
+	kit.Disclosure(c, "plan-gen", "生成设置", s.genSummary(), &s.genOpen, func() {
+		ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() {
+			ui.Segmented(c, &s.attr, "主属性自动", "Vo", "Da", "Vi")
+			ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, "SP 卡至少：主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+				ui.Segmented(c, &s.spMain, "0", "1", "2", "3", "4")
+				ui.Text(c, "副属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+				ui.Segmented(c, &s.spSub, "0", "1", "2", "3")
+			})
+			kit.Note(c, "全属性 SP 的卡主、副属性各算一张。有排行榜推荐率的模式才按这个选，没有时照旧按估值。")
+			s.setInputs(c, h)
+		})
 	})
-	kit.Note(c, "全属性 SP 的卡主、副属性各算一张。有排行榜推荐率的模式才按这个选，没有时照旧按估值。")
-	s.setInputs(c, h)
-	ui.Row(c).Gap(8).Children(func() {
-		if kit.Secondary(c, "重新生成").Disabled(s.busy || idol == "").Clicked() {
+	// 没方案时「生成方案」是主按钮；有方案时主按钮让给「写入游戏」，这里降成描边
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
+		label := map[bool]string{true: "重新生成", false: "生成方案"}[has]
+		off := s.busy || idol == ""
+		var b ui.Element
+		if has {
+			b = kit.Secondary(c, label).Disabled(off)
+		} else {
+			b = kit.PrimaryOff(c, label, off)
+		}
+		if b.Clicked() && !off {
+			s.genErr = ""
 			args := []string{"plan", "formation", "--idol", idol, "--mode", scenarios[s.scenario][0],
 				"--sp-main", strconv.Itoa(s.spMain), "--sp-sub", strconv.Itoa(s.spSub)}
 			if s.attr > 0 {
@@ -549,7 +576,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 				if n, err := strconv.Atoi(strings.TrimSpace(x[1])); err == nil && n > 0 {
 					args = append(args, x[0], strconv.Itoa(n))
 				} else if strings.TrimSpace(x[1]) != "" {
-					s.err = "编成号需填写数字：" + x[1]
+					s.genErr, s.genOpen = "编成号需填写数字："+x[1], true
 					return
 				}
 			}
@@ -559,14 +586,23 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 				return func() {
 					s.busy = false
 					if !r.OK && r.Error != nil {
-						s.err = r.Error.Message
+						s.genErr = r.Error.Message
 						return
 					}
 					s.load(h)
 				}
 			})
 		}
+		switch {
+		case s.busy:
+			kit.Loading(c, "正在生成方案…")
+		case idol == "":
+			kit.Note(c, "先在上面选一张偶像卡")
+		}
 	})
+	if s.genErr != "" {
+		ui.Text(c, s.genErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
+	}
 	kit.Section(c, "写入游戏（"+scenarios[s.scenario][1]+"）")
 	sc := scenarios[s.scenario][0]
 	ui.Row(c).Gap(8).Wrap().Children(func() {
@@ -576,7 +612,13 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		if kit.Secondary(c, "对比差异").Tooltip("仅对比当前方案与游戏编成差异，不修改数据").Clicked() {
 			h.RunArgs("对比 "+scenarios[s.scenario][1]+" 编成差异", []string{"run", "start", "write-formation", "--scenario", sc, "--dry-run"})
 		}
-		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
+		var w ui.Element
+		if s.plan != nil {
+			w = kit.Primary(c, "写入游戏")
+		} else { // 没方案时不抢主按钮（11-30 critique：没方案时它是页面唯一的橙色按钮）
+			w = kit.Secondary(c, "写入游戏")
+		}
+		if w.Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
 			args := []string{"run", "start", "write-formation", "--scenario", sc}
 			if n := strings.TrimSpace(s.name); n != "" {
 				args = append(args, "--name="+n) // 一个参数：「-」开头的名字不会被 argparse 当成选项（#213 review）
@@ -593,6 +635,18 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	}
 	kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
 	s.mySlots(c, h, sc, scenarios[s.scenario][1])
+}
+
+// genSummary 是「生成设置」收起时写在标题后面的一句（主属性、SP、编成号）。
+func (s *state) genSummary() string {
+	parts := []string{[]string{"主属性自动", "主属性 Vo", "主属性 Da", "主属性 Vi"}[s.attr]}
+	if s.spMain > 0 || s.spSub > 0 {
+		parts = append(parts, fmt.Sprintf("SP 至少 %d / %d", s.spMain, s.spSub))
+	}
+	if s.supSet != "" || s.memSet != "" {
+		parts = append(parts, "编成号 "+strings.TrimSpace(s.supSet+" / "+s.memSet))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func summaryText(ctx context.Context, h plugin.Host) string {

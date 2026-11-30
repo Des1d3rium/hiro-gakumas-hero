@@ -139,6 +139,13 @@ func TestRegeneratePlanWithSetNumbers(t *testing.T) {
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 520, 1600)
 	tt.Frame()
 	tt.Frame()
+	// 有方案时编成号在收起的「生成设置」里（11-30 界面美化）：先展开
+	if err := tt.Click("生成设置 · 主属性自动 · SP 至少 2 / 1"); err != nil {
+		t.Fatalf("%v %q", err, tt.Texts())
+	}
+	for i := 0; i < 30; i++ {
+		tt.Frame()
+	}
 	for _, l := range []string{"用支援卡编成 3", "用回忆编成 7"} {
 		if err := plugintest.ClickButton(tt, l); err != nil {
 			t.Fatalf("%v %q", err, tt.Texts())
@@ -266,5 +273,21 @@ func TestReplanModeFollowsCurrentPlan(t *testing.T) {
 	}
 	if !strings.Contains(got, "--mode hif") || !tt.HasText("写入游戏（H.I.F）") {
 		t.Errorf("模式没跟着方案：%q", got)
+	}
+}
+
+// 11-30 界面美化：没有方案时「生成方案」是主按钮（没选偶像时灰掉、写原因），「写入游戏」降成描边；读方案出错有「再读一次」。
+func TestPlanPagePolish(t *testing.T) {
+	h := plugintest.New(map[string]string{"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`})
+	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "not_found", Message: "还没有编成方案"}}
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("没读到编成方案") || !tt.HasText("再读一次") {
+		t.Fatalf("出错要给下一步：%q", tt.Texts())
+	}
+	if !tt.HasText("生成方案") || !tt.HasText("先在上面选一张偶像卡") {
+		t.Errorf("没方案时主按钮是生成方案、写原因：%q", tt.Texts())
 	}
 }
