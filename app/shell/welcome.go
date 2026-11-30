@@ -54,6 +54,11 @@ func (a *App) welcome(c *ui.Context) {
 				})
 			}
 			ui.Column(c).Width(welcomeWidth).Shrink(1).Gap(kit.S3).Children(func() {
+				if !a.hasModel() { // 没配模型：说清楚能做什么、怎么配（改后 critique P1：原来只有一句灰色占位符）
+					kit.Callout(c, "welcome-no-model", kit.CalloutInfo, "还没配 AI 模型",
+						"上面的卡和 / 命令照样能用；想直接跟助手说话，先在设置里配一个模型（DeepSeek 等，或用本机的 Codex / Claude）。", false,
+						kit.Act{Label: "去配模型", Do: func() { a.OpenPanel("settings", "model") }})
+				}
 				if strings.HasPrefix(a.input, "/") {
 					a.palette(c)
 				}
