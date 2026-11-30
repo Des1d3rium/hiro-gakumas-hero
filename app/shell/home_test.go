@@ -21,6 +21,7 @@ type homeFx struct {
 	status string
 	fixed  []string // 被点的入口 / 下一步
 	probed int
+	only1  bool // 插件只给「开始培育」一个入口
 }
 
 func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
@@ -36,10 +37,14 @@ func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 			return []plugin.Check{g, {Name: "AI 模型", Value: "DeepSeek", OK: true, Option: true}}
 		},
 		Starters: func(plugin.Host) []plugin.Starter {
-			return []plugin.Starter{
+			ss := []plugin.Starter{
 				{Label: "开始培育", Sub: "上次：初 · 藤田ことね", Run: func(plugin.Host) { f.fixed = append(f.fixed, "开始培育") }},
 				{Label: "领日常奖励", Sub: "已选 6 项", Run: func(plugin.Host) { f.fixed = append(f.fixed, "领日常奖励") }},
 			}
+			if f.only1 {
+				ss = ss[:1]
+			}
+			return ss
 		}})
 	status := f.status
 	if status == "" {
@@ -365,4 +370,58 @@ func TestHomeRecentOpensJob(t *testing.T) {
 	if a.ui.pagePlugin != "cockpit" || a.ui.pageRoute != "job:j5" {
 		t.Errorf("点最近那一局：%s %s", a.ui.pagePlugin, a.ui.pageRoute)
 	}
+}
+
+// #262 审查剩的几处（改回去原来全绿）：最新的一步压过更新的日志、任务名取摘要第一行、主线 / 剧情出错也给「开始培育」、没有的入口不画空卡。
+func TestHomeDataDetails(t *testing.T) {
+	t.Run("step 优先于 log", func(t *testing.T) {
+		f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute)),
+			events: `{"state":"running","events":[{"seq":0,"t":1795999000,"type":"step","step":3,"page":"CONSULT","source":"gnrpa","text":"买「青汁」"},{"seq":1,"t":1795999001,"type":"log","text":"截图完成"}]}`}
+		a, run, _, _ := f.app(t)
+		a.PollJobs()
+		run.Drain()
+		l := a.homeModel().Live
+		if l == nil || l.Phase != "现在：相谈" || l.Detail != "买「青汁」" {
+			t.Errorf("更新的日志不能占住这一步：%+v", l)
+		}
+	})
+	t.Run("jobTitle", func(t *testing.T) {
+		for _, c := range []struct {
+			j    plugin.Job
+			want string
+		}{
+			{plugin.Job{Kind: "hajime", Summary: "初 · 月村手毬\n第二行是细节"}, "初 · 月村手毬"},
+			{plugin.Job{Kind: "daily"}, labels.Kind("daily")},
+			{plugin.Job{Kind: "zzz-unknown"}, "zzz-unknown"},
+		} {
+			if got := jobTitle(c.j); got != c.want {
+				t.Errorf("%+v：%q，要 %q", c.j, got, c.want)
+			}
+		}
+	})
+	for _, kind := range []string{"main-task", "story"} {
+		t.Run("出错重开："+kind, func(t *testing.T) {
+			f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j6","kind":"%s","state":"failed","started_at":%d,"ended_at":%d}]}`, kind, at(time.Hour), at(time.Hour))}
+			a, run, _, _ := f.app(t)
+			a.PollJobs()
+			run.Drain()
+			al := a.homeModel().Alert
+			if al == nil || len(al.Next) == 0 || al.Next[0].Label != "开始培育" {
+				t.Errorf("%s 出错要能直接开始培育：%+v", kind, al)
+			}
+		})
+	}
+	t.Run("没入口不画空卡", func(t *testing.T) {
+		f := &homeFx{gameOK: true, only1: true}
+		_, _, _, tt := f.app(t)
+		start, ok := tt.AccessByRole(ui.RoleButton, "开始培育")
+		if !ok {
+			t.Fatalf("有的入口照画：%q", tt.Texts())
+		}
+		for _, x := range tt.AccessAll() { // 入口那一排只有开始培育一张卡（空卡的名字是卡里的「›」）
+			if x.Role == ui.RoleButton && x.Name != "开始培育" && x.Bounds.Y == start.Bounds.Y {
+				t.Errorf("画了一张空入口卡：%+v", x)
+			}
+		}
+	})
 }
