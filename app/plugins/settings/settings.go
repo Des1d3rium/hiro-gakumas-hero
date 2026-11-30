@@ -352,6 +352,8 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 	s.dataFooter(c, h)
 	dot, text := kit.Ink3, s.device
 	switch {
+	case h.LiveJob() != "" && s.deviceOK != nil && *s.deviceOK: // 在跑时连接那行照写，后面补一句（11-30 critique P1-1：原来整行换成「任务进行中」，看不到游戏还连着没有）
+		dot, text = kit.Brand, s.device+" · 任务进行中"
 	case h.LiveJob() != "":
 		dot, text = kit.Brand, "任务进行中"
 	case s.deviceOK != nil && *s.deviceOK:

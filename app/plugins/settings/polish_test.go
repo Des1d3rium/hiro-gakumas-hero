@@ -340,3 +340,19 @@ func TestWizardModelRetestAfterSavingOther(t *testing.T) {
 		t.Errorf("换回 DeepSeek 要重新存：存的 %q %q，第 %d 步", f.s.Provider, f.s.Model, s.step)
 	}
 }
+
+// 11-30 critique P1-1：有任务在跑时，侧栏连接那一行照写「已连接」，后面补「任务进行中」（原来整行换掉，看不到游戏还连着没有）。
+func TestFooterKeepsGameLineWhileRunning(t *testing.T) {
+	f := &fake{secrets: map[string]string{}, ready: true}
+	f.s = Settings{Provider: "deepseek", Model: "deepseek-chat", HasKey: true, WizardDone: true}
+	h := plugintest.New(map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`})
+	s := New(f.deps())
+	p := s.Plugin()
+	s.Probe(h)
+	h.Live = "j1"
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { p.Footer(c, h) }) }, 400, 120)
+	tt.Frame()
+	if !tt.HasText("已连接 · 任务进行中") {
+		t.Errorf("在跑时连接行：%q", tt.Texts())
+	}
+}

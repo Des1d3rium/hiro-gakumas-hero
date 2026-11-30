@@ -425,3 +425,66 @@ func TestHomeDataDetails(t *testing.T) {
 		}
 	})
 }
+
+// 11-30 critique P1-1：对话页标题栏右边写游戏连没连（没连上点了去检测）；有任务在跑时写跑到哪，点了去运行状态页。
+func TestChatHeaderStatus(t *testing.T) {
+	f := &homeFx{}
+	a, _, _, tt := f.app(t)
+	a.SetMode(ModeChat)
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "没连上游戏，点此检测连接"); err != nil {
+		t.Fatalf("没连上要写在标题栏：%v %q", err, tt.Texts())
+	}
+	if f.probed != 1 {
+		t.Errorf("点了去检测：%d", f.probed)
+	}
+
+	f2 := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))}
+	a2, run, _, t2 := f2.app(t)
+	a2.SetMode(ModeChat)
+	a2.PollJobs()
+	run.Drain()
+	t2.Frame()
+	if err := plugintest.ClickButton(t2, "运行中 · 现在：相谈（查看运行状态）"); err != nil {
+		t.Fatalf("在跑要写跑到哪：%v %q", err, t2.Texts())
+	}
+	t2.Frame()
+	if a2.ui.panelPlugin != "cockpit" {
+		t.Errorf("点了去运行状态：%q", a2.ui.panelPlugin)
+	}
+}
+
+// 11-30 critique P1-2：新对话页引导卡在输入框上面，第一张整行宽、带「开始」；属性写字不只靠颜色。
+func TestWelcomeLeadStarter(t *testing.T) {
+	f := &homeFx{gameOK: true}
+	a, _, _, tt := f.app(t)
+	a.SetMode(ModeChat)
+	tt.Frame()
+	start, ok1 := tt.AccessByRole(ui.RoleButton, "开始培育")
+	daily, ok2 := tt.AccessByRole(ui.RoleButton, "领日常奖励")
+	in, ok3 := tt.AccessByRole(ui.RoleTextField, "输入框")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("新对话页：%q", tt.Texts())
+	}
+	if start.Bounds.W <= daily.Bounds.W+1 || start.Bounds.Y >= in.Bounds.Y || daily.Bounds.Y >= in.Bounds.Y {
+		t.Errorf("第一张整行宽、引导卡在输入框上面：%v %v %v", start.Bounds, daily.Bounds, in.Bounds)
+	}
+	if !tt.HasText("开始") {
+		t.Errorf("第一张带「开始」：%q", tt.Texts())
+	}
+}
+
+// 任务在跑时新对话页第一张卡不带「开始」（开始不了，不占橙色主按钮）。
+func TestWelcomeNoStartWhileRunning(t *testing.T) {
+	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))}
+	a, run, _, tt := f.app(t)
+	a.SetMode(ModeChat)
+	a.PollJobs()
+	run.Drain()
+	tt.Frame()
+	for _, x := range tt.Texts() {
+		if x == "开始" {
+			t.Errorf("在跑时不该有「开始」：%q", tt.Texts())
+		}
+	}
+}

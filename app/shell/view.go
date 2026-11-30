@@ -85,7 +85,47 @@ func (a *App) header(c *ui.Context) {
 		title = a.cur.Title
 	}
 	ui.Row(c).Height(48).Shrink(0).AlignItems(ui.Center).Padding(0, kit.S6).Gap(kit.S3).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
-		ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
+		ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
 		ui.Spacer(c)
+		a.headerStatus(c)
 	})
+}
+
+// headerStatus 是对话页标题栏右边的状态：游戏连没连（没连上点了去检测），有任务在跑时写跑到哪（点了去运行状态页）。
+// 11-30 critique P1-1：原来对话页首屏答不出「连上没有 / 跑到哪」，只有侧栏最底一行小字。状态和首页同一份（插件的 Checks、homeLive）。
+func (a *App) headerStatus(c *ui.Context) {
+	if a.live != "" {
+		l := a.homeLive(a.d.Now())
+		text := "运行中"
+		if l != nil && l.Phase != "" {
+			text += " · " + l.Phase
+		}
+		if kit.RowButton(c, "hdr-live", text+"（查看运行状态）", false).Padding(kit.S1, kit.S2).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand).Shrink(0)
+			ui.Text(c, text).FontSize(kit.FNote).FontWeight(600).TextColor(kit.BrandInk).MaxLines(1).Ellipsis("…")
+		}).Clicked() {
+			a.OpenPanel("cockpit", "job:"+a.live)
+		}
+		return
+	}
+	for _, ch := range a.reg.Checks(a) {
+		if ch.Name != "游戏" {
+			continue
+		}
+		dot, ink, text := kit.Good, kit.Ink2, ch.Value
+		if !ch.OK {
+			dot, ink = kit.Bad, kit.BadInk
+			if ch.Fix != "" && !ch.Busy {
+				text += "，点此" + ch.Fix
+			}
+		}
+		run := ch.Run
+		if kit.RowButton(c, "hdr-game", text, false).Padding(kit.S1, kit.S2).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
+			ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.InkOf(ink)).MaxLines(1).Ellipsis("…")
+		}).Clicked() && !ch.OK && run != nil && !ch.Busy {
+			run(a)
+		}
+		return
+	}
 }

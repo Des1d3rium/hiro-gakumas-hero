@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
@@ -330,5 +330,19 @@ func TestJobPanelErrorRetry(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("12 次 · 3.4 万 token · 约 ¥0.42") {
 		t.Errorf("再读一次后显示明细：%q", tt.Texts())
+// 11-30 critique P1-1：本局还没调用过模型时不写「本局 0 次」（读起来不知道是什么 0 次）。
+func TestFooterHidesZeroCallsThisJob(t *testing.T) {
+	h := plugintest.New(map[string]string{
+		"usage job":     `{"job":"J9","calls":0,"total":0,"cost":{}}`,
+		"usage daily":   `{"rows":[],"totals":{"calls":0,"total":0,"cost":{}}}`,
+		"usage monthly": `{"rows":[],"totals":{"calls":0,"total":0,"cost":{}}}`,
+	})
+	h.Live = "J9"
+	p := New()
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { p.Footer(c, h) }) }, 400, 120)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("本局") {
+		t.Errorf("本局 0 次不写：%q", tt.Texts())
 	}
 }
