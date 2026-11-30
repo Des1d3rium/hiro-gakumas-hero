@@ -540,15 +540,21 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 }
 
 // againAt 是出错后去哪重新做（#266 审查：原来除了日常都写「去开局页」，扫描、检查设置点过去做不了）：
-// 日常 → 日常页，培育类 → 开局页，资料库里发起的扫描 / 检查设置 / 一键全收集 → 资料库；别的不给按钮（下面「查看出错经过」照样有）。
+// 日常 → 日常页；开局页有的四种模式 → 开局页；编成的读取 / 写入 → 编成方案页；资料库里发起的扫描 / 检查设置 / 一键全收集 → 资料库的扫描页；
+// 别的（主线、剧情、自检…）不给按钮，下面「查看出错经过」照样有。
 func againAt(kind string) (panel, route, label string) {
-	switch {
-	case kind == "daily":
+	switch kind {
+	case "daily":
 		return "start", "daily", "去日常页重新开始"
-	case labels.Plays(kind) && kind != "selftest":
+	case "hif", "hajime", "nia", "tower":
 		return "start", "", "去开局页重新开始"
-	case strings.HasPrefix(kind, "scan-") || kind == "check-settings" || kind == "collect-all":
-		return "library", "", "去资料库重新做"
+	case "scan-formations", "write-formation":
+		return "plan", "", "去编成方案页重新做"
+	case "check-settings", "collect-all":
+		return "library", "scan", "去资料库重新扫描"
+	}
+	if strings.HasPrefix(kind, "scan-") {
+		return "library", "scan", "去资料库重新扫描"
 	}
 	return "", "", ""
 }
@@ -591,8 +597,8 @@ func tileLine(c *ui.Context, items [][2]string) {
 	ui.Row(c).Wrap().Gap(kit.S2).Children(func() {
 		for i, it := range items {
 			s := it[0] + " " + it[1]
-			if i < len(items)-1 {
-				s += " ·"
+			if i > 0 { // 「·」放在后一项前面：换行时留在新一行开头，不吊在行尾（#266 复审）
+				s = "· " + s
 			}
 			ui.Text(c, s).FontSize(kit.FSmall).TextColor(kit.Ink2).SingleLine().Shrink(0)
 		}

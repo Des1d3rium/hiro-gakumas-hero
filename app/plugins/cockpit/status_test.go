@@ -395,10 +395,14 @@ func TestStatusFailedNextByKind(t *testing.T) {
 	}{
 		{"daily", "failed", "去日常页重新开始", [2]string{"start", "daily"}},
 		{"hajime", "failed", "去开局页重新开始", [2]string{"start", ""}},
-		{"story", "lost", "去开局页重新开始", [2]string{"start", ""}},
-		{"scan-supports", "failed", "去资料库重新做", [2]string{"library", ""}},
-		{"check-settings", "failed", "去资料库重新做", [2]string{"library", ""}},
-		{"collect-all", "failed", "去资料库重新做", [2]string{"library", ""}},
+		{"hif", "lost", "去开局页重新开始", [2]string{"start", ""}},
+		{"story", "lost", "", [2]string{}},       // 开局页没有主线 / 剧情
+		{"main-task", "failed", "", [2]string{}}, // 同上
+		{"scan-supports", "failed", "去资料库重新扫描", [2]string{"library", "scan"}},
+		{"check-settings", "failed", "去资料库重新扫描", [2]string{"library", "scan"}},
+		{"collect-all", "failed", "去资料库重新扫描", [2]string{"library", "scan"}},
+		{"scan-formations", "failed", "去编成方案页重新做", [2]string{"plan", ""}}, // 编成在编成方案页读写，资料库没有入口
+		{"write-formation", "failed", "去编成方案页重新做", [2]string{"plan", ""}},
 		{"selftest", "failed", "", [2]string{}},
 		{"zzz-unknown", "failed", "", [2]string{}},
 	} {
@@ -420,7 +424,7 @@ func TestStatusFailedNextByKind(t *testing.T) {
 				t.Errorf("%s：lost 也要写原因：%q", c.kind, tt.Texts())
 			}
 		}
-		for _, l := range []string{"去日常页重新开始", "去开局页重新开始", "去资料库重新做"} {
+		for _, l := range []string{"去日常页重新开始", "去开局页重新开始", "去资料库重新扫描", "去编成方案页重新做"} {
 			if l != c.label && tt.HasText(l) {
 				t.Errorf("%s：不该有 %q", c.kind, l)
 			}
@@ -441,11 +445,16 @@ func TestStatusFailedNextByKind(t *testing.T) {
 func TestTileLineKeepsPairs(t *testing.T) {
 	items := [][2]string{{"已用时", "12 分钟"}, {"开始", "14:29"}, {"决策", "5 次"}, {"结束", "14:41"}}
 	tt := ui.NewTester(func(c *ui.Context) { tileLine(c, items) }, 150, 200)
-	one, _ := tt.Find("开始 14:29 ·")
-	if first, _ := tt.Find("已用时 12 分钟 ·"); one.Y <= first.Y { // 150 宽放不下一行：要换到下一行，不是挤窄
+	for _, x := range tt.Texts() {
+		if strings.HasSuffix(x, "·") {
+			t.Errorf("「·」不吊在行尾：%q", x)
+		}
+	}
+	one, _ := tt.Find("· 开始 14:29")
+	if first, _ := tt.Find("已用时 12 分钟"); one.Y <= first.Y { // 150 宽放不下一行：要换到下一行，不是挤窄
 		t.Errorf("窄了要按项换行：%v %v", first, one)
 	}
-	for _, s := range []string{"已用时 12 分钟 ·", "开始 14:29 ·", "决策 5 次 ·", "结束 14:41"} {
+	for _, s := range []string{"已用时 12 分钟", "· 开始 14:29", "· 决策 5 次", "· 结束 14:41"} {
 		r, ok := tt.Find(s)
 		if !ok {
 			t.Fatalf("%q 要是一整段：%q", s, tt.Texts())
