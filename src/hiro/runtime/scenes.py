@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from hiro.vision.ocr import screen_texts
 
@@ -51,6 +52,31 @@ def tap_next(rt, frame) -> bool:
     rt.device.tap(*btn.rect.center)
     rt._tap_next_at = now
     logger.info("底部「TAPで次へ」：点 %s", tuple(btn.rect.center))
+    return True
+
+
+NEXT_GOAL = re.compile(r"(ボーカル|ダンス|ビジュアル|Vo|Da|Vi)\D{0,2}\d{2,4}以上")
+NEXT_GOAL_TALK_TAP = (360, 1030)  # 下方台词框（偶像名牌 + 台词）
+NEXT_GOAL_BLOCK = ("キャンセル", "購入", "ジュエル", "破棄", "決定")
+NEXT_GOAL_BUTTONS = ("はい", "いいえ")  # 单独成框才算按钮（台词里常有「……はい。」）
+
+
+def next_goal_talk(rt, frame) -> bool:
+    """初的「NEXT 目标」对话演出：中间是「NEXT / ボーカル450以上 / 全力前進」+「特定のPドリンクを選択して獲得」提示条，
+    下面是偶像台词框，没有按钮（N135 / N140，12-01 随机偶像探索：咲季、手毬、佑芽 5 次判 unknown，「選択」「獲得」挡住连点，
+    都靠 LLM 兜底点空白）。认出 NEXT + 属性目标就点台词框推进；有按钮 / 购买字样不点。"""
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if "NEXT" not in texts or not any(NEXT_GOAL.search(t) for t in texts):
+        return False
+    if any(w in t for t in texts for w in NEXT_GOAL_BLOCK) or any(t in NEXT_GOAL_BUTTONS for t in texts):
+        return False
+    now = rt.clock() if callable(getattr(rt, "clock", None)) else None
+    last = getattr(rt, "_next_goal_at", None)
+    if now is not None and last is not None and now - last < TAP_NEXT_GAP_S:
+        return True  # 刚点过，等翻页
+    rt.device.tap(*NEXT_GOAL_TALK_TAP)
+    rt._next_goal_at = now
+    logger.info("NEXT 目标对话演出：点台词框推进")
     return True
 
 
