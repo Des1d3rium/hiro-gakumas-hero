@@ -66,6 +66,8 @@ def advance(rt, frame, hit) -> bool:
         return False  # 横屏演出中：不点
     if hit.name in ADVANCE_PAGES and scenes.tap_next(rt, frame):
         return True
+    if hit.name == "unknown" and scenes.next_goal_talk(rt, frame):
+        return True
     if scenes.commu_skip(rt, frame):
         _flag_deck_after_commu(rt)
         return True
