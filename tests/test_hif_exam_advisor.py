@@ -1,4 +1,4 @@
-"""HifCore 的考试出招插件：缺省是 SearchAdvisor（带 profile / llm），环境变量指定 BenchAdvisor 一系也带上；别的实现交给插件。"""
+"""HifCore 的考试出招插件：缺省是 GakumasEngineAdvisor（继承 SearchAdvisor，带 profile / llm），环境变量指定 BenchAdvisor 一系也带上；别的实现交给插件。"""
 
 from types import SimpleNamespace
 
@@ -17,11 +17,12 @@ def _adv(monkeypatch, env=None):
     return HifCore._exam_advisor(SimpleNamespace(profile=CAMPUS_HIRO), None)
 
 
-def test_default_is_search_advisor(monkeypatch):
+def test_default_is_gakumas_engine_advisor(monkeypatch):
     from hiro.search.advisor import SearchAdvisor
+    from hiro.search.gakumas_engine import GakumasEngineAdvisor
 
     adv = _adv(monkeypatch)
-    assert type(adv) is SearchAdvisor and adv.profile is CAMPUS_HIRO
+    assert type(adv) is GakumasEngineAdvisor and isinstance(adv, SearchAdvisor) and adv.profile is CAMPUS_HIRO
 
 
 def test_env_bench_advisor_gets_profile(monkeypatch):

@@ -51,9 +51,11 @@ type Settings struct {
 	UnreadStory       string `json:"unread_story,omitempty"`
 	RetryMax          string `json:"retry_max,omitempty"`
 	UserWait          string `json:"user_wait,omitempty"` // 所有「等你」的秒数："30" / "60"（空 = 60）/ "120" / "180" / "300"（hiro.cli.play_prefs）
-	RetryHandoff      bool   `json:"retry_handoff"`
-	HifGuides         bool   `json:"hif_guides"`
-	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	RetryHandoff bool `json:"retry_handoff"`
+	HifGuides    bool `json:"hif_guides"`
+	// ExamScheduleProbeOff：关掉了「考试首回合读取审查日程」（缺省开，供 gakumas-engine seedlock-fast 与 UINet 获取真实回合序列；
+	// 玩家关了才记 true，与 MemorySlicesOff / FormationAnySlot 一致）
+	ExamScheduleProbeOff bool `json:"exam_schedule_probe_off,omitempty"`
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
@@ -1476,11 +1478,11 @@ func (s *S) produceSection(c *ui.Context) {
 	ui.Row(c).Key("hif-guides").Children(func() {
 		ui.Checkbox(c, &guides, "启用全偶像攻略包（按对应流派策略选卡）")
 	})
-	probe := st.ExamScheduleProbe
-	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取三项倍率）") })
-	kit.Note(c, "各场次快速 / 搜索出牌请在「开局」页配置；使用搜索模式建议开启审查日程。")
-	if guides != st.HifGuides || probe != st.ExamScheduleProbe {
-		st.HifGuides, st.ExamScheduleProbe, changed = guides, probe, true
+	probe := !st.ExamScheduleProbeOff
+	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取回合序列与倍率）") })
+	kit.Note(c, "默认开启，供 gakumas-engine 锁种与搜索算法使用；各场次快速 / 搜索出牌请在「开局」页配置。")
+	if guides != st.HifGuides || probe != !st.ExamScheduleProbeOff {
+		st.HifGuides, st.ExamScheduleProbeOff, changed = guides, !probe, true
 	}
 
 	kit.Section(c, "编成位")

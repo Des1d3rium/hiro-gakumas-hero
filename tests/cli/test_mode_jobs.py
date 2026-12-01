@@ -171,7 +171,9 @@ def test_play_prefs_from_settings_override_env(hiro_home, monkeypatch):
     assert env["HIRO_LIVE"] == "play" and env["HIRO_PHOTO_PICK"] == "stop"
     assert env["HIRO_RETRY_MAX"] == "1" and env["HIRO_RETRY_HANDOFF"] == "1"
     assert env["HIRO_UNREAD_STORY"] == "skip"  # 设置里没有：按缺省，不沿用启动环境（页面上显示的就是实际用的）
-    assert env["HIRO_HIF_GUIDES"] == "0" and env["HIRO_EXAM_SCHEDULE_PROBE"] == "0"
+    assert env["HIRO_HIF_GUIDES"] == "0" and env["HIRO_EXAM_SCHEDULE_PROBE"] == "1"
+    (hiro_home / "settings.json").write_text(json.dumps({"exam_schedule_probe_off": True}), encoding="utf-8")
+    assert Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()["HIRO_EXAM_SCHEDULE_PROBE"] == "0"
     (hiro_home / "settings.json").unlink()
     env = Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()
     assert env["HIRO_LIVE"] == "play" and env["HIRO_PHOTO_PICK"] == "auto" and env["HIRO_RETRY_MAX"] == "3"

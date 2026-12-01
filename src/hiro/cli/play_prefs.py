@@ -10,7 +10,7 @@
 | retry_max："0"–"3"（缺省 3） | HIRO_RETRY_MAX |
 | retry_handoff：true / false | HIRO_RETRY_HANDOFF |
 | hif_guides：true / false | HIRO_HIF_GUIDES |
-| exam_schedule_probe：true / false | HIRO_EXAM_SCHEDULE_PROBE |
+| exam_schedule_probe_off：true / false（缺省开，关了记 true） | HIRO_EXAM_SCHEDULE_PROBE |
 | user_wait："30" / "60"（缺省）/ "120" / "180" / "300"（秒） | 所有「等你」的超时：HIRO_UNREAD_TIMEOUT_S（未读剧情）、HIRO_PHOTO_TIMEOUT_S（选回忆照片）、HIRO_LIVE_TIMEOUT_S（亲自看 LIVE）、HIRO_RETRY_HANDOFF_TIMEOUT_S（再挑战前交给你） |
 
 user_wait（11-28 用户）：原来这几处各管各的（剧情 / LIVE / 再挑战 60 秒、选照片 600 秒），选照片等 10 分钟游戏闲置太久，保存照片时报
@@ -59,9 +59,11 @@ def env_from_settings(home: Path) -> dict[str, str]:
     for key, var in (
         ("retry_handoff", "HIRO_RETRY_HANDOFF"),
         ("hif_guides", "HIRO_HIF_GUIDES"),
-        ("exam_schedule_probe", "HIRO_EXAM_SCHEDULE_PROBE"),
     ):
         env[var] = _flag(s.get(key, False))
+    # 考试审查日程探测缺省开启（供 gakumas-engine seedlock-fast 与 UINet 获取真实回合序列）；
+    # 玩家在设置页关闭后记 exam_schedule_probe_off=true（与 memory_slices_off / formation_any_slot 一致）
+    env["HIRO_EXAM_SCHEDULE_PROBE"] = "0" if _flag(s.get("exam_schedule_probe_off", False)) == "1" else "1"
     wait = w if (w := str(s.get("user_wait", ""))) in USER_WAIT_CHOICES else USER_WAIT_DEFAULT
     for var in USER_WAIT_VARS:  # 所有「等你」统一一个时间
         env[var] = wait

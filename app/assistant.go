@@ -105,9 +105,11 @@ type Settings struct {
 	UnreadStory       string `json:"unread_story,omitempty"`
 	RetryMax          string `json:"retry_max,omitempty"`
 	UserWait          string `json:"user_wait,omitempty"` // 所有「等你」的秒数："30" / "60"（空 = 60）/ "120" / "180" / "300"（hiro.cli.play_prefs）
-	RetryHandoff      bool   `json:"retry_handoff"`
-	HifGuides         bool   `json:"hif_guides"`
-	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	RetryHandoff bool `json:"retry_handoff"`
+	HifGuides    bool `json:"hif_guides"`
+	// ExamScheduleProbeOff：关掉了「考试首回合读取审查日程」（缺省开，供 gakumas-engine seedlock-fast 与 UINet 获取真实回合序列；
+	// 玩家关了才记 true，与 MemorySlicesOff / FormationAnySlot 一致）
+	ExamScheduleProbeOff bool `json:"exam_schedule_probe_off,omitempty"`
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定缺省开；hiro.brain.formation_plan.reserved_on 读）
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
 	// 存储空间（11-28 设置「存储空间」页；hiro.cli.storage 读）：Shots / DailyShots：""（= off，缺省不保存）/ 7d / all；

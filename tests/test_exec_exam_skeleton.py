@@ -109,6 +109,7 @@ def env(monkeypatch):
             return None
 
     frame = NS(img="img", t=0.0, remaining=5, hp=20, genki=10, cards=[], drinks=[], signature=("sig",))
+    monkeypatch.setenv("HIRO_EXAM_SCHEDULE_PROBE", "0")
     monkeypatch.setattr(ex, "Loop", FakeLoop)
     monkeypatch.setattr(ex, "device", NS(screenshot=lambda: "img", click=lambda *a: None))
     monkeypatch.setattr(ex, "_handle_dialogs", lambda img, slow=False: False)
@@ -148,16 +149,16 @@ def test_missing_plugins_raise(monkeypatch, env):
 
 
 def test_schedule_probe_once_per_exam_before_first_move(env, monkeypatch):
-    """HIRO_EXAM_SCHEDULE_PROBE=1：第 1 回合出牌前探一次，之后重新截图再决策；同一场考试（再挑戦）不再探。默认关时不探。"""
+    """审查日程探测默认开启：第 1 回合出牌前探一次，之后重新截图再决策；同一场考试（再挑戦）不再探。设 0 关闭时不探。"""
     calls = []
     monkeypatch.setattr(ex.schedule_probe, "probe", lambda img, **k: calls.append(k["exam"]) or {})
     monkeypatch.setattr(ex, "SCHEDULE_PROBED", set())
-    monkeypatch.delenv(ex.schedule_probe.ENABLED_ENV, raising=False)
+    monkeypatch.setenv(ex.schedule_probe.ENABLED_ENV, "0")
     src, adv = Source([]), Advisor()
     done = iter([False, True])
     ex.run_exam(Brain(), "r1", Rec(), lambda img: next(done), source=src, advisor=adv)
     assert calls == []
-    monkeypatch.setenv(ex.schedule_probe.ENABLED_ENV, "1")
+    monkeypatch.delenv(ex.schedule_probe.ENABLED_ENV, raising=False)
     src, adv = Source([]), Advisor()
     done = iter([False, False, True])
     ex.run_exam(Brain(), "r1", Rec(), lambda img: next(done), source=src, advisor=adv)

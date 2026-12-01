@@ -53,9 +53,14 @@ def exam_img():
     return cv2.imread(str(FIX))
 
 
-def test_default_off(monkeypatch):
+def test_default_on_and_opt_out(monkeypatch):
     monkeypatch.delenv(sp.ENABLED_ENV, raising=False)
-    assert not sp.enabled()
+    assert sp.enabled()
+    for off in ("0", "false", "off", "no"):
+        monkeypatch.setenv(sp.ENABLED_ENV, off)
+        assert not sp.enabled()
+    monkeypatch.setenv(sp.ENABLED_ENV, "1")
+    assert sp.enabled()
 
 
 def test_closes_with_close_text(exam_img):

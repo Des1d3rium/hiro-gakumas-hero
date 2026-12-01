@@ -173,8 +173,8 @@ KINDS: dict[str, tuple[type, str | None, str | None]] = {
     "exam_advisor": (
         ExamAdvisor,
         "HIRO_EXAM_ADVISOR",
-        "hiro.search.advisor:SearchAdvisor",
-    ),  # 任务 ②：搜索不了退回 bench 中转层
+        "hiro.search.gakumas_engine:GakumasEngineAdvisor",
+    ),  # 默认优先走独立 gakumas-engine 插件（seedlock-fast / public-tree），不可用时退回 SearchAdvisor → bench → 规则
     "observation_source": (ObservationSource, None, None),
     "produce_advisor": (ProduceAdvisor, None, None),
 }
