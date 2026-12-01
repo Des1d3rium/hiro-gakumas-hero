@@ -10,11 +10,14 @@ rt 是 hiro.runtime.loop.Runtime：rt.device（带危险点击拦截）、rt.scr
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from hiro.loop import comm_error, date_change, skip_settings
 from hiro.loop.errors import ResumeBlocked
 from hiro.vision.ocr import screen_texts
+
+logger = logging.getLogger(__name__)
 
 # 维护进行中 / 别处登录被踢：用户 11-14 定直接停机，不重试、不等待。宁窄勿宽：登录后的「メンテナンスのお知らせ」（预告）
 # 不能停，所以只认进行中的说法，或者标题就是「メンテナンス」的弹窗。还没有实机样本，碰到新说法再补（配实机帧当用例）。
@@ -648,9 +651,29 @@ DEFAULT: tuple[Interrupt, ...] = (
 )
 
 
+STREAK_MAX_S = 90.0  # 同一个中断连着处理这么久（框一直不关）：不再拦，交回判页 / 看门狗（N143）
+STREAK_EXEMPT = ("red_line", "comm", "stop_notice", "date_changed", "achievement_toast")  # 自己有上限 / 本来就该停的
+
+
 def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
-    """按顺序过中断，第一个处理了的返回它的说明；都不是返回 None。"""
+    """按顺序过中断，第一个处理了的返回它的说明；都不是返回 None。
+    N143（CodeRabbit #285）：点按钮的中断处理器点了框没关时会每拍重复点、把这一拍吃掉，看门狗永远等不到「没进展」。
+    同一个处理器连着处理超过 STREAK_MAX_S 秒就跳过它（记一次警告），让主循环的判页 / 兜底 / 停机去管；它有一拍没处理就重新计时。"""
+    streak = rt.__dict__.setdefault("_interrupt_streak", {})
+    now = rt.clock() if callable(getattr(rt, "clock", None)) else None
     for fn in interrupts:
-        if (done := fn(frame, rt)) is not None:
-            return done
+        name = getattr(fn, "__name__", repr(fn))
+        if (done := fn(frame, rt)) is None:
+            streak.pop(name, None)
+            continue
+        if now is not None and name not in STREAK_EXEMPT:
+            first = streak.setdefault(name, now)
+            if now - first > STREAK_MAX_S:
+                if streak.get(f"{name}:warned") is None:
+                    streak[f"{name}:warned"] = now
+                    logger.warning(
+                        "中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - first
+                    )
+                continue
+        return done
     return None
