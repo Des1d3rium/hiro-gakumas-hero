@@ -658,22 +658,28 @@ STREAK_EXEMPT = ("red_line", "comm", "stop_notice", "date_changed", "achievement
 def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
     """按顺序过中断，第一个处理了的返回它的说明；都不是返回 None。
     N143（CodeRabbit #285）：点按钮的中断处理器点了框没关时会每拍重复点、把这一拍吃掉，看门狗永远等不到「没进展」。
-    同一个处理器连着处理超过 STREAK_MAX_S 秒就跳过它（记一次警告），让主循环的判页 / 兜底 / 停机去管；它有一拍没处理就重新计时。"""
+    同一个处理器连着处理超过 STREAK_MAX_S 秒就跳过它（记一次警告），让主循环的判页 / 兜底 / 停机去管；它有一拍没处理就重新计时。
+    跳过时不调用它（调用就会点），冷却 STREAK_MAX_S 秒后再给它机会。"""
     streak = rt.__dict__.setdefault("_interrupt_streak", {})
     now = rt.clock() if callable(getattr(rt, "clock", None)) else None
     for fn in interrupts:
         name = getattr(fn, "__name__", repr(fn))
+        capped = name not in STREAK_EXEMPT
+        if capped and now is not None:
+            off = f"{name}:off"
+            if (until := streak.get(off)) is not None:
+                if now < until:
+                    continue  # 冷却中：不调用它（一调用就会点按钮，主循环再拿同一帧判页 / 兜底就成了一拍两方动手）
+                streak.pop(off)  # 冷却完：重新给它机会
+            elif (first := streak.get(name)) is not None and now - first > STREAK_MAX_S:
+                streak[off] = now + STREAK_MAX_S
+                streak.pop(name)
+                logger.warning("中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - first)
+                continue
         if (done := fn(frame, rt)) is None:
             streak.pop(name, None)
             continue
-        if now is not None and name not in STREAK_EXEMPT:
-            first = streak.setdefault(name, now)
-            if now - first > STREAK_MAX_S:
-                if streak.get(f"{name}:warned") is None:
-                    streak[f"{name}:warned"] = now
-                    logger.warning(
-                        "中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - first
-                    )
-                continue
+        if capped and now is not None:
+            streak.setdefault(name, now)
         return done
     return None
