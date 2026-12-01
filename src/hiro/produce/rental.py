@@ -74,6 +74,21 @@ def _to_top():
     _sleep(0.5)
 
 
+PAGE_SETTLE_TRIES = 4  # 翻页后列表还是上一页的行：再等这么多次（每次 PAGE_SETTLE_WAIT 秒）才判「翻页是详情区的」
+PAGE_SETTLE_WAIT = 2.0
+
+
+def _page_settled(prev_keys) -> bool:
+    """翻页后页码先变、列表后刷新（N142，12-01 Windows：目标卡在第 2 页，第一次读到的还是第 1 页的行，判成详情区翻页、
+    第 2 页一次没扫，10 轮刷新都「没见到」）：多等几次，列表变了返回 True；一直不变返回 False（真是详情区的翻页）。"""
+    for _ in range(PAGE_SETTLE_TRIES):
+        _sleep(PAGE_SETTLE_WAIT)
+        if _row_keys(_rows()["rows"]) != prev_keys:
+            logger.info("租借：翻页后列表晚了一会儿才换，接着扫这一页")
+            return True
+    return False
+
+
 def _goto_page(page: int, pager: dict):
     for _ in range(3):
         cur = (_rows().get("pager") or {}).get("page")
@@ -330,6 +345,8 @@ def _pick_once(
             if page > 1:
                 _goto_page(page, pager)
                 _to_top()
+                if _row_keys(_rows()["rows"]) == page1_top and _page_settled(page1_top):
+                    _to_top()  # 列表晚刷新出来了：回到这一页顶上再扫
                 if _row_keys(_rows()["rows"]) == page1_top:
                     # 「1/2」是上面卡片详情区的翻页，不是列表的（11-17 Mac p15：翻过去列表行一模一样，又从头扫了一遍）
                     detail_pager = True
