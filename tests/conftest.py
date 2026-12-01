@@ -46,7 +46,7 @@ def _has_module(name: str) -> bool:
         return False
 
 
-PLAY_DEPS = ("rapidocr_onnxruntime", "faiss", "ddddocr")  # 可选组 play 的代表（pyproject.toml）
+PLAY_DEPS = ("onnxruntime", "faiss", "ddddocr")  # 可选组 play 的代表（pyproject.toml）
 
 
 def _play_ok() -> bool:

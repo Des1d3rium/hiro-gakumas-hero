@@ -127,11 +127,11 @@ schedule_hif.json 日程（有则优先于仓库自带）
 - `test_capture_icons.py` 只用合成图（标 `@pytest.mark.synthetic`，不按「读样例截图」跳过），CI 上也跑。
 - 跑带截图样例的测试：设 `HIRO_FIXTURES`（样例目录）、`HIRO_KAA_GAME_DATA`（公开游戏图）、`HIRO_MASTER_DB`（主数据库，可不设：缺省用 `cache/master/game.db`）。
 
-## 文字识别后端：Apple Vision 与 RapidOCR（`HIRO_OCR`）
+## 文字识别后端：SIMD PaddleOCR、Apple Vision 与 RapidOCR（`HIRO_OCR`）
 
-macOS 缺省用 Apple Vision；Windows 装好了 [SIMD PaddleOCR](#windows-缺省simd-paddleocr) 就用它，没装时和其他系统一样用 RapidOCR（`rapidocr_onnxruntime`，日文 / 英文 PaddleOCR PP-OCRv3 模型；
+Windows 与 macOS 缺省都优先用 [SIMD PaddleOCR](#windows-缺省simd-paddleocr)（PP-OCRv6 `small`，约 25.5 MB）；SIMD 装不上或启动失败时，macOS 退回 Apple Vision / RapidOCR，Windows 与其他系统退回 RapidOCR（`rapidocr_onnxruntime`，日文 / 英文 PaddleOCR PP-OCRv3 模型；
 2026-11-13 起直接调用，不再经过 kotonebot，同一帧的结果与原来逐字节一致）。
-识别模型放在 `cache/rapidocr/`：原来随 KAA 带，2026-11-25 起托管在本仓库 GitHub Release `ocr-models-v1`，安装脚本调 `python tools/assets/rapid_models.py` 下载并校验 SHA256（模型来自 PaddleOCR，Apache-2.0，见 Release 里的 NOTICE.txt）。
+RapidOCR 属于按需安装的备用后端（`pyproject.toml` 的可选组 `rapidocr`，模型放在 `cache/rapidocr/`、托管在本仓库 GitHub Release `ocr-models-v1`）：Windows / macOS 安装 SIMD 成功时不再预先下载 RapidOCR（省约 33 MB）；仅在 SIMD 安装失败、运行时回退到 RapidOCR 或 Linux 环境下由 `python tools/assets/rapid_models.py --with-pkg` 按需安装并校验 SHA256（模型来自 PaddleOCR，Apache-2.0，见 Release 里的 NOTICE.txt）。
 2026-11-06 在作者的实机截图回归集上对比（同一份代码、完整主数据和缓存，只换 OCR 后端；Mac M4）：
 
 | | Apple Vision | RapidOCR |
