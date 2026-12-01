@@ -81,6 +81,9 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
             return None
         if (xy := _photo_step(f)) is not None:
             rt.device.tap(*xy)
+            return None
+        if (xy := _login_bonus_step(f)) is not None:
+            rt.device.tap(*xy)
         return None
 
     for _ in range(2):
@@ -96,6 +99,18 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
 
         raise ResumeBlocked("回不到首页：点了两次还停在游戏标题页")
     return r
+
+
+def _login_bonus_step(f):
+    """每日登录奖励页（ログインボーナス，送マニー / ジュエル 等，没有按钮）：点上方空白翻页。N130（12-01 Mac）：换日后会话过期，
+    回标题再进来停在这一页，回首页只认首页按钮 / ✕，60 秒「回首页没完成」。有购买类字样（購入 / 円 / ガシャ / パック / 引く）不点。"""
+    from hiro.loop.date_change import BLANK_TAP, LOGIN_BONUS
+    from hiro.vision.quick import has_purchase_words
+
+    texts = [t.text.replace(" ", "") for t in f.texts]
+    if not any(LOGIN_BONUS in t for t in texts) or has_purchase_words(texts):
+        return None
+    return BLANK_TAP
 
 
 def _photo_step(f):
