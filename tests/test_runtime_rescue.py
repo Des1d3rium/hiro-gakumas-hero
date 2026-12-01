@@ -154,3 +154,40 @@ def test_changing_unknown_screen_with_advance_does_not_bother_llm():
     rt.screen.shot = shot
     run(rt, clock, 30)
     assert not r.begun
+
+
+# ---- 12-01 Mac 【極光】リーリヤ：首次播 LIVE 前下载资源，快速判页认成 LOADING，「データダウンロード中」百分比在涨也交了 LLM，
+# LLM 连着两次说等就判成「停」。百分比在涨就不交 LLM；不动才交。----
+
+
+def _download_rt(rescuer, pcts):
+    """LOADING 页，画面每拍读到下一个百分比（读完停在最后一个）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(rescuer, page="LOADING")
+    seq = iter(pcts)
+    last = {"p": pcts[0]}
+    old = rt.screen.shot
+
+    def shot():
+        f = old()
+        last["p"] = next(seq, last["p"])
+        f.__dict__.update(texts=[T(text="データダウンロード中"), T(text=f"{last['p']}%")])
+        return f
+
+    rt.screen.shot = shot
+    return rt, clock
+
+
+def test_download_page_with_moving_percent_skips_llm():
+    r = FakeRescuer("wait")
+    rt, clock = _download_rt(r, [f"{p:.2f}" for p in range(1, 60, 2)])
+    run(rt, clock, 120)
+    assert r.begun == []
+
+
+def test_download_page_stuck_percent_still_goes_to_llm():
+    r = FakeRescuer("wait")
+    rt, clock = _download_rt(r, ["16.46"])
+    run(rt, clock, 60)
+    assert r.begun and r.begun[0]["page"] == "LOADING"

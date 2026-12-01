@@ -151,6 +151,7 @@ class Runtime:
         self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
+        self._rescue_download_pct: float | None = None  # 资源下载页上次要交 LLM 时读到的百分比（_download_moving）
         self._base: tuple[str, object, float] | None = None  # 进展看门狗的基准：(页面, 缩略图, 时刻)
         self._live_since: float | None = None
         self._acted_at: float | None = None  # 最近一次有操作（处理器 DONE / advance 点了 / 中断处理）的时刻
@@ -374,6 +375,8 @@ class Runtime:
             else:
                 if not r.due(idle, dialog=hit.name == "DIALOG", img=f.img):
                     return False
+                if self._download_moving(hit, f):
+                    return True
                 logger.info("页面 %s：%.0fs 没有操作、没有处理器，截图交给 LLM 看（后台）", hit.name, idle)
                 rec = r.begin(f.img, {"page": hit.name, "idle_s": round(idle)})
                 if rec is None:
@@ -383,6 +386,18 @@ class Runtime:
             return False
         a = (rec.get("action") or {}).get("action")
         return a in ("tap_box", "tap_blank", "wait") and not rec.get("blocked") and not rec.get("skipped")
+
+    def _download_moving(self, hit: PageHit, f: Frame) -> bool:
+        """资源下载页（「データダウンロード中 16.46%」）百分比比上次要交 LLM 时涨了：在下载，不交 LLM，算有进展。
+        12-01 Mac 【極光】リーリヤ：首次播 LIVE 前下载，快速判页认成 LOADING（认不出的页由 _watch_progress 管，LOADING 不管），
+        LLM 连着两次说「等」就判成「停」。只在要交 LLM 的那一拍读字；百分比不动照常交 LLM。"""
+        if hit.name not in ("LOADING", UNKNOWN.name) or (pct := download_percent(f)) is None:
+            return False
+        last, self._rescue_download_pct = self._rescue_download_pct, pct
+        if pct == last:
+            return False
+        logger.info("页面 %s 是资源下载页，%.2f%%，还在下：不交 LLM", hit.name, pct)
+        return True
 
     def _mark_acted(self, t: float) -> None:
         self._acted_at, self._idle_warned = t, False
