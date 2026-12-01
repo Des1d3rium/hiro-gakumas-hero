@@ -553,6 +553,7 @@ lesson_lowhp_confirm = decision_confirm  # 旧名（ea62356）
 SUPPORT_EVENT_TITLE = "サポートイベント効果"
 SUPPORT_EVENT_OK = (382, 1160)  # 框底部唯一的「✕ OK」（读不到字时）
 SUPPORT_EVENT_BLOCK = ("購入", "ジュエル", "破棄", "削除")
+SUPPORT_EVENT_BODY = "発揮"  # 正文「…イベント効果は発揮されませんでした。」（OCR 常把它断成两行）
 
 
 def support_event_effect(frame, rt) -> str | None:
@@ -566,6 +567,8 @@ def support_event_effect(frame, rt) -> str | None:
     if _recently(rt, "support_event"):
         return "サポートイベント効果：刚点过「OK」，等框关"
     btn = next((t for t in frame.texts if t.text.replace(" ", "").endswith("OK") and t.rect.center.y > 1000), None)
+    if btn is None and not any(SUPPORT_EVENT_BODY in t for t in texts):
+        return None  # 读不到「OK」、正文也不是见过的那种：不按固定坐标盲点，交给兜底（#285 review）
     rt.device.tap(*(btn.rect.center if btn is not None else SUPPORT_EVENT_OK))
     _tapped(rt, "support_event")
     return "サポートイベント効果：点「OK」"

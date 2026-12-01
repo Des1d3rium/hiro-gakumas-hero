@@ -21,8 +21,13 @@ def test_taps_ok():
 
 def test_ok_fallback_position_and_not_other_dialogs():
     rt, _ = runtime([frame()])
-    assert interrupts.support_event_effect(frame([T("サポートイベント効果", 220, 936)], dialog=DLG), rt)
+    body = T("効果による影響がないため、イベント効果は発揮されま", 359, 1021)
+    assert interrupts.support_event_effect(frame([T("サポートイベント効果", 220, 936), body], dialog=DLG), rt)
     assert rt.raw_device.taps == [interrupts.SUPPORT_EVENT_OK]
+    # 读不到「OK」、正文也不是「効果は発揮されませんでした」：不按固定坐标盲点，交给兜底（#285 review）
+    rt, _ = runtime([frame()])
+    assert interrupts.support_event_effect(frame([T("サポートイベント効果", 220, 936)], dialog=DLG), rt) is None
+    assert rt.raw_device.taps == []
     rt, _ = runtime([frame()])
     assert interrupts.support_event_effect(frame([T("確認", 360, 400), T("OK", 382, 1160)], dialog=DLG), rt) is None
     assert rt.raw_device.taps == []
