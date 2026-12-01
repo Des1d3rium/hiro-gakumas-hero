@@ -82,8 +82,9 @@ def read_mode(texts) -> str | None:
     for t, b in texts:
         if b[1] > 90 or b[0] > 320:
             continue
-        u = t.upper()
-        if "FESTIVAL" in u or "H.I.F" in u or "HIF" in u:
+        u = t.upper().replace(" ", "")
+        # 「Hatsuboshi IDOL FESTIVAL」OCR 会拆成几段 / 读走样（N133：Windows 读成「模式 None」）：认任一段
+        if any(k in u for k in ("FESTIVAL", "FESTIV", "H.I.F", "HIF", "HATSUBOSHI")):
             return "hif"
         if "AUDITION" in u or "N.I.A" in u or "NIA" in u:
             return "nia"
@@ -392,8 +393,9 @@ class Menu:
             raise FormationWriteError("没找到「プロデュース切替」")
         logger.info("编成菜单：模式 %s → %s", MODE_NAMES.get(m["mode"], m["mode"]), MODE_NAMES[mode])
         self.dev.click(*m["buttons"]["switch"])
-        decide = None
-        for _ in range(WAIT_TRIES):
+        decide = img = None
+        tapped, waited = 1, 0
+        for _ in range(WAIT_TRIES * 2):
             self.dev.sleep(WAIT_GAP)
             img = self.dev.shoot()
             texts = _texts(img, self.dev.ocr)
@@ -401,8 +403,22 @@ class Menu:
             if decide is not None and _find(texts, "キャンセル", y_min=1100) is not None:
                 break
             decide = None
+            # N133（12-01 Windows 十王星南）：点了「プロデュース切替」框没出来、页面还是编成菜单——第一下没生效（DMM 负载高时常见，
+            # 同 open() 的补点）。还在菜单页就补点，最多 RETAP_MAX 次；原来等 6 秒就报错，重试一次就好了
+            waited += 1
+            again = read_menu(img, texts)
+            if (
+                again is not None
+                and again["buttons"]["switch"] is not None
+                and waited >= RETAP_AFTER
+                and tapped < RETAP_MAX
+            ):
+                logger.info("编成菜单：点了プロデュース切替 %d 次切替框没出来，补点", tapped)
+                self.dev.click(*again["buttons"]["switch"])
+                tapped, waited = tapped + 1, 0
         if decide is None:
-            raise FormationWriteError("点了プロデュース切替，没看到切替框")
+            self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
+            raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
         self.dev.click(*MODE_BANNERS[mode])
         self.dev.sleep(0.8)
         self.dev.click(*_center(decide))
