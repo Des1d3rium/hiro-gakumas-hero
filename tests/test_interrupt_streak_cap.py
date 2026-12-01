@@ -139,3 +139,20 @@ def test_safety_handlers_are_exempt():
     for name in ("customize_confirm", "reroll_confirm", "decision_confirm"):
         assert name in interrupts.STREAK_EXEMPT
         assert any(getattr(fn, "__name__", "") == name for fn in interrupts.DEFAULT)
+
+
+def test_daily_popup_is_exempt():
+    """日常的 Popup（实例，不是函数）管「含ジュエル的确认框马上点キャンセル」：不能被冷却跳过（CodeRabbit #292）。"""
+    from hiro.daily.common import Popup
+
+    now, calls = [0.0], []
+    rt = _rt(now)
+    popup = Popup()
+
+    def fake(f, rt):
+        calls.append(now[0])
+        return "要花钻石的确认框 → 取消"
+
+    popup.__class__ = type("P", (Popup,), {"__call__": lambda self, f, rt: fake(f, rt)})
+    out = _run(rt, (popup,), now, 3 * MAX)
+    assert all(r is not None for _, r in out) and len(calls) == len(out)

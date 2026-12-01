@@ -664,7 +664,7 @@ STREAK_EXEMPT = (
     "customize_confirm",  # 带「没读到 決定 / キャンセル、有消耗字样就停机」「婉拒」判断：跳过就少一层保护（CodeRabbit #292）
     "reroll_confirm",
     "decision_confirm",
-)
+)  # 可调用对象（日常的 Popup 等）没有函数名：自己设 streak_exempt = True
 
 
 def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
@@ -676,7 +676,7 @@ def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
     now = rt.clock() if callable(getattr(rt, "clock", None)) else None
     for fn in interrupts:
         name = getattr(fn, "__name__", repr(fn))
-        capped = name not in STREAK_EXEMPT
+        capped = name not in STREAK_EXEMPT and not getattr(fn, "streak_exempt", False)
         if capped and now is not None:
             off = f"{name}:off"
             if (until := streak.get(off)) is not None:
