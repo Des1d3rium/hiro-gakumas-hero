@@ -112,3 +112,23 @@ def test_disk_full_after_output_still_finishes(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs.Job, "_read_steps", boom)
     j = _start(tmp_path, monkeypatch, fail_first=0)
     assert j.state == "done", j.state
+
+
+def test_disk_full_with_stderr_also_failing_still_finishes(tmp_path, monkeypatch):
+    """服务的 stderr 写在同一块盘的 service.log：磁盘满时诊断输出本身也抛 OSError，不能让 _pump 跟着退出（CodeRabbit #301）。"""
+
+    class Broken:
+        def write(self, s):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(sys, "stderr", Broken())
+
+    def boom(self, *a, **kw):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(jobs.Job, "_read_frames", boom)
+    j = _start(tmp_path, monkeypatch, fail_first=200)
+    assert j.state == "done", j.state

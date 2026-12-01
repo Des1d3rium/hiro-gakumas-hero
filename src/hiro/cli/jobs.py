@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -123,6 +124,12 @@ def _turns_of(produce_id: str) -> int | None:
     except Exception:  # noqa: BLE001  没有主数据、模式不认识：不写总数
         return None
     return n if isinstance(n, int) and n > 0 else None
+
+
+def _say(msg: str) -> None:
+    """诊断输出写服务的 stderr（缺省是同一块数据盘上的 service.log）：磁盘满时它也写不进，吞掉，别让调用的线程跟着退出（N147，CodeRabbit #301）。"""
+    with contextlib.suppress(OSError, ValueError):
+        print(msg, file=sys.stderr, flush=True)
 
 
 def step_event(rec: dict, trace: Path) -> dict:
@@ -806,7 +813,7 @@ class Job:
                 self._events_lost += 1
                 self._events_lost_why = str(e)
                 if self._events_lost == 1:
-                    print(f"任务 {self.id} 写事件失败，先丢掉接着读：{e}", file=sys.stderr, flush=True)
+                    _say(f"任务 {self.id} 写事件失败，先丢掉接着读：{e}")
         return ev
 
     def _append_event(self, line: str) -> None:
@@ -1045,7 +1052,7 @@ class Job:
                 with self._tail_lock:  # 收尾时 _pump 也会读画面
                     self._read_frames()
             except OSError as e:  # 读 trace / 画面出错（磁盘满等，N147）：这一轮跳过，线程别退出，下一轮接着读
-                print(f"任务 {self.id} 读步骤 / 画面出错，下一轮再读：{e}", file=sys.stderr, flush=True)
+                _say(f"任务 {self.id} 读步骤 / 画面出错，下一轮再读：{e}")
             time.sleep(TRACE_POLL)
 
     def _pump(self) -> None:
@@ -1072,7 +1079,7 @@ class Job:
             with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
                 self._read_frames(force=True)
         except OSError as e:  # 磁盘满等（N147）：收尾读不了也要往下走到结束，不然线程退出、任务一直「运行中」
-            print(f"任务 {self.id} 收尾读步骤 / 画面出错，跳过：{e}", file=sys.stderr, flush=True)
+            _say(f"任务 {self.id} 收尾读步骤 / 画面出错，跳过：{e}")
         self.flag.unlink(missing_ok=True)
         self.exit_code, self.ended_at = code, time.time()
         if self._on_exit:  # 扫描结果入库等收尾：在结束事件之前做完，跟事件流的客户端看到结束时信息库已经更新
@@ -1083,7 +1090,10 @@ class Job:
         # 先写结束事件、再改状态：客户端读到结束状态时，结束事件（含失败原因）一定已经在事件流里
         with self._end_lock:
             self._finish(code, tail, recent)
-        self._save()
+        try:
+            self._save()
+        except OSError as e:  # 磁盘满（N147）：内存里的状态已经是结束了，跟流的客户端照样看得到；记一句，线程正常收尾
+            _say(f"任务 {self.id} 结束状态写盘失败：{e}")
 
     def _finish(self, code: int, tail: list[str], recent) -> None:
         """写结束事件和最终状态（拿着 _end_lock 调）。"""
