@@ -272,3 +272,17 @@ def test_loading_download_progress_resets_comm_retry_and_ignores_decrease():
     assert rt._comm_retry is None
     with pytest.raises(ResumeBlocked):  # 之后掉到 5%：不算进展，照常停机
         run(rt, clock, 400)
+
+
+def test_long_download_without_rescuer_not_stopped_by_idle_timer():
+    """关了 LLM 兜底（rescuer=None）、idle_stop_s=180：LOADING 页百分比在涨，空闲计时也不停机（CodeRabbit #293）。"""
+    rt, clock = _static_download_rt(FakeRescuer("wait"), [f"{p / 4:.2f}" for p in range(1, 400)])
+    rt.rescuer = None
+    run(rt, clock, 600)
+
+
+def test_stuck_download_without_rescuer_still_stops():
+    rt, clock = _static_download_rt(FakeRescuer("wait"), ["16.46"])
+    rt.rescuer = None
+    with pytest.raises(ResumeBlocked):
+        run(rt, clock, 600)

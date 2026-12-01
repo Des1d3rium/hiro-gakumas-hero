@@ -417,7 +417,9 @@ class Runtime:
         if last is not None and pct <= last:
             return False
         self._download_pct = pct
-        self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
+        if last is not None:  # 第一次读到还不知道在不在涨：不动通信エラー 的计数
+            self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
+        self._mark_acted(f.t)  # 下载在涨也算有操作：关了 LLM 兜底时空闲计时（idle_stop_s）不停机（CodeRabbit #293）
         logger.info("LOADING 页是资源下载页，%.2f%%，还在下：不按画面没变停机", pct)
         return True
 
@@ -472,6 +474,7 @@ class Runtime:
             self._download_pct, self._unknown_since = pct, f.t
             self._base = None
             self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
+            self._mark_acted(f.t)  # 同上：空闲计时也算进展（CodeRabbit #293）
             logger.info("资源下载中 %.2f%%", pct)
         elif self._unknown_since is None:
             self._unknown_since = f.t
