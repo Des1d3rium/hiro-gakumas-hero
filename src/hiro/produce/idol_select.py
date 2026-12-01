@@ -8,6 +8,7 @@ KAA 自己的 extract_idols 轮廓检测会漏掉部分卡位（2026-10-31 实�
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 
 from hiro.devices.active import sleep as _sleep
@@ -69,13 +70,22 @@ def card_names(skin_id: str) -> tuple[str, str] | None:
     return _title_key(_bare(card["name"])), fold(f"{ch['lastName']}{ch['firstName']}")
 
 
+_BRACKETED = re.compile(r"^\s*[\[【［「](.+?)[\]】］」]")
+
+
+def _title_part(t: str) -> str:
+    """卡名那一行去掉外面的括号；带换装皮肤时括号后面还跟着皮肤名（「[Fluorite] '25アニメイト」，N134 12-01 Mac），只取括号里的。"""
+    m = _BRACKETED.match(t)
+    return m.group(1).strip() if m else _bare(t)
+
+
 def names_match(texts, names: tuple[str, str]) -> bool:
-    """一组文字里同时有这张卡的卡名和角色名（卡名可带 [] / 【】）。"""
+    """一组文字里同时有这张卡的卡名和角色名（卡名可带 [] / 【】，后面可跟皮肤名）。"""
     from hiro.produce.idol_scan import _title_key
     from hiro.vision.textnorm import fold
 
     title, chara = names
-    return any(_title_key(_bare(t)) == title for t in texts) and any(fold(t) == chara for t in texts)
+    return any(_title_key(_title_part(t)) == title for t in texts) and any(fold(t) == chara for t in texts)
 
 
 def selected_by_name(texts, skin_id: str) -> bool:

@@ -167,3 +167,34 @@ def test_locate_by_name_taps_target_even_if_gallery_recognises_it(monkeypatch):
                              tap=lambda x, y: taps.append((x, y)), ocr=lambda: _header("標", "有村 麻央"),
                              by_name=True)  # fmt: skip
     assert hit is not None and taps
+
+
+def test_selected_by_name_with_skin_label(monkeypatch):
+    """N134（12-01 Mac）：换了皮肤的卡在第 1 步右上写「[Fluorite] '25アニメイト」，卡名后跟皮肤名；只比括号里的。"""
+    from hiro.produce.idol_scan import _title_key
+    from hiro.vision.textnorm import fold
+
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: (_title_key("Fluorite"), fold("有村麻央")))
+    texts = [("1.アイドル選択", (21, 35, 160, 59)), ("[Fluorite] '25アニメイト", (452, 96, 693, 124)),
+             ("有村 麻央", (488, 132, 695, 184))]  # fmt: skip
+    assert idol_select.selected_by_name(texts, "i_card-amao-3-000")
+    assert not idol_select.selected_by_name([("[Fluoritex] '25アニメイト", (452, 96, 693, 124)), ("有村 麻央", (488, 132, 695, 184))],
+                                            "i_card-amao-3-000")  # fmt: skip
+
+
+def test_selected_by_name_real_step1_with_skin(monkeypatch):
+    """实机第 1 步（Mac 12-01，【Fluorite】有村麻央换了 '25アニメイト 皮肤）：右上读出来按名字认得出。"""
+    from pathlib import Path
+
+    from hiro.produce.idol_scan import _title_key
+    from hiro.vision.ocr import screen_texts
+    from hiro.vision.textnorm import fold
+
+    import cv2
+
+    p = Path(__file__).with_name("fixtures") / "opening" / "step1-skin-label-amao-mac-20261201.png"
+    if not p.exists():
+        pytest.skip(f"没有 {p.name}")
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: (_title_key("Fluorite"), fold("有村麻央")))
+    texts = [(t.text, tuple(int(v) for v in t.rect)) for t in screen_texts(cv2.imread(str(p)))]
+    assert idol_select.selected_by_name(texts, "i_card-amao-3-000")
