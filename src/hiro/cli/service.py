@@ -104,9 +104,12 @@ class Manager:
         if not last or last.get("kind") not in RESUME_CHAIN or last.get("state") in (*LIVE, "stopping", "done"):
             return None
         what = (last.get("summary") or last["kind"]).splitlines()[0]
+        cmd = f"hiro run start {last['kind']} --command resume"
+        if last["kind"] == "hif" and (mode := (last.get("params") or {}).get("mode")):
+            cmd += f" --mode {mode}"  # H.I.F 本战不带 --mode main 会按选拔续打（CodeRabbit #303）
         return (
-            f"上一局「{what}」已经停了（{last.get('state')}）。游戏里这局培育还在的话，用 hiro run start {last['kind']} "
-            "--command resume 开续打任务接着打；不要重新开局：游戏里有进行中的培育，新开会碰到「破棄」"
+            f"上一局「{what}」已经停了（{last.get('state')}）。游戏里这局培育还在的话，用 {cmd} "
+            "开续打任务接着打；不要重新开局：游戏里有进行中的培育，新开会碰到「破棄」"
         )
 
     def status(self) -> dict:

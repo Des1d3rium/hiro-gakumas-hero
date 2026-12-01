@@ -1014,7 +1014,7 @@ _control("pause", "暂停当前任务：主循环停在下一个检查点，不�
 _control("takeover", "用户接手：自动操作停下，用户在游戏里手动点；之后 hiro run resume 从当前画面接着打。")
 _control(
     "resume",
-    "继续暂停 / 接手中的任务：从当前画面重新判断在哪一页，接着自动打。任务已经停了 / 出错了要接着打：用 run start <种类> --command resume 开续打任务。",
+    "继续暂停 / 接手中的任务：从当前画面重新判断在哪一页，接着自动打。任务已经停了 / 出错了要接着打：用 run start <种类> --command resume 开续打任务（H.I.F 本战再加 --mode main）。",
 )
 _control("stop", "停止当前任务（不会放弃培育：游戏停在原地，之后用 run start <种类> --command resume 续跑）。")
 
