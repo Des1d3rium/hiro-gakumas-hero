@@ -53,6 +53,7 @@ LIVE_MAX_S = 600.0  # LIVE 演出（含黑屏切全屏）最多不受看门狗�
 INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
 LOADING_DL_CHECK_S = 60.0  # LOADING 页画面停了这么久才读一次下载百分比（N145，#293 review）
+LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 
 
 DOWNLOAD_WORDS = ("ダウンロード中",)
@@ -153,6 +154,9 @@ class Runtime:
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
         self._rescue_download_pct: float | None = None  # 资源下载页上次要交 LLM 时读到的百分比（_download_moving）
+        self._loading_dl_checked: float | None = (
+            None  # LOADING 页上次读下载百分比的时刻（_loading_download_moved 限频）
+        )
         self._base: tuple[str, object, float] | None = None  # 进展看门狗的基准：(页面, 缩略图, 时刻)
         self._live_since: float | None = None
         self._acted_at: float | None = None  # 最近一次有操作（处理器 DONE / advance 点了 / 中断处理）的时刻
@@ -394,19 +398,26 @@ class Runtime:
         LLM 连着两次说「等」就判成「停」。只在要交 LLM 的那一拍读字；百分比不动照常交 LLM。"""
         if hit.name not in ("LOADING", UNKNOWN.name) or (pct := download_percent(f)) is None:
             return False
-        last, self._rescue_download_pct = self._rescue_download_pct, pct
-        if pct == last:
-            return False
+        last = self._rescue_download_pct
+        if last is not None and pct <= last:
+            return False  # 没涨（不动或变小）：照常交 LLM
+        self._rescue_download_pct = pct
         logger.info("页面 %s 是资源下载页，%.2f%%，还在下：不交 LLM", hit.name, pct)
         return True
 
     def _loading_download_moved(self, f: Frame) -> bool:
-        """LOADING 页上的下载百分比比上次读到的涨了（第一次读到也算：之后每 LOADING_DL_CHECK_S 再比一次）。"""
+        """LOADING 页上的下载百分比比读到过的最高值还高（第一次读到也算）。隔 LOADING_DL_RECHECK_S 才读一次；变小不算进展。
+        涨了顺带清掉通信エラー 的连续リトライ 计数（同 UNKNOWN 页）。"""
+        if self._loading_dl_checked is not None and f.t - self._loading_dl_checked < LOADING_DL_RECHECK_S:
+            return False
+        self._loading_dl_checked = f.t
         if (pct := download_percent(f)) is None:
             return False
-        last, self._download_pct = self._download_pct, pct
-        if pct == last:
+        last = self._download_pct
+        if last is not None and pct <= last:
             return False
+        self._download_pct = pct
+        self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
         logger.info("LOADING 页是资源下载页，%.2f%%，还在下：不按画面没变停机", pct)
         return True
 

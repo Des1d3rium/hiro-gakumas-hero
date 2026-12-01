@@ -226,3 +226,49 @@ def test_stuck_download_on_loading_page_still_stops():
     rt, clock = _static_download_rt(FakeRescuer("wait"), ["16.46"])
     with pytest.raises(ResumeBlocked, match="没变化"):
         run(rt, clock, 600)
+
+
+def test_loading_download_check_is_rate_limited(monkeypatch):
+    """百分比卡住时，过了 LOADING_DL_CHECK_S 也不每帧都 OCR：之后隔 LOADING_DL_RECHECK_S 才再读（CodeRabbit #293）。"""
+    import itertools
+
+    from hiro.runtime import loop
+
+    calls = []
+    real = loop.download_percent
+
+    def counted(f):
+        calls.append(f.t)
+        return real(f)
+
+    monkeypatch.setattr(loop, "download_percent", counted)
+    rt, clock = _static_download_rt(FakeRescuer("wait"), ["16.46"])
+    rt.rescuer = None  # 只看看门狗这一侧
+    with pytest.raises(ResumeBlocked):
+        run(rt, clock, 600)
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert calls and all(g >= loop.LOADING_DL_RECHECK_S for g in gaps)
+
+
+def test_loading_download_progress_resets_comm_retry_and_ignores_decrease():
+    """LOADING 页读到下载在涨：通信エラー 的连续リトライ 计数清掉（同 UNKNOWN 页）；百分比变小不算进展（CodeRabbit #293）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(FakeRescuer("wait"), page="LOADING")
+    rt.rescuer = None
+    img = np.full((1280, 720, 3), 60, np.uint8)
+    seq = iter(["10.00"] * 20 + ["20.00"] * 20 + ["5.00"] * 100)
+
+    def shot():
+        f = Frame(img.copy(), clock.now)
+        f.__dict__.update(
+            texts=[T(text="データダウンロード中"), T(text=f"{next(seq, '5.00')}%")], has_dialog=False, dialog=None
+        )
+        return f
+
+    rt.screen.shot = shot
+    rt._comm_retry = (3, 0.0)
+    run(rt, clock, 160)  # 10% → 20%：有进展
+    assert rt._comm_retry is None
+    with pytest.raises(ResumeBlocked):  # 之后掉到 5%：不算进展，照常停机
+        run(rt, clock, 400)
