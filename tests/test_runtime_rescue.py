@@ -286,3 +286,10 @@ def test_stuck_download_without_rescuer_still_stops():
     rt.rescuer = None
     with pytest.raises(ResumeBlocked):
         run(rt, clock, 600)
+
+
+def test_long_download_with_animated_screen_without_rescuer_not_stopped():
+    """画面有动画（每帧都和基准差很多，看门狗基准一直重置）、关了 LLM 兜底：百分比在涨就不按空闲计时停机（CodeRabbit #293）。"""
+    rt, clock = _download_rt(FakeRescuer("wait"), [f"{p / 4:.2f}" for p in range(1, 400)])
+    rt.rescuer = None
+    run(rt, clock, 600)

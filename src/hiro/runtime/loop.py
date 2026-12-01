@@ -52,7 +52,7 @@ ERROR_LIMIT = (
 LIVE_MAX_S = 600.0  # LIVE 演出（含黑屏切全屏）最多不受看门狗管这么久；一直黑 / 横着超过这个就照常停机
 INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
-LOADING_DL_CHECK_S = 60.0  # LOADING 页画面停了这么久才读一次下载百分比（N145，#293 review）
+LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 
 
@@ -154,9 +154,9 @@ class Runtime:
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
         self._rescue_download_pct: float | None = None  # 资源下载页上次要交 LLM 时读到的百分比（_download_moving）
-        self._loading_dl_checked: float | None = (
-            None  # LOADING 页上次读下载百分比的时刻（_loading_download_moved 限频）
-        )
+        # LOADING 页上次读下载百分比的时刻（_loading_download_moved 限频）、连续停在 LOADING 页的起始时刻
+        self._loading_dl_checked: float | None = None
+        self._loading_since: float | None = None
         self._base: tuple[str, object, float] | None = None  # 进展看门狗的基准：(页面, 缩略图, 时刻)
         self._live_since: float | None = None
         self._acted_at: float | None = None  # 最近一次有操作（处理器 DONE / advance 点了 / 中断处理）的时刻
@@ -458,11 +458,24 @@ class Runtime:
         else:
             self._live_since = None
         th = _thumb(f.img)
-        if self._base is None or self._base[0] != hit.name or float(np.abs(th - self._base[1]).mean()) >= SCREEN_DIFF:
-            self._base = (hit.name, th, f.t)
-        elif hit.name == "LOADING" and f.t - self._base[2] >= LOADING_DL_CHECK_S and self._loading_download_moved(f):
-            # 资源下载页被认成 LOADING（N145）：进度条那点变化到不了 SCREEN_DIFF，下得慢时 STALL_S 就停机。
-            # 画面停了 LOADING_DL_CHECK_S 才读一次百分比（不给每个加载页都 OCR），涨了算进展
+        # 资源下载页被认成 LOADING（N145）：进度条那点变化到不了 SCREEN_DIFF，下得慢时 STALL_S 就停机；画面有动画时看门狗基准
+        # 一直重置、却不算「有操作」，关了 LLM 兜底就按空闲计时停机（CodeRabbit #293）。在 LOADING 页待满 LOADING_DL_CHECK_S
+        # 才读百分比（不给普通加载页 OCR；之后限频见 _loading_download_moved），涨了算进展、也算有操作
+        if hit.name != "LOADING":
+            self._loading_since = None
+        elif self._loading_since is None:
+            self._loading_since = f.t
+        moved = (
+            self._loading_since is not None
+            and f.t - self._loading_since >= LOADING_DL_CHECK_S
+            and self._loading_download_moved(f)
+        )
+        if (
+            moved
+            or self._base is None
+            or self._base[0] != hit.name
+            or float(np.abs(th - self._base[1]).mean()) >= SCREEN_DIFF
+        ):
             self._base = (hit.name, th, f.t)
         elif (stuck := f.t - self._base[2]) >= STALL_S:
             raise ResumeBlocked(f"{hit.name} 页面和画面 {stuck:.0f}s 没变化，停机")
