@@ -779,20 +779,26 @@ class Job:
         self._seq = 0
         self._events = self.dir / "events.jsonl"
         self._events_lost, self._events_lost_why = 0, ""  # 写不进 events.jsonl 丢掉的条数（emit）
+        self._events_trunc: int | None = None  # 写坏了半行、还没截回去的位置（_append_event 下次先截）
         self._on_exit = on_exit
         self.proc: subprocess.Popen | None = None
 
     # ----------------------------------------------------------------- 事件
     def emit(self, type_: str, text: str = "", **extra) -> dict:
         with self._lock:
-            ev = {"seq": self._seq, "t": time.time(), "type": type_, "text": text, **extra}
+            now = time.time()
+            if self._events_lost:  # 刚恢复：先补一条说明（自己的 seq，排在这条前面），客户端看得到中间缺了一段
+                note = {"seq": self._seq, "t": now, "type": "log",
+                        "text": f"有 {self._events_lost} 条日志没写进去（磁盘满了？）：{self._events_lost_why}"}  # fmt: skip
+                try:
+                    self._append_event(json.dumps(note, ensure_ascii=False) + "\n")
+                    self._seq += 1
+                    self._events_lost = 0
+                except OSError:
+                    pass  # 还没恢复：下面这条多半也写不进，按丢一条记
+            ev = {"seq": self._seq, "t": now, "type": type_, "text": text, **extra}
             self._seq += 1
             try:
-                if self._events_lost:  # 刚恢复：先补一条说明，客户端看得到中间缺了一段
-                    note = {"seq": ev["seq"], "t": ev["t"], "type": "log",
-                            "text": f"有 {self._events_lost} 条日志没写进去（磁盘满了？）：{self._events_lost_why}"}  # fmt: skip
-                    self._append_event(json.dumps(note, ensure_ascii=False) + "\n")
-                    self._events_lost = 0
                 self._append_event(json.dumps(ev, ensure_ascii=False) + "\n")
             except OSError as e:
                 # N147（12-01 Mac）：数据盘写满，这里抛出去，读子进程输出的 _pump 线程跟着退出，再没人读管道：
@@ -804,8 +810,22 @@ class Job:
         return ev
 
     def _append_event(self, line: str) -> None:
-        with self._events.open("a", encoding="utf-8") as f:
-            f.write(line)
+        """追加一行；写到一半失败（磁盘满）就截回写之前的长度，免得半行和下一行拼成坏 JSON（CodeRabbit #301）。
+        截也失败就记下位置，下次追加前先截。"""
+        if self._events_trunc is not None:
+            os.truncate(self._events, self._events_trunc)
+            self._events_trunc = None
+        pos = self._events.stat().st_size if self._events.exists() else 0
+        try:
+            with self._events.open("a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            try:
+                if self._events.exists() and self._events.stat().st_size != pos:
+                    os.truncate(self._events, pos)
+            except OSError:
+                self._events_trunc = pos
+            raise
 
     def events(self, since: int = 0) -> list[dict]:
         if not self._events.is_file():
@@ -1047,9 +1067,12 @@ class Job:
                 self._awake = None
                 awake.release()
         center_dmm_window()
-        self._read_steps()  # 最后几步
-        with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
-            self._read_frames(force=True)
+        try:
+            self._read_steps()  # 最后几步
+            with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
+                self._read_frames(force=True)
+        except OSError as e:  # 磁盘满等（N147）：收尾读不了也要往下走到结束，不然线程退出、任务一直「运行中」
+            print(f"任务 {self.id} 收尾读步骤 / 画面出错，跳过：{e}", file=sys.stderr, flush=True)
         self.flag.unlink(missing_ok=True)
         self.exit_code, self.ended_at = code, time.time()
         if self._on_exit:  # 扫描结果入库等收尾：在结束事件之前做完，跟事件流的客户端看到结束时信息库已经更新
