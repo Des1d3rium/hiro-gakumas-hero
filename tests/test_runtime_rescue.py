@@ -191,3 +191,38 @@ def test_download_page_stuck_percent_still_goes_to_llm():
     rt, clock = _download_rt(r, ["16.46"])
     run(rt, clock, 60)
     assert r.begun and r.begun[0]["page"] == "LOADING"
+
+
+def _static_download_rt(rescuer, pcts):
+    """LOADING 页、画面完全不变（进度条那点变化到不了 SCREEN_DIFF），只有百分比的字在变。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(rescuer, page="LOADING")
+    seq = iter(pcts)
+    last = {"p": pcts[0]}
+    img = np.full((1280, 720, 3), 60, np.uint8)
+
+    def shot():
+        last["p"] = next(seq, last["p"])
+        f = Frame(img.copy(), clock.now)
+        f.__dict__.update(
+            texts=[T(text="データダウンロード中"), T(text=f"{last['p']}%")], has_dialog=False, dialog=None
+        )
+        return f
+
+    rt.screen.shot = shot
+    return rt, clock
+
+
+def test_long_download_on_loading_page_is_not_stopped_by_watchdog():
+    """下载超过 STALL_S：画面不变，但百分比在涨，看门狗不停机（#293 review：原来 180 s 就「LOADING 页面和画面没变化」停机）。"""
+    r = FakeRescuer("wait")
+    rt, clock = _static_download_rt(r, [f"{p / 4:.2f}" for p in range(1, 400)])
+    run(rt, clock, 600)
+    assert r.begun == []
+
+
+def test_stuck_download_on_loading_page_still_stops():
+    rt, clock = _static_download_rt(FakeRescuer("wait"), ["16.46"])
+    with pytest.raises(ResumeBlocked, match="没变化"):
+        run(rt, clock, 600)
