@@ -103,3 +103,38 @@ def test_real_frame_goes_through_interrupt_layer():
     x, y = rt.raw_device.taps[0]
     assert abs(x - 236) <= 80 and abs(y - 1160) <= 30
     assert rt.session.state.produce["params"]["Vo"] == 1000
+
+
+def _state(params, cap=1000):
+    from hiro.contracts import GameState
+
+    return GameState(produce={"mode": "produce-001", "params": params, "param_cap": cap})
+
+
+def _obs(params, cap=1000):
+    from hiro.contracts.observation import Observation, PageObs
+
+    return Observation(seq=2, t=0.0, page=PageObs(name="ACTION_SELECT"), fields={"params": params, "param_cap": cap})
+
+
+def test_full_value_read_without_trailing_zeros_counts_as_cap():
+    """N136 的另一半：满值 1000 读成 10（上一拍已 881）当成读到了上限，进状态，不再当读错丢掉。"""
+    from hiro.loop import events
+
+    st = _state({"Vo": 881, "Da": 368, "Vi": 366})
+    for misread in (10, 100, 1):
+        state, checks = events.reduce_checked(st, _obs({"Vo": misread, "Da": 368, "Vi": 366}), [])
+        assert state.produce["params"]["Vo"] == 1000, misread
+        assert not [c for c in checks if c.field == "produce.params.Vo" and c.verdict == "read_error"]
+
+
+def test_small_reads_far_from_cap_still_discarded():
+    """上一拍离上限远（526）时读到 8 / 10：照旧当读错丢掉（12-01 同一局 Vo 526 读成 8）；不是上限前几位的（38）也丢。"""
+    from hiro.loop import events
+
+    state, checks = events.reduce_checked(_state({"Vo": 526}), _obs({"Vo": 10}), [])
+    assert state.produce["params"]["Vo"] == 526 and any(c.verdict == "read_error" for c in checks)
+    state, _ = events.reduce_checked(_state({"Vo": 881}), _obs({"Vo": 38}), [])
+    assert state.produce["params"]["Vo"] == 881
+    state, _ = events.reduce_checked(_state({"Vo": 1400}, cap=1500), _obs({"Vo": 15}, cap=1500), [])
+    assert state.produce["params"]["Vo"] == 1500
