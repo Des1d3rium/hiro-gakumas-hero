@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hiro.cli.home import ensure_home
-from hiro.cli.jobs import KINDS, LIVE, Job, jobs_dir
+from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, jobs_dir
 
 RECENT = 10
 PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
@@ -95,6 +95,19 @@ class Manager:
             except (OSError, ValueError):
                 continue
         return recs
+
+    def _resume_task_hint(self) -> str | None:
+        """N150（12-02 Mac）：上一个培育任务停了 / 出错了，游戏里培育多半还在。`run resume` 只管暂停 / 接手中的任务，
+        这时要开续打任务；原来只回「没有在跑的任务」，助手就劝用户重新开局（会碰「破棄」）。最近一个任务打完了或不是培育：None。"""
+        recs = self._recent()
+        last = recs[0] if recs else None
+        if not last or last.get("kind") not in RESUME_CHAIN or last.get("state") in (*LIVE, "stopping", "done"):
+            return None
+        what = (last.get("summary") or last["kind"]).splitlines()[0]
+        return (
+            f"上一局「{what}」已经停了（{last.get('state')}）。游戏里这局培育还在的话，用 hiro run start {last['kind']} "
+            "--command resume 开续打任务接着打；不要重新开局：游戏里有进行中的培育，新开会碰到「破棄」"
+        )
 
     def status(self) -> dict:
         cur = self.current if self.current and self.current.state in LIVE + ("stopping",) else None
@@ -198,6 +211,8 @@ class Manager:
     def control(self, action: str, jid: str | None) -> dict:
         job = self._job(jid)
         if job is None or job.state not in LIVE:
+            if action == "resume" and (hint := self._resume_task_hint()):
+                return _err("no_job", "现在没有在跑的任务", hint)
             return _err("no_job", "现在没有在跑的任务", "hiro run status 看状态")
         if action in ("pause", "takeover") and not job.kind.pausable:
             return _err(
