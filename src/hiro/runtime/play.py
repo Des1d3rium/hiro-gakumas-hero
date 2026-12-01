@@ -226,7 +226,10 @@ def recover_date_change(rt, session) -> None:
 
     def home_button(img):
         m = nav.home_button(Frame(img, 0.0))
-        return tuple(m.center) if m is not None else None
+        if m is None:
+            return None
+        x, y = m.center
+        return int(x), int(y)
 
     ok = recover_to_home(
         lambda: rt.screen.shot().img,
