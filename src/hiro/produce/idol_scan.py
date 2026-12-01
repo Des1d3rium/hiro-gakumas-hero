@@ -158,8 +158,32 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
 _DASHES = str.maketrans({"一": "ー", "－": "ー", "-": "ー", "―": "ー", "ｰ": "ー"})
 
 
+# 异体字：OCR 会读成旧字形 / 异体（12-01 Windows：「仮装狂騒曲」读成「騷」，N132）。只收见过的，不做通用繁简转换
+_VARIANTS = str.maketrans({"騷": "騒", "髙": "高", "﨑": "崎", "德": "徳"})
+
+
 def _title_key(title: str) -> str:
-    return fold(title).translate(_DASHES)
+    """卡名比对用的键：fold 之后长音 / 异体统一，再去掉标点和符号（「ミラクルナナウ(ﾟ∀ﾟ)！」OCR 读成「(∀°)!」，N132）。"""
+    import unicodedata
+
+    t = fold(title).translate(_DASHES).translate(_VARIANTS)
+    return "".join(ch for ch in t if unicodedata.category(ch)[0] not in "PSZ" or ch == "ー")
+
+
+FUZZY_MIN = 0.75  # 精确对不上时，同一偶像的卡里卡名相似度到这个数、且比第二像的高出 FUZZY_MARGIN 才认
+FUZZY_MARGIN = 0.15
+
+
+def _fuzzy_title(key: str, candidates: dict[str, str]) -> str | None:
+    """同一偶像的卡 {卡名键: id} 里找和 key 最像的一张；不够像或有两张差不多像时 None（不猜）。"""
+    from difflib import SequenceMatcher
+
+    if not key or not candidates:
+        return None
+    scored = sorted(((SequenceMatcher(None, key, k).ratio(), cid) for k, cid in candidates.items()), reverse=True)
+    best = scored[0]
+    second = scored[1][0] if len(scored) > 1 else 0.0
+    return best[1] if best[0] >= FUZZY_MIN and best[0] - second >= FUZZY_MARGIN else None
 
 
 def attach_ids(inv: dict) -> dict:
@@ -173,6 +197,9 @@ def attach_ids(inv: dict) -> dict:
         chars = {fold(f"{r['lastName']}{r['firstName']}"): r["id"] for r in cat.rows_merged("Character")}
         cards = cat.rows_merged("IdolCard")
         index = {(_title_key(r["name"]), r["characterId"]): r["id"] for r in cards}
+        by_char: dict[str, dict[str, str]] = {}
+        for (k, ch), cid in index.items():
+            by_char.setdefault(ch, {})[k] = cid
         rarity = {r["id"]: str(r.get("rarity") or "").rsplit("_", 1)[-1].upper() or None for r in cards}
     except Exception as e:  # noqa: BLE001  主数据不在：只出原文
         logger.info("主数据不可用，idol_card_id 留空：%s", e)
@@ -180,7 +207,9 @@ def attach_ids(inv: dict) -> dict:
     for c in inv["idols"]:
         cid = chars.get(fold(c["character"]))
         # 对不上时留着原来的编号（入库合并上一份时，旧记录里已经对上的不能被清空）
-        c["idol_card_id"] = (index.get((_title_key(c["title"]), cid)) if cid else None) or c.get("idol_card_id")
+        key = _title_key(c["title"])
+        hit = (index.get((key, cid)) or _fuzzy_title(key, by_char.get(cid) or {})) if cid else None
+        c["idol_card_id"] = hit or c.get("idol_card_id")
         if c["idol_card_id"] and not c.get("rarity"):  # 稀有度角标 OCR 常读不到（R 卡几乎全空）：按主数据补
             c["rarity"] = rarity.get(c["idol_card_id"])
     return inv
