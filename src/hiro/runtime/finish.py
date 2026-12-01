@@ -157,7 +157,7 @@ def _farm_result(rt) -> None:
 def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIMEOUT) -> bool:
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
-    t = {"home_icon": (85, 1185)}
+    t = {"home_icon": (85, 1185), "steps": 0}
 
     def first(f, words, *, exact=True, min_y=0):
         for b in f.texts:
@@ -168,7 +168,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         return None
 
     def step(f):
+        t["steps"] += 1
         if nav.at_home(f):
+            if t["steps"] == 1:
+                # 一上来就在首页：没有结算画面（开局前「先确保在首页」也走这里）。N139：原来照样写「结算画面已点完」，
+                # 开局路上每局冒一句；刷回忆时还会把上一局的回忆当成这局结果再记一遍
+                logger.info("已在首页，没有结算画面要点")
+                return True
             logger.info("结算画面已点完，回到首页")
             _farm_result(rt)
             return True

@@ -258,3 +258,24 @@ def test_finish_taps_end_button_read_with_arrow(monkeypatch):
     rt, _ = rig(monkeypatch, [pages[0]], on_tap=lambda taps: [pages[len(taps)]])
     assert finish.finish_produce_end(rt)
     assert rt.raw_device.taps == [(360, 1160)]
+
+
+def test_finish_already_home_does_not_claim_settlement(monkeypatch, caplog):
+    """N139（12-01 Windows 每局开局路上一句）：开局前「先确保在首页」时一上来就在首页，没有结算画面——
+    不写「结算画面已点完」，也不把上一局的回忆当这局结果记一遍（刷回忆）。"""
+    import logging
+
+    farmed = []
+    monkeypatch.setattr(finish, "_farm_result", lambda rt: farmed.append(1))
+    rt, _ = rig(monkeypatch, [frame(HOME)])
+    with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
+        assert finish.finish_produce_end(rt, go_home=True) is True
+    assert rt.raw_device.taps == [] and farmed == []
+    assert "已在首页" in caplog.text and "结算画面已点完" not in caplog.text
+    # 真点过结算画面再回首页：照旧写「结算画面已点完」、记刷回忆结果
+    end = frame({}, [T("次へ", 360, 1157)])
+    rt, _ = rig(monkeypatch, [end], on_tap=lambda taps: [frame(HOME)])
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
+        assert finish.finish_produce_end(rt) is True
+    assert farmed == [1] and "结算画面已点完" in caplog.text
