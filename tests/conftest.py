@@ -104,12 +104,13 @@ def _collect_ignore() -> list[str]:
 
 OPTIONAL_DEPS = (
     *PLAY_DEPS,
+    "rapidocr_onnxruntime",
     "PIL",
     "onnxruntime",
     "Vision",
     "Quartz",
     "AppKit",
-)  # 可选组 play / macOS 系统框架（pyobjc）
+)  # 可选组 play / rapidocr / macOS 系统框架（pyobjc）
 
 
 def _body_needs_optional(item) -> bool:

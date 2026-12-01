@@ -120,7 +120,7 @@ def test_runtime_on_demand_rapidocr_triggers_once_and_respects_disable_env(tmp_p
     monkeypatch.setenv("HIRO_RAPIDOCR_AUTO_DOWNLOAD", "0")
     assert ocr._ensure_rapidocr_on_demand() is False
 
-    monkeypatch.delenv("HIRO_RAPIDOCR_AUTO_DOWNLOAD", raising=False)
+    monkeypatch.setenv("HIRO_RAPIDOCR_AUTO_DOWNLOAD", "1")
     ran = []
 
     class _Done:

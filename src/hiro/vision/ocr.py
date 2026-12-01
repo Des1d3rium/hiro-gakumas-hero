@@ -244,7 +244,8 @@ def _ensure_rapidocr_on_demand() -> bool:
     global _rapid_autodownload_tried
     if _rapid_ready():
         return True
-    if _rapid_autodownload_tried or os.environ.get("HIRO_RAPIDOCR_AUTO_DOWNLOAD", "").strip() == "0":
+    auto_env = os.environ.get("HIRO_RAPIDOCR_AUTO_DOWNLOAD", "").strip()
+    if _rapid_autodownload_tried or auto_env == "0" or (os.environ.get("PYTEST_CURRENT_TEST") and auto_env != "1"):
         return False
     _rapid_autodownload_tried = True
     script = Path(__file__).resolve().parents[3] / "tools" / "assets" / "rapid_models.py"
@@ -391,15 +392,13 @@ def _rapid_engine(languages):
     import importlib.util
 
     tag = "en" if tuple(languages) == ("en-US",) else "ja"  # 只要英文时用英文模型（数字），否则日文模型
-    if tag not in _rapid:
-        if importlib.util.find_spec("rapidocr_onnxruntime") is None or not (RAPID_DIR / RAPID_MODELS[tag]).exists():
-            _ensure_rapidocr_on_demand()
-        if importlib.util.find_spec("rapidocr_onnxruntime") is None:
-            raise RuntimeError(
-                "HIRO_OCR=rapidocr 缺少 rapidocr_onnxruntime：请运行 python tools/assets/rapid_models.py --with-pkg"
-            )
-        from rapidocr_onnxruntime import RapidOCR  # pyright: ignore[reportMissingImports]
+    if tag not in _rapid and (
+        importlib.util.find_spec("rapidocr_onnxruntime") is None or not (RAPID_DIR / RAPID_MODELS[tag]).exists()
+    ):
+        _ensure_rapidocr_on_demand()
+    from rapidocr_onnxruntime import RapidOCR
 
+    if tag not in _rapid:
         threads = _ocr_threads()
         engine = None
         for dev in ocr_device_order():
