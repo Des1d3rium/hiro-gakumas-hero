@@ -80,8 +80,11 @@ def _safe_step(assist, img, boxes) -> bool:
 
 def recover_to_home(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, at_home: Callable[[object], bool], *,
                     clock: Callable[[], float] | None = None, sleep: Callable[[float], None] = time.sleep,
-                    timeout: float = 240.0, interval: float = 2.0) -> bool:  # fmt: skip
-    """从日期切换弹窗一路回到首页。返回是否到了首页。"""
+                    timeout: float = 240.0, interval: float = 2.0,
+                    home_button: Callable[[object], tuple[int, int] | None] | None = None) -> bool:  # fmt: skip
+    """从日期切换弹窗一路回到首页。返回是否到了首页。
+    home_button(img) → 画面上回首页按钮的位置（左下 ⌂ 等）：通信错误点「閉じる」后游戏留在开局 / 菜单页、没回标题时点它
+    （N131，12-01 Mac：开局第 2 步サポート選択，原来只点上方空白，4 分钟后停机）。"""
     if clock is None:
         from hiro.loop.pause_flag import active_clock
 
@@ -140,6 +143,9 @@ def recover_to_home(shoot: Callable, click: Callable[[int, int], None], ocr: Cal
             click(*BLANK_TAP)
         elif any(any(k in t for k in PURCHASE_HINTS) for t, _ in texts):
             logger.info("日期切换：画面有购买相关字样，不点空白，等「閉じる」")
+        elif home_button is not None and (hb := home_button(img)) is not None:
+            logger.info("日期切换：不在标题页（开局 / 菜单页），点回首页按钮")
+            click(*hb)
         elif _safe_step(assist, img, boxes):
             pass  # 快速判页认出并点了 / LLM 兜底执行了一个受限动作
         else:
