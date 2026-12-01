@@ -205,12 +205,18 @@ def idol_selected(f, skin_id: str) -> bool:
     from hiro.produce.idol_select import card_key, has_image, selected_by_name
     from hiro.vision import idols
 
-    if not has_image(skin_id):  # 图库没这张卡（新卡）：读右上「[卡名] / 角色名」（11-28 【標】有村麻央）
+    def by_name() -> bool:  # 读右上「[卡名] / 角色名」
         texts = getattr(f, "texts", None) or []
         return selected_by_name([(t.text, tuple(int(v) for v in t.rect)) for t in texts], skin_id)
+
+    if not has_image(skin_id):  # 图库没这张卡（新卡，11-28 【標】有村麻央）
+        return by_name()
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
-    return hit is not None and card_key(hit[0]) == card_key(skin_id)
+    if hit is not None and card_key(hit[0]) == card_key(skin_id):
+        return True
+    # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows 账号 1）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
+    return by_name()
 
 
 def _close_dialog(rt, f) -> bool:

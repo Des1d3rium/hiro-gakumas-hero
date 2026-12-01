@@ -99,14 +99,18 @@ def _tap_points():
 
 
 def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, sleep: Callable,
-                 tried: list) -> Box | None:  # fmt: skip
+                 tried: list, want: str | None = None) -> Box | None:  # fmt: skip
     """图库认不出的卡挨个点开，读顶部卡名 / 角色名（同 idol_scan 扫描）；是目标就返回卡位。
-    认得出的卡（图库里有，肯定不是目标）不点；点过的卡（描述子和 tried 里的很近）也不再点。"""
+    认得出的卡（图库里有，肯定不是目标）不点；点过的卡（描述子和 tried 里的很近）也不再点。
+    want：目标的 card_key（目标本身在图库里有图时给，按名字找 / 按图没找到的兜底）——认出来是目标的格照样点开读名字核对。"""
     from hiro.produce.idol_scan import read_header
 
     for x, y in _tap_points():
         crop = img[max(0, y - CARD_H // 2) : y + CARD_H // 2, x - CARD_W // 2 : x + CARD_W // 2]
-        if crop.shape[0] < MIN_H or idols.query(crop, threshold=KNOWN_SURE) is not None:
+        if crop.shape[0] < MIN_H:
+            continue
+        known = idols.query(crop, threshold=KNOWN_SURE)
+        if known is not None and card_key(known[0]) != want:
             continue
         desc = idols.descriptor(crop)
         if any(0.5 * float(((d - desc) ** 2 / (d + desc + 1e-10)).sum()) < TRIED_SAME for d in tried):
@@ -181,7 +185,7 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
                 return hit, False, page
             if names is not None and tap is not None and ocr is not None:
                 n0 = len(tried)
-                if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried):
+                if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried, want=card_key(skin_id)):
                     return hit, False, page
                 if len(tried) > n0:  # 点过卡：选中框变了，按点完的画面判到没到底（11-28 review）
                     img = shoot()

@@ -229,6 +229,28 @@ def test_step1_idol_missing_stops(monkeypatch):
         opening.step1(rt, "i_card-skin-none")
 
 
+def test_step1_retries_by_name_after_first_pick(monkeypatch):
+    """N141（12-01 Windows）：按图选过一次还不对，第 2 次起点开读名字找（by_name），不再按图重复选错。"""
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: False)
+    calls = []
+    monkeypatch.setattr(opening, "select_idol", lambda rt, skin, *, by_name=False: calls.append(by_name))
+    s1 = frame({"Produce.TextStepIndicator1": (1, 1)})
+    rt, _ = rig(monkeypatch, [s1])
+    with pytest.raises(ResumeBlocked, match="仍不是"):
+        opening.step1(rt, "i_card-skin-ssmk-3-001")
+    assert calls == [False] + [True] * (opening.IDOL_TRIES - 1)
+
+
+def test_select_idol_forwards_by_name(monkeypatch):
+    seen = []
+    monkeypatch.setattr("hiro.produce.idol_select.locate", lambda skin, **kw: seen.append(kw.get("by_name")))
+    s1 = frame({"Produce.TextStepIndicator1": (1, 1), "Produce.IdolOverview.ButtonConfirm": (500, 1160)})
+    rt, _ = rig(monkeypatch, [s1])
+    with pytest.raises(ResumeBlocked, match="找不到"):
+        opening.select_idol(rt, "i_card-skin-ssmk-3-001", by_name=True)
+    assert seen == [True]
+
+
 # ---------------------------------------------------------------- 第 2 步支援卡 + 租借
 def _step2(monkeypatch, *, enabled_after_pick=True, picked=True, mismatch=False):
     calls = {"set": [], "pick": []}

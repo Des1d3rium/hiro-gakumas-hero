@@ -132,3 +132,38 @@ def test_locate_by_name_skips_image_match(monkeypatch):
     hit = idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None, sleep=lambda s: None,
                              tap=lambda x, y: None, ocr=lambda: _header("標", "有村 麻央"), by_name=True)  # fmt: skip
     assert hit is not None
+
+
+def test_opening_idol_selected_falls_back_to_names_when_art_does_not_match(monkeypatch):
+    """N134：图库有图，但这张卡在游戏里的卡面和图库对不上——按名字点选上之后，第 1 步核对也要认得出（读右上卡名 / 角色名），
+    不然会一直判「选中的不是」，选满 IDOL_TRIES 次还是停。图库认成别的卡、名字也对不上时仍判没选上。"""
+    from types import SimpleNamespace
+
+    from hiro.runtime import opening
+
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: NAMES)
+    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: None)
+
+    def frame(title, chara):
+        texts = [SimpleNamespace(text=t, rect=r) for t, r in
+                 [("1.アイドル選択", (21, 35, 160, 59)), (title, (600, 64, 693, 92)), (chara, (442, 100, 695, 152))]]  # fmt: skip
+        return SimpleNamespace(img=np.zeros((1280, 720, 3), np.uint8), texts=texts)
+
+    assert opening.idol_selected(frame("[標]", "有村 麻央"), "i_card-amao-3-018")
+    assert not opening.idol_selected(frame("[Campus mode!!]", "藤田ことね"), "i_card-amao-3-018")
+    assert not opening.idol_selected(SimpleNamespace(img=np.zeros((1280, 720, 3), np.uint8)), "i_card-amao-3-018")
+
+
+def test_locate_by_name_taps_target_even_if_gallery_recognises_it(monkeypatch):
+    """by_name 时目标卡本身有图：图库「认得出」的是目标就照样点开读名字，不能当成「认得出、不是目标」跳过（#284 review）。"""
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: NAMES)
+    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: ("i_card-skin-amao-3-018_1.png", 3.0))
+    monkeypatch.setattr(idol_select.idols, "descriptor", lambda crop: np.random.default_rng(len(crop)).random(16))
+    taps = []
+    img = np.zeros((1280, 720, 3), np.uint8)
+    hit = idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None, sleep=lambda s: None,
+                             tap=lambda x, y: taps.append((x, y)), ocr=lambda: _header("標", "有村 麻央"),
+                             by_name=True)  # fmt: skip
+    assert hit is not None and taps
