@@ -652,7 +652,19 @@ DEFAULT: tuple[Interrupt, ...] = (
 
 
 STREAK_MAX_S = 90.0  # 同一个中断连着处理这么久（框一直不关）：不再拦，交回判页 / 看门狗（N143）
-STREAK_EXEMPT = ("red_line", "comm", "stop_notice", "date_changed", "achievement_toast")  # 自己有上限 / 本来就该停的
+STREAK_GAP_S = (
+    10.0  # 两次处理隔了这么久（中间它没被轮到：前面的处理器拿了拍、抛了异常、日切恢复）就不算「连着」，重新计时
+)
+STREAK_EXEMPT = (
+    "red_line",  # 自己有上限 / 本来就该停的
+    "comm",
+    "stop_notice",
+    "date_changed",
+    "achievement_toast",
+    "customize_confirm",  # 带「没读到 決定 / キャンセル、有消耗字样就停机」「婉拒」判断：跳过就少一层保护（CodeRabbit #292）
+    "reroll_confirm",
+    "decision_confirm",
+)
 
 
 def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
@@ -671,15 +683,16 @@ def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
                 if now < until:
                     continue  # 冷却中：不调用它（一调用就会点按钮，主循环再拿同一帧判页 / 兜底就成了一拍两方动手）
                 streak.pop(off)  # 冷却完：重新给它机会
-            elif (first := streak.get(name)) is not None and now - first > STREAK_MAX_S:
+            elif (run := streak.get(name)) is not None and now - run[1] <= STREAK_GAP_S and now - run[0] > STREAK_MAX_S:
                 streak[off] = now + STREAK_MAX_S
                 streak.pop(name)
-                logger.warning("中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - first)
+                logger.warning("中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - run[0])
                 continue
         if (done := fn(frame, rt)) is None:
             streak.pop(name, None)
             continue
         if capped and now is not None:
-            streak.setdefault(name, now)
+            run = streak.get(name)
+            streak[name] = (run[0] if run is not None and now - run[1] <= STREAK_GAP_S else now, now)
         return done
     return None
