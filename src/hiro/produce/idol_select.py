@@ -147,7 +147,7 @@ def find_on_page(img, skin_id: str) -> Box | None:
 
 def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[float], None] = _sleep,
            progress: Callable[[str], None] = lambda why: None, tap: Callable | None = None,
-           ocr: Callable | None = None) -> Box | None:  # fmt: skip
+           ocr: Callable | None = None, by_name: bool = False) -> Box | None:  # fmt: skip
     """从当前画面开始逐页上滑找 skin_id；找到返回卡位（整帧坐标）。偶像一览打开时就在最上面（11-27 用户：原来每次先往下拉
     TOP_SWIPES 下回顶部，毫无必要），所以先不回顶；翻到底还没有，才回顶部再从头找一遍（万一打开时不在顶上）。
     翻到底 / 翻满 MAX_PAGES 页仍没有返回 None。swipe(x1, y1, x2, y2, duration)。
@@ -155,13 +155,22 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     x0, y0, w, h = box("Produce.BoxIdolOverviewIdols").xywh
     cx, bottom = x0 + w // 2, y0 + h
     names = None
-    if not has_image(skin_id):
+    if by_name and tap is not None and ocr is not None and (names := card_names(skin_id)) is not None:
+        # 上一次按图选到的不是它（N141）：这次直接点开读名字
+        logger.info("偶像 %s 按名字找（上一次按图选错了）：%s", skin_id, " / ".join(names))
+    elif not has_image(skin_id):
         names = card_names(skin_id) if tap is not None and ocr is not None else None
         if names is None:
             logger.warning("偶像卡图库里没有 %s 的图，又没法按名字认（主数据没这张卡或没给点击 / OCR）", skin_id)
             return None
         logger.info("偶像卡图库里没有 %s 的图：图库认不出的卡挨个点开读名字（%s）", skin_id, " / ".join(names))
     tried: list = []
+
+    def go_top() -> None:
+        for _ in range(TOP_SWIPES):
+            swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
+            sleep(0.5)
+        sleep(0.8)
 
     def scan(first_page: int) -> tuple[Box | None, bool, int]:
         """往下翻着找：(卡位, 第一屏是不是就已经在底, 翻了几页)。"""
@@ -190,14 +199,20 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
         return hit
     if pages >= MAX_PAGES:
         logger.info("翻了 %d 页仍未找到 %s", MAX_PAGES, skin_id)
-        return None
-    # 第一次上滑画面就没变：可能只有一屏，也可能打开时就停在底部、上面还有卡（CodeRabbit #211），一样回顶再找一遍
-    logger.info("翻到底没找到 %s：回到顶部再找一遍（打开时可能不在顶上）", skin_id)
-    for _ in range(TOP_SWIPES):  # 回到顶部
-        swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
-        sleep(0.5)
-    sleep(0.8)
-    hit, _, _ = scan(pages)
+    else:
+        # 第一次上滑画面就没变：可能只有一屏，也可能打开时就停在底部、上面还有卡（CodeRabbit #211），一样回顶再找一遍
+        logger.info("翻到底没找到 %s：回到顶部再找一遍（打开时可能不在顶上）", skin_id)
+        go_top()
+        hit, _, pages2 = scan(pages)
+        if hit is not None:
+            return hit
+        pages += pages2
+    if names is None and tap is not None and ocr is not None and (names := card_names(skin_id)) is not None:
+        # N134（12-01 Windows 账号 1）：一览里的卡面和图库对不上（换了衣装 / 特训后的卡面等），按图从头到尾都找不到；
+        # 库存里明明有这张卡。再从头点开读名字找一遍
+        logger.info("偶像 %s 按图没找到：回顶部，点开读名字再找一遍（%s）", skin_id, " / ".join(names))
+        go_top()
+        hit, _, _ = scan(pages)
     if hit is None:
         logger.info("偶像列表从头翻到底仍未找到 %s", skin_id)
     return hit

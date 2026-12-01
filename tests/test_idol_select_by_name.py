@@ -91,3 +91,44 @@ def test_guarded_device_forwards_typing():
         name = "x"
 
     assert getattr(GuardedDevice(Bare(), screen=None), "type_text", None) is None  # 设备不会打字：照旧跳过改名
+
+
+def test_locate_falls_back_to_names_when_image_never_matches(monkeypatch):
+    """N134（12-01 Windows 账号 1）：图库有这张卡的图，但一览里的卡面对不上，按图从头翻到底都找不到——再点开读名字找。"""
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: NAMES)
+    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: None)
+    seq = iter(range(1000))
+
+    def descriptor(crop):
+        v = np.full(16, 1e-3, np.float32)
+        v[next(seq) % 16] = 100.0
+        return v
+
+    monkeypatch.setattr(idol_select.idols, "descriptor", descriptor)
+    taps, state = [], {"n": 0}
+
+    def tap(x, y):
+        taps.append((x, y))
+        state["n"] += 1
+
+    def ocr():
+        return _header("標", "有村 麻央") if state["n"] == 2 else _header("ガラクタロード", "倉本 千奈")
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    hit = idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None,
+                             sleep=lambda s: None, tap=tap, ocr=ocr)  # fmt: skip
+    assert hit is not None and tuple(hit.center) == taps[1]
+
+
+def test_locate_by_name_skips_image_match(monkeypatch):
+    """N141（12-01 Windows）：按图选错过一次后 by_name=True，不再信图库的匹配（佑芽被当成清夏），直接读名字。"""
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
+    monkeypatch.setattr(idol_select, "card_names", lambda skin: NAMES)
+    monkeypatch.setattr(idol_select, "find_on_page", lambda img, skin: pytest.fail("by_name 时不按图找"))
+    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: None)
+    monkeypatch.setattr(idol_select.idols, "descriptor", lambda crop: np.random.default_rng(len(crop)).random(16))
+    img = np.zeros((1280, 720, 3), np.uint8)
+    hit = idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None, sleep=lambda s: None,
+                             tap=lambda x, y: None, ocr=lambda: _header("標", "有村 麻央"), by_name=True)  # fmt: skip
+    assert hit is not None
