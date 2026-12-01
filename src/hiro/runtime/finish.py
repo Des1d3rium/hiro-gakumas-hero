@@ -98,6 +98,13 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
             ):
                 rt.device.tap(*q["tap"])  # 活动登录奖励（培育外）：翻掉再说
                 return None
+            if (pos := nav._login_bonus_step(f)) is not None:
+                # N151（12-02 Mac）：日切换后续跑停在每日登录奖励页，判页认成 DIALOG（area produce）当「已在培育内」开主循环，
+                # 主循环没有首页处理器，LLM 把首页「課題」TAP 横幅当プロデュース中点进初星課題。先翻掉再判
+                logger.info("续跑：每日登录奖励，点空白翻掉")
+                rt.device.tap(*pos)
+                state["unknown_since"] = None
+                return None
             hit = classify_scene(f.img)
             if hit.area == "produce" or hit.name in ("commu", "LIVE"):
                 # LIVE：培育里的横屏演出（初 True End 等，协调 11-17）。主循环有 LandscapeGuard 和「TAP TO START」，交给它
