@@ -115,3 +115,23 @@ def test_real_param_up_frame_reads_toast():
     if not p.exists():
         pytest.skip(f"没有 {p.name}")
     assert any(finish.LESSON_PARAM_UP in t.text for t in screen_texts(cv2.imread(str(p))))
+
+
+def test_unknown_param_up_page_tapped_in_play():
+    """N148（Mac 12-02 第 15 张）：正常打局里课程结束属性面板「Vo.が0上昇した!」认不出（没有「審査基準」HUD，快速判页不认），
+    原来 13 秒后交 LLM。play.advance 认出底部结算气泡就点一下。"""
+    from pathlib import Path
+
+    from hiro.runtime import play
+    from hiro.runtime.frame import Frame
+
+    import cv2
+    import pytest
+    from test_runtime import runtime  # 同目录
+
+    p = Path(__file__).with_name("fixtures") / "opening" / "lesson-param-up-win-20261201.jpg"
+    if not p.exists():
+        pytest.skip(f"没有 {p.name}")
+    rt, _ = runtime([Frame(cv2.imread(str(p)), 0.0)])
+    assert play.advance(rt, Frame(cv2.imread(str(p)), 0.0), PageHit("unknown", "none"))
+    assert rt.raw_device.taps == [play.RESULT_BUBBLE_TAP]
