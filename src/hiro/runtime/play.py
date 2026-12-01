@@ -221,8 +221,22 @@ def recover_date_change(rt, session) -> None:
     from hiro.vision.classify import classify
 
     session.recover("date_change", "游戏日切换「日付変更」：回标题再进首页")
+    from hiro.runtime import nav
+    from hiro.runtime.frame import Frame
+
+    def home_button(img):
+        m = nav.home_button(Frame(img, 0.0))
+        if m is None:
+            return None
+        x, y = m.center
+        return int(x), int(y)
+
     ok = recover_to_home(
-        lambda: rt.screen.shot().img, rt.device.tap, ocr_boxes, lambda img: classify(img).name == "home"
+        lambda: rt.screen.shot().img,
+        rt.device.tap,
+        ocr_boxes,
+        lambda img: classify(img).name == "home",
+        home_button=home_button,
     )
     if not ok:
         raise ResumeBlocked("日切换后没回到首页，停机")
