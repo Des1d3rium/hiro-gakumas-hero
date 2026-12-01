@@ -550,6 +550,27 @@ def decision_confirm(frame, rt) -> str | None:
 lesson_lowhp_confirm = decision_confirm  # 旧名（ea62356）
 
 
+SUPPORT_EVENT_TITLE = "サポートイベント効果"
+SUPPORT_EVENT_OK = (382, 1160)  # 框底部唯一的「✕ OK」（读不到字时）
+SUPPORT_EVENT_BLOCK = ("購入", "ジュエル", "破棄", "削除")
+
+
+def support_event_effect(frame, rt) -> str | None:
+    """培育里「サポートイベント効果」通知框（効果による影響がないため、イベント効果は発揮されませんでした。/ OK）：只有一个「OK」，
+    点掉。N138（12-01 随机偶像探索）：一天 6 次都没有处理器、靠 LLM 兜底点 OK。"""
+    if not frame.has_dialog:  # 没有弹窗不读字（frame.texts 会跑整帧 OCR）
+        return None
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if not any(SUPPORT_EVENT_TITLE in t for t in texts) or any(b in t for t in texts for b in SUPPORT_EVENT_BLOCK):
+        return None
+    if _recently(rt, "support_event"):
+        return "サポートイベント効果：刚点过「OK」，等框关"
+    btn = next((t for t in frame.texts if t.text.replace(" ", "").endswith("OK") and t.rect.center.y > 1000), None)
+    rt.device.tap(*(btn.rect.center if btn is not None else SUPPORT_EVENT_OK))
+    _tapped(rt, "support_event")
+    return "サポートイベント効果：点「OK」"
+
+
 TAP_NEXT = "TAPで次へ"
 TAP_NEXT_BLOCK = ("キャンセル", "購入", "ジュエル", "破棄", "削除")
 
@@ -618,6 +639,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     rest_confirm,
     kenshu_guide,
     decision_confirm,
+    support_event_effect,
     tap_next_dialog,
     live_resume,
 )
