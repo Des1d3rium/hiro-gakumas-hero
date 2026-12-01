@@ -40,3 +40,23 @@ def test_recover_to_home_taps_through_wed_ticket_bonus():
     dc.recover_to_home(lambda: img, lambda x, y: clicks.append((x, y)), lambda im: boxes, lambda im: bool(clicks),
                        clock=lambda: t["now"], sleep=lambda s: t.__setitem__("now", t["now"] + s), timeout=10)  # fmt: skip
     assert clicks[:1] == [quick.LOGIN_BONUS_TAP]
+
+
+def test_logo_read_as_yen_is_not_a_price():
+    """「学マス水曜日」的花体 logo 会被读成「曜日円」（rapidocr 整屏实读）：「円」前面是汉字不是价格；价格「160円」「¥160」照拦（#304 review）。"""
+    assert not quick.has_purchase_words(["曜日円", "開催期間:2026/12/0904:59まで", "学マ水曜日ガシャチケット"])
+    assert quick.has_purchase_words(["160円"])
+    assert quick.has_purchase_words(["1,600円"])
+    assert quick.has_purchase_words(["円"])  # 价格被拆成两个框
+    assert quick.has_purchase_words(["¥160 円"])
+
+
+def test_real_wed_ticket_frame_is_not_a_purchase_page():
+    """实机帧整屏 OCR（不手写文字）：没有购买字样。"""
+    f = FIX / WED_TICKET
+    if not f.exists():
+        pytest.skip(f"需要实机截图 {f}")
+    from hiro.vision.ocr import screen_texts
+
+    texts = [t.text for t in screen_texts(cv2.imread(str(f)))]
+    assert not quick.has_purchase_words(texts), texts
