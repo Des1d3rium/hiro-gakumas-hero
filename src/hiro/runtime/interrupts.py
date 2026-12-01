@@ -10,11 +10,14 @@ rt 是 hiro.runtime.loop.Runtime：rt.device（带危险点击拦截）、rt.scr
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from hiro.loop import comm_error, date_change, skip_settings
 from hiro.loop.errors import ResumeBlocked
 from hiro.vision.ocr import screen_texts
+
+logger = logging.getLogger(__name__)
 
 # 维护进行中 / 别处登录被踢：用户 11-14 定直接停机，不重试、不等待。宁窄勿宽：登录后的「メンテナンスのお知らせ」（预告）
 # 不能停，所以只认进行中的说法，或者标题就是「メンテナンス」的弹窗。还没有实机样本，碰到新说法再补（配实机帧当用例）。
@@ -648,9 +651,48 @@ DEFAULT: tuple[Interrupt, ...] = (
 )
 
 
+STREAK_MAX_S = 90.0  # 同一个中断连着处理这么久（框一直不关）：不再拦，交回判页 / 看门狗（N143）
+STREAK_GAP_S = (
+    10.0  # 两次处理隔了这么久（中间它没被轮到：前面的处理器拿了拍、抛了异常、日切恢复）就不算「连着」，重新计时
+)
+STREAK_EXEMPT = (
+    "red_line",  # 自己有上限 / 本来就该停的
+    "comm",
+    "stop_notice",
+    "date_changed",
+    "achievement_toast",
+    "customize_confirm",  # 带「没读到 決定 / キャンセル、有消耗字样就停机」「婉拒」判断：跳过就少一层保护（CodeRabbit #292）
+    "reroll_confirm",
+    "decision_confirm",
+)  # 可调用对象（日常的 Popup 等）没有函数名：自己设 streak_exempt = True
+
+
 def check(frame, rt, interrupts: tuple[Interrupt, ...] = DEFAULT) -> str | None:
-    """按顺序过中断，第一个处理了的返回它的说明；都不是返回 None。"""
+    """按顺序过中断，第一个处理了的返回它的说明；都不是返回 None。
+    N143（CodeRabbit #285）：点按钮的中断处理器点了框没关时会每拍重复点、把这一拍吃掉，看门狗永远等不到「没进展」。
+    同一个处理器连着处理超过 STREAK_MAX_S 秒就跳过它（记一次警告），让主循环的判页 / 兜底 / 停机去管；它有一拍没处理就重新计时。
+    跳过时不调用它（调用就会点），冷却 STREAK_MAX_S 秒后再给它机会。"""
+    streak = rt.__dict__.setdefault("_interrupt_streak", {})
+    now = rt.clock() if callable(getattr(rt, "clock", None)) else None
     for fn in interrupts:
-        if (done := fn(frame, rt)) is not None:
-            return done
+        name = getattr(fn, "__name__", repr(fn))
+        capped = name not in STREAK_EXEMPT and not getattr(fn, "streak_exempt", False)
+        if capped and now is not None:
+            off = f"{name}:off"
+            if (until := streak.get(off)) is not None:
+                if now < until:
+                    continue  # 冷却中：不调用它（一调用就会点按钮，主循环再拿同一帧判页 / 兜底就成了一拍两方动手）
+                streak.pop(off)  # 冷却完：重新给它机会
+            elif (run := streak.get(name)) is not None and now - run[1] <= STREAK_GAP_S and now - run[0] > STREAK_MAX_S:
+                streak[off] = now + STREAK_MAX_S
+                streak.pop(name)
+                logger.warning("中断「%s」连着处理了 %.0fs 还没过去，不再拦（交回判页 / 看门狗）", name, now - run[0])
+                continue
+        if (done := fn(frame, rt)) is None:
+            streak.pop(name, None)
+            continue
+        if capped and now is not None:
+            run = streak.get(name)
+            streak[name] = (run[0] if run is not None and now - run[1] <= STREAK_GAP_S else now, now)
+        return done
     return None
