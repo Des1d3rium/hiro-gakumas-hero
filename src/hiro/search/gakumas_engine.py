@@ -100,10 +100,13 @@ def configured_mode() -> str:
     return "auto"
 
 
+MAX_BUDGET_MS = 2100  # 上游 seedlock clamp 上限安全边界（<= 2100ms，避免 min > max panic）
+
+
 def configured_budget_ms() -> int:
     raw = os.environ.get("HIRO_GAKUMAS_ENGINE_BUDGET_MS", "").strip()
     if raw.isdigit():
-        return max(50, min(10_000, int(raw)))
+        return max(50, min(MAX_BUDGET_MS, int(raw)))
     return DEFAULT_BUDGET_MS
 
 
@@ -544,6 +547,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
             default_mode="seedlock-fast",
             default_budget_ms=configured_budget_ms(),
         )
+        self._ge_began = False
         return self._ge_client
 
     def _build_engine_loadout(self, obs: dict[str, Any]) -> dict[str, Any]:
@@ -758,19 +762,18 @@ class GakumasEngineAdvisor(SearchAdvisor):
             logger.warning("[%s] gakumas-engine 决策失败，这一步退回内置出招：%s: %s", self.label, type(e).__name__, e)
             return self._fallback_super(state, memory, previews, legal, f"{type(e).__name__}: {e}")
 
+        def _reject_and_fallback(why: str) -> Decision:
+            if client.alive:
+                client.undo()
+            return self._fallback_super(state, memory, previews, legal, why)
+
         if act not in engine_obs["legal"]:
-            return self._fallback_super(
-                state,
-                memory,
-                previews,
-                legal,
-                f"返回动作 {act} 不在合法列表 {engine_obs['legal']} 中",
-            )
+            return _reject_and_fallback(f"返回动作 {act} 不在合法列表 {engine_obs['legal']} 中")
 
         if act[0] == "play":
             idx = int(act[1])
             if idx < 0 or idx >= len(hand_slot_of):
-                return self._fallback_super(state, memory, previews, legal, f"手牌下标越界：{idx}")
+                return _reject_and_fallback(f"手牌下标越界：{idx}")
             slot = hand_slot_of[idx]
             action = Action.play_card(slot)
             card = next((c for c in state.hand if c.slot == slot), None)
@@ -778,7 +781,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         elif act[0] == "drink":
             idx = int(act[1])
             if idx < 0 or idx >= len(drink_slot_of):
-                return self._fallback_super(state, memory, previews, legal, f"饮料下标越界：{idx}")
+                return _reject_and_fallback(f"饮料下标越界：{idx}")
             slot = drink_slot_of[idx]
             action = Action.use_drink(slot)
             dv = next((x for x in state.drinks if x.slot == slot), None)
@@ -788,13 +791,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
             what = "结束回合"
 
         if action.legal_key() not in {a.legal_key() for a in legal}:
-            return self._fallback_super(
-                state,
-                memory,
-                previews,
-                legal,
-                f"{action.legal_key()} 不在当前合法动作中",
-            )
+            return _reject_and_fallback(f"{action.legal_key()} 不在当前合法动作中")
 
         if self.tracker is not None:
             if act[0] == "play":
@@ -832,7 +829,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         return Decision(
             action=action,
             reason=reason,
-            source="gakumas_engine",
+            source="plugin",
             confidence=1.0 if locked else None,
             candidates=[],
             seconds=time.monotonic() - t0,

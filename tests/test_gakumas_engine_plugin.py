@@ -132,7 +132,7 @@ def test_option_a_picks_seedlock_fast_when_full_schedule_probed(
     )
     legal = [Action.play_card(0), Action.play_card(1), Action.play_card(2), Action.skip()]
     d = adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
-    assert d.source == "gakumas_engine"
+    assert d.source == "plugin" and d.problems() == []
     assert d.action == Action.play_card(1)
     assert "seedlock-fast·已锁种" in d.reason
     assert len(client.begins) == 1
@@ -159,7 +159,7 @@ def test_option_a_picks_public_tree_without_schedule_or_on_resume(
     )
     legal = [Action.play_card(0), Action.skip()]
     d1 = adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
-    assert d1.source == "gakumas_engine"
+    assert d1.source == "plugin" and d1.problems() == []
     assert c1.begins[0]["mode"] == "public-tree"
 
     # 2. 有日程但中途续打（turn=4）→ 直走 public-tree
@@ -171,7 +171,7 @@ def test_option_a_picks_public_tree_without_schedule_or_on_resume(
         {"exam": "r1", "deck": [("p_card-01-act-1_001", 1)], "session": _fake_session(tt)},
     )
     d2 = adv2.decide(_fake_state(remaining_turns=9), SimpleNamespace(turn=4), None, legal)
-    assert d2.source == "gakumas_engine"
+    assert d2.source == "plugin" and d2.problems() == []
     assert c2.begins[0]["mode"] == "public-tree"
 
 
@@ -240,6 +240,39 @@ def test_missing_binary_or_error_falls_back_cleanly(monkeypatch: pytest.MonkeyPa
     adv2.on_round_start(1, {"exam": "r1"})
     d2 = adv2.decide(_fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.skip()])
     assert d2.source == "bench" and any("gakumas-engine" in w for w in d2.warnings)
+
+
+def test_budget_clamp_and_rejected_action_undo_and_client_replacement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 1. budget_ms 上限钳制在 2100ms（避免上游 seedlock clamp min > max panic）
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_BUDGET_MS", "5000")
+    assert ge.configured_budget_ms() == 2100
+
+    # 2. 引擎返回非法动作被宿主拒绝时，必须调用 undo 回滚子进程状态
+    bad_act = FakeClient(reply={"ok": True, "action": ["play", 99], "elapsed_ms": 2.0, "rollouts": 10})
+    adv = _make_advisor(monkeypatch, tmp_path, bad_act)
+    adv.on_round_start(1, {"exam": "r1", "deck": [("p_card-01-act-1_001", 1)]})
+    monkeypatch.setattr(
+        ge.SearchAdvisor,
+        "decide",
+        lambda self, s, m, p, lg: Decision(action=lg[-1], reason="fallback", source="bench"),
+    )
+    d = adv.decide(_fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.skip()])
+    assert d.source == "bench" and bad_act.undos == 1
+
+    # 3. 子进程死亡被替换后，_ge_began 必须重置，新进程会先收到 begin
+    dead = FakeClient()
+    dead.alive = False
+    fresh = FakeClient()
+    adv._ge_client = dead  # type: ignore[assignment]
+    adv._ge_began = True
+    monkeypatch.setattr(ge, "ensure_master_pack", lambda exe: tmp_path / "m.gkmp")
+    monkeypatch.setattr(ge, "GakumasEngineClient", lambda *a, **kw: fresh)
+    d2 = adv.decide(
+        _fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.play_card(1), Action.skip()]
+    )
+    assert d2.source == "plugin" and d2.problems() == [] and len(fresh.begins) == 1
 
 
 def test_subprocess_client_json_lines_roundtrip(tmp_path: Path) -> None:

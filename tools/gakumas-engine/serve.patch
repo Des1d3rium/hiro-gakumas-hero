@@ -181,7 +181,7 @@ index 4e8e642..e6abe5b 100644
 +    let def_threads = default_serve_threads(threads);
 +    let mut base_cfg = PimcConfig {
 +        mode: default_mode.to_owned(),
-+        budget_ms: default_budget_ms.max(50),
++        budget_ms: default_budget_ms.clamp(50, 2100),
 +        threads: def_threads,
 +        nn: nn_bundle,
 +        ..PimcConfig::default()
@@ -264,7 +264,7 @@ index 4e8e642..e6abe5b 100644
 +                }
 +                if let Some(b) = req.get("budget_ms").and_then(serde_json::Value::as_u64) {
 +                    if b >= 50 {
-+                        base_cfg.budget_ms = b;
++                        base_cfg.budget_ms = b.clamp(50, 2100);
 +                    }
 +                }
 +                if let Some(t) = req.get("threads").and_then(serde_json::Value::as_u64) {
@@ -319,7 +319,7 @@ index 4e8e642..e6abe5b 100644
 +                }
 +                if let Some(b) = req.get("budget_ms").and_then(serde_json::Value::as_u64) {
 +                    if b >= 50 {
-+                        step_cfg.budget_ms = b;
++                        step_cfg.budget_ms = b.clamp(50, 2100);
 +                    }
 +                }
 +                let prev_state = (tracked.clone(), world_rng);

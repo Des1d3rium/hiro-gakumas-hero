@@ -1480,7 +1480,7 @@ func (s *S) produceSection(c *ui.Context) {
 	})
 	probe := !st.ExamScheduleProbeOff
 	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取回合序列与倍率）") })
-	kit.Note(c, "默认开启，供 gakumas-engine 锁种与搜索算法使用；各场次快速 / 搜索出牌请在「开局」页配置。")
+	kit.Note(c, "默认开启，读取审查日程以辅助考试出牌；各场次快速 / 搜索出牌请在「开局」页配置。")
 	if guides != st.HifGuides || probe != !st.ExamScheduleProbeOff {
 		st.HifGuides, st.ExamScheduleProbeOff, changed = guides, !probe, true
 	}
