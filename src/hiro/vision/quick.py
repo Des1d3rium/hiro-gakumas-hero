@@ -47,8 +47,14 @@ EVENT_PURCHASE_WORDS = ("引く", "購入", "ガシャ", "パック", "円")
 EVENT_PURCHASE_STRIP = (900, 1280)  # 只 OCR 屏幕下部（按钮 / 价格所在），约 50ms
 
 
+# 送的扭蛋券（「学マ水曜日ガシャチケット」，OCR 常读成「…ガシャチケッ」）是道具名，不是扭蛋按钮：去掉再看购买字样。
+# N149（12-02 Mac）：日切换后的「学マ水曜日」登录奖励送券，券名的「ガシャ」让回首页一直等「閉じる」，240 s 停机。
+# 扭蛋页的「ガシャチケットで10回引く」去掉券名后还有「引く」，照样拦
+GACHA_TICKET_RE = re.compile(r"ガシャチケ[ットッ]*")
+
+
 def has_purchase_words(texts) -> bool:
-    return any(w in t.replace(" ", "") for t in texts for w in EVENT_PURCHASE_WORDS)
+    return any(w in GACHA_TICKET_RE.sub("", t.replace(" ", "")) for t in texts for w in EVENT_PURCHASE_WORDS)
 
 
 def event_purchase_page(img) -> bool:
