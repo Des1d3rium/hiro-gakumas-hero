@@ -778,6 +778,7 @@ class Job:
         self._ended = False
         self._seq = 0
         self._events = self.dir / "events.jsonl"
+        self._events_lost, self._events_lost_why = 0, ""  # 写不进 events.jsonl 丢掉的条数（emit）
         self._on_exit = on_exit
         self.proc: subprocess.Popen | None = None
 
@@ -786,9 +787,25 @@ class Job:
         with self._lock:
             ev = {"seq": self._seq, "t": time.time(), "type": type_, "text": text, **extra}
             self._seq += 1
-            with self._events.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            try:
+                if self._events_lost:  # 刚恢复：先补一条说明，客户端看得到中间缺了一段
+                    note = {"seq": ev["seq"], "t": ev["t"], "type": "log",
+                            "text": f"有 {self._events_lost} 条日志没写进去（磁盘满了？）：{self._events_lost_why}"}  # fmt: skip
+                    self._append_event(json.dumps(note, ensure_ascii=False) + "\n")
+                    self._events_lost = 0
+                self._append_event(json.dumps(ev, ensure_ascii=False) + "\n")
+            except OSError as e:
+                # N147（12-01 Mac）：数据盘写满，这里抛出去，读子进程输出的 _pump 线程跟着退出，再没人读管道：
+                # 子进程日志写满管道后堵在 write，任务一直「运行中」。写不进就丢这一条，照常往下读
+                self._events_lost += 1
+                self._events_lost_why = str(e)
+                if self._events_lost == 1:
+                    print(f"任务 {self.id} 写事件失败，先丢掉接着读：{e}", file=sys.stderr, flush=True)
         return ev
+
+    def _append_event(self, line: str) -> None:
+        with self._events.open("a", encoding="utf-8") as f:
+            f.write(line)
 
     def events(self, since: int = 0) -> list[dict]:
         if not self._events.is_file():
@@ -1003,9 +1020,12 @@ class Job:
 
     def _tail_trace(self) -> None:
         while self.proc and self.proc.poll() is None:
-            self._read_steps()
-            with self._tail_lock:  # 收尾时 _pump 也会读画面
-                self._read_frames()
+            try:
+                self._read_steps()
+                with self._tail_lock:  # 收尾时 _pump 也会读画面
+                    self._read_frames()
+            except OSError as e:  # 读 trace / 画面出错（磁盘满等，N147）：这一轮跳过，线程别退出，下一轮接着读
+                print(f"任务 {self.id} 读步骤 / 画面出错，下一轮再读：{e}", file=sys.stderr, flush=True)
             time.sleep(TRACE_POLL)
 
     def _pump(self) -> None:
