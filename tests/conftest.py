@@ -46,7 +46,7 @@ def _has_module(name: str) -> bool:
         return False
 
 
-PLAY_DEPS = ("rapidocr_onnxruntime", "faiss", "ddddocr")  # 可选组 play 的代表（pyproject.toml）
+PLAY_DEPS = ("onnxruntime", "faiss", "ddddocr")  # 可选组 play 的代表（pyproject.toml）
 
 
 def _play_ok() -> bool:
@@ -104,12 +104,13 @@ def _collect_ignore() -> list[str]:
 
 OPTIONAL_DEPS = (
     *PLAY_DEPS,
+    "rapidocr_onnxruntime",
     "PIL",
     "onnxruntime",
     "Vision",
     "Quartz",
     "AppKit",
-)  # 可选组 play / macOS 系统框架（pyobjc）
+)  # 可选组 play / rapidocr / macOS 系统框架（pyobjc）
 
 
 def _body_needs_optional(item) -> bool:
