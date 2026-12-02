@@ -373,3 +373,38 @@ def test_device_gone_in_rescue_reaches_the_loop():
     rt._download_moving = gone
     with pytest.raises(DeviceGone):
         run(rt, clock, 120)
+
+
+def test_no_reread_without_download_words():
+    """画面上没有「ダウンロード中」：不是下载页，不多截图（多截一帧在 DMM 上可能抛 DeviceUnavailable 停掉整局，CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(FakeRescuer("wait"), page="LOADING")
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="NOW LOADING")], has_dialog=False, dialog=None)
+    shots = []
+    rt.screen.shot = lambda: shots.append(1)
+    assert rt._download_moving(PageHit("LOADING", "template"), f) is False
+    assert shots == []
+
+
+def test_reread_progress_refreshes_unknown_timer():
+    """重读确认还在下：「认不出」的停机计时也要重来，不然主循环帧一直漏读百分比时 STALL_S 照样停（CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    from hiro.runtime import UNKNOWN
+
+    rt, clock = make(FakeRescuer("wait"), page="UNKNOWN")
+    clock.now = 500.0
+    rt._unknown_since = 100.0
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード中")], has_dialog=False, dialog=None)
+
+    def shot():
+        g = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+        g.__dict__.update(texts=[T(text="データダウンロード中"), T(text="42.00%")], has_dialog=False, dialog=None)
+        return g
+
+    rt.screen.shot = shot
+    assert rt._download_moving(PageHit(UNKNOWN.name, "template"), f) is True
+    assert rt._unknown_since == 500.0

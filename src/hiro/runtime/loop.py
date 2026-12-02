@@ -402,6 +402,8 @@ class Runtime:
         if hit.name not in ("LOADING", UNKNOWN.name):
             return False
         pct = download_percent(f)
+        if pct is None and not any(w in t.text for t in (getattr(f, "texts", None) or []) for w in DOWNLOAD_WORDS):
+            return False  # 画面上没有「ダウンロード中」：不是下载页，不多截图（DMM 上多截一帧可能抛错停机，CodeRabbit #312）
         for _ in range(DL_REREAD):
             if pct is not None:
                 break
@@ -422,6 +424,8 @@ class Runtime:
         self._base = (
             None  # 在下载：看门狗「画面没变」的基准重来（冻结计时原来一直累计，N159 第二次交 LLM 时已经 129 s）
         )
+        if self._unknown_since is not None:
+            self._unknown_since = f.t  # 「认不出」的停机计时也重来（主循环帧一直漏读百分比时，CodeRabbit #312）
         logger.info("页面 %s 是资源下载页，%.2f%%，还在下：不交 LLM", hit.name, pct)
         return True
 
