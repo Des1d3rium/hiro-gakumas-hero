@@ -79,3 +79,36 @@ def test_title_ocr_error_leaves_slot_unknown(monkeypatch):
     monkeypatch.setattr("hiro.state.catalog.catalog", lambda: Cat())
     monkeypatch.setattr("hiro.vision.ocr.ocr", boom)
     assert fm.slot_title_matches(np.zeros((1280, 720, 3), np.uint8), 0, "men-3_058") is False
+
+
+def test_plain_reads_trailing_ten_as_plus():
+    """N168（12-03 Windows 探索第 13 张【Campus mode!!】花海咲季）：Windows 的 OCR 把第 4 格卡名第二行的「+」读成汉字「十」
+    （['アイドル宣言', '十']），卡名对不上，写对了的编成报「改完认不准」停机。只认末尾的「十」，卡名中间的「十」（十王…）不动。"""
+    assert fm._plain("アイドル宣言" + "十") == fm._plain("アイドル宣言+") == "アイドル宣言"
+    assert fm._plain("国民的アイド" + "ル十十") == "国民的アイドル"
+    assert fm._plain("十王星南の一番星") == "十王星南の一番星"
+
+
+def test_title_matches_with_plus_read_as_ten(monkeypatch):
+    """Windows 实机那一格的 OCR 读数（['アイドル宣言', '十']）对上 men-2_012（アイドル宣言+）。"""
+    import numpy as np
+
+    class Cat:
+        def rows(self, table):
+            return [{"id": "p_card-00-men-2_012", "name": "アイドル宣言+"}]
+
+    monkeypatch.setattr("hiro.state.catalog.catalog", lambda: Cat())
+    monkeypatch.setattr("hiro.vision.ocr.ocr", lambda img: [("アイドル宣言", 0.99), ("十", 0.9)])
+    assert fm.slot_title_matches(np.zeros((1280, 720, 3), np.uint8), 3, "men-2_012") is True
+
+
+@pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
+def test_read_memory_icons_on_windows_frame():
+    """Windows 12-03 写完的回忆编成 18（存在感+ / シュプレヒコール+ / 国民的アイドル+ / アイドル宣言+，第 4 格压着绿色角标）：
+    四格都认出，第 4 格靠卡名。"""
+    path = Path(__file__).parent / "fixtures" / "formation" / "memory-verify-plus-as-ten-win-20261203.jpg"
+    if not path.exists():
+        pytest.skip(f"需要实机截图 {path}")
+    reads = fm.read_memory_icons(cv2.imread(str(path)))
+    assert [r["card"] for r in reads] == ["men-2_037", "act-2_001", "men-3_006", "men-2_012"]
+    assert all(r["known"] for r in reads) and reads[3].get("by_title")
