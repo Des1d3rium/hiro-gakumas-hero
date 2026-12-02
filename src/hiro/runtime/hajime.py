@@ -414,7 +414,9 @@ def hajime_core(scenario_mode: str):
             need = need_rank(label, modes.mode(scenario_mode).pass_rank, getattr(self, "final_rank", None))
             passed = hv.result_passed(res, need)
             self.rec.log("exam_result", image=img, exam=label, result={**res, "passed": passed})
-            self.s.observe(scene="HIF_EXAM_RESULT", img=img, fields={"score": res.get("score"), "rank": res["rank"], "passed": passed,
+            # 结算页字段转换（vision.observe._hif_result_observation）按 my_score 取玩家分：原来传 score，trace 里分数一直是空，
+            # 结束报告只好退回用考试最后一步的画面分（N80：中间考试报 857、结算 900 Pt）
+            self.s.observe(scene="HIF_EXAM_RESULT", img=img, fields={"my_score": res.get("score"), "rank": res["rank"], "passed": passed,
                                                                       "retry": res.get("retry")})  # fmt: skip
             logger.info(
                 "%s 结算：第 %s 名（%s Pt），%s",
