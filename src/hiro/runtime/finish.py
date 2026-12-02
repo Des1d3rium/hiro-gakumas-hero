@@ -227,6 +227,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             rt.device.tap(*(ok.rect.center if ok is not None else (500, 1157)))
             return None
         if photo_pick.should_wait(texts):
+            t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
             photo_pick.wait(
                 texts=lambda: _texts(rt.screen.shot())
             )  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21）

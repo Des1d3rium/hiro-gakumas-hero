@@ -296,3 +296,31 @@ def test_finish_from_menu_page_home_is_not_a_settlement(monkeypatch, caplog):
         assert finish.finish_produce_end(rt, go_home=True) is True
     assert rt.raw_device.taps == [(85, 1211)] and farmed == []
     assert "结算画面已点完" not in caplog.text
+
+
+def test_finish_photo_pick_stop_counts_as_settled(monkeypatch, caplog):
+    """HIRO_PHOTO_PICK=stop：停在选照片页等人选，人在游戏里点过结算画面——回到首页照旧写「结算画面已点完」、记刷回忆结果。"""
+    import logging
+
+    from hiro.runtime import photo_pick
+
+    monkeypatch.setenv("HIRO_PHOTO_PICK", "stop")
+    monkeypatch.delenv("HIRO_LIVE", raising=False)
+    monkeypatch.setattr(photo_pick, "_auto_until", [0.0])
+    farmed = []
+    monkeypatch.setattr(finish, "_farm_result", lambda rt: farmed.append(1))
+    waited = []
+    monkeypatch.setattr(photo_pick, "wait", lambda **kw: waited.append(1) or "user")
+    page = frame({}, [T("メモリーにするフォトを選んで", 360, 300), T("次へ", 360, 1157)])
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [frame(HOME)])
+    shots = []
+
+    def shot():  # photo_pick.wait 被替身顶掉后，下一次取帧就是首页
+        shots.append(1)
+        return frame(HOME) if waited else page
+
+    rt.screen.shot = shot
+    with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
+        assert finish.finish_produce_end(rt, go_home=True) is True
+    assert waited == [1] and rt.raw_device.taps == []
+    assert farmed == [1] and "结算画面已点完" in caplog.text
