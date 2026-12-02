@@ -173,6 +173,25 @@ def _score(gray: np.ndarray, name: str) -> float:
     return float(cv2.matchTemplate(gray[y1:y2, x1:x2], _tpl(name), cv2.TM_CCOEFF_NORMED).max())
 
 
+BRIEF_HINT_BAND = (220, 1150, 500, 1250)  # 考前说明页底部「タップして次へ」那一条（x1, y1, x2, y2）
+
+
+def _brief_hint_by_ocr(img: np.ndarray) -> tuple[int, int] | None:
+    """考前说明页的「タップして次へ」：灰度模板认不出时（N177，12-03 Windows 选拔①：提示压在浅色衣服上，模板 0.47 / 线 0.85，
+    三场选拔都判成 exam_bonus 不点、12 秒后交 LLM），读提示那一条的字。认出返回那一条的中心，读不出 / 出错返回 None。"""
+    from hiro.vision.ocr import ocr
+
+    x1, y1, x2, y2 = BRIEF_HINT_BAND
+    try:
+        boxes = ocr(img[y1:y2, x1:x2])
+    except Exception:  # noqa: BLE001  兜底 OCR 出错：当没认出（照旧等）
+        return None
+    text = "".join(t for t, _ in boxes).replace(" ", "")
+    if ("タップ" in text and "次" in text) or "して次" in text:  # 末尾「へ」常读丢（rapidocr：「タップして次」）
+        return ((x1 + x2) // 2, (y1 + y2) // 2)  # 提示居中，点那一条中间
+    return None
+
+
 def _hit(gray: np.ndarray, name: str) -> bool:
     return _score(gray, name) >= GRAY_TPL[name][1]
 
@@ -427,6 +446,8 @@ def quick_page(img: MatLike) -> dict | None:
     if _hit(gray, "quick_pass_label") or _hit(gray, "quick_finals_label"):
         # 考前说明页（选拔「合格条件」/ 本战「優勝条件」）：各属性倍率是本场考试的真值（用户 2026-11-02「读那个最准」）。
         # 「タップして次へ」出来 = 倍率定格：整屏 OCR 读一次（约 1.5 秒）再点提示；之前是ボーナス演出（倍率在跳），不读不点。
+        if hint_xy is None:
+            hint_xy = _brief_hint_by_ocr(img)  # N177：提示压在浅色背景上灰度模板认不出，读那一条的字
         if hint_xy is not None:
             from hiro.vision.pages import _texts, read_exam_briefing
 
