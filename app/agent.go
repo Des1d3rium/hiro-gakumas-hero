@@ -284,7 +284,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			return Reply{}, err
 		}
 		if len(m.ToolCalls) == 0 {
-			if mimicsConfirm(m.Content) && len(cards) == 0 {
+			if mimicsConfirm(m.Content) && !hasConfirmCard(cards) {
 				// N152：没调工具却回了「请确认以下操作」：界面只有一句话、没有卡。提醒一次让它真去调工具；再这样就直说
 				if !nudged {
 					nudged = true
@@ -292,7 +292,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 						chatMessage{Role: "user", Content: confirmNudge})
 					continue
 				}
-				return Reply{Text: "这次没有发出确认卡（模型没有调用工具）。请再说一次要做什么。", Cards: cards}, nil
+				return Reply{Text: "这次没有发出确认卡。请再说一次要做什么。", Cards: cards}, nil
 			}
 			return Reply{Text: m.Content, Cards: cards}, nil
 		}
@@ -351,6 +351,16 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 
 // confirmNudge：模型没调工具却说「请确认以下操作」时补的一句（N152）。
 const confirmNudge = "（系统提示：你上一条回复没有调用工具，所以不会出现确认卡。要开局 / 发起任务，请调用 run_start 等工具；不需要确认就直接回答。）"
+
+// hasConfirmCard：这一轮已经出过确认卡（资料卡不算：先查库存再开局时，前面会先有资料卡，CodeRabbit #325）。
+func hasConfirmCard(cards []map[string]any) bool {
+	for _, c := range cards {
+		if c["type"] == "confirm" {
+			return true
+		}
+	}
+	return false
+}
 
 // mimicsConfirm：回复只是「请确认以下操作」「要开始「…」吗？点下面的确认卡。」这类等卡的话（照抄历史，N152）。
 func mimicsConfirm(text string) bool {

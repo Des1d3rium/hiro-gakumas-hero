@@ -415,3 +415,41 @@ func TestConfirmTextWithoutToolCallTwiceGivesUp(t *testing.T) {
 		t.Fatalf("requests %d text %q cards %v", len(*reqs), r.Text, r.Cards)
 	}
 }
+
+// CodeRabbit #325：先查了库存（出了资料卡）、再照抄「请确认以下操作：」不调工具，也要提醒重做；放弃时不说内部术语
+func TestConfirmTextAfterInfoCardIsRetried(t *testing.T) {
+	h, calls := recordingHiro(t)
+	srv, reqs := fakeLLM(t,
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"info_supports","arguments":"{}"}}]}`,
+		`{"role":"assistant","content":"请确认以下操作："}`,
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c2","type":"function","function":{"name":"run_start","arguments":"{\"kind\":\"daily\"}"}}]}`)
+	r, err := newTestAgent(h, srv.URL).Ask(context.Background(), nil, "看看库存再领日常")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*reqs) != 3 {
+		t.Fatalf("should retry after info card, requests %d", len(*reqs))
+	}
+	if got := calls(); len(got) == 0 || got[len(got)-1] != "run start daily" {
+		t.Fatalf("calls %v", got)
+	}
+	confirm := false
+	for _, c := range r.Cards {
+		confirm = confirm || c["type"] == "confirm"
+	}
+	if !confirm {
+		t.Fatalf("no confirm card: %v", r.Cards)
+	}
+}
+
+func TestGiveUpTextHasNoInternalTerms(t *testing.T) {
+	h, _ := recordingHiro(t)
+	srv, _ := fakeLLM(t, `{"role":"assistant","content":"请确认以下操作："}`, `{"role":"assistant","content":"请确认以下操作："}`)
+	r, err := newTestAgent(h, srv.URL).Ask(context.Background(), nil, "帮我领日常")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.Text, "模型") || strings.Contains(r.Text, "工具") || !strings.Contains(r.Text, "没有发出确认卡") {
+		t.Fatalf("text %q", r.Text)
+	}
+}
