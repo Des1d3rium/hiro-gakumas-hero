@@ -6,6 +6,8 @@ from hiro.runtime import prepare_start as ps
 
 import pytest
 
+_REAL_ENSURE_HOME = ps._ensure_home  # calls 夹具会把它换成记录用的替身；要测真函数时放回来
+
 KOTONE = "i_card-fktn-3-000"
 
 
@@ -331,6 +333,38 @@ def test_ensure_home_failure_only_warns(monkeypatch, caplog):
     monkeypatch.setattr(hiro.devices, "open_device", boom)
     ps._ensure_home()  # 不抛
     assert "先回首页没成功" in caplog.text
+
+
+@pytest.mark.parametrize("which", ["data_link", "danger"])
+def test_ensure_home_stop_signal_stops_before_survey_and_write(home, calls, monkeypatch, capsys, which):
+    """标题页点进去弹出データ連携框（DataLinkBlocked）/ 危险弹窗（DangerBlocked）：不是「回不去」，是该停下的信号。
+    不能当普通失败吞掉往下写编成（会点掉「閉じる」，越权）：返回非 0，不进 survey / write / exec。"""
+    import hiro.daily
+    import hiro.devices
+    import hiro.runtime.nav as nav
+    from hiro.loop.date_change import DataLinkBlocked
+    from hiro.runtime.guard import DangerBlocked
+
+    exc = DataLinkBlocked("要データ連携") if which == "data_link" else DangerBlocked("危险弹窗")
+
+    class _Dev:
+        def connect(self):
+            pass
+
+    def goto_home(rt):
+        raise exc
+
+    monkeypatch.setattr(ps, "_ensure_home", _REAL_ENSURE_HOME)
+    monkeypatch.setattr(hiro.devices, "open_device", lambda: _Dev())
+    monkeypatch.setattr(hiro.daily, "make_runtime", lambda dev, popup=None: object())
+    monkeypatch.setattr(nav, "goto_home", goto_home)
+    for plan_sets in ((None, None), (4, 5)):  # 读编成位前、写编成前各一处
+        calls.clear()
+        _plan(home, sets=plan_sets)
+        rc = ps.main(["--mode", "hajime", "--", "echo", "start"])
+        assert rc != 0
+        assert not any(c[0] in ("survey", "write", "exec") for c in calls)
+        assert "停下：" in capsys.readouterr().err
 
 
 def test_goto_home_closes_paid_pack_popup_on_real_frame():

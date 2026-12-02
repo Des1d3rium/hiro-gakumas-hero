@@ -66,10 +66,15 @@ def _go_home() -> None:
         logger.warning("停下前退回首页没成功：%s", e)
 
 
-def _ensure_home() -> None:
+def _ensure_home() -> str | None:
     """进编成菜单之前先确保在首页（N153，12-02 Windows：重启游戏后停在标题页，写编成的 formation_menu.open() 只会从首页 /
     编成页起步，报「游戏不在首页，也没能自己退回首页」）。nav.goto_home 认得标题页（走 finish.leave_title：TAP TO START、
-    登录奖励 / 公告点掉、要データ連携就停下）；已经在首页时立刻返回。尽力而为：回不去只记警告，交给后面的编成菜单照旧报错。"""
+    登录奖励 / 公告点掉、要データ連携就停下）；已经在首页时立刻返回。尽力而为：回不去只记警告，交给后面的编成菜单照旧报错。
+    例外是该停下的信号：要データ連携（DataLinkBlocked）、危险弹窗（DangerBlocked）——这时继续写编成会点掉「閉じる」，
+    越权操作。返回停下的原因交给 main 停；没事返回 None。"""
+    from hiro.loop.date_change import DataLinkBlocked
+    from hiro.runtime.guard import DangerBlocked
+
     try:
         from hiro.daily import Popup, make_runtime
         from hiro.devices import open_device
@@ -78,8 +83,12 @@ def _ensure_home() -> None:
         dev = open_device()
         dev.connect()
         nav.goto_home(make_runtime(dev, popup=Popup()))
+    except (DataLinkBlocked, DangerBlocked) as e:
+        logger.warning("开局前准备：先回首页时遇到要玩家处理的界面（%s），不再往下", e)
+        return f"回首页时遇到要玩家处理的界面（{e}），没有读 / 写编成，也没有开局"
     except Exception as e:  # noqa: BLE001
         logger.warning("开局前准备：先回首页没成功（%s），照旧进编成菜单", e)
+    return None
 
 
 def _write(mode: str, what=("support", "memory"), blank_only=()) -> int:
@@ -196,7 +205,8 @@ def main(argv: list[str] | None = None) -> int:
         logger.info(
             "开局前准备：方案还没定%s编成号，先读%s的编成位", "、".join(LABEL[w] for w in missing), MODE_NAME[mode]
         )
-        _ensure_home()
+        if stop := _ensure_home():
+            return _stop(stop, 6)
         homed = True
         out = _survey(mode, missing)
         from hiro.cli.cmd_info import import_inventory
@@ -263,8 +273,8 @@ def main(argv: list[str] | None = None) -> int:
                 "、".join(f"{LABEL[w]}编成 {(plan.get(w) or {}).get('set')} 号" for w in todo if w in agreed),
             )
         logger.info("开局前准备：把编成方案写进游戏（%s）", "、".join(LABEL[w] for w in todo))
-        if not homed:
-            _ensure_home()
+        if not homed and (stop := _ensure_home()):
+            return _stop(stop, 6)
         rc = _write(mode, todo, guard)
         if rc != 0:
             # 具体原因写编成那一步已经以「停下：…」打过（任务失败原因取最后一条「停下」）：这里只记一行普通日志，不再盖掉它
