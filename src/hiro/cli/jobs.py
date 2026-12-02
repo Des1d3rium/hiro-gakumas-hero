@@ -943,6 +943,7 @@ class Job:
             env["HIRO_FORMATION_PLAN"] = "off"  # 编成按你在游戏里选的（租借回忆），不按开局编成方案核对
             if self.params.get("farm_target"):
                 env["HIRO_FARM_TARGET"] = str(self.params["farm_target"])
+        self._pin_plan(env)
         env.update(exam_search_env(self.kind.name, self.params.get("exam_search"), env))
         if self.kind.name == "hif":  # run_hif 的编成号走环境变量
             for key, var in (("support_set", "HIRO_SUPPORT_SET"), ("memory_set", "HIRO_MEMORY_SET")):
@@ -962,6 +963,32 @@ class Job:
         src = str(REPO / "src")
         env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         return env
+
+    def _pin_plan(self, env: dict) -> None:
+        """开局任务读这位偶像 × 这个模式的方案（plans/<模式>/<偶像卡>.json），不读「当前方案」formation-plan.json。
+        11-29：当前方案在助手里给别的偶像生成开局确认卡、出方案时就会被换掉；写编成要十几分钟，期间换掉会把别人的方案记成
+        已写入，对局里的考试搜索也会拿别人的支援卡 / 回忆。外面指定了方案文件（HIRO_FORMATION_PLAN 不是缺省的当前方案）、
+        刷回忆（off）、没有按偶像卡存的那份时照旧。"""
+        from hiro.cli import paths
+
+        home = self.work.parent
+        fam = {"hif": "hif", "hajime": "hajime", "nia": "nia"}.get(self.kind.name)
+        idol = self.params.get("idol")
+        if fam is None or not idol:
+            return
+        cur_env = (env.get("HIRO_FORMATION_PLAN") or "").strip()
+        if not cur_env or cur_env.lower() == "off":
+            return
+        if Path(cur_env).resolve() != paths.plan_path(home).resolve():
+            return
+        plans_dir = home / "plans" / fam
+        if not plans_dir.is_dir():
+            return
+        want = f"{str(idol).replace('i_card-skin-', 'i_card-')}.json"
+        for p in plans_dir.iterdir():
+            if p.name == want and p.is_file():
+                env["HIRO_FORMATION_PLAN"] = str(p)
+                break
 
     def start(self) -> None:
         env = self.child_env()

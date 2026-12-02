@@ -299,6 +299,39 @@ def _finish(cards: list[dict], size: int | None, problems: list[str]) -> dict:
     return {"complete": ok, "deck": [_deck_card(c) for c in cards] if ok else None, "problems": problems}
 
 
+def fill_vague_upgrades(page: dict, prev_deck: list | None = None) -> dict | None:
+    """一览只差「强化标记看不清」（张数对、每张都认出了卡）时补全牌组：看不清的那张按上一次牌组里同一张卡的强化次数记
+    （按出现顺序对应），上一次没有就按未强化（0）记。N156（12-02 Windows 花海咲季【GO MY WAY!!】）：固有技能卡的强化标记
+    每次都读不出，三次放弃后两场考试都没有牌组。其它问题（张数不对、有卡认不出）照旧不补，返回 None。
+    返回 {"deck", "deck_size", "guessed": [下标…]}。"""
+    cards = page.get("cards") or []
+    size = page.get("deck_size")
+    if page.get("deck") is not None or not cards or size != len(cards):
+        return None
+    if any("强化标记看不清" not in p for p in page.get("problems") or []):
+        return None  # 除了强化标记看不清还有别的问题（拼接不成立、行对不上等）：结构可能是错的，不补
+    if any(c.get("card_id") is None for c in cards):
+        return None
+    vague = [i for i, c in enumerate(cards) if c.get("upgrade") is None]
+    if not vague:
+        return None
+    pool: dict[str, list[int]] = {}
+    for d in prev_deck or []:
+        if isinstance(d, dict) and d.get("card_id") and isinstance(d.get("upgrade"), int):
+            pool.setdefault(d["card_id"], []).append(d["upgrade"])
+    for c in cards:  # 读清楚的卡先占掉上一次的记录（不论在牌组里的先后），剩下的才给看不清的
+        if c.get("upgrade") is not None and c["upgrade"] in (pool.get(c["card_id"]) or []):
+            pool[c["card_id"]].remove(c["upgrade"])
+    deck = []
+    for c in cards:
+        up = c["upgrade"]
+        if up is None:
+            known = pool.get(c["card_id"]) or []
+            up = known.pop(0) if known else 0
+        deck.append({"card_id": c["card_id"], "upgrade": up, "customized": c.get("customized")})
+    return {"deck": deck, "deck_size": size, "guessed": vague}
+
+
 def _deck_card(c: dict) -> dict:
     return {"card_id": c["card_id"], "upgrade": c["upgrade"], "customized": c["customized"]}
 
@@ -1072,7 +1105,9 @@ def grid_art_scores(crop) -> list[tuple[str, float]]:
 def match_grid_card(crop):
     """卡格缩略图认卡：卡面图库票数（hiro.vision.card_db，同 KAA match_card_region）为主，票数临界（≤3 票或并列）时用卡图相关核对。
     Windows 上同一帧票数常比 Mac 少 1：仕草の基本 2:2:2 平票、定制过的 えいえいおー+ 2:2（Mac 3:2 却认成 アイドル魂，卡图完全不像）。
-    改前改后逐帧对比见私有仓库 .temp/platforms/w3-windows/卡格认卡改前改后.md。"""
+    改前改后逐帧对比见私有仓库 .temp/platforms/w3-windows/卡格认卡改前改后.md。
+    三选一选卡弹窗（hiro.vision.card_select._dialog_card）也用这一套：调 GRID_* 阈值时那边一起变
+    （三选一裁图上认对的卡，卡图相关最低见过 0.537，願いの力，贴着 GRID_ART_MIN）。"""
     from hiro import master
     from hiro.vision import card_db
 

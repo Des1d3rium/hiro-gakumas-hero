@@ -480,7 +480,12 @@ def run(args) -> int:
     from hiro.vision.classify import PageHit, classify
 
     guides.refresh_if_stale()  # 偶像卡攻略包：没有或超过 24 小时就下载，失败不阻塞（协调 11-20）
-    formation_env.apply_formation_plan(args.idol)
+    sup_arg = getattr(args, "support_set", None)
+    mem_arg = getattr(args, "memory_set", None)
+    if sup_arg is not None or mem_arg is not None:
+        formation_env.apply_formation_plan(args.idol, support_set=sup_arg, memory_set=mem_arg)
+    else:
+        formation_env.apply_formation_plan(args.idol)
     from hiro.brain import farm
 
     if farm.mode() == "bad":
@@ -491,8 +496,8 @@ def run(args) -> int:
             print(str(e))
             return 3
         logger.info("刷回忆：转写目标 %s", "、".join(sorted(targets)))
-    support_set = args.support_set or formation_env.SUPPORT_SET
-    memory_set = args.memory_set or formation_env.MEMORY_SET
+    support_set = sup_arg if sup_arg is not None else formation_env.SUPPORT_SET
+    memory_set = mem_arg if mem_arg is not None else formation_env.MEMORY_SET
     if args.command == "new" and (support_set is None or memory_set is None):
         logger.error("new 开局要编成号：--support-set / --memory-set，或开局编成方案")
         return 2

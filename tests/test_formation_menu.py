@@ -1,5 +1,6 @@
 """编成菜单写入（hiro.produce.formation_menu）：菜单页读取（实机帧在私有 fixtures）、导航（假设备）、写入后回读核对。"""
 
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -455,7 +456,7 @@ def test_write_memory_blank_only_stops_when_slot_has_cards(monkeypatch):
 
 def test_write_memory_blank_only_writes_into_empty_slot(monkeypatch):
     empty = [{"slot": i, "card": None, "known": False, "empty": True} for i in range(4)]
-    it = iter([empty] * 2 + [_reads(["men-2_001", "men-2_002", "men-2_003", "men-2_004"])] * 2)
+    it = iter([empty] * 4 + [_reads(["men-2_001", "men-2_002", "men-2_003", "men-2_004"])] * 2)
     monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
     monkeypatch.setattr(fm, "fix_memory", lambda dev, plan, **kw: [{"slot": i} for i in range(4)])
     dev = Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
@@ -478,7 +479,7 @@ def test_write_support_blank_only_writes_into_empty_slot(monkeypatch):
     """支援卡格没有 empty 字段：全空（认不出卡、也读不到等级）时照常写（#134 review）。"""
     empty = {"view": "formation", "slots": [{"support_card_id": None, "level": None}] * 5}
     full = {"view": "formation", "slots": [{"support_card_id": f"s_card-{i}", "level": 40} for i in range(5)]}
-    pages = iter([empty] * 2 + [full] * 2)
+    pages = iter([empty] * 4 + [full] * 2)
     monkeypatch.setattr(fm, "fix_support", lambda dev, plan, **kw: [{"slot": i} for i in range(5)])
     dev = Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
     done = fm.write_support(dev, PLAN, read_formation=lambda img: next(pages), read_list=None, blank_only=True)
@@ -488,7 +489,7 @@ def test_write_support_blank_only_writes_into_empty_slot(monkeypatch):
 # ---------------------------------------------------------------- N63：动手写之前就记编成号（写到一半停下，重试别把自己写的当成玩家的）
 def test_write_memory_calls_on_write_before_fixing(monkeypatch):
     empty = [{"slot": i, "card": None, "known": False, "empty": True} for i in range(4)]
-    it = iter([empty] * 2 + [_reads(["men-2_001", "men-2_002", "men-2_003", "men-2_004"])] * 2)
+    it = iter([empty] * 4 + [_reads(["men-2_001", "men-2_002", "men-2_003", "men-2_004"])] * 2)
     monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
     order = []
     monkeypatch.setattr(
@@ -516,7 +517,7 @@ def test_write_memory_on_write_not_called_when_refused_or_nothing_to_do(monkeypa
 def test_write_support_calls_on_write_only_when_changing(monkeypatch):
     empty = {"view": "formation", "slots": [{"support_card_id": None, "level": None}] * 5}
     full = {"view": "formation", "slots": [{"support_card_id": f"s_card-{i}", "level": 40} for i in range(5)]}
-    pages = iter([empty] * 2 + [full] * 2)
+    pages = iter([empty] * 4 + [full] * 2)
     order = []
     monkeypatch.setattr(fm, "fix_support", lambda dev, plan, **kw: order.append("fix") or [{"slot": 0}])
     dev = Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
@@ -559,7 +560,7 @@ def _fail_fix_memory(monkeypatch, after_reads):
     from hiro.produce.memory_filter import MemoryFilterError
 
     empty = [{"slot": i, "card": None, "known": False, "empty": True} for i in range(4)]
-    it = iter([empty] * 2 + [after_reads] * 4)
+    it = iter([empty] * 4 + [after_reads] * 4)
     monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
 
     def boom(*a, **k):
@@ -586,6 +587,127 @@ def test_record_kept_when_write_failed_after_partial_change(monkeypatch):
     with pytest.raises(RuntimeError):
         fm.write_memory(dev, PLAN, make_picker=None, blank_only=True, on_write=lambda: lambda: undone.append(1))
     assert undone == []
+
+
+def test_ensure_set_stops_on_misread_number(game, monkeypatch):
+    """11-29 审查：翻号只凭一帧 OCR。17 读成 18 时原来就当到了，写进玩家的 17 号。点一下编号只会变 1：读到的不是 ±1 就停下。"""
+    g, dev = game
+    g.number = 16
+    real = _fake_read_menu
+
+    def misread(img, texts):
+        m = real(img, texts)
+        if m is not None and m["number"] == 17:
+            m = dict(m, number=18)  # 17 一直读成 18
+        return m
+
+    monkeypatch.setattr(fm, "read_menu", misread)
+    with pytest.raises(FormationWriteError, match="读数不可信"):
+        fm.Menu(dev).ensure_set(18)
+    assert g.number != 18  # 没有停在 17 当成 18 往下写
+
+
+def test_ensure_set_confirms_target_twice(game, monkeypatch):
+    """到了目标号要再读一次：第二次读到别的号（一帧读歪）就接着翻，不按读歪的那一帧返回。"""
+    g, dev = game
+    g.number = 18
+    reads = iter([18, 17])  # 第一帧把真正的 17 读成 18，第二帧读对了
+
+    def flaky(img, texts):
+        m = _fake_read_menu(img, texts)
+        if m is not None:
+            n = next(reads, None)
+            m = dict(m, number=n if n is not None else m["number"])
+        return m
+
+    g.number = 17
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    assert fm.Menu(dev).ensure_set(18)["number"] == 18
+    assert g.number == 18 and g.clicks.count(fm.ARROWS["next"]) == 1
+
+
+def test_settle_reads_blank_needs_more_frames():
+    """全没认出的读数要连续 4 次一样才算稳；认出卡的连续 2 次一样就算。"""
+    from hiro.produce.formation_writer import settle_reads
+
+    seq = iter([[None] * 3, [None] * 3, [None] * 3, ["a", None, "b"], ["a", None, "b"]])
+    calls = []
+    got = settle_reads(lambda: calls.append(1) or next(seq), lambda r: r, tries=10, gap=0, sleep=lambda s: None)
+    assert got == ["a", None, "b"] and len(calls) == 5
+    blank = settle_reads(lambda: [None] * 3, lambda r: r, tries=10, gap=0, sleep=lambda s: None)
+    assert blank == [None] * 3
+    seq2 = iter([None, ["x"], ["x"]])  # 页面没认出（None）不算
+    assert settle_reads(lambda: next(seq2), lambda r: r, tries=5, gap=0, sleep=lambda s: None) == ["x"]
+
+
+def test_ensure_set_one_misread_frame_does_not_stop(game, monkeypatch):
+    """11-29 复查：一帧读歪不能直接停下。游戏在 17，第一帧读成 18，要去 17：按两次一样的读数算，照样到 17、不点箭头。"""
+    g, dev = game
+    g.number = 17
+    frames = iter([18])
+
+    def flaky(img, texts):
+        m = _fake_read_menu(img, texts)
+        n = next(frames, None)
+        return dict(m, number=n) if m is not None and n is not None else m
+
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    assert fm.Menu(dev).ensure_set(17)["number"] == 17 and g.clicks == []
+
+
+def test_ensure_set_double_tap_is_verified_by_bounce(game, monkeypatch):
+    """点一下箭头游戏翻了两号（16 → 18）：不停下，按读数到 18；因为跳过号，往旁边翻一下再翻回来核对，读数对得上就用。"""
+    g, dev = game
+    g.number = 16
+    real_click = g.click
+    first = {"done": False}
+
+    def click(x, y):
+        real_click(x, y)
+        if (x, y) == fm.ARROWS["next"] and not first["done"]:
+            first["done"] = True
+            real_click(x, y)  # 第一下被游戏算了两次
+
+    dev = dataclasses.replace(dev, click=click)
+    assert fm.Menu(dev).ensure_set(18)["number"] == 18
+    assert g.number == 18 and fm.ARROWS["prev"] in g.clicks  # 往回翻了一下核对
+
+
+def test_ensure_set_unstable_initial_read_triggers_bounce(game, monkeypatch):
+    """_stable_number 在 SET_REREADS 次内一直没读稳、最后一帧恰好落到目标号时，不能直接返回：必须走 _bounce_ok 核对。"""
+    g, dev = game
+    g.number = 16
+    seq = iter([1, 2, 3, 4, 18])  # 4 次重读全不一致，最后一帧恰好误读成目标 18
+
+    def flaky(img, texts):
+        m = _fake_read_menu(img, texts)
+        if m is not None and g.number == 16:
+            n = next(seq, None)
+            if n is not None:
+                return dict(m, number=n)
+        return m
+
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    with pytest.raises(FormationWriteError, match="读数不可信"):
+        fm.Menu(dev).ensure_set(18)
+    assert g.clicks  # 走了 _bounce_ok 核对而非直接信任未读稳的 18
+
+    # 若真在 18 号、只是刚开始读数抖动，往旁边翻再翻回来读稳后照样通过
+    g2, dev2 = game
+    g2.number = 18
+    seq2 = iter([1, 2, 3, 4, 18])
+
+    def flaky2(img, texts):
+        m = _fake_read_menu(img, texts)
+        if m is not None and g2.number == 18:
+            n = next(seq2, None)
+            if n is not None:
+                return dict(m, number=n)
+        return m
+
+    monkeypatch.setattr(fm, "read_menu", flaky2)
+    assert fm.Menu(dev2).ensure_set(18)["number"] == 18
+    assert fm.ARROWS["prev"] in g2.clicks and fm.ARROWS["next"] in g2.clicks
 
 
 def test_read_mode_hif_split_or_partial():
