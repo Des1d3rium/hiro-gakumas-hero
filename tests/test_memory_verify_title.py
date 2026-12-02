@@ -55,3 +55,9 @@ def test_verify_messages():
         None, [{"card": "men-3_005", "known": True}], 0, "men-3_058"
     )
     assert "认不准（最像 men-3_058）" in fw.verify_slot(None, [{"card": "men-3_058", "known": False}], 0, "men-3_058")
+
+
+def test_plain_handles_ocr_plus_variants():
+    """SIMD 把「アイドルになります+」的「+」读成上标「⁺」（12-02 Mac 实机：['アイドルにな', 'ります⁺']），rapidocr 读成「+」。"""
+    assert fm._plain("アイドルにな" + "ります⁺") == fm._plain("アイドルになります+") == "アイドルになります"
+    assert fm._plain("国民的アイド ル＋") == "国民的アイドル"

@@ -190,7 +190,10 @@ def slot_title_matches(img, slot: int, key: str) -> bool:
 
 
 def _plain(s: str) -> str:
-    return re.sub(r"[+＋\s]", "", s)
+    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」。"""
+    import unicodedata
+
+    return re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s))
 
 
 def header_name(texts) -> str | None:
