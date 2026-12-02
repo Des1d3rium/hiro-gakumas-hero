@@ -329,6 +329,10 @@ def _similar(a: str, b: str) -> float:
 
 SHIFT_FWD = 30  # 往后找几个位置：列表按入手新到旧排，每多一份新回忆旧的整体往后挪一格（H.I.F 一局约 2 份）
 SHIFT_BACK = 6  # 往前找几个位置：回忆用掉 / 分解后往前挪
+# N169（12-03 Windows 回忆第 2 格 7 分钟）：读到卡 / 强化 / 时机三项一致的之后，最多再读这么多格找能力文字也对得上的，
+# 找不到就走 near / 兜底（原来往后 30、往前 6、同列上下 8 行读一圈约 50 格，最后还是选回同一格）。
+# 往后的格子先读：新回忆让旧的往后挪，一般挪 1–3 格
+CORE_EXTRA_READS = 8
 
 
 def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None = None) -> None:
@@ -357,6 +361,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     at = {"i": -1}  # walk 正在读的位置（strong 记 near 用）
 
     reached = {"max": -1}  # 列表实际走到的最大位置（数行对不上时 iter_rows 提前结束，走不到目标）
+    budget: dict = {"left": None}  # N169：读到三项一致的之后还能读几格（None：还没读到 / 已解除）
 
     def walk(accept, want: list[int]) -> bool:
         """从顶往下按精确行号走（memory_picker.iter_rows），只点开 want 里这些位置的格子读详情（滑动只对齐、不读详情）。"""
@@ -373,6 +378,10 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 i = g * ncol + cell["col"]
                 if i not in want_set or i in seen:
                     continue
+                if budget["left"] == 0:
+                    return False
+                if budget["left"] is not None:
+                    budget["left"] -= 1
                 changed, shot = picker.select_checked(cell)
                 if not changed and cell.get("rect") and not cell_selected(shot, cell):
                     # 点击丢了（DMM 后台点击偶尔丢）：详情栏还是上一格 / 打开时默认选中的那份，读了会当成这一格（11-29 审查）。
@@ -387,6 +396,8 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 tried += 1
                 if _core_exact(_core(got), want_core):
                     core_at.append((i, _similar(_abilities_text(got), want_ab)))
+                    if budget["left"] is None:
+                        budget["left"] = CORE_EXTRA_READS
                 at["i"] = i
                 if accept(got):
                     picker.click(*decide)
@@ -432,13 +443,19 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     # 每读一格详情约 20 秒（11-20 MuMu 从窗口顶读起一个槽位要 4 分钟以上）：先读最可能的格子
     d = (hint or {}).get("d")
     order = [[pos]] + ([[pos + d]] if d else [])
-    order += [
-        list(range(pos + 1, pos + SHIFT_FWD + 1)),
-        list(range(pos - SHIFT_BACK, pos)),
-        # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）
-        [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)],
-    ]
-    if any(walk(strong, w) for w in order):
+    order.append(list(range(pos + 1, pos + SHIFT_FWD + 1)))
+    for w in order:
+        if walk(strong, w):
+            return
+        if budget["left"] == 0:
+            break  # N169：读到三项一致的之后往后读的格数用完，不再往后找
+    budget["left"] = None  # 往前几格、near / 兜底再走回去选那一格，不算在上限里
+    if walk(
+        strong, list(range(pos - SHIFT_BACK, pos))
+    ):  # 往前 SHIFT_BACK 格照读（回忆用掉 / 分解后往前挪，真正那份可能在前面）
+        return
+    # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）；N169：已经读到三项一致的就不是整行偏，不扫
+    if not core_at and walk(strong, [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)]):
         return
     if take_near():
         return
