@@ -160,8 +160,44 @@ def read_memory_icons(img) -> list[dict]:
             and r["score"] <= MENU_SCORE_MAX
         ):
             r["known"] = True
+        if not r["known"] and r["card"] and slot_title_matches(img, i, r["card"]):
+            # N158（12-02 Mac）：图标右上角压着「4」角标，最像的是对的卡但分数不够认出线。读格子上方印的卡名跟主数据对上就算认出
+            logger.info("回忆第 %d 格：图标认不准（最像 %s），上方卡名对上，算认出", i + 1, r["card"])
+            r = dict(r, known=True, by_title=True)
         out.append(dict(r, slot=i))
     return out
+
+
+# 回忆页每格大图标上方印的卡名（两行，y 约 300–345）：横向按图标左缘往左 20、往右 150 裁
+TITLE_Y = (290, 345)
+
+
+def slot_title_matches(img, slot: int, key: str) -> bool:
+    """回忆页第 slot 格上方印的卡名（OCR，两行拼起来、去「+」和空白）是不是卡键 key 的卡名（主数据 ProduceCard，任一强化档）。"""
+    from hiro.state.catalog import catalog
+    from hiro.vision.ocr import ocr
+
+    if img is None or getattr(img, "ndim", 0) < 2 or slot >= len(MEMORY_ICON_X):
+        return False
+    try:
+        names = {_plain(r["name"]) for r in catalog().rows("ProduceCard") if str(r.get("id", "")).endswith(key)}
+    except Exception:  # noqa: BLE001  主数据读不了：不放行
+        return False
+    x = MEMORY_ICON_X[slot]
+    crop = img[TITLE_Y[0] : TITLE_Y[1], max(0, x - 20) : x + 150]
+    try:
+        title = _plain("".join(t for t, _ in ocr(crop)))
+    except Exception as e:  # noqa: BLE001  兜底的 OCR 出错：当这一格认不出，别让整个读数抛出去（扫描库存靠它切回原编成，CodeRabbit #309）
+        logger.warning("回忆第 %d 格读卡名出错，当认不出：%s", slot + 1, e)
+        return False
+    return bool(title) and title in names
+
+
+def _plain(s: str) -> str:
+    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」。"""
+    import unicodedata
+
+    return re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s))
 
 
 def header_name(texts) -> str | None:
