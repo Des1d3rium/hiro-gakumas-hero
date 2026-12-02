@@ -58,6 +58,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(ps, "_exec", lambda argv: log.append(("exec", argv)) or 0)
     monkeypatch.setattr(ps, "_check_memory_freshness", lambda plan_path, home: None)
     monkeypatch.setattr(ps, "_go_home", lambda: log.append(("home", "")))
+    monkeypatch.setattr(ps, "_ensure_home", lambda: log.append(("ensure_home", "")))
     return log
 
 
@@ -66,7 +67,12 @@ def test_no_sets_surveys_picks_blank_writes_then_starts(home, calls, tmp_path):
     out = tmp_path / "prepare.json"
     rc = ps.main(["--mode", "hajime", "--out", str(out), "--", "python", "-m", "hiro.runtime.hajime", "new"])
     assert rc == 0
-    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["survey", "write", "exec"]
+    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == [
+        "ensure_home",
+        "survey",
+        "write",
+        "exec",
+    ]
     plan = json.loads((home / "formation-plan.json").read_text(encoding="utf-8"))
     assert plan["support"]["set"] == 3 and plan["memory"]["set"] == 7
     from hiro.cli.store import open_store
@@ -80,7 +86,7 @@ def test_no_sets_surveys_picks_blank_writes_then_starts(home, calls, tmp_path):
 def test_sets_known_not_written_only_writes(home, calls):
     _plan(home, sets=(4, 5))
     assert ps.main(["--mode", "hajime", "--", "x"]) == 0
-    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["write", "exec"]
+    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["ensure_home", "write", "exec"]
     # #134 review：4 / 5 号不是初星助手写过的，写之前要求全空（玩家扫描后自己填了就不覆盖）
     assert ("blank_only", "support,memory") in calls
 
@@ -153,7 +159,7 @@ def test_all_full_overwrites_sets_we_wrote(home, calls, monkeypatch, tmp_path):
     monkeypatch.setattr(ps, "_survey", _all_full)
     out = tmp_path / "prepare.json"
     assert ps.main(["--mode", "hajime", "--out", str(out), "--", "x"]) == 0
-    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["write", "exec"]
+    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["ensure_home", "write", "exec"]
     assert ("blank_only", "") in calls  # 覆盖的是自己写过的号，不加「写之前要全空」的闸
     rec = json.loads(out.read_text(encoding="utf-8"))
     assert rec["picked"] == {"support": 18, "memory": 9} and rec["reused"] == {"support": 18, "memory": 9}
@@ -285,7 +291,7 @@ def test_reserved_no_sets_skips_survey_writes_18(home, calls, tmp_path, monkeypa
     out = tmp_path / "prepare.json"
     rc = ps.main(["--mode", "hajime", "--out", str(out), "--", "python", "-m", "hiro.runtime.hajime", "new"])
     assert rc == 0
-    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["write", "exec"]
+    assert [c[0] for c in calls if c[0] not in ("write_what", "blank_only")] == ["ensure_home", "write", "exec"]
     assert ("blank_only", "") in calls
     rec = json.loads(out.read_text(encoding="utf-8"))
     assert rec["picked"] == {"support": 18, "memory": 18} and rec["wrote"] is True
@@ -304,3 +310,24 @@ def test_reserved_still_guards_slot_outside_18_20(home, calls, monkeypatch):
     _plan(home, sets=(4, 19))
     assert ps.main(["--mode", "hajime", "--", "python", "-m", "hiro.runtime.hajime", "new"]) == 0
     assert ("blank_only", "support") in calls
+
+
+def test_goes_home_once_before_touching_the_formation_menu(home, calls):
+    """N153（12-02 Windows）：重启游戏后停在标题页，写编成直接报「游戏不在首页」。读编成位 / 写编成之前先回首页
+    （nav.goto_home 认得标题页），一次准备里只回一次。"""
+    _plan(home)
+    rc = ps.main(["--mode", "hajime", "--", "echo", "start"])
+    assert rc == 0
+    order = [c[0] for c in calls if c[0] not in ("write_what", "blank_only")]
+    assert order.count("ensure_home") == 1 and order.index("ensure_home") < order.index("survey")
+
+
+def test_ensure_home_failure_only_warns(monkeypatch, caplog):
+    import hiro.devices
+
+    def boom(*a, **k):
+        raise RuntimeError("没有设备")
+
+    monkeypatch.setattr(hiro.devices, "open_device", boom)
+    ps._ensure_home()  # 不抛
+    assert "先回首页没成功" in caplog.text
