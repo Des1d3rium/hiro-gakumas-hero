@@ -185,7 +185,11 @@ def slot_title_matches(img, slot: int, key: str) -> bool:
         return False
     x = MEMORY_ICON_X[slot]
     crop = img[TITLE_Y[0] : TITLE_Y[1], max(0, x - 20) : x + 150]
-    title = _plain("".join(t for t, _ in ocr(crop)))
+    try:
+        title = _plain("".join(t for t, _ in ocr(crop)))
+    except Exception as e:  # noqa: BLE001  兜底的 OCR 出错：当这一格认不出，别让整个读数抛出去（扫描库存靠它切回原编成，CodeRabbit #309）
+        logger.warning("回忆第 %d 格读卡名出错，当认不出：%s", slot + 1, e)
+        return False
     return bool(title) and title in names
 
 

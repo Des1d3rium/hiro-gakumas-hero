@@ -61,3 +61,21 @@ def test_plain_handles_ocr_plus_variants():
     """SIMD 把「アイドルになります+」的「+」读成上标「⁺」（12-02 Mac 实机：['アイドルにな', 'ります⁺']），rapidocr 读成「+」。"""
     assert fm._plain("アイドルにな" + "ります⁺") == fm._plain("アイドルになります+") == "アイドルになります"
     assert fm._plain("国民的アイド ル＋") == "国民的アイドル"
+
+
+def test_title_ocr_error_leaves_slot_unknown(monkeypatch):
+    """卡名兜底的 OCR 出错不能让整个读数抛出去（扫描库存要靠读数切回原编成）：当这一格认不出（CodeRabbit #309）。"""
+    from hiro.produce import formation_menu as fm
+
+    import numpy as np
+
+    def boom(img):
+        raise RuntimeError("OCR 后端挂了")
+
+    class Cat:
+        def rows(self, table):
+            return [{"id": "p_card-03-men-3_058", "name": "アイドルになります"}]
+
+    monkeypatch.setattr("hiro.state.catalog.catalog", lambda: Cat())
+    monkeypatch.setattr("hiro.vision.ocr.ocr", boom)
+    assert fm.slot_title_matches(np.zeros((1280, 720, 3), np.uint8), 0, "men-3_058") is False
