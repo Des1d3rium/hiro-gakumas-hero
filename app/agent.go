@@ -277,12 +277,23 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: text})
 	var cards []map[string]any
+	nudged := false
 	for step := 0; step < MaxSteps; step++ {
 		m, err := a.Provider.Chat(ctx, msgs, defs)
 		if err != nil {
 			return Reply{}, err
 		}
 		if len(m.ToolCalls) == 0 {
+			if mimicsConfirm(m.Content) && len(cards) == 0 {
+				// N152：没调工具却回了「请确认以下操作」：界面只有一句话、没有卡。提醒一次让它真去调工具；再这样就直说
+				if !nudged {
+					nudged = true
+					msgs = append(msgs, chatMessage{Role: "assistant", Content: m.Content},
+						chatMessage{Role: "user", Content: confirmNudge})
+					continue
+				}
+				return Reply{Text: "这次没有发出确认卡（模型没有调用工具）。请再说一次要做什么。", Cards: cards}, nil
+			}
 			return Reply{Text: m.Content, Cards: cards}, nil
 		}
 		msgs = append(msgs, chatMessage{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
@@ -336,6 +347,15 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		}
 	}
 	return Reply{Text: "调用步数已达上限，未完成该请求。请简化指令后重试。", Cards: cards}, nil
+}
+
+// confirmNudge：模型没调工具却说「请确认以下操作」时补的一句（N152）。
+const confirmNudge = "（系统提示：你上一条回复没有调用工具，所以不会出现确认卡。要开局 / 发起任务，请调用 run_start 等工具；不需要确认就直接回答。）"
+
+// mimicsConfirm：回复只是「请确认以下操作」「要开始「…」吗？点下面的确认卡。」这类等卡的话（照抄历史，N152）。
+func mimicsConfirm(text string) bool {
+	t := strings.TrimSpace(text)
+	return t != "" && (strings.HasPrefix(t, "请确认以下操作") || strings.Contains(t, "点下面的确认卡"))
 }
 
 // withoutInfo 去掉这一轮的资料卡（info_* 查询结果）：这一轮要出选偶像卡或开局确认卡时，查偶像卡只是为了拿编号，

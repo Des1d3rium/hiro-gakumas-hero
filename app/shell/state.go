@@ -252,16 +252,47 @@ func (a *App) save(t *Thread) {
 func history(t *Thread) []Turn {
 	var out []Turn
 	for _, m := range t.Messages {
-		if strings.TrimSpace(m.Text) == "" {
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
 			continue
 		}
 		role := "user"
 		if m.Role == "agent" {
 			role = "assistant"
+			// N152（12-02/03 Mac 探索）：历史里助手那一轮只剩「请确认以下操作：」，看不出背后调了工具、出了确认卡；
+			// 模型偶尔照抄这句、不调工具，界面只有一句话没有卡。确认卡那一轮写明发过什么；只有这句、没有卡的不进历史
+			note := confirmNote(m.Cards)
+			if note == "" && askConfirm.MatchString(text) && strings.TrimSpace(askConfirm.ReplaceAllString(text, "")) == "" {
+				continue
+			}
+			if note != "" {
+				text += "\n" + note
+			}
 		}
-		out = append(out, Turn{Role: role, Content: m.Text})
+		out = append(out, Turn{Role: role, Content: text})
 	}
 	return out
+}
+
+// confirmNote：这一轮出过的确认卡，写成给模型看的一句（「（已调用工具发起任务、弹出确认卡：…）」）；没有确认卡返回空。
+func confirmNote(cards []plugin.Card) string {
+	var names []string
+	for _, c := range cards {
+		if c["type"] != "confirm" {
+			continue
+		}
+		name := "任务"
+		if pm := pendingMap(c["pending"]); pm != nil {
+			if s, _ := pm["summary"].(string); strings.TrimSpace(s) != "" {
+				name = strings.SplitN(strings.TrimSpace(s), "\n", 2)[0]
+			}
+		}
+		names = append(names, "「"+name+"」")
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "（已调用工具发起任务、弹出确认卡：" + strings.Join(names, "、") + "）"
 }
 
 func (a *App) hasModel() bool {
