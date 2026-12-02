@@ -299,6 +299,36 @@ def _finish(cards: list[dict], size: int | None, problems: list[str]) -> dict:
     return {"complete": ok, "deck": [_deck_card(c) for c in cards] if ok else None, "problems": problems}
 
 
+def fill_vague_upgrades(page: dict, prev_deck: list | None = None) -> dict | None:
+    """一览只差「强化标记看不清」（张数对、每张都认出了卡）时补全牌组：看不清的那张按上一次牌组里同一张卡的强化次数记
+    （按出现顺序对应），上一次没有就按未强化（0）记。N156（12-02 Windows 花海咲季【GO MY WAY!!】）：固有技能卡的强化标记
+    每次都读不出，三次放弃后两场考试都没有牌组。其它问题（张数不对、有卡认不出）照旧不补，返回 None。
+    返回 {"deck", "deck_size", "guessed": [下标…]}。"""
+    cards = page.get("cards") or []
+    size = page.get("deck_size")
+    if page.get("deck") is not None or not cards or size != len(cards):
+        return None
+    if any(c.get("card_id") is None for c in cards):
+        return None
+    vague = [i for i, c in enumerate(cards) if c.get("upgrade") is None]
+    if not vague:
+        return None
+    pool: dict[str, list[int]] = {}
+    for d in prev_deck or []:
+        if isinstance(d, dict) and d.get("card_id") and isinstance(d.get("upgrade"), int):
+            pool.setdefault(d["card_id"], []).append(d["upgrade"])
+    deck = []
+    for c in cards:
+        up = c["upgrade"]
+        if up is None:
+            known = pool.get(c["card_id"]) or []
+            up = known.pop(0) if known else 0
+        elif pool.get(c["card_id"]) and up in pool[c["card_id"]]:
+            pool[c["card_id"]].remove(up)  # 读清楚的同名卡先占掉上一次的记录，剩下的才给看不清的
+        deck.append({"card_id": c["card_id"], "upgrade": up, "customized": c.get("customized")})
+    return {"deck": deck, "deck_size": size, "guessed": vague}
+
+
 def _deck_card(c: dict) -> dict:
     return {"card_id": c["card_id"], "upgrade": c["upgrade"], "customized": c["customized"]}
 
