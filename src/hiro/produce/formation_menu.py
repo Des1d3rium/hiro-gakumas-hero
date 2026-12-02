@@ -82,8 +82,9 @@ def read_mode(texts) -> str | None:
     for t, b in texts:
         if b[1] > 90 or b[0] > 320:
             continue
-        u = t.upper()
-        if "FESTIVAL" in u or "H.I.F" in u or "HIF" in u:
+        u = t.upper().replace(" ", "")
+        # 「Hatsuboshi IDOL FESTIVAL」OCR 会拆成几段 / 读走样（N133：Windows 读成「模式 None」）：认任一段
+        if any(k in u for k in ("FESTIVAL", "FESTIV", "H.I.F", "HIF", "HATSUBOSHI")):
             return "hif"
         if "AUDITION" in u or "N.I.A" in u or "NIA" in u:
             return "nia"
@@ -160,8 +161,44 @@ def read_memory_icons(img) -> list[dict]:
             and r["score"] <= MENU_SCORE_MAX
         ):
             r["known"] = True
+        if not r["known"] and r["card"] and slot_title_matches(img, i, r["card"]):
+            # N158（12-02 Mac）：图标右上角压着「4」角标，最像的是对的卡但分数不够认出线。读格子上方印的卡名跟主数据对上就算认出
+            logger.info("回忆第 %d 格：图标认不准（最像 %s），上方卡名对上，算认出", i + 1, r["card"])
+            r = dict(r, known=True, by_title=True)
         out.append(dict(r, slot=i))
     return out
+
+
+# 回忆页每格大图标上方印的卡名（两行，y 约 300–345）：横向按图标左缘往左 20、往右 150 裁
+TITLE_Y = (290, 345)
+
+
+def slot_title_matches(img, slot: int, key: str) -> bool:
+    """回忆页第 slot 格上方印的卡名（OCR，两行拼起来、去「+」和空白）是不是卡键 key 的卡名（主数据 ProduceCard，任一强化档）。"""
+    from hiro.state.catalog import catalog
+    from hiro.vision.ocr import ocr
+
+    if img is None or getattr(img, "ndim", 0) < 2 or slot >= len(MEMORY_ICON_X):
+        return False
+    try:
+        names = {_plain(r["name"]) for r in catalog().rows("ProduceCard") if str(r.get("id", "")).endswith(key)}
+    except Exception:  # noqa: BLE001  主数据读不了：不放行
+        return False
+    x = MEMORY_ICON_X[slot]
+    crop = img[TITLE_Y[0] : TITLE_Y[1], max(0, x - 20) : x + 150]
+    try:
+        title = _plain("".join(t for t, _ in ocr(crop)))
+    except Exception as e:  # noqa: BLE001  兜底的 OCR 出错：当这一格认不出，别让整个读数抛出去（扫描库存靠它切回原编成，CodeRabbit #309）
+        logger.warning("回忆第 %d 格读卡名出错，当认不出：%s", slot + 1, e)
+        return False
+    return bool(title) and title in names
+
+
+def _plain(s: str) -> str:
+    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」。"""
+    import unicodedata
+
+    return re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s))
 
 
 def header_name(texts) -> str | None:
@@ -392,8 +429,9 @@ class Menu:
             raise FormationWriteError("没找到「プロデュース切替」")
         logger.info("编成菜单：模式 %s → %s", MODE_NAMES.get(m["mode"], m["mode"]), MODE_NAMES[mode])
         self.dev.click(*m["buttons"]["switch"])
-        decide = None
-        for _ in range(WAIT_TRIES):
+        decide = img = None
+        tapped, waited = 1, 0
+        for _ in range(WAIT_TRIES * 2):
             self.dev.sleep(WAIT_GAP)
             img = self.dev.shoot()
             texts = _texts(img, self.dev.ocr)
@@ -401,8 +439,22 @@ class Menu:
             if decide is not None and _find(texts, "キャンセル", y_min=1100) is not None:
                 break
             decide = None
+            # N133（12-01 Windows 十王星南）：点了「プロデュース切替」框没出来、页面还是编成菜单——第一下没生效（DMM 负载高时常见，
+            # 同 open() 的补点）。还在菜单页就补点，最多 RETAP_MAX 次；原来等 6 秒就报错，重试一次就好了
+            waited += 1
+            again = read_menu(img, texts)
+            if (
+                again is not None
+                and again["buttons"]["switch"] is not None
+                and waited >= RETAP_AFTER
+                and tapped < RETAP_MAX
+            ):
+                logger.info("编成菜单：点了プロデュース切替 %d 次切替框没出来，补点", tapped)
+                self.dev.click(*again["buttons"]["switch"])
+                tapped, waited = tapped + 1, 0
         if decide is None:
-            raise FormationWriteError("点了プロデュース切替，没看到切替框")
+            self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
+            raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
         self.dev.click(*MODE_BANNERS[mode])
         self.dev.sleep(0.8)
         self.dev.click(*_center(decide))

@@ -18,6 +18,8 @@ from hiro.vision.ui_templates import box
 logger = logging.getLogger(__name__)
 
 RESUME_TIMEOUT = 40.0
+LESSON_PARAM_UP = "上昇した"  # 课程结束属性上涨条「Vo.が0上昇した!」
+LESSON_PARAM_UP_TAP = (360, 640)  # 画面中间空白（12-01 Windows 实机：点这里翻到「PERFECT / 獲得Pポイント」）
 UNKNOWN_HOME_S = 8.0  # 续跑时画面一直认不出这么久：按回首页的按钮点一下（主页通知框之类，中断层没接的）
 FINISH_TIMEOUT = 180.0
 BLANK_TAP = (12, 12)  # 没有按钮的过场：点左上角空白（同 KAA skip() / hiro.loop.advance.ADVANCE_TAP）
@@ -89,6 +91,12 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 if comm_error.handle(f.boxes, rt.device.tap, sleep=rt.sleep) is not None:
                     state["unknown_since"] = None
                     return None
+            if any(LESSON_PARAM_UP in t for t in texts):
+                # N137（12-01 Windows 秦谷美鈴）：续跑起点停在课程结束的「Vo.が0上昇した!」（属性上涨条），判页认不出（unknown），
+                # 40 秒「续跑进培育」超时。点一下空白翻过去，下一页（PERFECT / 獲得Pポイント）判得出是培育内
+                rt.device.tap(*LESSON_PARAM_UP_TAP)
+                state["unknown_since"] = None
+                return None
             q = quick_page(f.img)
             if (
                 q
