@@ -18,6 +18,7 @@ def _img():
     return cv2.imread(str(FIX))
 
 
+@pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
 def test_title_confirms_badge_covered_icon():
     """实机帧真跑 OCR：第 1 格上方「アイドルにな / ります+」对上 men-3_058；别的卡键对不上。"""
     img = _img()
@@ -26,6 +27,7 @@ def test_title_confirms_badge_covered_icon():
     assert fw.slot_title_matches(img, 2, "men-3_006")  # 「国民的アイド / ル+」
 
 
+@pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
 def test_verify_accepts_unsure_icon_when_title_matches():
     img = _img()
     reads = [{"slot": 0, "card": "men-3_058", "known": False, "score": 31.58, "margin": 8.53}]
