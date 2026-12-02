@@ -18,6 +18,8 @@ from hiro.vision.ui_templates import box
 logger = logging.getLogger(__name__)
 
 RESUME_TIMEOUT = 40.0
+LESSON_PARAM_UP = "上昇した"  # 课程结束属性上涨条「Vo.が0上昇した!」
+LESSON_PARAM_UP_TAP = (360, 640)  # 画面中间空白（12-01 Windows 实机：点这里翻到「PERFECT / 獲得Pポイント」）
 UNKNOWN_HOME_S = 8.0  # 续跑时画面一直认不出这么久：按回首页的按钮点一下（主页通知框之类，中断层没接的）
 FINISH_TIMEOUT = 180.0
 BLANK_TAP = (12, 12)  # 没有按钮的过场：点左上角空白（同 KAA skip() / hiro.loop.advance.ADVANCE_TAP）
@@ -89,6 +91,12 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 if comm_error.handle(f.boxes, rt.device.tap, sleep=rt.sleep) is not None:
                     state["unknown_since"] = None
                     return None
+            if any(LESSON_PARAM_UP in t for t in texts):
+                # N137（12-01 Windows 秦谷美鈴）：续跑起点停在课程结束的「Vo.が0上昇した!」（属性上涨条），判页认不出（unknown），
+                # 40 秒「续跑进培育」超时。点一下空白翻过去，下一页（PERFECT / 獲得Pポイント）判得出是培育内
+                rt.device.tap(*LESSON_PARAM_UP_TAP)
+                state["unknown_since"] = None
+                return None
             q = quick_page(f.img)
             if (
                 q
@@ -97,6 +105,13 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 and q.get("tap")
             ):
                 rt.device.tap(*q["tap"])  # 活动登录奖励（培育外）：翻掉再说
+                return None
+            if (pos := nav._login_bonus_step(f)) is not None:
+                # N151（12-02 Mac）：日切换后续跑停在每日登录奖励页，判页认成 DIALOG（area produce）当「已在培育内」开主循环，
+                # 主循环没有首页处理器，LLM 把首页「課題」TAP 横幅当プロデュース中点进初星課題。先翻掉再判
+                logger.info("续跑：每日登录奖励，点空白翻掉")
+                rt.device.tap(*pos)
+                state["unknown_since"] = None
                 return None
             hit = classify_scene(f.img)
             if hit.area == "produce" or hit.name in ("commu", "LIVE"):
