@@ -348,10 +348,16 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                     return True
         return False
 
+    unique = bool(target.get("core_unique"))
+
     def strong(key: str) -> bool:
-        return key == target["key"] or (
-            _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR
-        )
+        if key == target["key"]:
+            return True
+        if unique and _core_exact(_core(key), want_core):
+            # N157（12-02 Windows 7 分钟）：库存里卡 / 强化 / 时机三项一致的只有这一份，能力文字 OCR 差几个字也是它，
+            # 不再往前后逐格点开比（原来读了约 45 格，最后兜底又选回同一格）
+            return True
+        return _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR
 
     # 每读一格详情约 20 秒（11-20 MuMu 从窗口顶读起一个槽位要 4 分钟以上）：先读最可能的格子
     d = (hint or {}).get("d")
