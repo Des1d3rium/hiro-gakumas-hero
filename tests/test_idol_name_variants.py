@@ -69,3 +69,19 @@ def test_title_key_strips_symbols_keeps_long_dash():
     assert idol_scan._title_key("ミラクルナナウ(ﾟ∀ﾟ)！") == idol_scan._title_key("ミラクルナナウ(ﾟ∀ﾟ)!")
     assert "ー" in idol_scan._title_key("ーつ踏み出した先に")
     assert idol_scan._title_key("仮装狂騷曲") == idol_scan._title_key("仮装狂騒曲")
+
+
+def test_title_key_drops_stray_combining_kana_marks():
+    # 颜文字里孤立的半角浊点 / 半浊点（NFKC 合不到前一个假名上）不能留在键里
+    assert idol_scan._title_key("ミラクルナナウ(ﾟ∀ﾟ)！") == idol_scan._title_key("ミラクルナナウ(∀°)!")
+    assert idol_scan._title_key("ハ\u309aン") == idol_scan._title_key("パン")  # 能合成的照旧合成
+
+
+def test_names_match_by_name_for_kaomoji_card(monkeypatch):
+    from hiro.produce import idol_select
+    from hiro.state import context
+
+    monkeypatch.setattr(context, "catalog", lambda: _Cat())
+    names = idol_select.card_names("i_card-shro-3-014")
+    assert names is not None
+    assert idol_select.names_match(["ミラクルナナウ(∀°)!", "篠澤広"], names)

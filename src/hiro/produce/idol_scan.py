@@ -167,6 +167,8 @@ def _title_key(title: str) -> str:
     import unicodedata
 
     t = fold(title).translate(_DASHES).translate(_VARIANTS)
+    # 颜文字里孤立的组合浊点 / 半浊点（「ﾟ∀ﾟ」）：能和前一个假名合成的 NFKC 已经合了，剩下的是残留，去掉（不放宽到所有 Mn）
+    t = t.replace("\u3099", "").replace("\u309a", "")
     return "".join(ch for ch in t if unicodedata.category(ch)[0] not in "PSZ" or ch == "ー")
 
 
