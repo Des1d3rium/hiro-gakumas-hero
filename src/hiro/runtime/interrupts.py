@@ -626,6 +626,31 @@ def support_event_effect(frame, rt) -> str | None:
     return "サポートイベント効果：点「OK」"
 
 
+LEGEND_CARD_TITLE = "レジェンドスキルカード獲得確認"
+LEGEND_CARD_DECIDE = (523, 1160)
+LEGEND_CARD_BLOCK = ("ジュエル", "購入", "破棄", "削除")
+
+
+def legend_card_confirm(frame, rt) -> str | None:
+    """初 LEGEND 选卡时选了レジェンドスキルカード，游戏弹「レジェンドスキルカード獲得確認」（所持上限说明、次回以降表示しない、
+    キャンセル / 決定）：是程序自己选卡的确认、不花东西，点「決定」。N165（12-03 Mac 紫雲清夏 LEGEND）：没有处理器，LLM 判成
+    「程序做到一半的确认」选停，180 s 停机。带ジュエル / 購入等字样的框不点。"""
+    if not frame.has_dialog:
+        return None
+    title = str((frame.dialog or {}).get("title") or "")
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if LEGEND_CARD_TITLE not in title and not any(LEGEND_CARD_TITLE in t for t in texts):
+        return None
+    if any(b in t for t in texts for b in LEGEND_CARD_BLOCK):
+        return None
+    if _recently(rt, "legend_card"):
+        return "レジェンドスキルカード獲得確認：刚点过「決定」，等框关"
+    btn = next((t for t in frame.texts if t.text.replace(" ", "").endswith("決定") and t.rect.center.y > 1000), None)
+    rt.device.tap(*(btn.rect.center if btn is not None else LEGEND_CARD_DECIDE))
+    _tapped(rt, "legend_card")
+    return "レジェンドスキルカード獲得確認：点「決定」（程序自己选的卡）"
+
+
 TAP_NEXT = "TAPで次へ"
 TAP_NEXT_BLOCK = ("キャンセル", "購入", "ジュエル", "破棄", "削除")
 
@@ -696,6 +721,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     lesson_param_cap,
     decision_confirm,
     support_event_effect,
+    legend_card_confirm,
     tap_next_dialog,
     live_resume,
 )
