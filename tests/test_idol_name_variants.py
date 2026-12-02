@@ -85,3 +85,15 @@ def test_names_match_by_name_for_kaomoji_card(monkeypatch):
     names = idol_select.card_names("i_card-shro-3-014")
     assert names is not None
     assert idol_select.names_match(["ミラクルナナウ(∀°)!", "篠澤広"], names)
+
+
+def test_fuzzy_fallback_matches_misread_title(monkeypatch):
+    """归一化后仍对不上（OCR 把「曲」读成「局」）：同一偶像里足够像、又明显领先的那张照样认出（CodeRabbit #298）。"""
+    got = _attach(monkeypatch, [{"character": "篠澤広", "title": "仮装狂騒局"}])
+    assert got == [("i_card-shro-3-002", "SSR")]
+
+
+def test_fuzzy_rejects_tie_between_close_candidates():
+    """两个候选都过了最低分、但同分（领先不到 FUZZY_MARGIN）：不猜（CodeRabbit #298）。"""
+    assert idol_scan._fuzzy_title("あいうえおか", {"あいうえおき": "a", "あいうえおく": "b"}) is None
+    assert idol_scan._fuzzy_title("あいうえおか", {"あいうえおき": "a", "まみむめもや": "b"}) == "a"
