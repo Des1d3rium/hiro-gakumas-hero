@@ -27,3 +27,17 @@ def test_other_problems_not_filled():
     assert fill_vague_upgrades(_page([("ido", None), ("a", 0)], size=3)) is None  # 张数对不上
     assert fill_vague_upgrades(_page([("ido", 0), ("a", 0)])) is None  # 没有看不清的
     assert fill_vague_upgrades({"deck": [{"card_id": "x"}], "deck_size": 1, "cards": []}) is None  # 已经读全了
+
+
+def test_clear_upgrade_consumes_previous_record_regardless_of_order():
+    prev = [{"card_id": "a", "upgrade": 1}, {"card_id": "a", "upgrade": 0}]
+    got = fill_vague_upgrades(_page([("a", None), ("a", 1)]), prev)
+    assert [d["upgrade"] for d in got["deck"]] == [0, 1]  # 后面读清楚的 a+1 先占掉记录，前面看不清的拿剩下的 0
+
+
+def test_structural_problems_not_filled():
+    page = _page([("ido", None), ("a", 0)])
+    page["problems"] = ["第 [1] 张强化标记看不清", "没有重叠的行"]
+    assert fill_vague_upgrades(page) is None  # 张数对但拼接有结构性问题
+    page["problems"] = ["第 [1] 张强化标记看不清"]
+    assert fill_vague_upgrades(page)["guessed"] == [0]

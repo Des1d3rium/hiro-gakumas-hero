@@ -308,6 +308,8 @@ def fill_vague_upgrades(page: dict, prev_deck: list | None = None) -> dict | Non
     size = page.get("deck_size")
     if page.get("deck") is not None or not cards or size != len(cards):
         return None
+    if any("强化标记看不清" not in p for p in page.get("problems") or []):
+        return None  # 除了强化标记看不清还有别的问题（拼接不成立、行对不上等）：结构可能是错的，不补
     if any(c.get("card_id") is None for c in cards):
         return None
     vague = [i for i, c in enumerate(cards) if c.get("upgrade") is None]
@@ -317,14 +319,15 @@ def fill_vague_upgrades(page: dict, prev_deck: list | None = None) -> dict | Non
     for d in prev_deck or []:
         if isinstance(d, dict) and d.get("card_id") and isinstance(d.get("upgrade"), int):
             pool.setdefault(d["card_id"], []).append(d["upgrade"])
+    for c in cards:  # 读清楚的卡先占掉上一次的记录（不论在牌组里的先后），剩下的才给看不清的
+        if c.get("upgrade") is not None and c["upgrade"] in (pool.get(c["card_id"]) or []):
+            pool[c["card_id"]].remove(c["upgrade"])
     deck = []
     for c in cards:
         up = c["upgrade"]
         if up is None:
             known = pool.get(c["card_id"]) or []
             up = known.pop(0) if known else 0
-        elif pool.get(c["card_id"]) and up in pool[c["card_id"]]:
-            pool[c["card_id"]].remove(up)  # 读清楚的同名卡先占掉上一次的记录，剩下的才给看不清的
         deck.append({"card_id": c["card_id"], "upgrade": up, "customized": c.get("customized")})
     return {"deck": deck, "deck_size": size, "guessed": vague}
 

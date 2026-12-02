@@ -1705,6 +1705,7 @@ class HifCore:
         r = review_deck(shoot=device.screenshot, click=device.click,
                         swipe=lambda x1, y1, x2, y2, d: device.swipe(x1, y1, x2, y2, d), ocr_texts=ocr_texts)  # fmt: skip
         self._reviewed_at_exam = self.exam_count
+        guessed: list[int] = []
         if r["deck"] is None and r.get("page"):
             from hiro.vision.deck import fill_vague_upgrades
 
@@ -1712,9 +1713,10 @@ class HifCore:
             filled = fill_vague_upgrades(r["page"], prod.get("deck"))
             if filled is not None:
                 r["deck"], r["deck_size"] = filled["deck"], filled["deck_size"]
+                guessed = filled["guessed"]
                 r["page"] = {"deck": filled["deck"], "deck_size": filled["deck_size"]}
                 r["problems"].append(
-                    f"第 {[i + 1 for i in filled['guessed']]} 张强化标记看不清，按上一次牌组（没有就按未强化）记，牌组照写"
+                    f"第 {[i + 1 for i in guessed]} 张强化标记看不清，按上一次牌组（没有就按未强化）记（guessed 下标 {guessed}），牌组照写"
                 )
         if r["deck"] is None and empty and due:
             ex, n = (
@@ -1735,7 +1737,7 @@ class HifCore:
             )
         seq = self.s.trace.next_seq()
         if r["deck"] is not None:
-            self.s.emit(Event(seq=seq, kind="DECK_REVIEW", origin="review", args={"deck": r["deck"], "deck_size": r["deck_size"]},
+            self.s.emit(Event(seq=seq, kind="DECK_REVIEW", origin="review", args={"deck": r["deck"], "deck_size": r["deck_size"], **({"guessed": guessed} if guessed else {})},
                               basis="observe_only", confirmed=True))  # fmt: skip
             # 观测 DECK_LIST：reduce 把 deck 整体写进 produce.deck（识屏 0146646 约定）
             self.s.observe(
