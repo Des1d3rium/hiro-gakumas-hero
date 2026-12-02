@@ -348,10 +348,16 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                     return True
         return False
 
+    unique = bool(target.get("core_unique"))
+
     def strong(key: str) -> bool:
-        return key == target["key"] or (
-            _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR
-        )
+        if key == target["key"]:
+            return True
+        if unique and _core_exact(_core(key), want_core):
+            # N157（12-02 Windows 7 分钟）：库存里卡 / 强化 / 时机三项一致的只有这一份，能力文字 OCR 差几个字也是它，
+            # 不再往前后逐格点开比（原来读了约 45 格，最后兜底又选回同一格）
+            return True
+        return _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR
 
     # 每读一格详情约 20 秒（11-20 MuMu 从窗口顶读起一个槽位要 4 分钟以上）：先读最可能的格子
     d = (hint or {}).get("d")
@@ -495,11 +501,23 @@ def _fix_slot(dev: Device, picker, target: dict, slot: int, key: str, current: l
     for _ in range(10):
         img = dev.shoot()
         reads = read_icons(img)
-        if any(r.get("known") for r in reads):
+        if slot < len(reads) and reads[slot].get("known"):  # 等这一格认出（原来任一格认出就停）
             break
         dev.sleep(0.5)
-    got = reads[slot] if slot < len(reads) else {}
-    if not got.get("known") or got.get("card") != key:
+    if (why := verify_slot(img, reads, slot, key)) is not None:
         dev.snap(img, f"memory-verify-fail-{slot}")
-        raise FormationWriteError(f"回忆第 {slot + 1} 格改完认成 {got.get('card')}，不是 {key}")
+        raise FormationWriteError(why)
     done.append({"slot": slot, "from": current[slot], "to": key})
+
+
+def verify_slot(img, reads: list, slot: int, key: str) -> str | None:  # noqa: ARG001  img 留给调用方存帧
+    """改完一格后的核对：认出且是 key → None；其余返回停机原因。认不准（known=False）时写「改完认不准（最像 X）」，
+    不再写成「认成 X，不是 X」（N158：12-02 Mac 两边卡号一样，看着像判断写反了）。图标被角标压住认不准的，
+    编成菜单的读数（formation_menu.read_memory_icons）已经按格子上方的卡名补认过。"""
+    got = reads[slot] if slot < len(reads) else {}
+    card = got.get("card")
+    if got.get("known") and card == key:
+        return None
+    if got.get("known"):
+        return f"回忆第 {slot + 1} 格改完认成 {card}，不是 {key}"
+    return f"回忆第 {slot + 1} 格改完认不准（最像 {card}），不能确认是 {key}"

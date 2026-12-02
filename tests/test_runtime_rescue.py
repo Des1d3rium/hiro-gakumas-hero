@@ -293,3 +293,135 @@ def test_long_download_with_animated_screen_without_rescuer_not_stopped():
     rt, clock = _download_rt(FakeRescuer("wait"), [f"{p / 4:.2f}" for p in range(1, 400)])
     rt.rescuer = None
     run(rt, clock, 600)
+
+
+def test_download_with_occasional_unread_percent_skips_llm():
+    """N159（12-02 Windows 第 11 张倉本千奈）：下载页每拍都认出「还在下」，但偶尔一帧 OCR 没读到百分比，那一拍就交了 LLM
+    （20 s、129 s 各一次；冻结计时一直没清，LLM 第二次说「停」）。刚认出在下载的一小段时间里读不到百分比也不交 LLM。"""
+    from types import SimpleNamespace as T
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+    img = np.full((1280, 720, 3), 60, np.uint8)
+    n = {"i": 0}
+
+    def shot():
+        n["i"] += 1
+        f = Frame(img.copy(), clock.now)
+        texts = [T(text="データダウンロード中")]
+        if n["i"] % 5:  # 每 5 帧有 1 帧读不到百分比
+            texts.append(T(text=f"{n['i'] / 4:.2f}%"))
+        f.__dict__.update(texts=texts, has_dialog=False, dialog=None)
+        return f
+
+    rt.screen.shot = shot
+    run(rt, clock, 300, every=2)
+    assert r.begun == []
+
+
+def test_download_that_stops_moving_still_goes_to_llm_after_grace():
+    """读到过在下、之后百分比再也读不到（换了画面 / 卡住）：过了宽限照常交 LLM。"""
+    from types import SimpleNamespace as T
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+    img = np.full((1280, 720, 3), 60, np.uint8)
+    n = {"i": 0}
+
+    def shot():
+        n["i"] += 1
+        f = Frame(img.copy(), clock.now)
+        texts = [T(text="データダウンロード中"), T(text=f"{n['i']:.2f}%")] if n["i"] <= 10 else []
+        f.__dict__.update(texts=texts, has_dialog=False, dialog=None)
+        return f
+
+    rt.screen.shot = shot
+    run(rt, clock, 100, every=2)  # 画面不变：180 s 看门狗会停，在那之前看
+    assert r.begun
+
+
+def test_device_gone_during_reread_propagates():
+    """重截那几帧时设备没了（DeviceError 等停机类）：照常往外抛，不能当「没读到百分比」吞掉、再拿旧帧交 LLM（CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    from hiro.devices.base import DeviceGone
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+    img = np.full((1280, 720, 3), 60, np.uint8)
+    f = Frame(img.copy(), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード中")], has_dialog=False, dialog=None)
+
+    def gone():
+        raise DeviceGone("窗口没了")
+
+    rt.screen.shot = gone
+    with pytest.raises(DeviceGone):
+        rt._download_moving(PageHit("LOADING", "template"), f)
+
+
+def test_device_gone_in_rescue_reaches_the_loop():
+    """兜底路径里抛出的停机类异常（设备没了）要传出主循环 step，不能被 _rescue 的兜底 except 吞掉（CodeRabbit #312）。"""
+    from hiro.devices.base import DeviceGone
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+
+    def gone(hit, f):
+        raise DeviceGone("窗口没了")
+
+    rt._download_moving = gone
+    with pytest.raises(DeviceGone):
+        run(rt, clock, 120)
+
+
+def test_no_reread_without_download_words():
+    """画面上没有「ダウンロード中」：不是下载页，不多截图（多截一帧在 DMM 上可能抛 DeviceUnavailable 停掉整局，CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(FakeRescuer("wait"), page="LOADING")
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="NOW LOADING")], has_dialog=False, dialog=None)
+    shots = []
+    rt.screen.shot = lambda: shots.append(1)
+    assert rt._download_moving(PageHit("LOADING", "template"), f) is False
+    assert shots == []
+
+
+def test_reread_progress_refreshes_unknown_timer():
+    """重读确认还在下：「认不出」的停机计时也要重来，不然主循环帧一直漏读百分比时 STALL_S 照样停（CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    from hiro.runtime import UNKNOWN
+
+    rt, clock = make(FakeRescuer("wait"), page="UNKNOWN")
+    clock.now = 500.0
+    rt._unknown_since = 100.0
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード中")], has_dialog=False, dialog=None)
+
+    def shot():
+        g = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+        g.__dict__.update(texts=[T(text="データダウンロード中"), T(text="42.00%")], has_dialog=False, dialog=None)
+        return g
+
+    rt.screen.shot = shot
+    assert rt._download_moving(PageHit(UNKNOWN.name, "template"), f) is True
+    assert rt._unknown_since == 500.0
+
+
+def test_reread_when_download_words_have_spaces():
+    """OCR 读成「データダウンロード 中」（带空格）、又漏读百分比：照样算下载页去重截（同 download_percent 去空格，CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(FakeRescuer("wait"), page="LOADING")
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード 中")], has_dialog=False, dialog=None)
+
+    def shot():
+        g = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+        g.__dict__.update(texts=[T(text="データダウンロード中"), T(text="42.00%")], has_dialog=False, dialog=None)
+        return g
+
+    rt.screen.shot = shot
+    assert rt._download_moving(PageHit("LOADING", "template"), f) is True

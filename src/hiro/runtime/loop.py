@@ -54,6 +54,7 @@ INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
+DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
 
 
 DOWNLOAD_WORDS = ("ダウンロード中",)
@@ -386,7 +387,9 @@ class Runtime:
                 rec = r.begin(f.img, {"page": hit.name, "idle_s": round(idle)})
                 if rec is None:
                     return False
-        except Exception as e:  # noqa: BLE001  兜底出错：照旧按空闲计时
+        except Exception as e:  # noqa: BLE001  兜底出错：照旧按空闲计时；设备没了 / 停机类照常传出主循环（CodeRabbit #312）
+            if isinstance(e, _pass_through()):
+                raise
             logger.warning("LLM 兜底出错：%r", e)
             return False
         a = (rec.get("action") or {}).get("action")
@@ -396,12 +399,34 @@ class Runtime:
         """资源下载页（「データダウンロード中 16.46%」）百分比比上次要交 LLM 时涨了：在下载，不交 LLM，算有进展。
         12-01 Mac 【極光】リーリヤ：首次播 LIVE 前下载，快速判页认成 LOADING（认不出的页由 _watch_progress 管，LOADING 不管），
         LLM 连着两次说「等」就判成「停」。只在要交 LLM 的那一拍读字；百分比不动照常交 LLM。"""
-        if hit.name not in ("LOADING", UNKNOWN.name) or (pct := download_percent(f)) is None:
+        if hit.name not in ("LOADING", UNKNOWN.name):
+            return False
+        pct = download_percent(f)
+        texts = [t.text.replace(" ", "") for t in (getattr(f, "texts", None) or [])]  # 同 download_percent 去空格
+        if pct is None and not any(w in t for t in texts for w in DOWNLOAD_WORDS):
+            return False  # 画面上没有「ダウンロード中」：不是下载页，不多截图（DMM 上多截一帧可能抛错停机，CodeRabbit #312）
+        for _ in range(DL_REREAD):
+            if pct is not None:
+                break
+            # N159（12-02 Windows）：每拍都认出「还在下」，偶尔一帧 OCR 没读到百分比，那一拍就交了 LLM（20 s、129 s 各一次）。
+            # 读不到就重截几帧再读；真读不到才交
+            try:
+                pct = download_percent(self.screen.shot())
+            except Exception as e:  # noqa: BLE001  截不到：照常交 LLM；设备没了 / 停机类照常往外抛（CodeRabbit #312）
+                if isinstance(e, _pass_through()):
+                    raise
+                break
+        if pct is None:
             return False
         last = self._rescue_download_pct
         if last is not None and pct <= last:
             return False  # 没涨（不动或变小）：照常交 LLM
         self._rescue_download_pct = pct
+        self._base = (
+            None  # 在下载：看门狗「画面没变」的基准重来（冻结计时原来一直累计，N159 第二次交 LLM 时已经 129 s）
+        )
+        if self._unknown_since is not None:
+            self._unknown_since = f.t  # 「认不出」的停机计时也重来（主循环帧一直漏读百分比时，CodeRabbit #312）
         logger.info("页面 %s 是资源下载页，%.2f%%，还在下：不交 LLM", hit.name, pct)
         return True
 
