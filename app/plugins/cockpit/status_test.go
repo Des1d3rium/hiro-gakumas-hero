@@ -2,6 +2,8 @@ package cockpit
 
 import (
 	"context"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,5 +464,30 @@ func TestTileLineKeepsPairs(t *testing.T) {
 		if r.H > one.H+0.5 || r.X+r.W > 150.5 { // 不折成两行，也不挤出右边（要换到下一行）
 			t.Errorf("%q 折成了两行或出界：%v", s, r)
 		}
+	}
+}
+
+// 12-03 用户：游戏没连上时截到整张黑图，「最后一帧」一大块黑。黑屏不贴图，画预设图写原因
+func TestBlackFrameShowsPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	black := filepath.Join(dir, "black.jpg")
+	img := image.NewRGBA(image.Rect(0, 0, 72, 128))
+	f, err := os.Create(black)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(f, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	tt := ui.NewTester(func(c *ui.Context) { frameBox(c, black, 260, "暂无画面", false) }, 400, 600)
+	tt.Frame()
+	if !tt.HasText(blankFrameText) {
+		t.Errorf("黑屏要写原因：%q", tt.Texts())
+	}
+	tt2 := ui.NewTester(func(c *ui.Context) { frameBox(c, "", 260, "暂无画面", false) }, 400, 600)
+	tt2.Frame()
+	if !tt2.HasText("暂无画面") || tt2.HasText(blankFrameText) {
+		t.Errorf("没有画面照旧写「暂无画面」：%q", tt2.Texts())
 	}
 }
