@@ -195,10 +195,12 @@ def slot_title_matches(img, slot: int, key: str) -> bool:
 
 
 def _plain(s: str) -> str:
-    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」。"""
+    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」；
+    Windows 的 OCR 把单独一行的「+」读成汉字「十」（N168：12-03 ['アイドル宣言', '十']），末尾的「十」也当「+」去掉
+    （主数据里没有以「十」结尾的卡名；卡名中间的「十」不动）。"""
     import unicodedata
 
-    return re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s))
+    return re.sub(r"十+$", "", re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s)))
 
 
 def header_name(texts) -> str | None:
