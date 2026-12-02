@@ -553,6 +553,55 @@ def decision_confirm(frame, rt) -> str | None:
 lesson_lowhp_confirm = decision_confirm  # 旧名（ea62356）
 
 
+PARAM_CAP_TITLE = "レッスンパラメータ上限"
+PARAM_CAP_BODY = "上限に到達"  # 正文「選択したレッスンで上昇するパラメータはすでに上限に到達しています。」
+
+
+def _mark_param_capped(rt, attr: str) -> int | None:
+    """把局面里这项属性记成上限值（produce.params[attr] = 上限），选行动的「到上限的课程不选」（hajime_nia._uncapped）下次就会跳过它。
+    返回记的上限；不知道上限时 None（不改）。"""
+    state = getattr(getattr(rt, "session", None), "state", None)
+    if state is None:
+        return None
+    prod = dict(state.produce or {})
+    cap = prod.get("param_cap")
+    if not cap and prod.get("mode"):
+        from hiro.brain.hajime_nia import param_cap
+
+        cap = param_cap(prod["mode"])
+    if not cap:
+        return None
+    prod["params"] = {**(prod.get("params") or {}), attr: int(cap)}
+    state.produce = prod
+    return int(cap)
+
+
+def lesson_param_cap(frame, rt) -> str | None:
+    """「レッスンパラメータ上限」（选的课程要涨的属性已经到上限，问还开不开始）：点「キャンセル」，把刚选那门课的属性记成上限值，
+    回选行动页后决策器的上限过滤就会跳过它。N136（12-01 Windows 秦谷美鈴）：属性满值 1000 被读成 10、当读错丢掉，局面里还是旧值，
+    规则照选 Vo SP；这个框没有处理器，LLM 兜底又不敢点「開始する / キャンセル」，180 秒停机。
+    最近的决策读不到属性时（续跑后第一拍）只点キャンセル，这一周不再选课程（declined_options），换周再按读到的属性选。"""
+    if not frame.has_dialog:
+        return None
+    title = str((frame.dialog or {}).get("title") or "")
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if PARAM_CAP_TITLE not in title and not any(PARAM_CAP_TITLE in t or PARAM_CAP_BODY in t for t in texts):
+        return None
+    if _recently(rt, "lesson_param_cap"):
+        return f"{PARAM_CAP_TITLE}：刚点过「キャンセル」，等框关"
+    btn = next((t for t in frame.texts if "キャンセル" in t.text and t.rect.center.y > 1000), None)
+    rt.device.tap(*(btn.rect.center if btn is not None else LESSON_CONFIRM_CANCEL))
+    _tapped(rt, "lesson_param_cap")
+    last = getattr(getattr(rt, "session", None), "last_decision", None)
+    args = (last[1].action.args or {}) if last and last[0] == "ACTION_SELECT" else {}
+    attr = args.get("attr") if args.get("option") == "training" else None
+    cap = _mark_param_capped(rt, attr) if attr else None
+    if cap is not None:
+        return f"{PARAM_CAP_TITLE}：点「キャンセル」，{attr} 记成上限 {cap}，回选行动页不再选 {attr} 课程"
+    _decline(rt, "training")
+    return f"{PARAM_CAP_TITLE}：点「キャンセル」，不知道是哪门课的属性，这一周不再选课程（declined_options）"
+
+
 SUPPORT_EVENT_TITLE = "サポートイベント効果"
 SUPPORT_EVENT_OK = (382, 1160)  # 框底部唯一的「✕ OK」（读不到字时）
 SUPPORT_EVENT_BLOCK = ("購入", "ジュエル", "破棄", "削除")
@@ -644,6 +693,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     drink_detail,
     rest_confirm,
     kenshu_guide,
+    lesson_param_cap,
     decision_confirm,
     support_event_effect,
     tap_next_dialog,
