@@ -91,6 +91,23 @@ def live_start_tap(img, texts) -> tuple[int, int] | None:
     return None
 
 
+FULLSCREEN_TOUCH_DY = 29  # Mac 全屏横屏 LIVE 里点击比画面坐标低这么多像素（1280×720 帧，N161 实测波纹圆心）
+
+
+def _fullscreen_dy(rt) -> int:
+    """LandscapeGuard 把 PlayCover 窗口切成全屏时（LIVE 横屏），点击要往上补多少像素：N161（12-03 Mac）全屏后没了标题栏、
+    触摸坐标没跟着变，点 (1201,67) 落在 (1201,96)，跳过图标一直点不中。窗口模式 / 没有 LandscapeGuard（Windows）不补。
+    HIRO_FULLSCREEN_TOUCH_DY 可覆盖（换显示器时标题栏折算的像素不同）。"""
+    import os
+
+    if not getattr(getattr(rt, "landscape", None), "fullscreen", False):
+        return 0
+    try:
+        return int(os.environ.get("HIRO_FULLSCREEN_TOUCH_DY") or FULLSCREEN_TOUCH_DY)
+    except ValueError:
+        return FULLSCREEN_TOUCH_DY
+
+
 def live_start(rt, frame) -> bool:
     """横屏（LIVE）帧：曲目页就点开始；其余横屏帧不点（演出中）。返回是否点了。"""
     img = frame.img
@@ -106,8 +123,9 @@ def live_start(rt, frame) -> bool:
         return f.img.shape[1], f.img.shape[0], items(f)
 
     # 曲目页点开始 / HIRO_LIVE=watch 开始前停下等人 / pick·auto 点 SKIP（hiro.runtime.live_mode，用户 11-21）
+    dy = _fullscreen_dy(rt)
     done = live_mode.driver().step(
-        img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, y), shoot, img=img
+        img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, max(0, y - dy)), shoot, img=img
     )
     return done is not None and done != "watched"
 
