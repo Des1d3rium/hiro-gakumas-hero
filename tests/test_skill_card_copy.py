@@ -133,3 +133,16 @@ def test_real_frame_deck_and_no_dup():
     assert not hif.HifCore._no_dup("p_card-01-men-2_040") and not hif.HifCore._no_dup("p_card-01-men-2_035")
     sel = read_card_dialog(_fixture("card-copy-selected-win-20261203.jpg"))["selected_card"]
     assert sel and sel["card_id"] == "p_card-01-men-2_040"
+
+
+def test_copy_done_toast_tapped_by_nia_bubble():
+    """复制完的 toast「意地+を1枚コピーしました」（实机帧）：N.I.A 采样的底部气泡认出、点一下，不用等 LLM 兜底。"""
+    from types import SimpleNamespace as NS
+
+    from hiro.runtime import nia_sample as ns
+    from hiro.runtime.frame import Frame
+
+    taps = []
+    rt = NS(device=NS(tap=lambda x, y: taps.append((x, y))))
+    assert ns._nia_bubble(rt, Frame(_fixture("card-copy-done-toast-win-20261203.jpg"), 0.0))
+    assert taps == [ns.BUBBLE_TAP]
