@@ -732,10 +732,14 @@ def _signal_tree(proc: subprocess.Popen, *, kill: bool) -> None:
     """结束 proc 和它的子孙进程。POSIX：任务进程用 start_new_session 起，自成一组，向整组发信号；
     Windows：taskkill /T 结束进程树（/F 强制）。"""
     if sys.platform == "win32":
-        r = subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", *(["/F"] if kill else [])],
-                           capture_output=True, check=False)  # fmt: skip
-        if r.returncode != 0:
-            proc.kill() if kill else proc.terminate()
+        tree = ["taskkill", "/PID", str(proc.pid), "/T"]
+        if not kill and subprocess.run(tree, capture_output=True, check=False).returncode == 0:
+            return
+        # N160（12-02 Windows）：任务进程没有窗口，不带 /F 的 taskkill 结束不了；原来退到 proc.terminate() 只结束最外层
+        # （uv venv 的 python 是启动壳），真正的解释器和 SIMD OCR 成了孤儿接着点游戏、拿着 stdout，任务一直「停止中」。
+        # 不带 /F 失败就强制结束整棵树；还失败才只结束直接子进程
+        if subprocess.run([*tree, "/F"], capture_output=True, check=False).returncode != 0:
+            proc.kill()
         return
     import signal
 
