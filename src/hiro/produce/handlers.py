@@ -127,6 +127,7 @@ def make_handlers(core) -> dict[str, Callable]:
         "PITEM_CUSTOMIZE": page(pitem_customize),
         "SELECT_DRINK": page(core.on_select_drink),
         "SELECT_CARD": page(core.on_select_card),
+        "SKILL_CARD_COPY": page(core.on_skill_card_copy),  # N.I.A P 道具「スキルカードを選択してコピー」（N171）
         "LEGEND_CARD_PICK": page(core.on_legend_card_pick),  # 初 LEGEND 中間後「SELECT 獲得」：几张里选一张
         "ACTION_SELECT": page(core.on_action_select),
         "STUDY": page(core.on_study),
