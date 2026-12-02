@@ -236,7 +236,7 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 		}
 		if head.Children(func() {
 			if plays(v) || v.LastFrame() != "" {
-				kit.Thumb(c, v.LastFrame(), 27, 48, 5)
+				kit.FrameThumb(c, v.LastFrame(), 27, 48, 5)
 			}
 			ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
@@ -468,7 +468,7 @@ func (s *state) pinned(c *ui.Context, h plugin.Host, id string) {
 	b := ui.ButtonBase(c).Key("pinned-"+id).Label(title(v, id)).Justify(ui.Start).AlignItems(ui.Center).Gap(kit.S4).Padding(kit.S3, kit.S4).
 		Radius(kit.R16-2).Background(kit.CardBg).Border(kit.Hair, kit.LineStr).Shadow(0, 4, 16, 0, kit.ShadowWarm)
 	if b.Children(func() {
-		kit.Thumb(c, v.LastFrame(), 30, 54, 5)
+		kit.FrameThumb(c, v.LastFrame(), 30, 54, 5)
 		ui.Column(c).Gap(kit.S1).Grow(1).Shrink(1).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(kit.S3).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand).Shrink(0)

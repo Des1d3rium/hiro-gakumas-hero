@@ -386,10 +386,15 @@ func drawHome(c *ui.Context, m *HomeModel) {
 }
 
 // homeIdolArt 是主角偶像图：在跑时放游戏画面（9:16），否则放卡面；都没有时浅色占位。
+// 游戏画面截到的是黑屏（没连上 / 窗口被挡住）时当没有画面，退回卡面（12-03 用户：不要一大块黑）。
 func homeIdolArt(c *ui.Context, idol HomeIdol, w, h float32) {
+	frame := ""
+	if b, _ := kit.GameFrame(idol.Frame); b != nil {
+		frame = idol.Frame
+	}
 	switch {
-	case idol.Frame != "":
-		kit.Thumb(c, idol.Frame, w, h, kit.R12)
+	case frame != "":
+		kit.FrameThumb(c, frame, w, h, kit.R12)
 	case idol.Art != "":
 		kit.Thumb(c, idol.Art, w, w, kit.R12)
 	default:

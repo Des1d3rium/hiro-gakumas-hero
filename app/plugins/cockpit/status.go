@@ -274,10 +274,17 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%d 小时", int(d.Hours()))
 }
 
-// frameBox 画 9:16 的画面框：有图画图（横屏 LIVE 整张放下、上下留深色边），没图写一句为什么。
+// blankFrameText 是截到黑屏时画面框里写的原因（游戏没连上 / 窗口被挡住 / 锁屏时截图是整张黑的）。
+const blankFrameText = "截到的画面是黑的：游戏没连上，或窗口被挡住、屏幕锁着"
+
+// frameBox 画 9:16 的画面框：有图画图（横屏 LIVE 整张放下、上下留深色边）；没图或截到黑屏画预设图（淡化的标志），
+// 下面写一句为什么（12-03 用户：没连上时不要一大块黑）。
 func frameBox(c *ui.Context, path string, w float32, empty string, emptyBad bool) {
 	hgt := w * 16 / 9
-	b := kit.Bitmap(path)
+	b, blank := kit.GameFrame(path)
+	if blank {
+		empty = blankFrameText
+	}
 	box := ui.Box(c).Size(w, hgt).Radius(kit.R12).Clip().Shrink(0)
 	if b == nil {
 		box = box.Background(kit.Surface2).Border(kit.Hair, kit.Line)
@@ -296,8 +303,9 @@ func frameBox(c *ui.Context, path string, w float32, empty string, emptyBad bool
 			if emptyBad {
 				col = kit.Bad
 			}
-			ui.Column(c).Size(w, hgt).Center().Gap(kit.S3).Padding(0, kit.S7).Children(func() {
-				ui.Icon(c, kit.IcGauge).FontSize(kit.IconL).TextColor(kit.LineStr)
+			ui.Column(c).Size(w, hgt).Center().Gap(kit.S4).Padding(0, kit.S7).Children(func() {
+				// 预设图：淡化的初星助手标志，不抢页面上唯一的橙色主按钮（DESIGN.md）
+				kit.Logo(c, 56).Opacity(0.35)
 				ui.Text(c, empty).FontSize(kit.FNote).TextColor(kit.InkOf(col)).TextAlign(ui.Center).Wrap()
 			})
 		}

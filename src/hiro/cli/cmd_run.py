@@ -786,7 +786,11 @@ def _first_reason(out: str) -> str:
     "会动游戏，第一次返回待确认，用户同意后才开始。",
     args=(
         Arg("kind", "任务种类", choices=tuple(KINDS)),
-        Arg("--command", "hif：new 新开 / resume 接着打进行中的培育", choices=("new", "resume")),
+        Arg(
+            "--command",
+            "hif / hajime / nia：new 新开 / resume 接着打游戏里进行中的培育（上一个任务停了、出错了也用它续；别新开，会碰「破棄」）",
+            choices=("new", "resume"),
+        ),
         Arg("--mode", "hif：qualify 选拔 / main 本战", choices=("qualify", "main")),
         Arg("--idol", "hif / hajime / nia：偶像卡编号（如 i_card-skin-shro-3-007）；tower：路线的偶像名（如 篠澤広）"),
         Arg("--main-attr", "hif / hajime / nia：主属性（不给按编成方案）", choices=("Vo", "Da", "Vi")),
@@ -1008,8 +1012,11 @@ def _control(action: str, help_: str):
 
 _control("pause", "暂停当前任务：主循环停在下一个检查点，不再点击。")
 _control("takeover", "用户接手：自动操作停下，用户在游戏里手动点；之后 hiro run resume 从当前画面接着打。")
-_control("resume", "继续：从当前画面重新判断在哪一页，接着自动打。")
-_control("stop", "停止当前任务（不会放弃培育：游戏停在原地，之后可以 resume 续跑）。")
+_control(
+    "resume",
+    "继续暂停 / 接手中的任务：从当前画面重新判断在哪一页，接着自动打。任务已经停了 / 出错了要接着打：用 run start <种类> --command resume 开续打任务（H.I.F 本战再加 --mode main）。",
+)
+_control("stop", "停止当前任务（不会放弃培育：游戏停在原地，之后用 run start <种类> --command resume 续跑）。")
 
 
 @command(
