@@ -79,6 +79,8 @@ def loadout(fields: dict, tower_id: str | None, layer: int | None) -> dict:
 
 
 CONTEST_TAB = (496, 1177)  # 首页底栏「コンテスト」（OCR 读不到时的位置，实机帧）
+LIST_SCROLL_MAX = 3  # 路线列表往下滑找偶像的次数上限（N170）
+LIST_SWIPE = (360, 1050, 360, 560)  # 往下滑一屏左右（手指从下往上拖）
 ROAD_BUTTON = (148, 925)  # コンテスト页左下圆形按钮「アイドル / への道」（两行字，OCR 认不成一个词；协调实机给的位置）
 IDLE_STOP_S = 60.0  # 偶像之路：任何页面 60 秒没有任何操作就写日志停机（g5 11-17：停在首页 4 分钟静默空转）
 
@@ -104,7 +106,9 @@ def find_idol(idols: list[dict], want: str) -> dict | None:
 def contest_page(texts) -> bool:
     """コンテスト页（判页会判成 commu）：中间偏下的大卡片写着「コンテスト」（y≈894），左边圆形按钮写着「アイドル / への道」。"""
     return any("コンテスト" in t.text and 840 <= t.rect.center.y <= 950 for t in texts) and any(
-        "への道" in t.text or t.text.strip() == "アイドル" for t in texts if t.rect.center.y < 1000
+        "への道" in t.text or "ヘの道" in t.text or t.text.strip() == "アイドル"
+        for t in texts
+        if t.rect.center.y < 1000
     )
 
 
@@ -121,7 +125,7 @@ def tower_classify(img):
     if (
         hit.name == "DIALOG"
         and (f := hit.fields or {}).get("kind") == "produce_resume"
-        and "への道" in (f.get("title") or "")
+        and ("への道" in (f.get("title") or "") or "ヘの道" in (f.get("title") or ""))
     ):
         # D4b（11-26 04:07 实机）：日切换打断了挑战中的那一层，再进偶像之路弹「アイドルへの道再開」（リタイア / キャンセル / 再開する）。
         # 只认「再開する」：通用弹窗交给 LLM 兜底时，见到リタイア / 破棄 不敢点，60s 停机
@@ -216,11 +220,24 @@ class TowerPlay:
         return DONE
 
     def on_list(self, rt, f, hit):
-        idol = find_idol(hit.fields.get("idols") or [], self.idol_name)
+        idols = hit.fields.get("idols") or []
+        idol = find_idol(idols, self.idol_name)
         if idol is None:
+            # N170（12-03 Mac 篠澤広）：路线列表一屏只露出前两排，后面的偶像要往下滑才看得到；原来第一屏没有就停
+            n = getattr(self, "_list_scrolls", 0)
+            if n < LIST_SCROLL_MAX:
+                self._list_scrolls = n + 1
+                logger.info("偶像之路：列表这一屏没有「%s」，往下滑（第 %d 次）", self.idol_name, n + 1)
+                from hiro.tool_device import LIST_HOLD_S
+
+                rt.device.swipe(
+                    *LIST_SWIPE, hold=LIST_HOLD_S
+                )  # 拖到终点停一下再松手：不带惯性，下一拍截到的是停稳的列表
+                return STAY
             raise ResumeBlocked(
-                f"偶像之路列表里没找到「{self.idol_name}」（读到 {[i.get('name') for i in hit.fields.get('idols') or []]}）"
+                f"偶像之路列表里没找到「{self.idol_name}」（往下滑了 {n} 次，最后读到 {[i.get('name') for i in idols]}）"
             )
+        self._list_scrolls = 0
         rt.device.tap(*idol["center"])
         return DONE
 

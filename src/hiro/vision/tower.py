@@ -437,7 +437,10 @@ def tower_dialog(dialog: dict, boxes) -> tuple[str, dict] | None:
 
 def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
     """偶像之路的非弹窗页面（考试页由 is_tower_exam 判）。"""
-    if _find(boxes, "アイドルへの道", (0, 120)) and _find(boxes, "STAGE", (600, 1100)):
+    # N170（12-03 Mac）：SIMD 把「へ」读成片假名「ヘ」（「アイドルヘの道」），两种都认
+    if (_find(boxes, "アイドルへの道", (0, 120)) or _find(boxes, "アイドルヘの道", (0, 120))) and _find(
+        boxes, "STAGE", (600, 1100)
+    ):
         return "TOWER_LIST", _list_fields(boxes)
     if _find(boxes, "ステージ別ランキング") and (
         _find(boxes, "挑戦する", (900, 1100)) or _find(boxes, "STAGE", (660, 720))
