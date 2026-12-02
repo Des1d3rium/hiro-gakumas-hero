@@ -407,7 +407,9 @@ class Runtime:
             # 读不到就重截几帧再读；真读不到才交
             try:
                 pct = download_percent(self.screen.shot())
-            except Exception:  # noqa: BLE001  截不到：照常交 LLM
+            except Exception as e:  # noqa: BLE001  截不到：照常交 LLM；设备没了 / 停机类照常往外抛（CodeRabbit #312）
+                if isinstance(e, _pass_through()):
+                    raise
                 break
         if pct is None:
             return False

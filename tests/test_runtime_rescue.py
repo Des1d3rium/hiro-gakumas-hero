@@ -338,3 +338,23 @@ def test_download_that_stops_moving_still_goes_to_llm_after_grace():
     rt.screen.shot = shot
     run(rt, clock, 100, every=2)  # 画面不变：180 s 看门狗会停，在那之前看
     assert r.begun
+
+
+def test_device_gone_during_reread_propagates():
+    """重截那几帧时设备没了（DeviceError 等停机类）：照常往外抛，不能当「没读到百分比」吞掉、再拿旧帧交 LLM（CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    from hiro.devices.base import DeviceGone
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+    img = np.full((1280, 720, 3), 60, np.uint8)
+    f = Frame(img.copy(), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード中")], has_dialog=False, dialog=None)
+
+    def gone():
+        raise DeviceGone("窗口没了")
+
+    rt.screen.shot = gone
+    with pytest.raises(DeviceGone):
+        rt._download_moving(PageHit("LOADING", "template"), f)
