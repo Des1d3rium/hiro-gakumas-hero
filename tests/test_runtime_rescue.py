@@ -358,3 +358,18 @@ def test_device_gone_during_reread_propagates():
     rt.screen.shot = gone
     with pytest.raises(DeviceGone):
         rt._download_moving(PageHit("LOADING", "template"), f)
+
+
+def test_device_gone_in_rescue_reaches_the_loop():
+    """兜底路径里抛出的停机类异常（设备没了）要传出主循环 step，不能被 _rescue 的兜底 except 吞掉（CodeRabbit #312）。"""
+    from hiro.devices.base import DeviceGone
+
+    r = FakeRescuer("wait")
+    rt, clock = make(r, page="LOADING")
+
+    def gone(hit, f):
+        raise DeviceGone("窗口没了")
+
+    rt._download_moving = gone
+    with pytest.raises(DeviceGone):
+        run(rt, clock, 120)

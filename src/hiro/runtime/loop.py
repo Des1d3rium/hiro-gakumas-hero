@@ -387,7 +387,9 @@ class Runtime:
                 rec = r.begin(f.img, {"page": hit.name, "idle_s": round(idle)})
                 if rec is None:
                     return False
-        except Exception as e:  # noqa: BLE001  兜底出错：照旧按空闲计时
+        except Exception as e:  # noqa: BLE001  兜底出错：照旧按空闲计时；设备没了 / 停机类照常传出主循环（CodeRabbit #312）
+            if isinstance(e, _pass_through()):
+                raise
             logger.warning("LLM 兜底出错：%r", e)
             return False
         a = (rec.get("action") or {}).get("action")
