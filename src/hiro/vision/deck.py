@@ -1105,7 +1105,9 @@ def grid_art_scores(crop) -> list[tuple[str, float]]:
 def match_grid_card(crop):
     """卡格缩略图认卡：卡面图库票数（hiro.vision.card_db，同 KAA match_card_region）为主，票数临界（≤3 票或并列）时用卡图相关核对。
     Windows 上同一帧票数常比 Mac 少 1：仕草の基本 2:2:2 平票、定制过的 えいえいおー+ 2:2（Mac 3:2 却认成 アイドル魂，卡图完全不像）。
-    改前改后逐帧对比见私有仓库 .temp/platforms/w3-windows/卡格认卡改前改后.md。"""
+    改前改后逐帧对比见私有仓库 .temp/platforms/w3-windows/卡格认卡改前改后.md。
+    三选一选卡弹窗（hiro.vision.card_select._dialog_card）也用这一套：调 GRID_* 阈值时那边一起变
+    （三选一裁图上认对的卡，卡图相关最低见过 0.537，願いの力，贴着 GRID_ART_MIN）。"""
     from hiro import master
     from hiro.vision import card_db
 
