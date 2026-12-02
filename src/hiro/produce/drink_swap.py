@@ -384,8 +384,9 @@ def discard_owned(r: Run, slot: int, slots: list[dict] | None = None) -> str | N
         # N164：点到了「元気+7」那行、开了效果说明页：关掉回详情框，等停稳再点一次
         r.sleep(SETTLE_GAP)
         img = r.shoot()
-        discard_at = settled_text(r, img, DISCARD_TEXT) or DISCARD_TAP
-        ok, img = r.tap_confirmed(discard_at, confirm_up, STEP_TIMEOUT, what="捨てる")
+        # 重试只点读到的「捨てる」：读不到（说明页没关掉 / 画面变了）不按固定坐标盲点，照旧报错停下（CodeRabbit #317）
+        if (retry_at := settled_text(r, img, DISCARD_TEXT)) is not None:
+            ok, img = r.tap_confirmed(retry_at, confirm_up, STEP_TIMEOUT, what="捨てる")
     if not ok:
         return f"点「捨てる」后 {STEP_TIMEOUT:.0f}s 没出「廃棄確認」（真实鼠标也试过：{r.real_taps > 0}）"
     b = r.ocr(img)

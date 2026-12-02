@@ -64,3 +64,41 @@ def test_effect_detail_page_is_closed():
         )
         is False
     )
+
+
+def test_retry_after_closing_effect_page_needs_a_read_discard_button(monkeypatch):
+    """关掉效果说明页后重试：读不到「捨てる」就不按固定坐标盲点，照旧报错停下（CodeRabbit #317）。"""
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    reads = iter([(360, 938), None])
+    monkeypatch.setattr(ds, "settled_text", lambda r, im, words: next(reads))
+    monkeypatch.setattr(ds, "close_effect_detail", lambda r, im: True)
+    monkeypatch.setattr(ds, "slot_empty", lambda im, c: False)
+    monkeypatch.setattr(ds, "occupied", lambda im, slots=None: 3)
+    tapped = []
+
+    class Run:
+        label, real_click, real_taps = "t", None, 0
+
+        def shoot(self):
+            return img
+
+        def tap(self, xy):
+            pass
+
+        def until_text(self, words, timeout):
+            return (360, 300), img
+
+        def snap(self, im, name):
+            pass
+
+        def sleep(self, s):
+            pass
+
+        def tap_confirmed(self, xy, check, timeout, what=""):
+            tapped.append(tuple(xy))
+            return False, img
+
+    err = ds.discard_owned(Run(), 0)
+    assert err is not None and tapped == [(360, 938)]  # 只点了读到的那一次，没有按 DISCARD_TAP 盲点
