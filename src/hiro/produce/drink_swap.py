@@ -356,7 +356,11 @@ def discard_owned(r: Run, slot: int, slots: list[dict] | None = None) -> str | N
         while not ok and retaps < CONFIRM_RETAPS:
             # N155（12-02 Windows 花海咲季）：DMM 第一下点击没被接收，框原样还在；没配真实鼠标时 tap_confirmed 不会再点。
             # 重新截图核对：确认框标题和「はい」都还在才补点（框已经在关 / 换页了就不点，免得点到下一页同位置的东西）
+            img = r.shoot()  # 第一下点击可能刚好延迟送达：用新帧判断，别拿 until 超时那张旧帧
             b = r.ocr(img)
+            if find_text(b, DETAIL_TITLE + CONFIRM_TITLE) is None:
+                ok = True  # 框已经关了，不用补点
+                break
             again = find_text(b, CONFIRM_TEXTS, region=DIALOG_BUTTONS)
             if find_text(b, CONFIRM_TITLE) is None or again is None:
                 break

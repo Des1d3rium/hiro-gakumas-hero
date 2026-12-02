@@ -14,11 +14,16 @@ YES = (521, 1161)
 class Game:
     """bar → detail（捨てる）→ confirm（はい）→ closed；ignore 次数内点「はい」不生效。"""
 
-    def __init__(self, ignore=1):
+    def __init__(self, ignore=1, late=None):
         self.state, self.ignore, self.taps, self.t = "bar", ignore, [], 0.0
+        self.late, self.close_at = late, None  # late：第一下点击延迟这么多秒才生效
 
     def shoot(self):
-        return np.zeros((1280, 720, 3), np.uint8)
+        if self.close_at is not None and self.t >= self.close_at:
+            self.state, self.close_at = "closed", None
+        img = np.zeros((1280, 720, 3), np.uint8)
+        img[0, 0, 0] = self.state == "closed"  # 帧里记下拍摄时框是否已关，旧帧不会跟着变
+        return img
 
     def click(self, x, y):
         self.taps.append((x, y))
@@ -27,12 +32,16 @@ class Game:
         elif self.state == "detail" and (x, y) == (606, 890):
             self.state = "confirm"
         elif self.state == "confirm" and (x, y) == YES:
-            if self.ignore:
+            if self.late is not None:
+                self.close_at, self.late = self.t + self.late, None
+            elif self.ignore:
                 self.ignore -= 1
             else:
                 self.state = "closed"
 
     def ocr(self, img):
+        if img[0, 0, 0]:
+            return []
         b = lambda t, x, y: (t, 1.0, (x - 30, y - 15, x + 30, y + 15))  # noqa: E731
         return {"detail": [b("Pドリンク詳細", 150, 560), b("捨てる", 606, 890)],
                 "confirm": [b("Pドリンク詳細", 150, 560), b("廃棄確認", 120, 970), b("いいえ", 240, 1161), b("はい", *YES)],
@@ -70,3 +79,10 @@ def test_gives_up_after_retap_limit(monkeypatch):
     err = drink_swap.discard_owned(_run(g, monkeypatch), 0)
     assert err and "弹窗没关" in err and f"补点 {drink_swap.CONFIRM_RETAPS} 次" in err
     assert g.taps.count(YES) == 1 + drink_swap.CONFIRM_RETAPS
+
+
+def test_late_close_not_retapped(monkeypatch):
+    """第一下点击延迟生效：until 超时那一刻框还在，补点前重拍框已关，不能再点第二下。"""
+    g = Game(ignore=0, late=drink_swap.STEP_TIMEOUT + 0.2)
+    assert drink_swap.discard_owned(_run(g, monkeypatch), 0) is None
+    assert g.taps.count(YES) == 1 and g.state == "closed"
