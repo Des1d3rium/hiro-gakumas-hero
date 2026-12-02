@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field  # noqa: F401
 
@@ -495,11 +496,51 @@ def _fix_slot(dev: Device, picker, target: dict, slot: int, key: str, current: l
     for _ in range(10):
         img = dev.shoot()
         reads = read_icons(img)
-        if any(r.get("known") for r in reads):
+        if slot < len(reads) and reads[slot].get("known"):  # 等这一格认出（原来任一格认出就停）
             break
         dev.sleep(0.5)
-    got = reads[slot] if slot < len(reads) else {}
-    if not got.get("known") or got.get("card") != key:
+    if (why := verify_slot(img, reads, slot, key)) is not None:
         dev.snap(img, f"memory-verify-fail-{slot}")
-        raise FormationWriteError(f"回忆第 {slot + 1} 格改完认成 {got.get('card')}，不是 {key}")
+        raise FormationWriteError(why)
     done.append({"slot": slot, "from": current[slot], "to": key})
+
+
+# 回忆页每格大图标上方印的卡名（两行，y 约 300–345）：横向按图标左缘往左 20、往右 150 裁
+TITLE_Y = (290, 345)
+
+
+def slot_title_matches(img, slot: int, key: str) -> bool:
+    """回忆页第 slot 格上方印的卡名（OCR，两行拼起来、去「+」和空白）是不是卡键 key 的卡名（主数据 ProduceCard，任一强化档）。"""
+    from hiro.produce.formation_menu import MEMORY_ICON_X
+    from hiro.state.catalog import catalog
+    from hiro.vision.ocr import ocr
+
+    if img is None or slot >= len(MEMORY_ICON_X):
+        return False
+    try:
+        names = {_plain(r["name"]) for r in catalog().rows("ProduceCard") if str(r.get("id", "")).endswith(key)}
+    except Exception:  # noqa: BLE001  主数据读不了：不放行
+        return False
+    x = MEMORY_ICON_X[slot]
+    crop = img[TITLE_Y[0] : TITLE_Y[1], max(0, x - 20) : x + 150]
+    title = _plain("".join(t for t, _ in ocr(crop)))
+    return bool(title) and title in names
+
+
+def _plain(s: str) -> str:
+    return re.sub(r"[+＋\s]", "", s)
+
+
+def verify_slot(img, reads: list, slot: int, key: str) -> str | None:
+    """改完一格后的核对：认出且是 key → None；图标认不准（known=False）但最像的就是 key、上方卡名也对上 → None（N158：
+    12-02 Mac 大图标压着角标，分数不够「认出」线，原来报「改完认成 men-3_058，不是 men-3_058」）；其余返回停机原因。"""
+    got = reads[slot] if slot < len(reads) else {}
+    card = got.get("card")
+    if got.get("known") and card == key:
+        return None
+    if not got.get("known") and card == key and slot_title_matches(img, slot, key):
+        logger.info("回忆第 %d 格：图标认不准（最像 %s），上方卡名对上，算写对", slot + 1, key)
+        return None
+    if got.get("known"):
+        return f"回忆第 {slot + 1} 格改完认成 {card}，不是 {key}"
+    return f"回忆第 {slot + 1} 格改完认不准（最像 {card}），上方卡名也对不上 {key}"
