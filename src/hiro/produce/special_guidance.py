@@ -236,6 +236,9 @@ def _name_in(boxes, name: str, region) -> bool:
 
 LEAVE_RETAP_S = 1.5  # 点了「終了」这么久还在定制页、按钮还在：重新找位置再点（最多 LEAVE_RETAPS 次）
 LEAVE_RETAPS = 3
+LEAVE_FIND_S = (
+    5.0  # 找不到「終了」时等它滑进来的上限（N178，12-03 Windows：刚进选卡页底部两个键还没出来，读一次就判失败停机）
+)
 
 
 def _leave(r: Run) -> bool:
@@ -254,6 +257,14 @@ def _leave(r: Run) -> bool:
         img = r.shoot()
         boxes = r.ocr(img)
     end = ft(boxes, ("終了",), region=(560, 940, 720, 1120))
+    deadline = r.clock() + LEAVE_FIND_S
+    while end is None and r.clock() < deadline:  # 按钮还在滑进来：等一会儿再读
+        r.sleep(0.5)
+        img = r.shoot()
+        boxes = r.ocr(img)
+        if not on_page(boxes):
+            return True
+        end = ft(boxes, ("終了",), region=(560, 940, 720, 1120))
     if end is None:
         r.snap(img, "leave-no-button")
         return False
