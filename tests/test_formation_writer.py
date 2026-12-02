@@ -826,6 +826,29 @@ def test_fix_memory_not_unique_still_searches(monkeypatch):
     assert len(reads) > 1 and mem.decided == [(7, 1)]  # 读了一圈，兜底选回这一格
 
 
+def test_fix_memory_not_unique_caps_reads_after_core_match(monkeypatch):
+    """N169（12-03 Windows 第 13 张，回忆第 2 格 7 分钟）：不唯一、库存那格卡 / 强化 / 时机一致但能力文字对不上，原来往后 30、往前 6、
+    同列上下 8 行逐格读一圈（43 格）再兜底选回这一格。读到三项一致的之后往后最多再读 CORE_EXTRA_READS 格、往前 6 格照读、同列不扫，就兜底选它。"""
+    mem, card_of, plan, dev = _core_rig(monkeypatch, (7, 1), lambda r, c: "全然違う能力")
+    reads = []
+    picker = mem.picker(card_of)
+    orig = type(picker).read_selected
+    monkeypatch.setattr(type(picker), "read_selected", lambda self: reads.append(mem.selected) or orig(self))
+    fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: picker)
+    assert mem.decided == [(7, 1)]
+    assert fw.CORE_EXTRA_READS == 8 and len(reads) == 16  # 原位 + 往后 8 + 往前 6 + 兜底再选回原位（原来 43 格）
+
+
+def test_fix_memory_not_unique_still_finds_shifted_copy_with_matching_abilities(monkeypatch):
+    """上限内还能找到真正那份：库存那格是另一份同卡同强化同时机的（能力不同），真正那份因新回忆往后挪了 3 格。"""
+    mem, _, plan, dev = _core_rig(
+        monkeypatch, (7, 1), lambda r, c: "初期ダンス上昇+20" if (r, c) == (8, 1) else "別の能力"
+    )
+    card_of = lambda r, c: "act-3_039" if (r, c) in ((7, 1), (8, 1)) else f"other{r}{c}"  # noqa: E731
+    fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
+    assert mem.decided == [(8, 1)]  # (7,1)+3 格 = (8,1)
+
+
 def test_inventory_position_marks_core_unique():
     from hiro.brain.formation import _core_counts, _inventory_position
 
