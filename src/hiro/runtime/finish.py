@@ -157,7 +157,7 @@ def _farm_result(rt) -> None:
 def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIMEOUT) -> bool:
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
-    t = {"home_icon": (85, 1185), "steps": 0}
+    t = {"home_icon": (85, 1185), "settled": False}
 
     def first(f, words, *, exact=True, min_y=0):
         for b in f.texts:
@@ -168,12 +168,11 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         return None
 
     def step(f):
-        t["steps"] += 1
         if nav.at_home(f):
-            if t["steps"] == 1:
-                # 一上来就在首页：没有结算画面（开局前「先确保在首页」也走这里）。N139：原来照样写「结算画面已点完」，
-                # 开局路上每局冒一句；刷回忆时还会把上一局的回忆当成这局结果再记一遍
-                logger.info("已在首页，没有结算画面要点")
+            if not t["settled"]:
+                # 一路没点过结算画面（开局前「先确保在首页」：一上来就在首页，或从编成菜单点 ⌂ 回来）。N139：原来照样写
+                # 「结算画面已点完」，开局路上每局冒一句；刷回忆时还会把上一局的回忆当成这局结果再记一遍
+                logger.info("回到首页（没有结算画面要点）")
                 return True
             logger.info("结算画面已点完，回到首页")
             _farm_result(rt)
@@ -201,11 +200,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             if xy == farm.WAIT:  # 在等再生成的确认框：这一帧什么都不点（也不走下面的通用按钮）
                 rt.sleep(0.5)
                 return None
+            t["settled"] = True
             rt.device.tap(*xy)  # 刷回忆：回忆不是目标就再生成一次（确认框有钻石 / 不是免费一律取消）
             rt.sleep(1.0)
             return None
         if photo_pick.is_photo_confirm(texts):
             # 先判确认框：它弹出来后上面还露着选照片页的标题，先判选照片页会一直点 (360,1157)（键间空隙，N118 11-30 Windows）
+            t["settled"] = True
             logger.info("结算：回忆照片保存确认框，点「決定」")
             ok = first(f, ("決定",))
             rt.device.tap(*(ok.rect.center if ok is not None else (500, 1157)))
@@ -216,6 +217,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             )  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21）
             return None
         if photo_pick.is_photo_page(texts):
+            t["settled"] = True
             logger.info("结算：选回忆照片页，用选中的那张点「次へ」")  # N50：这两个分支原来不写日志，卡住时看不出点没点
             nxt = first(f, ("次へ",))
             rt.device.tap(*(nxt.rect.center if nxt is not None else (360, 1157)))  # 选回忆照片：默认第一张
@@ -229,6 +231,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             if (b := nav.tower_back(f)) is not None:
                 rt.device.tap(*b.rect.center)  # 偶像之路结果页 / 不合格名次页：回层选择页，下一拍点那里的首页
                 return None
+        t["settled"] = True  # 往下都是结算画面的点法（结算按钮、奖励、空白）；上面 go_home 那几支只是导航
         for name in ("InProduce.End.ButtonGenerate", "Produce.SaveMemoPic.ButtonConfirm", "Common.ButtonIconClose",
                      "InProduce.ButtonNextNoIcon", "Common.ButtonNext"):  # fmt: skip
             if (m := nav.find(f, name)) is not None:

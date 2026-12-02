@@ -271,7 +271,7 @@ def test_finish_already_home_does_not_claim_settlement(monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
         assert finish.finish_produce_end(rt, go_home=True) is True
     assert rt.raw_device.taps == [] and farmed == []
-    assert "已在首页" in caplog.text and "结算画面已点完" not in caplog.text
+    assert "没有结算画面要点" in caplog.text and "结算画面已点完" not in caplog.text
     # 真点过结算画面再回首页：照旧写「结算画面已点完」、记刷回忆结果
     end = frame({}, [T("次へ", 360, 1157)])
     rt, _ = rig(monkeypatch, [end], on_tap=lambda taps: [frame(HOME)])
@@ -279,3 +279,20 @@ def test_finish_already_home_does_not_claim_settlement(monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
         assert finish.finish_produce_end(rt) is True
     assert farmed == [1] and "结算画面已点完" in caplog.text
+
+
+def test_finish_from_menu_page_home_is_not_a_settlement(monkeypatch, caplog):
+    """N139 第二种（12-02 Windows 十王星南）：写完编成停在编成菜单，「先确保在首页」点工具栏 ⌂ 回来、第 2 帧才到首页——
+    一路没点过结算画面，也不写「结算画面已点完」、不记刷回忆结果。"""
+    import logging
+
+    farmed = []
+    monkeypatch.setattr(finish, "_farm_result", lambda rt: farmed.append(1))
+    menu = frame(
+        {"Common.ButtonToolbarHome": (85, 1211)}, [T("メモリー編成19", 360, 125), T("サポート編成", 130, 1092)]
+    )
+    rt, _ = rig(monkeypatch, [menu], on_tap=lambda taps: [frame(HOME)])
+    with caplog.at_level(logging.INFO, logger="hiro.runtime.finish"):
+        assert finish.finish_produce_end(rt, go_home=True) is True
+    assert rt.raw_device.taps == [(85, 1211)] and farmed == []
+    assert "结算画面已点完" not in caplog.text
