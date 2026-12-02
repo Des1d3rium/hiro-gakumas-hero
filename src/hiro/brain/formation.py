@@ -12,6 +12,7 @@
     memory_sets:  [{index, memories: [{card_id, upgrade, customizations: [customize_id]}]}]
 """
 
+import json
 from functools import cache, lru_cache  # noqa: F401
 
 from hiro.state.knowledge import MEMORY_WANT, SUPPORT_MAIN_TARGET
@@ -375,7 +376,23 @@ def _formation_score(
     return total, notes
 
 
-def _inventory_position(raw: dict) -> dict:
+def _core_counts(rows: list) -> dict:
+    """库存里每个「卡、强化、入手时机」组合有几份（N157：唯一的那份写编成时三项一致就直接收，不逐格比能力文字）。"""
+    from collections import Counter
+
+    from hiro.produce.memory_picker import entry_key
+
+    out: Counter = Counter()
+    for raw in rows:
+        if isinstance(raw, dict) and "cell" in raw and isinstance(raw.get("stats"), dict) and "slot" in raw:
+            try:
+                out[tuple(json.loads(entry_key(raw))[:3])] += 1
+            except (TypeError, ValueError):
+                continue
+    return dict(out)
+
+
+def _inventory_position(raw: dict, core_counts: dict | None = None) -> dict:
     """库存扫描记录（memory_picker.scan 的 entry）的位置和内容键：开局自动编成（produce.formation_writer）按它找回这份回忆。
     不是扫描记录（手写 / 旧格式）时返回空。"""
     # 只认 hiro.memory_scan（memory_picker.scan）的记录：cell 是全局行号、stats 是 dict；tools.memory_inventory 的 cell 是屏内行号，不能用
@@ -388,6 +405,13 @@ def _inventory_position(raw: dict) -> dict:
         from hiro.produce.memory_sig import signature
 
         pos.update(slice=raw["slice"], signature=signature(raw))
+    if core_counts is not None:
+        try:
+            core = tuple(json.loads(pos["key"])[:3])
+        except (TypeError, ValueError):
+            core = None
+        # 只在这一片（分片库存）或整个库存里数：分片时 rows 已经是全部库存，宁可算多（不唯一就照旧逐格比）
+        pos["core_unique"] = core is not None and None not in core and core_counts.get(core) == 1
     return pos
 
 
@@ -401,6 +425,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     from hiro.state.memory_priority import MEMORY_PRIORITY, card_entry, fallback_weight, param_points  # noqa: F401
 
     rows = (inventory.get("memories") or inventory.get("entries") or []) if isinstance(inventory, dict) else inventory
+    core_counts = _core_counts(rows)
     mems, skipped = [], []
     for raw in rows:
         if raw.get(
@@ -455,7 +480,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         alt = alts[0] if alts else None
         return {"id": m["id"], "card_id": m["card_id"], "name": e.get("name") or m["name"], "upgrade": m["upgrade"],
                 "timing": m["timing"], "weight": s["weight"], "quality": round(s["quality"], 1), "role": e.get("role"), "slot": e.get("slot"),
-                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"]),
+                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"], core_counts),
                 "vs_same_card": (f"同卡另一份 {alt['id']}：质量 {scored[id(alt)]['quality']:.1f}（{'；'.join(scored[id(alt)]['why']) or '无'}）"
                                  if alt else "库存里只有这一份")}  # fmt: skip
 
