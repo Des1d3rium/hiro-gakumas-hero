@@ -204,3 +204,21 @@ def test_left_picker_in_after_game_rescan_keeps_game_result(st, tmp_path, capsys
         "sense", ["game"], store=st, scan=scan, run=lambda cmd: 0, plan_path=tmp_path / "none.json"
     )
     assert rc == 0 and len(calls) == 2 and "打完补扫时停下" in capsys.readouterr().out
+
+
+def test_plan_file_off_skips_check_plan_memories(st, tmp_path, monkeypatch):
+    """HIRO_FORMATION_PLAN=off（如刷回忆 --farm bad）：_plan_file 返回 None，不读 formation-plan.json、不误拦。"""
+    for k in msl.slices_for_plan("sense"):
+        st.save_slice(k, [_e(k)], mode="full", complete=True)
+    gone = memory_sig.signature(_e("sold-card"))
+    (tmp_path / "formation-plan.json").write_text(
+        json.dumps(
+            {"idol": {"idol_card_id": "i_card-x"}, "memory": {"chosen": [{"card_id": "sold", "signature": gone}]}}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    assert mr._plan_file(tmp_path) is None
+    mr.check_plan_memories(mr._plan_file(tmp_path), "sense", store=st)
+    rc = mr.refresh_and_start("sense", ["game"], store=st, scan=lambda k, b: {}, run=lambda c: 0, plan_path=None)
+    assert rc == 0

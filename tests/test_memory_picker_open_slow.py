@@ -22,12 +22,22 @@ def _picker(opens_after):
     return NS(shoot=shoot, ocr=lambda img: OPEN if img > opens_after else []), n
 
 
-def test_slow_picker_open_is_waited_for():
+def test_slow_picker_open_is_waited_for(monkeypatch):
     clicks = []
+    monkeypatch.setattr(fw, "_on_menu", lambda dev, img: True)  # 补点要认得出还在编成页（#281），这里当作认得出
     dev = NS(click=lambda x, y: clicks.append((x, y)), sleep=lambda s: None)
     picker, _ = _picker(opens_after=5)  # 第 6 次看才开（约 9 秒）
     assert fw._open_slot(dev, lambda: picker, (200, 760)) is picker
     assert clicks == [(200, 760), (200, 760)]  # 起手点一次，中途补点一次
+
+
+def test_slow_picker_open_no_retap_when_menu_not_recognised():
+    """#281：认不出还在编成页（选择页可能其实开了、只是读歪）就不补点，接着等。"""
+    clicks = []
+    dev = NS(click=lambda x, y: clicks.append((x, y)), sleep=lambda s: None)
+    picker, _ = _picker(opens_after=5)
+    assert fw._open_slot(dev, lambda: picker, (200, 760)) is picker
+    assert clicks == [(200, 760)]
 
 
 def test_never_opens_still_raises():

@@ -132,7 +132,9 @@ def _tap_and_decide(row: dict, ctrl: dict) -> bool:
             return True
         # 11-22 DMM 新主循环：选中了行、点「決定」没反应（列表还开着），第 2 步「次へ」等 20 秒超时。列表还在才再点
         logger.info("租借：点了「決定」列表还开着，再点一次（第 %d 次）", attempt + 2)
-    return True
+    # 点了 DECIDE_TRIES 次列表还开着：原来照样返回 True，之后第 2 步「次へ」等 20 秒超时，原因说不清（11-29 审查）
+    logger.error("租借：点了 %d 次「決定」列表还开着，没租上", DECIDE_TRIES)
+    return False
 
 
 DECIDE_TRIES = 3  # 「決定」最多点几次（列表关了就停）
@@ -384,7 +386,11 @@ def _pick_once(
                     if row is not None:
                         c = row["card"]
                         if (c.get("level") or 0) >= TOP_LEVEL:
-                            _tap_and_decide(row, ctrl)
+                            if not _tap_and_decide(row, ctrl):
+                                device.click(*(ctrl.get("cancel") or (220, 1157)))  # 列表还开着：关掉，和别的失败一样
+                                if _record_failure:
+                                    _LAST_FAILURE = {"reason": "decide_failed"}
+                                return None
                             return c.get("name")
                         key = (0.0, c.get("level") or 0, c.get("breaks") or 0)
                         if best is None or key > best[:3]:
@@ -417,7 +423,7 @@ def _pick_once(
             )
             if picked is not None:
                 return picked
-            if _record_failure and (_LAST_FAILURE or {}).get("reason") == "refind_failed":
+            if _record_failure and (_LAST_FAILURE or {}).get("reason") in ("refind_failed", "decide_failed"):
                 # 兜底选中了卡、回找时没点中：照实报「没点中」，不覆盖成「找不到卡」（那样会去问要不要加好友，CodeRabbit #228）
                 _LAST_FAILURE = dict(_LAST_FAILURE or {}, refreshes=refreshes_done, max_refreshes=max_refreshes)
                 return None
@@ -453,5 +459,9 @@ def _pick_once(
         if _record_failure:
             _LAST_FAILURE = {"reason": "refind_failed", "refreshes": refreshes_done, "max_refreshes": max_refreshes}
         return None
-    _tap_and_decide(row, ctrl)
+    if not _tap_and_decide(row, ctrl):
+        device.click(*(ctrl.get("cancel") or (220, 1157)))  # 列表还开着：关掉，和别的失败一样
+        if _record_failure:
+            _LAST_FAILURE = {"reason": "decide_failed"}
+        return None
     return row["card"].get("name")
