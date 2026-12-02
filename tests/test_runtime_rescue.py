@@ -408,3 +408,20 @@ def test_reread_progress_refreshes_unknown_timer():
     rt.screen.shot = shot
     assert rt._download_moving(PageHit(UNKNOWN.name, "template"), f) is True
     assert rt._unknown_since == 500.0
+
+
+def test_reread_when_download_words_have_spaces():
+    """OCR 读成「データダウンロード 中」（带空格）、又漏读百分比：照样算下载页去重截（同 download_percent 去空格，CodeRabbit #312）。"""
+    from types import SimpleNamespace as T
+
+    rt, clock = make(FakeRescuer("wait"), page="LOADING")
+    f = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+    f.__dict__.update(texts=[T(text="データダウンロード 中")], has_dialog=False, dialog=None)
+
+    def shot():
+        g = Frame(np.full((1280, 720, 3), 60, np.uint8), clock.now)
+        g.__dict__.update(texts=[T(text="データダウンロード中"), T(text="42.00%")], has_dialog=False, dialog=None)
+        return g
+
+    rt.screen.shot = shot
+    assert rt._download_moving(PageHit("LOADING", "template"), f) is True

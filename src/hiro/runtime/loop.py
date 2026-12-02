@@ -402,7 +402,8 @@ class Runtime:
         if hit.name not in ("LOADING", UNKNOWN.name):
             return False
         pct = download_percent(f)
-        if pct is None and not any(w in t.text for t in (getattr(f, "texts", None) or []) for w in DOWNLOAD_WORDS):
+        texts = [t.text.replace(" ", "") for t in (getattr(f, "texts", None) or [])]  # 同 download_percent 去空格
+        if pct is None and not any(w in t for t in texts for w in DOWNLOAD_WORDS):
             return False  # 画面上没有「ダウンロード中」：不是下载页，不多截图（DMM 上多截一帧可能抛错停机，CodeRabbit #312）
         for _ in range(DL_REREAD):
             if pct is not None:
