@@ -331,3 +331,33 @@ def test_ensure_home_failure_only_warns(monkeypatch, caplog):
     monkeypatch.setattr(hiro.devices, "open_device", boom)
     ps._ensure_home()  # 不抛
     assert "先回首页没成功" in caplog.text
+
+
+def test_goto_home_closes_paid_pack_popup_on_real_frame():
+    """N153 第二种（12-02 Windows）：上一局结算完回首页，首页又弹付费礼包「【72時間限定】プロデュースアイドルピースパック（清夏）
+    有償 2,000」，写编成认不出首页就停。开局前先 nav.goto_home：认不出首页、用 home_button 点底部 ✕；点击拦截器只拦落在
+    「有償 / ジュエル」字上的点，✕ 不在上面。实机帧走真 OCR。"""
+    import os
+    from pathlib import Path
+
+    from hiro.runtime import guard, nav
+    from hiro.runtime.frame import Frame
+
+    import cv2
+    import pytest
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "pages"
+        / "pack-offer-popup-win-20261202.jpg"
+    )
+    if not p.exists():
+        pytest.skip(f"没有 {p.name}")
+    f = Frame(cv2.imread(str(p)), 0.0)
+    assert not nav.at_home(f)
+    m = nav.home_button(f)
+    assert m is not None
+    x, y = m.rect.center
+    assert abs(x - 360) <= 30 and abs(y - 1187) <= 30  # 底部 ✕，不是「有償 2,000」按钮（y≈1053）
+    word = guard.word_at(f, x, y) or ""
+    assert not any(w in word for w in guard.HARD_WORDS)
