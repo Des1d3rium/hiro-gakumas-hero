@@ -301,6 +301,44 @@ def occupied(img: np.ndarray, slots: list[dict] | None = None) -> int:
     return sum(not slot_empty(img, bar_center(i, slots)) for i in range(len(BAR_X)))
 
 
+SETTLE_TRIES = 4  # 详情框滑入时等「捨てる」停稳：最多再看几帧（N164）
+SETTLE_GAP = 0.3
+SETTLE_PX = 4
+EFFECT_CLOSE = ("閉じる",)
+EFFECT_CLOSE_TAP = (360, 1160)
+
+
+def settled_text(r: Run, img: np.ndarray, words) -> tuple[int, int] | None:
+    """「Pドリンク詳細」从底部滑上来时，等 words（「捨てる」）两帧位置一致再返回（差 ≤ SETTLE_PX）；最多看 SETTLE_TRIES 帧，
+    还在动就用最后读到的。N164（12-03 Mac）：滑动中按 y≈997 点下去，停稳后它在 y≈938，点到了「元気+7」那行。"""
+    pos = find_text(r.ocr(img), words)
+    for _ in range(SETTLE_TRIES):
+        r.sleep(SETTLE_GAP)
+        nxt = find_text(r.ocr(r.shoot()), words)
+        if (
+            pos is not None
+            and nxt is not None
+            and abs(nxt[0] - pos[0]) <= SETTLE_PX
+            and abs(nxt[1] - pos[1]) <= SETTLE_PX
+        ):
+            return nxt
+        pos = nxt or pos
+    return pos
+
+
+def close_effect_detail(r: Run, img: np.ndarray) -> bool:
+    """误开了饮料效果说明页（标题还是「Pドリンク詳細」、底部只有「閉じる」、没有「捨てる」）：点「閉じる」，返回 True。不是这一页 False。"""
+    b = r.ocr(img)
+    if find_text(b, DETAIL_TITLE) is None or find_text(b, DISCARD_TEXT) is not None:
+        return False
+    close = find_text(b, EFFECT_CLOSE, region=(0, 1000, 720, 1280))
+    if close is None:
+        return False
+    r.tap(close)
+    logger.info("饮料详情：点「捨てる」开成了效果说明页，点「閉じる」回去再点")
+    return True
+
+
 def discard_owned(r: Run, slot: int, slots: list[dict] | None = None) -> str | None:
     """点饮料栏第 slot 格 →「Pドリンク詳細」→「捨てる」→「廃棄確認」点「はい」→ 非空格数减 1。返回错误说明，成功 None。
 
@@ -330,7 +368,7 @@ def discard_owned(r: Run, slot: int, slots: list[dict] | None = None) -> str | N
     r.snap(img, "drink-detail")
     if pos is None:
         return f"点饮料栏第 {slot} 格后 {DETAIL_TIMEOUT:.0f}s 内没出现「Pドリンク詳細」"
-    discard_at = find_text(r.ocr(img), DISCARD_TEXT) or DISCARD_TAP
+    discard_at = settled_text(r, img, DISCARD_TEXT) or DISCARD_TAP
 
     def confirm_up(im):
         b = r.ocr(im)
@@ -341,6 +379,12 @@ def discard_owned(r: Run, slot: int, slots: list[dict] | None = None) -> str | N
         )
 
     ok, img = r.tap_confirmed(discard_at, confirm_up, STEP_TIMEOUT, what="捨てる")
+    if not ok and close_effect_detail(r, img):
+        # N164：点到了「元気+7」那行、开了效果说明页：关掉回详情框，等停稳再点一次
+        r.sleep(SETTLE_GAP)
+        img = r.shoot()
+        discard_at = settled_text(r, img, DISCARD_TEXT) or DISCARD_TAP
+        ok, img = r.tap_confirmed(discard_at, confirm_up, STEP_TIMEOUT, what="捨てる")
     if not ok:
         return f"点「捨てる」后 {STEP_TIMEOUT:.0f}s 没出「廃棄確認」（真实鼠标也试过：{r.real_taps > 0}）"
     b = r.ocr(img)
