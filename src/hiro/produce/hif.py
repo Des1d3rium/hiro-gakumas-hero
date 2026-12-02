@@ -862,6 +862,99 @@ class HifCore:
                      source=d.source, reason=d.reason)  # fmt: skip
         s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
+    COPY_WAIT = 5.0  # 点「コピー」后等页面换掉的上限（秒）
+
+    @staticmethod
+    def _no_dup(card_id: str) -> bool:
+        """主数据 ProduceCard.noDeckDuplication（卡面「重複不可」）：这种卡选中后「コピー」键是灰的，不能复制（N171 实机）。读不了按可复制。"""
+        try:
+            from hiro.state.catalog import catalog
+
+            return any(
+                bool(r.get("noDeckDuplication")) for r in catalog().rows("ProduceCard") if r.get("id") == card_id
+            )
+        except Exception:  # noqa: BLE001  主数据读不了：不排除
+            return False
+
+    def on_skill_card_copy(self, ctx=None):
+        """N.I.A P 道具（ポーチ）试镜结束时「スキルカードを選択してコピー」（N171，12-03 Windows 第 13 张）：从牌组里选一张复制一份。
+        卡格 / 选中核对同删卡弹窗（read_card_dialog，删卡版式）；「重複不可」的卡复制不了，先排除；剩下的交给选卡决策器（同三选一，
+        复制 = 再拿一张这张卡）。点「コピー」后直接 toast「○○を1枚コピーしました」，没有确认框。
+        没有能复制的卡、决策没给出、选中的不是那张、「コピー」键没找到：停下交给人，不乱点。"""
+        from hiro.vision.deck import read_card_dialog
+        from hiro.vision.ocr import screen_texts
+
+        s = self.s
+        assert s is not None
+        t0 = time.monotonic()
+        img = device.screenshot()
+        dlg = read_card_dialog(img)
+        for _ in range(self.LEGEND_PICK_READS):
+            if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
+                break
+            sleep(1.0)
+            img = device.screenshot()
+            dlg = read_card_dialog(img)
+        cards = [c for c in dlg["cards"] if c.get("card_id") and not self._no_dup(str(c["card_id"]))]
+        if not cards:
+            self._stop(
+                "SKILL_CARD_COPY", f"「コピー」页没有能复制的卡（读到 {len(dlg['cards'])} 格，重複不可的都排除了）"
+            )
+        raw = {"options": [{"slot": i, "card_id": c.get("card_id"), "upgrade": c.get("upgrade") or 0} for i, c in enumerate(cards)],
+               "recommended": None, "rerolls_left": 0, "excludes_left": 0}  # fmt: skip
+        obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        for _ in range(4):  # 同 on_select_card：等候选进 state（页面防抖）
+            if s.state.page_fields.get("candidates"):
+                break
+            obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        d = self.deciders.decide("SELECT_CARD", s.state, n_options=len(cards))
+        self._note_fallback("SELECT_CARD", d)
+        i = self._pick_index(d, len(cards), -1)
+        if not 0 <= i < len(cards):
+            self._stop(
+                "SKILL_CARD_COPY", f"「コピー」决策没给出要复制的卡（{d.action}，来源 {d.source}）", obs=obs, decision=d
+            )
+        want = cards[i]
+        x, y, w, h = want["rect"]
+        logger.info("「コピー」复制 %s ← %s：%s（可复制 %s）", want.get("name"), d.source, d.reason,
+                    "、".join(str(c.get("name")) for c in cards))  # fmt: skip
+        ok, got = False, {}
+        for _ in range(2):  # 点卡 → 核对选中的就是这张（详情栏 / 角框）
+            device.click(x + w // 2, y + h // 2)
+            sleep(1.0)
+            img = device.screenshot()
+            got = read_card_dialog(img).get("selected_card") or {}
+            if got.get("card_id") == want["card_id"]:
+                ok = True
+                break
+        if not ok:
+            self._stop(
+                "SKILL_CARD_COPY",
+                f"「コピー」点了 {want.get('name')}，选中的读成 {got.get('name')}，不复制",
+                obs=obs,
+                decision=d,
+            )
+        btn = next((t for t in screen_texts(img) if t.text.strip().endswith("コピー") and t.rect.center.y > 1100), None)
+        if btn is None:
+            self._stop("SKILL_CARD_COPY", "「コピー」页底部没找到「コピー」键", obs=obs, decision=d)
+        bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
+        device.click(bx, by)
+        end, left = time.monotonic() + self.COPY_WAIT, False
+        while time.monotonic() < end:  # 等页面换掉（复制演出 / toast 交给主循环）
+            sleep(0.5)
+            after = device.screenshot()
+            if read_card_dialog(after).get("selected_card") is None and not any(
+                t.text.strip().endswith("コピー") and t.rect.center.y > 1100 for t in screen_texts(after)
+            ):
+                left = True
+                break
+        res = ExecutionResult(Action.activate_effect(i), ok=left, taps=[[x + w // 2, y + h // 2], [bx, by]],
+                              waited_s=round(time.monotonic() - t0, 2), page_before="SKILL_CARD_COPY")  # fmt: skip
+        assert self.rec is not None
+        self.rec.log("skill_card_copy", image=img, options=[c.get("name") for c in cards], choice=want.get("name"),
+                     source=d.source, reason=d.reason)  # fmt: skip
+        s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
+
     def _stage(self) -> str:
         mode = "qualify" if self.scenario == "qualify" else "main"
         return f"{mode}，已完成 {self.exam_count} 场考试"
