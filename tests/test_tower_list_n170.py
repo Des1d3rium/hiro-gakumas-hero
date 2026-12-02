@@ -53,14 +53,18 @@ def _play(tmp_path, monkeypatch):
 
 def test_list_scrolls_then_taps(tmp_path, monkeypatch):
     p = _play(tmp_path, monkeypatch)
-    taps, swipes = [], []
-    rt = NS(
-        device=NS(tap=lambda x, y: taps.append((x, y)), swipe=lambda *a, **k: swipes.append(a)), sleep=lambda s: None
-    )
+    taps, swipes, holds = [], [], []
+
+    def swipe(*a, **k):
+        swipes.append(a)
+        holds.append(k.get("hold", 0.0))
+
+    rt = NS(device=NS(tap=lambda x, y: taps.append((x, y)), swipe=swipe), sleep=lambda s: None)
     first = NS(
         fields={"idols": [{"name": "花海咲季", "center": [134, 874]}, {"name": "月村手毬", "center": [358, 874]}]}
     )
     assert p.on_list(rt, None, first) is STAY and swipes == [tp.LIST_SWIPE] and taps == []
+    assert holds and all(h > 0 for h in holds)  # 拖到终点停一下再松手，列表不带惯性（CodeRabbit #320）
     later = NS(fields={"idols": [{"name": "篠澤広", "center": [358, 700]}]})
     assert p.on_list(rt, None, later) is DONE and taps == [(358, 700)]
 

@@ -228,7 +228,11 @@ class TowerPlay:
             if n < LIST_SCROLL_MAX:
                 self._list_scrolls = n + 1
                 logger.info("偶像之路：列表这一屏没有「%s」，往下滑（第 %d 次）", self.idol_name, n + 1)
-                rt.device.swipe(*LIST_SWIPE)
+                from hiro.tool_device import LIST_HOLD_S
+
+                rt.device.swipe(
+                    *LIST_SWIPE, hold=LIST_HOLD_S
+                )  # 拖到终点停一下再松手：不带惯性，下一拍截到的是停稳的列表
                 return STAY
             raise ResumeBlocked(
                 f"偶像之路列表里没找到「{self.idol_name}」（往下滑了 {n} 次，最后读到 {[i.get('name') for i in idols]}）"
