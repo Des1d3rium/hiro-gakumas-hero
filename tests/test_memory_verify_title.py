@@ -1,9 +1,12 @@
-"""N158（12-02 Mac 探索第 30 张【一番星】十王星南）：写回忆编成第 1 格换成 men-3_058（アイドルになります）后核对，大图标右上角
-压着「4」角标，图标比对最像的就是 men-3_058，但分数 31.6 / 分差 8.5 不够「认出」线，报「改完认成 men-3_058，不是 men-3_058」停机。
-图标认不准、最像的正好是目标卡时，读这一格上方印的卡名跟主数据对一下，对上就算写对；卡名对不上照旧停。"""
+"""N158（12-02 Mac 探索第 30 张【一番星】十王星南）：回忆编成第 1 格是 men-3_058（アイドルになります+），大图标右上角压着「4」角标，
+图标比对最像的就是它，但分数 31.6 / 分差 8.5 不够「认出」线：
+- 写完核对报「改完认成 men-3_058，不是 men-3_058」停机（其实写对了）；
+- 重开后读现状把这格当「认不出」，以为 men-3_058 不在编成里，要把它塞进第 3 格，结果第 3 格选成了别的卡（act-2_042）。
+编成菜单读回忆图标时，认不准但最像的卡跟格子上方印的卡名对上，就算认出。"""
 
 from pathlib import Path
 
+from hiro.produce import formation_menu as fm
 from hiro.produce import formation_writer as fw
 
 import cv2
@@ -19,23 +22,36 @@ def _img():
 
 
 @pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
-def test_title_confirms_badge_covered_icon():
+def test_title_matches_on_real_frame():
     """实机帧真跑 OCR：第 1 格上方「アイドルにな / ります+」对上 men-3_058；别的卡键对不上。"""
     img = _img()
-    assert fw.slot_title_matches(img, 0, "men-3_058")
-    assert not fw.slot_title_matches(img, 0, "act-3_065")
-    assert fw.slot_title_matches(img, 2, "men-3_006")  # 「国民的アイド / ル+」
+    assert fm.slot_title_matches(img, 0, "men-3_058")
+    assert not fm.slot_title_matches(img, 0, "act-3_065")
+    assert fm.slot_title_matches(img, 2, "men-3_006")  # 「国民的アイド / ル+」
 
 
 @pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
-def test_verify_accepts_unsure_icon_when_title_matches():
-    img = _img()
-    reads = [{"slot": 0, "card": "men-3_058", "known": False, "score": 31.58, "margin": 8.53}]
-    assert fw.verify_slot(img, reads, 0, "men-3_058") is None
+def test_read_memory_icons_recovers_badge_covered_slot():
+    reads = fm.read_memory_icons(_img())
+    assert reads[0]["card"] == "men-3_058" and reads[0]["known"] and reads[0].get("by_title")
+    assert [r["card"] for r in reads] == ["men-3_058", "men-3_005", "men-3_006", "men-2_037"]
+    assert all(r["known"] for r in reads)
 
 
-def test_verify_still_rejects_other_card_or_wrong_title():
-    img = _img()
-    assert "认成 men-3_005" in fw.verify_slot(img, [{"card": "men-3_005", "known": True}], 0, "men-3_058")
-    why = fw.verify_slot(img, [{"card": "act-3_065", "known": False}], 0, "act-3_065")  # 图上其实是 men-3_058
-    assert why is not None and "认不准" in why
+@pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
+def test_menu_diff_sees_card_already_in_place():
+    """重开时的现状：第 1 格算认出，方案里的 men-3_058 不再被当成缺的、塞进别的格。"""
+    plan = {
+        "memory": {
+            "chosen": [{"card_id": f"p_card-00-{k}"} for k in ("men-3_058", "men-3_005", "men-3_006", "men-2_037")]
+        }
+    }
+    assert fm.memory_diff(plan, fm.read_memory_icons(_img())) == []
+
+
+def test_verify_messages():
+    assert fw.verify_slot(None, [{"card": "men-3_058", "known": True}], 0, "men-3_058") is None
+    assert "认成 men-3_005，不是 men-3_058" in fw.verify_slot(
+        None, [{"card": "men-3_005", "known": True}], 0, "men-3_058"
+    )
+    assert "认不准（最像 men-3_058）" in fw.verify_slot(None, [{"card": "men-3_058", "known": False}], 0, "men-3_058")
