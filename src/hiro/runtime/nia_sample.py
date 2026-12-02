@@ -230,9 +230,14 @@ def make_advance(sampler: Sampler, stop_s: float = UNKNOWN_STOP_S):
 
     def advance(rt, frame, hit) -> bool:
         t = rt.clock()
-        if state["last"] is not None and t - state["last"] > IDLE_GAP_S:
+        acted = getattr(rt, "_acted_at", None)
+        if state["last"] is not None and (
+            t - state["last"] > IDLE_GAP_S or (isinstance(acted, (int, float)) and acted > state["last"])
+        ):
             # N121（11-30 Mac G2r2）：两次调用隔了很久 = 中间别的处理器（考试执行器等）在干活，画面早就变过；
-            # 不重新计时的话，考试前一张过场开始的计时会把整场考试算进去，考试后第一张过场就「认不出 177s」停机
+            # 不重新计时的话，考试前一张过场开始的计时会把整场考试算进去，考试后第一张过场就「认不出 177s」停机。
+            # N173（12-03 Windows）：特別指導处理器干了 24 秒（隔 26 秒，没到 IDLE_GAP_S），出来第一张效果条就「认不出 26s」停：
+            # Runtime 记的最后一次操作晚于上次 advance 调用，也算中间有处理器干过活
             state["since"], state["quiet"], state["unknown_since"] = None, 0, None
         state["last"] = t
         landscape = frame.img is not None and frame.img.shape[1] > frame.img.shape[0]
