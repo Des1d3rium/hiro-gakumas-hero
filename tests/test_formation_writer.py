@@ -678,3 +678,42 @@ def test_fix_memory_follows_position_shift_across_columns(monkeypatch):
     assert sorted(mem.decided) == [(8, 0), (10, 2)]
     first, second = reads[: reads.index(mem.decided[0]) + 1], reads[reads.index(mem.decided[0]) + 1 :]
     assert len(first) == 3 and len(second) == 2  # 第一格：原位 + 往后两格；第二格：原位 + 偏移位
+
+
+def test_fix_memory_unique_core_accepts_at_inventory_cell(monkeypatch):
+    """N157（12-02 Windows，回忆第 1 格 7 分钟）：库存记的那格卡 / 强化 / 时机一致但能力文字对不上，原来往后 30、往前 6 逐格读
+    约 45 格再兜底选回这一格。方案里标了 core_unique（库存里这三项只有这一份）就直接收，只读这一格。"""
+    mem, card_of, plan, dev = _core_rig(monkeypatch, (7, 1), lambda r, c: "全然違う能力")
+    plan["memory"]["chosen"][3]["core_unique"] = True
+    reads = []
+    picker = mem.picker(card_of)
+    orig = type(picker).read_selected
+    monkeypatch.setattr(type(picker), "read_selected", lambda self: reads.append(mem.selected) or orig(self))
+    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: picker)
+    assert mem.decided == [(7, 1)] and done and reads == [(7, 1)]
+
+
+def test_fix_memory_not_unique_still_searches(monkeypatch):
+    """不唯一（core_unique 没标 / False）：照旧逐格比，库存那格能力文字对不上时不直接收。"""
+    mem, card_of, plan, dev = _core_rig(monkeypatch, (7, 1), lambda r, c: "全然違う能力")
+    plan["memory"]["chosen"][3]["core_unique"] = False
+    reads = []
+    picker = mem.picker(card_of)
+    orig = type(picker).read_selected
+    monkeypatch.setattr(type(picker), "read_selected", lambda self: reads.append(mem.selected) or orig(self))
+    fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: picker)
+    assert len(reads) > 1 and mem.decided == [(7, 1)]  # 读了一圈，兜底选回这一格
+
+
+def test_inventory_position_marks_core_unique():
+    from hiro.brain.formation import _core_counts, _inventory_position
+
+    def entry(card, cell, ab):
+        return {"cell": cell, "slot": 0, "card": {"card_id": card, "upgrade": 1}, "timing": "start", "stats": {"Vo": 1},
+                "abilities": [{"text": ab}]}  # fmt: skip
+
+    rows = [entry("act-3_039", [1, 0], "a"), entry("act-3_039", [2, 0], "b"), entry("men-3_005", [3, 0], "c")]
+    counts = _core_counts(rows)
+    assert _inventory_position(rows[0], counts)["core_unique"] is False  # 同卡同强化同时机有两份
+    assert _inventory_position(rows[2], counts)["core_unique"] is True
+    assert "core_unique" not in _inventory_position(rows[2])  # 不给计数时不标（旧调用方）
