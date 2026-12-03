@@ -57,3 +57,26 @@ def test_rejected_control_is_recorded(tmp_path):
         assert any("收到暂停请求" in t and "没执行" in t and "只能停止" in t for t in _texts(j))
     finally:
         j.stop()
+
+
+def test_second_stop_while_stopping_is_recorded(tmp_path):
+    """停止中再点停止：回 no_job，但事件里记下收到请求和被拒原因（CodeRabbit #345）。"""
+    from hiro.cli.service import Manager
+
+    home = tmp_path / "home"
+    home.mkdir()
+    kind = jobs.Kind(
+        "t", "测试", lambda p, d: [sys.executable, "-c", "import time; time.sleep(30)"], lambda p: "测试任务"
+    )
+    j = jobs.Job(home, kind, {})
+    j.start()
+    try:
+        m = Manager(home)
+        m.jobs[j.id] = m.current = j
+        j.state = "stopping"
+        res = m.control("stop", j.id)
+        assert res["ok"] is False
+        assert any("收到停止请求" in t and "stopping" in t for t in _texts(j))
+    finally:
+        j.state = "running"
+        j.stop()

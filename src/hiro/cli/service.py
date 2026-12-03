@@ -216,6 +216,10 @@ class Manager:
 
     def control(self, action: str, jid: str | None) -> dict:
         job = self._job(jid)
+        if (
+            job is not None and job.state not in LIVE
+        ):  # 有这个任务但已不在跑（停止中 / 已结束）：也记下收到了请求（CodeRabbit #345）
+            job.note_control(action, rejected=f"任务状态是 {job.state}，不在运行中")
         if job is None or job.state not in LIVE:
             if action == "resume" and (hint := self._resume_task_hint()):
                 return _err("no_job", "现在没有在跑的任务", hint)

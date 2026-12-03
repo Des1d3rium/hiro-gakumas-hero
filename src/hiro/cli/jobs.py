@@ -1143,6 +1143,7 @@ class Job:
         """写结束事件和最终状态（拿着 _end_lock 调）。"""
         self._ended = True
         if self.state == "stopping":
+            self.emit("log", f"进程已退出（退出码 {code}）", control="stop")  # N194
             self.emit("stopped", "已停止")
             self.state = "stopped"
         elif code == 0:
@@ -1205,13 +1206,9 @@ class Job:
             proc.wait(STOP_GRACE)
         except subprocess.TimeoutExpired:
             _signal_tree(proc, kill=True)
-            self.emit("log", f"{STOP_GRACE:.0f} 秒没退出，已强制结束", control="stop")
-            try:
-                proc.wait(STOP_GRACE)
-            except subprocess.TimeoutExpired:
-                self.emit("log", "强制结束后进程仍没退出（看任务管理器里有没有残留的 python）", control="stop")
-                return
-        self.emit("log", f"进程已退出（退出码 {proc.returncode}）", control="stop")
+            # 只说发了信号：Windows 上 taskkill 失败时只结束直接子进程，结束没结束以「进程已退出」那条为准（CodeRabbit #345）
+            self.emit("log", f"{STOP_GRACE:.0f} 秒没退出，已发强制结束信号", control="stop")
+        # 「进程已退出」由 _finish 在写「已停止」之前记，跟事件流的客户端一定看得到（CodeRabbit #345）
 
 
 def _collect_all_summary(only: str | None) -> str:
