@@ -1,8 +1,8 @@
 """账号开放档案（设计 2026-12-03 low-level-account-fallback 4.1 / 4.2）：每个账号开放了哪些模式 / 功能。"""
 
-import pytest
-
 from hiro.state import unlocks
+
+import pytest
 
 
 def test_merge_unknown_never_overwrites_known():
@@ -15,7 +15,9 @@ def test_merge_unknown_never_overwrites_known():
 
 def test_merge_locked_to_open_and_open_to_locked_needs_hint():
     old = {"modes": {"hif": {"state": "locked", "hint": "x"}, "nia": {"state": "open", "hint": None}}}
-    got = unlocks.merge(old, {"modes": {"hif": {"state": "open", "hint": None}, "nia": {"state": "locked", "hint": None}}})
+    got = unlocks.merge(
+        old, {"modes": {"hif": {"state": "open", "hint": None}, "nia": {"state": "locked", "hint": None}}}
+    )
     assert got["modes"]["hif"]["state"] == "open"  # 解锁了
     assert got["modes"]["nia"]["state"] == "open"  # 开放过的，没有锁住证据（原文）不倒退
     got = unlocks.merge(got, {"modes": {"nia": {"state": "locked", "hint": "初星課題で解放"}}})
