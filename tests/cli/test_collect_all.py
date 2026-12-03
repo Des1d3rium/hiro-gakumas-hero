@@ -42,11 +42,52 @@ def test_runs_five_steps_in_order_and_imports_each(tmp_path, monkeypatch):
     assert "--slices" in mem and "all" in mem and "--incremental" not in mem  # 回忆 12 片全读
 
 
-def test_failed_step_stops_and_keeps_earlier_imports(tmp_path, capsys):
+def test_failed_step_does_not_block_later_steps(tmp_path, capsys):
+    """低等级账号设计（按步隔离）：一步失败不挡后面，全部跑完再汇总；有失败时任务以非 0 结束。"""
     calls, imported, runner, importer = _fake(fail_at=3)
     assert collect_all.run(tmp_path, None, runner=runner, importer=importer) != 0
-    assert imported == ["account", "idols"] and len(calls) == 3
-    assert "第 3 步（支援卡）" in capsys.readouterr().out
+    assert imported == ["account", "idols", "formations", "memories"] and len(calls) == 5
+    out = capsys.readouterr().out
+    assert "第 3 步（支援卡）" in out and "完成 4 步" in out and "失败 1 步（支援卡）" in out
+
+
+def test_keep_scene_exit_stops_everything(tmp_path):
+    """退出码 5（选择页中途关了、编成可能被改）要保留现场：后面的步骤一步都不做。"""
+    calls, _imported, _runner, importer = _fake()
+
+    def runner(argv, env=None):
+        calls.append(argv)
+        return R(5) if len(calls) == 2 else R(0)
+
+    assert collect_all.run(tmp_path, None, runner=runner, importer=importer) == 5
+    assert len(calls) == 2
+
+
+def test_skipped_items_are_summarised_and_job_succeeds(tmp_path, capsys):
+    """编成这步跳过了没解锁的 H.I.F、回忆跳过 hif 三片：任务算成功，汇总写明跳过了什么。"""
+    imported = []
+
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        inv = {}
+        if "hiro.produce.formation_survey" in argv:
+            inv = {"sets": [], "skipped": [{"mode": "hif", "reason": "locked", "hint": "親愛度Lv27で解放"}]}
+        elif "hiro.memory_scan" in argv:
+            inv = {
+                "slices": [],
+                "skipped": [
+                    {"key": k, "reason": "locked", "hint": "x"} for k in ("sense:hif", "logic:hif", "anomaly:hif")
+                ],
+            }
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(inv, f)
+        return R(0)
+
+    assert collect_all.run(tmp_path, ["formations", "memories"], runner=runner,
+                           importer=lambda kind, inv, source: imported.append(kind) or {"count": 1}) == 0  # fmt: skip
+    out = capsys.readouterr().out
+    assert "完成 2 步" in out and "跳过 2 项" in out
+    assert "H.I.F 编成：未解锁（親愛度Lv27で解放）" in out and "回忆 H.I.F 3 片：未解锁" in out
 
 
 def test_only_runs_listed_steps(tmp_path):
@@ -104,7 +145,7 @@ def test_import_failure_fails_the_job(tmp_path, capsys):
 
     assert collect_all.run(tmp_path, ["idols"], runner=runner, importer=bad_importer) != 0
     out = capsys.readouterr().out
-    assert "没能入库" in out and "完成" not in out.split("没能入库")[-1]
+    assert "没能入库" in out and "失败 1 步（偶像卡）" in out and "一键全收集：完成\n" not in out
 
 
 def test_partial_whole_list_scan_not_imported(tmp_path):
