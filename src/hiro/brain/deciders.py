@@ -191,6 +191,7 @@ class ProduceDeciders:
             page, state, n_options, kw, context=lambda: self._plugin_context(state), invalid=_invalid_decision
         )
         if pd is not None:
+            self._note_drink_skip(page, pd)
             pd.seconds = round(time.monotonic() - t0, 3)
             self._prewarm(state)
             return pd
@@ -204,9 +205,16 @@ class ProduceDeciders:
             d = self._page_fallback(page, state, n_options, why, prior=d, **kw)
         if plugin_why is not None and d is not None:
             d.warnings.append(plugin_why)
+        self._note_drink_skip(page, d)
         d.seconds = round(time.monotonic() - t0, 3)
         self._prewarm(state)
         return d
+
+    def _note_drink_skip(self, page: str, d: Decision | None) -> None:
+        """「報酬スキップ」确认框跟着最近一次饮料决策走。N192（12-03 Mac 十王星南 初 MASTER）：活動支給的三选一决定不拿，
+        确认框却读到 40 秒前另一次 PDRINK_MAX 留下的「丢旧收新」，点了キャンセル。SELECT_DRINK 不拿 → 确认，拿 → 不确认。"""
+        if page == "SELECT_DRINK" and d is not None:
+            self.overflow_skip = d.action.kind is ActionKind.EXCLUDE_CARD
 
     def _plugin_context(self, state: GameState) -> dict:
         """育成插件 begin 拿到的本局上下文（spec 4.5）：培育 id / 家族 / 难度、偶像、主属性、开局编成方案（副本）、攻略包概况、trace 目录。"""
