@@ -100,23 +100,13 @@ class Win32:
         return int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
 
     def release_foreground(self, hwnd: int) -> bool:
-        """把前台活动窗口从游戏交给任务栏（不最小化、不挪游戏）。后台进程直接 SetForegroundWindow 常被系统拒绝，
-        拒绝时挂到游戏的输入线程上再试一次。返回游戏是否已经不是前台窗口。"""
+        """把前台活动窗口从游戏交给任务栏（不最小化、不挪游戏）。返回游戏是否已经不是前台窗口。
+        后台进程的 SetForegroundWindow 可能被系统拒绝，这时只返回 False 由调用方记警告；不用 AttachThreadInput 挂到游戏的
+        输入线程上重试：游戏窗口线程卡住时那一步会跟着卡死，正是要躲开的情况。"""
         u = self.user32
         tray = u.FindWindowW("Shell_TrayWnd", None)
-        if not tray:
-            return not self.is_foreground(hwnd)
-        u.SetForegroundWindow(tray)
-        if not self.is_foreground(hwnd):
-            return True
-        kernel32 = getattr(self._ct, "WinDLL")("kernel32")  # noqa: B009  同 __init__：按名字取
-        mine = kernel32.GetCurrentThreadId()
-        theirs = u.GetWindowThreadProcessId(hwnd, None)
-        if theirs and theirs != mine and u.AttachThreadInput(mine, theirs, True):
-            try:
-                u.SetForegroundWindow(tray)
-            finally:
-                u.AttachThreadInput(mine, theirs, False)
+        if tray:
+            u.SetForegroundWindow(tray)
         return not self.is_foreground(hwnd)
 
     def is_hung(self, hwnd: int) -> bool:
@@ -327,7 +317,6 @@ class DmmWin32Device:
         err: Exception | None = None
         for _ in (0, 1):
             hwnd = self._window()
-            self._wait_responsive(hwnd)
             if not self.restore_minimized:
                 minimized = getattr(self.api(), "is_minimized", None)
                 if minimized is not None and minimized(hwnd):
@@ -335,6 +324,7 @@ class DmmWin32Device:
                 restore = None
             else:
                 restore = getattr(self.api(), "restore_if_minimized", None)
+            self._wait_responsive(hwnd)  # 最小化先报（不白等 60 秒）；还原窗口也要等窗口线程，所以放在还原前
             if restore is not None and restore(hwnd):
                 self._sleep(1.0)  # 等还原动画
             try:

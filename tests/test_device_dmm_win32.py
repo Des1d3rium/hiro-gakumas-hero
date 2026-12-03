@@ -236,6 +236,53 @@ def test_hung_window_too_long_raises_clear_error_without_touching_it():
     assert api.hung_checks - checks <= dmm_win32.HUNG_WAIT_S / dmm_win32.HUNG_POLL_S + 1  # 只等一轮
 
 
+def test_look_only_minimized_and_hung_reports_minimized_without_waiting():
+    """只看画面、窗口最小化又无响应：直接报最小化，不先白等 HUNG_WAIT_S 秒。"""
+
+    class MinimizedHung(HungWin32):
+        def is_minimized(self, hwnd):
+            return True
+
+    api = MinimizedHung(hung=10**6)
+    slept = []
+    dev = DmmWin32Device(api=api, sleep=slept.append)
+    dev.restore_minimized = False
+    with pytest.raises(DeviceUnavailable, match="最小化"):
+        dev.connect()
+    assert api.hung_checks == 0 and slept == []
+
+
+def test_release_foreground_does_not_attach_thread_input():
+    """N185 复审：交焦点只调一次 SetForegroundWindow(任务栏)；不挂到游戏输入线程重试（游戏卡住时 AttachThreadInput 会跟着卡死）。"""
+    from hiro.devices.dmm_win32 import Win32
+
+    calls = []
+
+    class User32:
+        fg = 7
+
+        def FindWindowW(self, cls, name):  # noqa: N802
+            return 99
+
+        def SetForegroundWindow(self, h):  # noqa: N802
+            calls.append(("SetForegroundWindow", h))
+            return 0  # 被系统拒绝
+
+        def GetForegroundWindow(self):  # noqa: N802
+            return self.fg
+
+        def __getattr__(self, name):
+            calls.append((name,))
+            return lambda *a: 1
+
+    w = Win32.__new__(Win32)
+    w.user32 = User32()
+    assert w.release_foreground(7) is False
+    assert calls == [("SetForegroundWindow", 99)]
+    w.user32.fg = 99
+    assert w.release_foreground(7) is True
+
+
 def test_fake_without_is_hung_is_not_checked():
     """老的测试替身 / 没有 IsHungAppWindow 的接口：不查，照旧。"""
     api = FakeWin32()
