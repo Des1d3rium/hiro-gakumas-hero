@@ -101,6 +101,8 @@ else
 fi
 
 step "6/6 自检"
+# 只留 opencv-python-headless（ddddocr / rapidocr 声明依赖完整版 opencv-python，同一个 cv2 两份会互相覆盖）
+"$PY" tools/assets/opencv_headless.py || echo "  ⚠ 没能清掉 opencv-python（见上面的输出），不影响使用"
 "$PY" - <<'PY'
 import sys
 
