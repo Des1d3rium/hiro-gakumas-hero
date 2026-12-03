@@ -315,6 +315,44 @@ def _ocr() -> dict:
     )
 
 
+# 识别用的游戏原图（tools/assets/game_images.py 下载，Release game-images-b9577da）：每类至少多少张才算装全。
+# 正常是 技能卡 1916 / 偶像卡 504 / 饮料 29；下载中断时常见某一类是空的或缺一大截（12-03 群友：选饮料、选卡全部认不出）
+GAME_IMAGE_MIN = {"skill_cards": 1000, "idol_cards": 300, "drinks": 20}
+GAME_IMAGE_NAMES = {"skill_cards": "技能卡", "idol_cards": "偶像卡", "drinks": "饮料"}
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _game_data_root() -> Path:
+    """和任务里识别读的是同一个目录：环境变量优先，没设时同任务启动时补的缺省（hiro.cli.paths.runtime_env，CodeRabbit #373）。"""
+    from hiro.cli.paths import REPO
+
+    raw = os.environ.get("HIRO_KAA_GAME_DATA")
+    return Path(raw) if raw else REPO / "resources" / "game_data"
+
+
+def _game_images() -> dict:
+    root = _game_data_root()
+    counts = {}
+    for cat in GAME_IMAGE_MIN:
+        d = root / cat
+        counts[cat] = sum(1 for p in d.iterdir() if p.suffix.lower() in IMAGE_EXT) if d.is_dir() else 0
+    short = [GAME_IMAGE_NAMES[c] for c, n in counts.items() if n < GAME_IMAGE_MIN[c]]
+    summary = "、".join(f"{GAME_IMAGE_NAMES[c]} {n} 张" for c, n in counts.items())
+    if short:
+        item = _item(
+            "game_images",
+            "识别用的游戏原图",
+            False,
+            f"{'、'.join(short)}的原图没装全（{summary}）：选卡、选饮料等画面会认不出",
+            "请前往「设置 → 运行环境」点「重装运行环境」重新下载（约 125 MB，网络不好时开着代理）",
+        )
+    else:
+        item = _item("game_images", "识别用的游戏原图", True, summary)
+    item["counts"] = counts
+    item["path"] = str(root)
+    return item
+
+
 @command(
     "doctor",
     Risk.READ,
@@ -349,6 +387,7 @@ def _doctor(a: dict) -> dict:
         _catalog(),
         _scan(),
         _ocr(),
+        _game_images(),
     ]
     if (pl := _plugins()) is not None:
         items.append(pl)

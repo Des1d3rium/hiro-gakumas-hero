@@ -37,6 +37,10 @@ type Settings struct {
 	// MemorySlicesOff：关掉了「回忆按片扫描」（筛选 + 入手排序、增量补扫、一键全收集、首次进入走一键全收集）。
 	// D10（用户 11-26 18:14 定）缺省开：没写就是开，玩家关了才记 true。原来的 memory_slices（缺省关时勾上才写）不再读，开着照样是开。
 	MemorySlicesOff bool `json:"memory_slices_off,omitempty"`
+	// AI 两种模式（设计 2026-12-04）：ProduceAIOff 关掉「育成兜底」（育成里完全不用模型，开局给 HIRO_LLM=off）；
+	// AssistantOff 关掉「通用助手」（对话不调模型，任务出错也不自动分析）。缺省都开：没写就是开，玩家关了才记 true。
+	ProduceAIOff bool `json:"produce_ai_off,omitempty"`
+	AssistantOff bool `json:"assistant_off,omitempty"`
 	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
 	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
@@ -823,6 +827,29 @@ func (s *S) scanSection(c *ui.Context) {
 	}
 }
 
+const (
+	produceAILabel = "育成兜底"
+	assistantLabel = "通用助手"
+)
+
+// aiModeSection：AI 两种模式（设计 2026-12-04），缺省都开，取消勾选才记 produce_ai_off / assistant_off。
+func (s *S) aiModeSection(c *ui.Context) {
+	st := s.d.Settings()
+	produce, assistant := !st.ProduceAIOff, !st.AssistantOff
+	ui.Row(c).Key("ai-produce").Children(func() {
+		ui.Checkbox(c, &produce, produceAILabel)
+	}).Tooltip("一局育成里规则和模拟拿不准的时候问模型（选行动、抓卡、认不出的画面、考试出牌）。关掉后育成只按规则和算法打，不花模型钱。")
+	kit.Note(c, "育成里拿不准时问模型；关掉则只按规则和算法打。")
+	ui.Row(c).Key("ai-assistant").Children(func() {
+		ui.Checkbox(c, &assistant, assistantLabel)
+	}).Tooltip("AI 助手对话：能查任务、画面、运行环境和设置，帮你找出错原因。关掉后对话不调模型。")
+	kit.Note(c, "AI 助手对话，能帮你查任务出错的原因。")
+	if produce == st.ProduceAIOff || assistant == st.AssistantOff {
+		st.ProduceAIOff, st.AssistantOff = !produce, !assistant
+		_ = s.d.Save(st, "")
+	}
+}
+
 func (s *S) deviceLine(c *ui.Context, h plugin.Host) {
 	text := s.device
 	if text == "" {
@@ -1347,6 +1374,8 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		ui.Text(c, "AI 模型").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		kit.Note(c, "用于 AI 助手对话及培育疑难决策；不配置亦可正常使用全部页面功能。")
 		s.modelSection(c, h)
+		ui.Text(c, "AI 用在哪").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
+		s.aiModeSection(c)
 	case 2:
 		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.deviceLine(c, h)

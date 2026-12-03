@@ -453,3 +453,19 @@ func TestGiveUpTextHasNoInternalTerms(t *testing.T) {
 		t.Fatalf("text %q", r.Text)
 	}
 }
+
+// 设计 2026-12-04「上下文」：系统提示 = 原来的说明 + AGENTS.md + skill 目录
+func TestAgentSystemPromptHasAgentsAndSkills(t *testing.T) {
+	h, _ := recordingHiro(t)
+	srv, reqs := fakeLLM(t, `{"role":"assistant","content":"好"}`)
+	if _, err := newTestAgent(h, srv.URL).Ask(context.Background(), nil, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := (*reqs)[0]["messages"].([]any)
+	sys, _ := msgs[0].(map[string]any)["content"].(string)
+	for _, s := range []string{"你是「初星助手」", "应用内 agent 指引", "- diagnose-job：", "- report-issue："} {
+		if !strings.Contains(sys, s) {
+			t.Errorf("系统提示里没有 %q", s)
+		}
+	}
+}

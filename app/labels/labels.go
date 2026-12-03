@@ -281,6 +281,8 @@ var tools = map[string]string{
 	"catalog_search": "搜索资料库", "catalog_get": "查询资料库", "catalog_supports": "查询支援卡资料", "catalog_sync": "同步资料库",
 	"plan_formation": "生成编成方案", "plan_show": "查看编成方案", "plan_slots": "查看我的编成", "plan_set_slots": "修改方案编成号", "storage_usage": "查看存储空间", "write_formation": "准备写入编成", "scan_formations": "准备读取编成位",
 	"run_start": "发起任务", "run_status": "查询任务状态", "run_events": "读取对局步骤", "doctor": "检测运行环境", "tools": "查询可用工具",
+	// 设计 2026-12-04「查询工具」
+	"job_list": "查询最近任务", "job_show": "查看任务详情", "job_frame": "查看任务画面", "settings_show": "查看设置", "skill_list": "查询排查指引", "skill_read": "阅读排查指引",
 	// G1 第 3 轮（N32）：对话里露出了「choose_idol 等你选」。注册表里给 agent 的工具都要在这里有说法（tests/test_tool_labels.py 查）
 	"choose_idol": "选择偶像卡", "cancel": "取消待确认任务", "pending_list": "查询待确认任务", "plugins_list": "查询已装插件", "data_status": "查询游戏数据版本", "data_check": "检查游戏数据更新",
 	"schedule_show": "查看日程模板", "schedule_check": "检查日程模板", "schedule_init": "新建日程模板",

@@ -1223,3 +1223,25 @@ func TestExamEngineDoesNotTouchScheduleProbe(t *testing.T) {
 		t.Fatalf("勾引擎不应带开日程探测：%+v", f.s)
 	}
 }
+
+// 设计 2026-12-04「两种模式」：AI 模型页两个开关，缺省都开，取消勾选才记成关
+func TestAIModeToggles(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "model") }, 760, 2800)
+	tt.Frame()
+	if err := tt.Click("AI 模型"); err != nil {
+		t.Fatalf("没有 AI 模型标签：%v", err)
+	}
+	tt.Frame()
+	for _, l := range []string{produceAILabel, assistantLabel} {
+		if err := tt.Click(l); err != nil {
+			t.Fatalf("AI 模型页没有「%s」：%v %q", l, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	if !f.s.ProduceAIOff || !f.s.AssistantOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	}
+}

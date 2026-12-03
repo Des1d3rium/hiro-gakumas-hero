@@ -48,6 +48,7 @@ func (a *App) inputBox(c *ui.Context) {
 			// 底下一行像 codex：左边是操作权限，右边是发送
 			ui.Row(c).AlignItems(ui.Center).Gap(kit.S3).Children(func() {
 				a.permMenu(c)
+				a.assistantToggle(c)
 				ui.Spacer(c)
 				off := a.busy || strings.TrimSpace(a.input) == ""
 				var send ui.Element

@@ -143,6 +143,11 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hiro run status` | 当前任务（`running` / `paused` / `takeover` / `stopping`）和最近 10 个任务 |
 | `hiro run events [--job 编号] [--since N] [--follow]` | 任务事件：每一步的日志和结果。轮询时把上次最后一条的 `seq + 1` 作为 `--since`；`--follow` 一直跟到结束（每条事件一行） |
 | `hiro run pause` | 暂停：主循环停在下一个检查点，不再点击 |
+| `hiro job list [--limit N]` | 最近的任务（新的在前）：编号、种类、状态、出错原因。直接读 `HIRO_HOME/jobs`，服务没开也能用 |
+| `hiro job show <编号> [--events N]` | 一个任务的详情：参数、状态、出错原因、最后 N 条事件、存了几张画面。排查出错先看它 |
+| `hiro job frame <编号> [--which last\|文件名]` | 取一张画面（缺省最后一帧，没有就用实时画面），压成 ≤720 宽的 JPEG 存到 `HIRO_HOME/work/agent-frames/`，返回 `path`，直接打开看图 |
+| `hiro settings show` | 初星助手现在的设置（`settings.json`），密钥一律打码；`model_keys` 只说每家服务商有没有存 Key |
+| `hiro skill list` / `hiro skill read <名字>` | 初星助手内置 agent 的 skill（`HIRO_HOME/agent/skills/`）：列名字和说明、读全文 |
 | `hiro run takeover` | 使用者要自己点几下：自动操作停下 |
 | `hiro run resume` | 继续：从当前画面重新判断在哪一页，接着打 |
 | `hiro run report --job <编号>` | 一局的成绩摘要：每场考试分数、决策来源（规则 / 算法 / LLM）、LLM 次数、故障恢复次数。对局结束时事件流里也有一条 `report` |

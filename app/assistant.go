@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	agentdocs "github.com/matto49/hiro-gakumas-hero/app/agent"
+	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/usagelog"
 )
 
@@ -91,6 +93,10 @@ type Settings struct {
 	// MemorySlicesOff：关掉了「回忆按片扫描」（筛选 + 入手排序、增量补扫、一键全收集、首次进入走一键全收集）。
 	// D10（用户 11-26 18:14 定）缺省开：没写就是开，玩家关了才记 true。原来的 memory_slices（缺省关时勾上才写）不再读，开着照样是开。
 	MemorySlicesOff bool `json:"memory_slices_off,omitempty"`
+	// AI 两种模式（设计 2026-12-04）：ProduceAIOff 关掉「育成兜底」（育成里完全不用模型，开局给 HIRO_LLM=off）；
+	// AssistantOff 关掉「通用助手」（对话不调模型，任务出错也不自动分析）。缺省都开：没写就是开，玩家关了才记 true。
+	ProduceAIOff bool `json:"produce_ai_off,omitempty"`
+	AssistantOff bool `json:"assistant_off,omitempty"`
 	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
 	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
@@ -267,6 +273,9 @@ func (a *Assistant) apiConfig() (url, model, key string, err error) {
 // API 服务商配好了 → OpenAI 兼容接口；Claude / Codex → 本机命令行；不用模型或没配好 → off（只用规则和算法）。
 func (a *Assistant) jobEnv() []string {
 	s := a.Settings()
+	if s.ProduceAIOff { // 关了「育成兜底」：育成里只用规则和算法（设计 2026-12-04）
+		return []string{"HIRO_LLM=off"}
+	}
 	switch s.Provider {
 	case "claude":
 		return []string{"HIRO_LLM=claude:sonnet"}
@@ -305,6 +314,8 @@ func (a *Assistant) Save(s Settings, key string) error {
 		s.HasKey = err == nil && k != ""
 	}
 	s.HasKeys = nil
+	// 换了模型设置：「不收图」记录可能是误判或已过时，清掉让下次重新试一次附图（终审 I3）
+	_ = os.Remove(filepath.Join(a.Home, "agent", "no-image-models.json"))
 	b, _ := json.MarshalIndent(s, "", "  ")
 	if err := os.MkdirAll(a.Home, 0o755); err != nil {
 		return err
@@ -356,9 +367,15 @@ func (a *Assistant) Ask(ctx context.Context, history []Turn, text string) (Reply
 	return a.AskWith(ctx, history, text, "", nil)
 }
 
+// ErrAssistantOff：玩家在设置里关掉了「通用助手」（设计 2026-12-04「两种模式」）。
+var ErrAssistantOff error = &plugin.UserError{Message: "通用助手已关闭", Hint: "要用 AI 对话，请前往「设置 → AI 模型」打开「通用助手」。", Actions: []string{plugin.ActionSettings}}
+
 // AskWith 同 Ask，另带这一轮的上下文 extra 和工具进度回调 onTool（原生界面用）。
 func (a *Assistant) AskWith(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error) {
 	s := a.Settings()
+	if s.AssistantOff { // 设计 2026-12-04：关掉「通用助手」时对话不调模型
+		return Reply{}, ErrAssistantOff
+	}
 	switch s.Provider {
 	case "codex", "claude":
 		bin, err := exec.LookPath(s.Provider)
@@ -379,7 +396,7 @@ func (a *Assistant) AskWith(ctx context.Context, history []Turn, text, extra str
 	if a.ExtTools != nil {
 		ext = a.ExtTools()
 	}
-	return (&Agent{Hiro: a.Hiro, Tools: tools, Provider: p, Extra: extra, OnTool: onTool, Ext: ext}).Ask(ctx, history, text)
+	return (&Agent{Hiro: a.Hiro, Tools: tools, Provider: p, Extra: extra, OnTool: onTool, Ext: ext, Home: a.Home}).Ask(ctx, history, text)
 }
 
 // ---------------------------------------------------------------------------- 命令行 agent
@@ -409,7 +426,9 @@ HIRO_CHOICE: idols <偶像卡编号> <偶像卡编号> …
 // cliAllowed 是命令行 agent 能跑的只读命令（Claude 的权限白名单）；cliDenied 明确拒绝（压过用户自己设置里更宽的规则）。
 var (
 	cliAllowed = []string{"Bash(hiro info:*)", "Bash(hiro catalog:*)", "Bash(hiro run status:*)", "Bash(hiro run events:*)",
-		"Bash(hiro pending list:*)", "Bash(hiro tools:*)", "Bash(hiro doctor)", "Bash(hiro usage:*)"}
+		"Bash(hiro pending list:*)", "Bash(hiro tools:*)", "Bash(hiro doctor)", "Bash(hiro usage:*)",
+		// 设计 2026-12-04「查询工具」：任务详情 / 画面、自检、设置（密钥打码）、skill
+		"Bash(hiro job:*)", "Bash(hiro doctor:*)", "Bash(hiro settings show)", "Bash(hiro skill:*)"}
 	cliDenied = []string{"Bash(hiro confirm:*)", "Bash(hiro cancel:*)", "Bash(hiro secret:*)", "Bash(hiro run start:*)",
 		"Bash(hiro run stop:*)", "Bash(hiro run pause:*)", "Bash(hiro run resume:*)", "Bash(hiro run takeover:*)", "Bash(pbpaste:*)"}
 )
@@ -477,16 +496,26 @@ func (c CLIAgent) shim() (string, error) {
 	return dir, os.WriteFile(filepath.Join(dir, "hiro"), []byte("#!/bin/sh\nexec "+strings.Join(parts, " ")+` "$@"`+"\n"), 0o755)
 }
 
+// system 是命令行 agent 的系统提示：通用说明 + AGENTS.md 和 skill 目录 + 命令行用法 + 文件在哪（设计 2026-12-04）。
+func (c CLIAgent) system() string {
+	skills := filepath.Join(c.Home, "agent", "skills")
+	return SystemPrompt + "\n\n" + agentdocs.Prompt() + cliRules + "\n\n命令行里的对应：job_list / job_show / job_frame = hiro job list / show / frame，" +
+		"doctor = hiro doctor，settings_show = hiro settings show，skill_list / skill_read = hiro skill list / read；" +
+		"skill 全文也可以直接读 " + skills + "/<名字>/SKILL.md。hiro job frame 返回的 path 是一张图片，直接打开看出错时的游戏画面。"
+}
+
 // argv 是命令行 agent 的参数：Claude 只给只读命令白名单、不读用户自己的设置；Codex 用只读沙箱（不能写文件、不能联网）。
 func (c CLIAgent) argv(prompt, lastFile string) []string {
+	sys := c.system()
 	if c.Kind == "codex" {
 		return []string{c.Bin, "exec", "--skip-git-repo-check", "-s", "read-only", "-C", c.Home, "--output-last-message", lastFile,
-			SystemPrompt + cliRules + "\n\n" + prompt}
+			sys + "\n\n" + prompt}
 	}
-	argv := []string{c.Bin, "-p", prompt, "--append-system-prompt", SystemPrompt + cliRules,
+	argv := []string{c.Bin, "-p", prompt, "--append-system-prompt", sys,
 		"--permission-mode", "default", "--setting-sources", "project", "--output-format", "json"}
 	argv = append(argv, "--allowedTools")
 	argv = append(argv, cliAllowed...)
+	// 画面文件和 agent 说明都在 HIRO_HOME 下，Claude 的工作目录就是它，读文件本来就放行，不另加 Read 规则（终审 M3：Windows 上路径写法也不对）
 	argv = append(argv, "--disallowedTools")
 	return append(argv, cliDenied...)
 }

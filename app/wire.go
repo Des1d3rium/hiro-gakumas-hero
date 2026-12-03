@@ -110,6 +110,12 @@ func buildApp(d appDeps) *shell.App {
 			return cache.Save(s, "")
 		},
 		AllowAllConfirmed: func() bool { return cache.Get().AllowAllConfirmed },
+		AssistantOn:       func() bool { return !cache.Get().AssistantOff }, // 设计 2026-12-04：缺省开
+		SetAssistant: func(on bool) error {
+			s := cache.Get()
+			s.AssistantOff = !on
+			return cache.Save(s, "")
+		},
 		AfterRun: func() string {
 			st := cache.Get()
 			game, self := st.CloseGameAfter && settings.CloseGameSupported, st.CloseSelfAfter && d.Quit != nil

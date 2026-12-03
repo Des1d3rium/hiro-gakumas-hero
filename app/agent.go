@@ -3,17 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	agentdocs "github.com/matto49/hiro-gakumas-hero/app/agent"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/usagelog"
 )
@@ -123,7 +129,11 @@ type Agent struct {
 	Extra string
 	// OnTool 在每次调完工具时调用：工具名和一句结果（「3 条」「等你确认」「出错：…」）。
 	OnTool func(name, summary string)
-	last   *Result // 最近一次工具调用的完整结果（toolSummary 用，交给模型的可能被截断）
+	// Home 是 HIRO_HOME：记「哪些模型不收图」（agent/no-image-models.json）；空时只在这一轮里记。
+	Home string
+	// ImagesOff：不把 job_frame 的画面作为图片发给模型（设置「出错分析附截图」关了时，设计 2026-12-04）。
+	ImagesOff bool
+	last      *Result // 最近一次工具调用的完整结果（toolSummary 用，交给模型的可能被截断）
 }
 
 // ---------------------------------------------------------------------------- 工具描述
@@ -233,6 +243,20 @@ type chatMessage struct {
 	Content    string     `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Images 是附在这条消息上的图片（data URL）；有图时 content 按 OpenAI 多模态格式写成数组（设计 2026-12-04「看截图」）。
+	Images []string `json:"-"`
+}
+
+func (m chatMessage) MarshalJSON() ([]byte, error) {
+	type plain chatMessage
+	if len(m.Images) == 0 {
+		return json.Marshal(plain(m))
+	}
+	parts := []map[string]any{{"type": "text", "text": m.Content}}
+	for _, u := range m.Images {
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": u}})
+	}
+	return json.Marshal(map[string]any{"role": m.Role, "content": parts})
 }
 
 type toolCall struct {
@@ -265,7 +289,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			byName[t.ToolName] = t
 		}
 	}
-	sys := SystemPrompt
+	sys := SystemPrompt + "\n\n" + agentdocs.Prompt() // 设计 2026-12-04：AGENTS.md + skill 目录
 	if strings.TrimSpace(a.Extra) != "" {
 		sys += "\n\n" + a.Extra
 	}
@@ -280,6 +304,12 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	nudged := false
 	for step := 0; step < MaxSteps; step++ {
 		m, err := a.Provider.Chat(ctx, msgs, defs)
+		if err != nil && hasImages(msgs) && rejectsImages(err) {
+			// 模型不收图：记住它，去掉图重试这一步（设计 2026-12-04「看截图」）
+			a.markNoImage()
+			msgs = withoutImages(msgs)
+			m, err = a.Provider.Chat(ctx, msgs, defs)
+		}
 		if err != nil {
 			return Reply{}, err
 		}
@@ -298,6 +328,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		}
 		msgs = append(msgs, chatMessage{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
 		var pendings []*Pending
+		var frames []string
 		chose := false
 		for _, c := range m.ToolCalls {
 			a.last = nil
@@ -327,12 +358,18 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			if a.OnTool != nil {
 				a.OnTool(c.Function.Name, toolSummary(a.last, content, pending))
 			}
+			if c.Function.Name == "job_frame" {
+				frames = append(frames, framePath(a.last))
+			}
 			if card != nil {
 				cards = append(cards, card)
 			}
 			if pending != nil {
 				pendings = append(pendings, pending)
 			}
+		}
+		if img := a.frameMessage(frames); img != nil {
+			msgs = append(msgs, *img)
 		}
 		if chose && len(pendings) == 0 {
 			return Reply{Text: strings.TrimSpace(m.Content), Cards: withoutInfo(cards, text)}, nil
@@ -684,4 +721,157 @@ func LoadTools(ctx context.Context, h *Hiro) ([]ToolSpec, error) {
 	}
 	sort.SliceStable(d.Tools, func(i, j int) bool { return d.Tools[i].Name < d.Tools[j].Name })
 	return d.Tools, nil
+}
+
+// ---------------------------------------------------------------------------- 图片（设计 2026-12-04「看截图」）
+
+// frameMaxBytes：job frame 已经把画面压到 ≤150 KB，这里再兜一道，太大的不发。
+const frameMaxBytes = 400_000
+
+// framePath 是 job_frame 结果里的图片路径；失败或没有时为空。
+func framePath(r *Result) string {
+	if r == nil || !r.OK {
+		return ""
+	}
+	var d struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(r.Data, &d)
+	return d.Path
+}
+
+// frameMessage 把这一步 job_frame 取到的画面做成一条带图的 user 消息；关了附图、模型不收图、读不到图时为 nil。
+func (a *Agent) frameMessage(paths []string) *chatMessage {
+	if a.ImagesOff || a.noImage() {
+		return nil
+	}
+	var urls []string
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) == 0 || len(b) > frameMaxBytes {
+			continue
+		}
+		urls = append(urls, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(b))
+	}
+	if len(urls) == 0 {
+		return nil
+	}
+	return &chatMessage{Role: "user", Content: "（上面 job_frame 取到的游戏画面）", Images: urls}
+}
+
+func hasImages(msgs []chatMessage) bool {
+	for _, m := range msgs {
+		if len(m.Images) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutImages(msgs []chatMessage) []chatMessage {
+	out := make([]chatMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if len(m.Images) > 0 {
+			m.Images = nil
+			m.Content += "（模型不支持看图，画面已省略：参考 job_show 里的事件和判页结果）"
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// rejectsImages：服务商因为消息里有图而拒绝（各家报错写法不同，按关键词认；只在请求真带了图时才用来判断）。
+func rejectsImages(err error) bool {
+	var ue *plugin.UserError
+	text := err.Error()
+	if errors.As(err, &ue) && ue.Err != nil {
+		text += " " + ue.Err.Error()
+	}
+	text = strings.ToLower(text)
+	if strings.Contains(text, "http 404") {
+		// OpenRouter 等不收图时可能回 404（终审 I3）；404 只认明确说图片输入的，模型名里的 vision 不算（CodeRabbit #373 第二轮）
+		for _, k := range []string{"image input", "support image", "image_url", "images are not supported"} {
+			if strings.Contains(text, k) {
+				return true
+			}
+		}
+		return false
+	}
+	if !strings.Contains(text, "http 400") && !strings.Contains(text, "http 422") && !strings.Contains(text, "http 415") {
+		return false
+	}
+	for _, k := range []string{"image", "vision", "multimodal", "multi-modal", "content type", "unknown variant"} {
+		if strings.Contains(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
+type modelKeyer interface{ modelKey() string }
+
+// modelKey：地址也算（自定义服务商换地址要重试，CodeRabbit #373），但去掉地址里的账号密码，记录文件里不留凭据。
+func (o OpenAICompat) modelKey() string {
+	return urlUserinfo.ReplaceAllString(o.BaseURL, "$1") + "|" + o.Provider + ":" + o.Model
+}
+
+var urlUserinfo = regexp.MustCompile(`(?i)^([a-z][a-z0-9+.-]*://)[^/?#\s]*@`)
+
+var noImageMem sync.Map // Home 为空时只在进程里记
+
+func (a *Agent) noImageKey() string {
+	if k, ok := a.Provider.(modelKeyer); ok {
+		return k.modelKey()
+	}
+	return ""
+}
+
+func (a *Agent) noImagePath() string {
+	if a.Home == "" {
+		return ""
+	}
+	return filepath.Join(a.Home, "agent", "no-image-models.json")
+}
+
+func (a *Agent) noImage() bool {
+	key := a.noImageKey()
+	if key == "" {
+		return false
+	}
+	if p := a.noImagePath(); p != "" {
+		var list []string
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &list) == nil {
+			for _, k := range list {
+				if k == key {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	_, ok := noImageMem.Load(key)
+	return ok
+}
+
+func (a *Agent) markNoImage() {
+	key := a.noImageKey()
+	if key == "" || a.noImage() {
+		return
+	}
+	p := a.noImagePath()
+	if p == "" {
+		noImageMem.Store(key, true)
+		return
+	}
+	var list []string
+	if b, err := os.ReadFile(p); err == nil {
+		_ = json.Unmarshal(b, &list)
+	}
+	list = append(list, key)
+	b, _ := json.MarshalIndent(list, "", "  ")
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, b, 0o600) // 和 settings.json 一样只给本人读
 }
