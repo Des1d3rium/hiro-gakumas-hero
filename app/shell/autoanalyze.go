@@ -30,6 +30,10 @@ func (a *App) afterFailure(owner *Thread, id, name, why string) {
 	th, hist := owner, []Turn(nil)
 	if owner == nil || owner == a.pages {
 		th = a.analysisThread(name)
+		if a.analysisOf == nil {
+			a.analysisOf = map[string]*Thread{}
+		}
+		a.analysisOf[id] = th // 首页出错卡上的「看 AI 分析」（终审 2 I1）
 	} else {
 		hist = history(owner)
 	}
@@ -65,7 +69,7 @@ func (a *App) analyze(th *Thread, hist []Turn, id, name, why string) {
 	run.Go(func() func() {
 		extra := plugin.Gather(a.ctx, reg, snap, a.d.Now(), plugin.ContextTimeout)
 		var tools []string
-		reply, err := safeAsk(ask, usagelog.WithThread(a.ctx, th.ID), hist, text, extra, func(n, summary string) {
+		reply, err := safeAsk(ask, plugin.WithDiagnosisOnly(usagelog.WithThread(a.ctx, th.ID)), hist, text, extra, func(n, summary string) {
 			line := n
 			if summary != "" {
 				line += " · " + summary

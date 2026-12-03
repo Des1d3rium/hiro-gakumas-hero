@@ -275,6 +275,10 @@ func (a *App) homeFailed(now time.Time) *HomeAlert {
 	if again.Label != "" {
 		al.Next = append(al.Next, again)
 	}
+	if th := a.analysisOf[j.ID]; th != nil && a.hasThread(th) { // 设计：页面开的任务出错，出错卡上放「看 AI 分析」（终审 2 I1）
+		id := th.ID
+		al.Next = append(al.Next, HomeAct{Label: "看 AI 分析", Do: func() { a.Select(id); a.SetMode(ModeChat) }})
+	}
 	al.Next = append(al.Next,
 		HomeAct{Label: "查看出错经过", Do: func() { a.OpenPanel("cockpit", "job:"+j.ID) }},
 		HomeAct{Label: "知道了", Do: func() {

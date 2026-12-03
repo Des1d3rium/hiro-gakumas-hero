@@ -1035,6 +1035,8 @@ class Job:
         env.update(self._llm_env)
         if self._llm_off:
             env.pop("HIRO_LLM", None)
+            # 认不出画面时的看图兜底只看 HIRO_RESCUE_LLM，不看 --no-llm；HIRO_LLM 删了它会退回缺省 claude（终审 2 C1）
+            env["HIRO_RESCUE_LLM"] = "0"
         env.update({"HIRO_PAUSE_FLAG": str(self.flag), "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"})
         # 模型用量流水账（hiro.usage.ledger）：写到 HIRO_HOME/usage，每行带任务编号（设计稿 §1）
         env.update({"HIRO_JOB_ID": self.id, "HIRO_HOME": str(self.work.parent)})

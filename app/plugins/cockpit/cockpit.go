@@ -42,6 +42,7 @@ type state struct {
 	shotOK  time.Time // 上次截成功（画面下面写的时间）
 	shotGet bool
 	shotErr string
+	copied  string // 「错误信息已整理好」卡上刚复制了哪一项（按钮显示「已复制」）
 }
 
 // New 建游戏运行现状插件。
@@ -53,8 +54,9 @@ func New() *plugin.Plugin {
 		Icon:  kit.IcGauge,
 		Tools: []string{"run events", "run review", "run pause", "run resume", "run stop", "run takeover", "game screen"},
 		Cards: map[string]plugin.CardView{
-			"run":        func(c *ui.Context, h plugin.Host, card plugin.Card) { s.runCard(c, h, jobID(card)) },
-			"run-pinned": func(c *ui.Context, h plugin.Host, card plugin.Card) { s.pinned(c, h, jobID(card)) },
+			"run":          func(c *ui.Context, h plugin.Host, card plugin.Card) { s.runCard(c, h, jobID(card)) },
+			"run-pinned":   func(c *ui.Context, h plugin.Host, card plugin.Card) { s.pinned(c, h, jobID(card)) },
+			"issue-report": s.issueCard, // 设计 2026-12-04「整理错误信息」
 		},
 		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
 		Page:         func(c *ui.Context, h plugin.Host, route string) { s.page(c, h, route) },

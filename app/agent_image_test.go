@@ -215,3 +215,24 @@ func TestNoImageMemoryHidesCredentialsAndIsPrivate(t *testing.T) {
 		t.Fatal("去掉账号密码后仍要认得出同一个地址")
 	}
 }
+
+// report_bundle 的结果做成「错误信息已整理好」卡（cockpit 插件画）
+func TestAgentReportBundleBecomesCard(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "hiro")
+	_ = os.WriteFile(p, []byte(`#!/bin/sh
+echo '{"ok":true,"data":{"zip":"/x/issue-J9.zip","issue_url":"https://github.com/x","issue_title":"t","issue_body":"b","group_message":"g","privacy_note":"n"}}'
+`), 0o755)
+	srv, _ := fakeLLM(t,
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"report_bundle","arguments":"{\"id\":\"J9\"}"}}]}`,
+		`{"role":"assistant","content":"整理好了"}`)
+	tool := ToolSpec{Name: "report bundle", ToolName: "report_bundle", Risk: "read", Help: "打包", Agent: true, Args: []ToolArg{{Name: "id", Type: "string", Required: true}}}
+	a := &Agent{Hiro: &Hiro{Command: []string{p}}, Tools: []ToolSpec{tool}, Provider: OpenAICompat{BaseURL: srv.URL, Model: "m", Key: "sk-test", Client: http.DefaultClient}}
+	r, err := a.Ask(context.Background(), nil, "帮我整理错误信息")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Cards) != 1 || r.Cards[0]["type"] != "issue-report" {
+		t.Fatalf("应出一张 issue-report 卡：%+v", r.Cards)
+	}
+}

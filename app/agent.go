@@ -566,6 +566,11 @@ func (a *Agent) runTool(ctx context.Context, byName map[string]ToolSpec, c toolC
 			delete(plan, "report") // 编成卡只要结构；全文在交给模型的结果里
 			return content, map[string]any{"type": "formation", "plan": plan}, nil
 		}
+	case r.OK && t.Name == "report bundle": // 设计 2026-12-04：错误信息整理好了，cockpit 插件画成卡（去 GitHub 提交 / 复制）
+		var data map[string]any
+		if json.Unmarshal(r.Data, &data) == nil {
+			return content, map[string]any{"type": "issue-report", "data": data}, nil
+		}
 	case r.OK && strings.HasPrefix(t.Name, "usage "):
 		var data map[string]any
 		if json.Unmarshal(r.Data, &data) == nil {

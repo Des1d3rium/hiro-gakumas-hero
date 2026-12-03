@@ -157,7 +157,7 @@ func TestCLIAgentGetsAgentDocsAndNewTools(t *testing.T) {
 	home := t.TempDir()
 	c := CLIAgent{Kind: "claude", Bin: "/bin/claude", Home: home}
 	argv := strings.Join(c.argv("hi", ""), "\n")
-	for _, s := range []string{"Bash(hiro job:*)", "Bash(hiro doctor:*)", "Bash(hiro settings show)", "Bash(hiro skill:*)",
+	for _, s := range []string{"Bash(hiro job:*)", "Bash(hiro doctor:*)", "Bash(hiro settings show)", "Bash(hiro skill:*)", "Bash(hiro report bundle:*)",
 		"应用内 agent 指引", "- diagnose-job：", filepath.Join(home, "agent", "skills")} {
 		if !strings.Contains(argv, s) {
 			t.Errorf("claude 参数里没有 %q", s)
@@ -229,6 +229,35 @@ case "$last" in *ALPHA*) echo "回答ALPHA" > "$out";; *) echo "回答BETA" > "$
 	for _, p := range paths {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("用完的回答文件应删掉：%s", p)
+		}
+	}
+}
+
+// 终审 2 M3（升 Important）：没人在场的出错自动分析只给查询类工具，不能直接停 / 暂停 / 接管任务、往剪贴板放密码、改编成号、下载资料库；
+// 要动游戏的（act）照样出确认卡等玩家点
+func TestDiagnosisToolsOnlyReadAndConfirmable(t *testing.T) {
+	var in []ToolSpec
+	for _, n := range []struct{ name, risk string }{
+		{"job show", "read"}, {"job frame", "read"}, {"job advise", "read"}, {"doctor", "read"}, {"settings show", "read"},
+		{"skill read", "read"}, {"info memories", "read"}, {"plan show", "read"}, {"run status", "read"}, {"run events", "read"},
+		{"run start", "act"},
+		{"run stop", "read"}, {"run pause", "read"}, {"run resume", "read"}, {"run takeover", "read"},
+		{"secret copy", "read"}, {"plan set-slots", "read"}, {"catalog sync", "read"},
+	} {
+		in = append(in, ToolSpec{Name: n.name, Risk: n.risk})
+	}
+	got := map[string]bool{}
+	for _, t := range diagnosisTools(in) {
+		got[t.Name] = true
+	}
+	for _, keep := range []string{"job show", "job frame", "job advise", "doctor", "settings show", "skill read", "info memories", "plan show", "run status", "run events", "run start"} {
+		if !got[keep] {
+			t.Errorf("自动分析应能用 %s", keep)
+		}
+	}
+	for _, drop := range []string{"run stop", "run pause", "run resume", "run takeover", "secret copy", "plan set-slots", "catalog sync"} {
+		if got[drop] {
+			t.Errorf("自动分析不该能直接调 %s", drop)
 		}
 	}
 }

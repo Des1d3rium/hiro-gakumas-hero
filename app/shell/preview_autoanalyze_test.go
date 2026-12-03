@@ -15,6 +15,7 @@ import (
 
 // 设了 HIRO_PREVIEW_OUT 才画：任务出错后的自动分析（界面验收用，PNG 不进仓库）
 //   - analysis-toast：页面按钮开的任务出错，提示条「看 AI 分析」
+//   - analysis-pending：分析还没回来时点进去，先显示「正在分析」
 //   - analysis-thread：点了以后看到的「出错分析 · 任务名」对话，修复卡停在等玩家点
 //   - analysis-fallback：没配模型，原对话里贴的固定修复建议
 func TestPreviewAutoAnalysis(t *testing.T) {
@@ -57,6 +58,21 @@ func TestPreviewAutoAnalysis(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	save(tt, "analysis-thread")
+
+	// 分析还没回来时点「看 AI 分析」看到的样子
+	call3 := liveCall("running")
+	call3.resp["job advise j7"] = advise()
+	c, _ := newTestApp(newMem(), call3, ask, viewReg())
+	c.d.HasModel = func() bool { return true }
+	c.d.AssistantOn = func() bool { return true }
+	c.afterFailure(nil, "j7", "初 · 月村手毬", "SELECT_DRINK：饮料候选都没认出")
+	c.Select(c.Threads()[0].ID)
+	c.SetMode(ModeChat)
+	tt3 := ui.NewTester(c.View, 1280, 800)
+	tt3.SetScale(2)
+	tt3.Frame()
+	tt3.Frame()
+	save(tt3, "analysis-pending")
 
 	call2 := liveCall("running")
 	call2.resp["job advise j7"] = advise()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
@@ -341,5 +342,55 @@ func TestAnalysisPlaceholderNotInHistoryOrSaved(t *testing.T) {
 	failJob(a, call, run)
 	if strings.Contains(saved, "正在分析") || strings.Contains(saved, "HISTORY") {
 		t.Fatalf("占位不该进历史或存盘：%q", saved)
+	}
+}
+
+// 终审 2 I1：设计要求页面开的任务出错时，首页出错卡上有「看 AI 分析」（提示条 20 秒就没了，玩家回来时要能找到）
+func TestHomeFailedCardLinksAnalysis(t *testing.T) {
+	a, call, run, _ := autoApp(t, "分析结果", nil, true, true)
+	failJob(a, call, run)
+	al := a.homeFailed(time.Unix(100, 0))
+	if al == nil {
+		t.Fatal("应有出错卡")
+	}
+	var open func()
+	for _, x := range al.Next {
+		if x.Label == "看 AI 分析" {
+			open = x.Do
+		}
+	}
+	if open == nil {
+		t.Fatalf("出错卡上应有「看 AI 分析」：%+v", al.Next)
+	}
+	open()
+	if a.Current() == nil || !strings.HasPrefix(a.Current().Title, "出错分析") {
+		t.Fatalf("点了应打开分析对话：%+v", a.Current())
+	}
+	// 分析对话删掉以后不再给这个入口
+	a.DeleteThread(a.Current().ID)
+	for _, x := range a.homeFailed(time.Unix(100, 0)).Next {
+		if x.Label == "看 AI 分析" {
+			t.Fatal("分析对话删了，入口也该没了")
+		}
+	}
+}
+
+// 终审 2 M3：自动分析这一轮带「只诊断」标记（接口类模型据此只给查询工具）；玩家自己发的消息不带
+func TestAutoAnalysisMarksDiagnosisOnly(t *testing.T) {
+	var marks []bool
+	ask := func(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error) {
+		marks = append(marks, plugin.DiagnosisOnly(ctx))
+		return Reply{Text: "好"}, nil
+	}
+	call := liveCall("running")
+	call.resp["job advise j7"] = advise()
+	a, run := newTestApp(newMem(), call, ask, nil)
+	a.d.HasModel = func() bool { return true }
+	a.d.AssistantOn = func() bool { return true }
+	failJob(a, call, run)
+	a.Send("你好")
+	run.Drain()
+	if len(marks) != 2 || !marks[0] || marks[1] {
+		t.Fatalf("自动分析带标记、玩家消息不带：%v", marks)
 	}
 }
