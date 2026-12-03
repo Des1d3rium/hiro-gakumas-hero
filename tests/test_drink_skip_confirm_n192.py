@@ -54,3 +54,36 @@ def test_skip_commit_without_dont_claim_returns_false(monkeypatch):
     monkeypatch.setattr(card_ops, "device", NS(screenshot=lambda: None, click=lambda *a: None))
     monkeypatch.setattr("hiro.vision.ui_templates.tpl", lambda name: NS(find=lambda img: None))
     assert card_ops.drink_select_commit(None, sleep=lambda s: None) is False
+
+
+def test_skip_commit_miss_is_recorded_not_executed(monkeypatch):
+    """不拿但找不到「受け取らない」：执行记录写没生效（不被 trust_commit 改成成功），只提交一次、不反复点（CodeRabbit #338）。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.card_ops as card_ops
+    import hiro.produce.hif as hif
+    from hiro.contracts import ExecutionResult
+
+    strat = hif.HifCore.__new__(hif.HifCore)
+    strat._skip_incoming_drink = False
+    records, commits = [], []
+    skip = Decision(Action(ActionKind.EXCLUDE_CARD, {"pick_index": 0}), "不拿", "rule", 0.9, decider="select_drink")
+
+    def verify(action, **kw):
+        return ExecutionResult(action=action, ok=False, taps=[], waited_s=0.0, page_before="SELECT_DRINK",
+                               page_after="SELECT_DRINK", expected_transition=True, retries=0, error="页面没变")  # fmt: skip
+
+    strat.s = NS(
+        observe=lambda **kw: NS(), state=NS(page_fields={"candidates": [1, 2, 3]}), verify=verify,
+        record=lambda obs, decision=None, execution=None, **kw: records.append(execution),
+        note=lambda *a: None, recover=lambda *a: None,
+    )  # fmt: skip
+    strat.deciders = NS(decide=lambda *a, **kw: skip)
+    strat._note_fallback = lambda *a: None
+    monkeypatch.setattr(strat, "_drink_full_skip", lambda: False, raising=False)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None))
+    monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda img: True)
+    monkeypatch.setattr(card_ops, "drink_select_commit", lambda i, **kw: commits.append(i) or False)
+    strat.on_select_drink(None)
+    assert commits == [None]
+    assert len(records) == 1 and records[0].ok is False and "受け取らない" in records[0].error

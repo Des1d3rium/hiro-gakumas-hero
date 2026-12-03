@@ -1466,6 +1466,8 @@ class HifCore:
         else:  # 不能跳过、决策也没选：不默认拿第 1 瓶（用户规则 3c），停下
             self._stop("SELECT_DRINK", f"不能跳过，但决策没选饮料（{d.action}，来源 {d.source}）", obs=obs, decision=d)
 
+        skip_missed = [False]  # 不拿但没找到「受け取らない」、什么都没点（N192 复审）
+
         def commit():
             if drink is not None:
                 # 快速提交（点饮料 → 等「受け取る」亮 → 点 → 等消失），亮不起来才退回慢提交（同 KAA：固定 sleep 0.5 + 2s 再循环）
@@ -1473,11 +1475,17 @@ class HifCore:
                 if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2)):
                     self._confirm_acquire()  # 万一按钮还在（没关掉）再补点
                     return
-            drink_select_commit(drink)
+            done = drink_select_commit(drink)
+            if drink is None and done is False:
+                skip_missed[0] = True
+                return
             if drink is not None:
                 self._confirm_acquire()
 
         result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        if skip_missed[0]:
+            # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框
+            result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
