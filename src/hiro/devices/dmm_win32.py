@@ -269,7 +269,14 @@ class DmmWin32Device:
                  sleep: Callable[[float], None] = time.sleep) -> None:  # fmt: skip
         self.capture = (capture or os.environ.get("HIRO_DMM_CAPTURE") or "printwindow").strip().lower()
         if self.capture not in CAPTURES:
-            raise ValueError(f"HIRO_DMM_CAPTURE={self.capture!r} 不认识；可选：{' / '.join(CAPTURES)}")
+            if capture:  # 代码里直接传错：照旧报错
+                raise ValueError(f"HIRO_DMM_CAPTURE={self.capture!r} 不认识；可选：{' / '.join(CAPTURES)}")
+            # N206（12-03 Windows）：应用内更新换掉了代码（新代码不认识这个值），环境变量还留着，原来每个任务一启动就失败。
+            # 环境变量里不认识的值只记警告，按缺省 printwindow 照常截图
+            logger.warning(
+                "HIRO_DMM_CAPTURE=%r 不认识（可选：%s），这次按 printwindow 截图", self.capture, " / ".join(CAPTURES)
+            )
+            self.capture = "printwindow"
         self.title = title
         self._api_override = api  # 测试注入假的 Win32
         self._api = None

@@ -108,9 +108,21 @@ def test_capture_method_from_env(monkeypatch):
     api = FakeWin32()
     device(api).connect()
     assert set(api.captures) == {"gdi"}
-    monkeypatch.setenv("HIRO_DMM_CAPTURE", "dxgi")
     with pytest.raises(ValueError, match="HIRO_DMM_CAPTURE"):
-        DmmWin32Device(api=FakeWin32())
+        DmmWin32Device(api=FakeWin32(), capture="dxgi")  # 代码里直接传错：照旧报错
+
+
+def test_unknown_capture_env_falls_back_to_printwindow(monkeypatch, caplog):
+    """N206（12-03 Windows）：应用内更新换掉了代码（没有 wgc），环境变量 HIRO_DMM_CAPTURE=wgc 还在，
+    每个任务一启动就「HIRO_DMM_CAPTURE='wgc' 不认识」失败。环境变量里不认识的值：记警告、按 printwindow 照常截图。"""
+    monkeypatch.setenv("HIRO_DMM_CAPTURE", "wgc")
+    api = FakeWin32()
+    with caplog.at_level("WARNING"):
+        dev = DmmWin32Device(api=api)
+    assert dev.capture == "printwindow"
+    assert any("HIRO_DMM_CAPTURE" in r.getMessage() and "printwindow" in r.getMessage() for r in caplog.records)
+    dev.connect()
+    assert set(api.captures) == {"printwindow"}
 
 
 def test_connect_refuses_missing_window_and_black_frames():
