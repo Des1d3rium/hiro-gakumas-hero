@@ -68,10 +68,10 @@ def test_second_stop_while_stopping_is_recorded(tmp_path):
     kind = jobs.Kind(
         "t", "测试", lambda p, d: [sys.executable, "-c", "import time; time.sleep(30)"], lambda p: "测试任务"
     )
+    m = Manager(home)  # 先建 Manager 再起任务：Manager 初始化时会把磁盘上「在跑」的旧记录标成 lost（CodeRabbit #345）
     j = jobs.Job(home, kind, {})
     j.start()
     try:
-        m = Manager(home)
         m.jobs[j.id] = m.current = j
         j.state = "stopping"
         res = m.control("stop", j.id)
