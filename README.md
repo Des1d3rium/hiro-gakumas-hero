@@ -74,11 +74,12 @@
 ## 亮点功能
 
 - **自动培育**：支持 H.I.F、初（REGULAR / PRO / MASTER / LEGEND）、N.I.A（PRO / MASTER）和偶像之路。考试出牌用 Rust 引擎跑 GNRPA 世界采样搜索（退路 UINet / 社区规则），培育决策结合规则、模拟和大模型。
+- **培育策略可定制**：「开局」页可以按场次选快速出牌或搜索出牌；设置页能开全偶像攻略包、调考试未达标时的再挑战次数（只用免费次数和再挑战券）、决定未读剧情和培育结束 LIVE 怎么处理，也可以换成实验性的独立考试引擎。想换掉内置决策的话，育成选择、考试出牌和数据来源都能写成插件，在 `strategy.json` 里按页面、按模式指定（见 [docs/plugins.md](docs/plugins.md)）。插件只能出主意，点击和安全拦截仍由程序把关。
+- **页面模式 + AI 助手**：默认是点按钮就能用的页面界面；切到侧栏「AI 助手」也可以直接打字发任务（比如「帮我领日常奖励」「用广打一把 N.I.A」）。动游戏前会出确认卡写清要做什么，不花ジュエル（钻石）、不点破棄（放弃培育）。
+- **本地资料库、用量与扩展**：扫描并检索账号里的支援卡、回忆和偶像卡；按月/日/局统计 Token 用量与预估人民币花费；支持应用内自更新、游戏主数据按表更新，以及从 GitHub 安装外部插件（见 [docs/plugins.md](docs/plugins.md)）。
 - **一键领日常**：支持活动费、礼物、工作派遣、竞赛（可选综合力最低或第 1/2/3 位对手）、金币/体力商店、硬币扭蛋、任务奖励和社团，勾过的选项会记住，默认不花钻石。
 - **自动出编成并写入游戏**：按初星攻略站的排行榜推荐率，从已扫库存里挑 5 张支援卡 + 租借卡 + 4 张回忆，生成对应模式的编成方案，一键写进游戏里的编成位（缺省用 18–20 号位，不碰常用编成）。
-- **页面模式 + AI 助手**：默认是点按钮就能用的页面界面；切到侧栏「AI 助手」也可以直接打字发任务（比如「帮我领日常奖励」「用广打一把 N.I.A」）。动游戏前会出确认卡写清要做什么，不花ジュエル（钻石）、不点破棄（放弃培育）。
 - **运行状态与复盘**：运行中左侧实时显示游戏画面，右侧列出当前步骤、决策来源（规则 / 算法 / LLM / 兜底）和理由，随时能暂停、手动接管或停止。换日（日本时间 5 点）、登录奖励、照片保存确认框等弹窗会自动点过；打完可以看逐回合复盘页和本局花费。
-- **本地资料库、用量与扩展**：扫描并检索账号里的支援卡、回忆和偶像卡；按月/日/局统计 Token 用量与预估人民币花费；支持应用内自更新、游戏主数据按表更新，以及从 GitHub 安装外部插件（见 [docs/plugins.md](docs/plugins.md)）。
 
 ## 功能演示
 
@@ -134,7 +135,7 @@
 
 ## 评测与实机数据
 
-### 内置考试策略评测（[gakumas.wiki](https://gakumas.wiki/)，不看牌序）
+### 内置考试策略评测（[gakumas.wiki](https://gakumas.wiki/sets/hif)，不看牌序）
 
 同题同牌序公平评测，指标为**相对全知上限（几何均值）**（`best-known` 为已知牌序搜索参照上限 = 100%，括号内为平均分与局数 `n`）：
 
@@ -143,8 +144,6 @@
 | **初星助手内置（`hiro-live-chain`）** | **37.1%**（490,484 · n=239） | **73.4%**（36,439 · n=94） | **37.3%**（195,318 · n=77） | **56.9%**（743,729 · n=161） | 15–701 ms |
 | UINet（内置退路模型） | 36.0%（469,897 · n=960） | 51.6%（24,994 · n=1,536） | 36.6%（202,935 · n=1,248） | 34.6%（510,687 · n=5,216） | 9–13 ms |
 | 游戏官方 AI（`asahi老师策略`） | 23.2%（284,750 · n=957） | — | 32.0%（234,919 · n=416） | — | < 1 ms |
-| 单步贪心（`greedy`） | 6.8%（87,571 · n=960） | 37.3%（7,071 · n=1,536） | 10.8%（56,238 · n=1,248） | 10.3%（142,006 · n=5,216） | < 1 ms |
-| 随机出牌（`random`） | 2.1%（26,436 · n=960） | 15.9%（1,887 · n=1,536） | 3.8%（19,856 · n=1,248） | 2.3%（40,168 · n=5,216） | < 1 ms |
 | 全知上限参照（`best-known`） | 100.0%（1,557,460 · n=960） | 100.0%（143,236 · n=1,536） | 100.0%（577,922 · n=1,248） | 100.0%（1,293,679 · n=5,216） | — |
 
 <sub>注：上表取自初星攻略站公开排行（`template` 题集）；H.I.F 在 70 题实机固定集上 `pimc-vote-16w-2s` 为 51.0%（均分 302,202），最新版 `UINet-Ver2.1` 在核心 960 局上为 43.8%（均分 578,727）。</sub>
@@ -162,14 +161,14 @@
 
 ### 各模式实机成绩汇总
 
-| 模式 | 平台 / 样本 | 实机结果 | 备注 |
-|---|---|---|---|
-| **H.I.F**（不读存档） | Windows MuMu 12（22 局） | 本战夺冠 **3 次** | 纯画面识别 + 搜索 / UINet |
-| **H.I.F**（不读存档） | Windows DMM（3 局） | 本战两次第 2（两轮 **1,006,309** / **1,011,498**）、一次第 3（782,246） | 后一局从选拔三场全过打起 |
-| **初 REGULAR** | macOS & Windows（49 局） | 多次中间/最终双第 1，最高 **79,983**（雨夜燕）、**60,119**（紫云清夏） | 低练度号筱泽广评价 A（10,428） |
-| **初 MASTER / LEGEND** | macOS（SR 葛城莉莉娅 / 花海佑芽） | MASTER 最终第 1（**33,214**），LEGEND 一次打完 | 全程 0 兜底 |
-| **N.I.A PRO** | macOS（筱泽广 / 藤田ことね） | 三场最高档试镜，粉丝投票 **86,919**，评价 **S+（15,428）** | `v0.1.1` 验收局 57 分钟 / 598 步、0 介入、花 ¥0.11 |
-| **偶像之路** | macOS（月村手毬） | 16–19 层连续 **4 层一次三星**、0 介入 | 20、21 层一星，22 层未过 |
+| 模式 | 平台 | 样本 |
+|---|---|---|
+| **H.I.F**（不读存档） | Windows MuMu 12 | 22 局 |
+| **H.I.F**（不读存档） | Windows DMM | 3 局 |
+| **初 REGULAR** | macOS & Windows | 49 局 |
+| **初 MASTER / LEGEND** | macOS | 2 位偶像 |
+| **N.I.A PRO** | macOS | 2 位偶像 |
+| **偶像之路** | macOS | 1 位偶像，16–22 层 |
 
 <details>
 <summary>早期 H.I.F 夺冠记录（截至 2026-11-04，macOS，当时读解密考试存档，现已停用）</summary>
@@ -193,30 +192,12 @@
 
 ### 工作原理
 
-```text
-                       ┌──────────── 界面层：初星助手（Go / mygo）+ 外部插件 ────────────┐
-                       │ 页面模式 / AI 对话 / 确认卡 / 运行状态 / 应用内更新             │
-                       └──────────────────────────────┬─────────────────────────────────┘
-                                                      │ hiro CLI
-                       ┌──────────── 策略层 hiro.brain / hiro.search / hiro.sim ────────┐
-                       │ 考试出牌：Rust GNRPA 搜索 → UINet（bench 中转层）→ 社区规则      │
-                       │ 培育决策：规则 / 模拟 → 拿不准时 LLM → 社区攻略兜底              │
-                       │ 考试引擎 vendor/gakumas-player（Python / Rust）                 │
-                       └──────────────▲────────────────────────────────┬────────────────┘
-                                      │ 状态（契约）                    │ 决策（契约）
-截图 ─► 识别层 hiro.vision ─► Observation ─► reduce（纯函数，可重放）─► 状态 hiro.state
-           ▲ 素材：插件 AssetSource                              │
-设备 ◄── 操作层 hiro.devices / exec / runtime ◄── 执行器（点击、等稳、弹窗、恢复、安全拦截）
-                                      │
-                 trace（每一步：截图 + 观测 + 状态 + 决策 + 执行结果）
-                                      ▼
-                 复盘页 tools/viewer · 低级失误审计 tools/audit · 离线回放
-```
+![工作原理：看 → 记 → 想 → 动，每一步留 trace][how-it-works-img]
 
 - 识别层（看）、策略层（想）、操作层（动）之间只交换数据契约（`hiro.contracts`），读不到的字段保持 `None`，不猜；状态只由纯函数 `reduce` 修改，每一局都能离线重放。
 - 考试出牌（`hiro/search`）在 Rust 引擎里抽若干确定化世界（只打乱未知的牌堆顺序和未公开回合属性），并行跑 GNRPA 搜索按第一手投票；搜不了或和画面对不上时退回 [gakumas-bench](https://github.com/matto49/gakumas-bench)（缺省 [UINet](https://github.com/yuzeis/GKMSUINet)）或社区规则。
 - 可选的独立考试引擎（默认关，实验功能）：设置页「考试出牌（实验）」勾选或设 `HIRO_GAKUMAS_ENGINE=1`，考试出牌换成 [huochai67/gakumas-engine](https://github.com/huochai67/gakumas-engine)（`hiro/search/gakumas_engine.py`，约 4 MB 预编译包，打开时才由安装脚本下载，没装好退回内置搜索）。缺省 `public-tree`，同样只用画面信息；「种子还原」（`seedlock-fast`，或 `HIRO_GAKUMAS_ENGINE_MODE=auto`）是另一个显式开关，会反推随机种子、提前知道抽牌，锁到种子的对局写进 `plugins.json` 的 `uses_hidden`，报告里单独统计。课程和偶像之路不走它。
-- `asset_source`、`exam_state_source`、`exam_advisor` 三个插件接口（`hiro/plugins.py`）支持用环境变量或 `pyproject.toml` 入口点替换，不用改主循环。
+- 五个插件接口（`hiro/plugins.py`）：`asset_source`、`observation_source`、`exam_state_source`、`exam_advisor`、`produce_advisor`，可以用环境变量、`pyproject.toml` 入口点或 `strategy.json` 换实现，不用改主循环（见 [docs/plugins.md](docs/plugins.md)）。
 
 <details>
 <summary>展开查看命令行安装、开局命令、复盘演示和目录结构</summary>
@@ -283,10 +264,16 @@ open /tmp/hiro-view/demo-run.html
 ## 相关项目
 
 - [初星攻略站（gakumas-bench）](https://github.com/matto49/gakumas-bench)：[gakumas.wiki](https://gakumas.wiki/)，学マス中文攻略站、配置统计与考试出牌算法评测。
+- [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（yuzeis）：H.I.F 出牌网络（ONNX），本项目考试出牌的退路模型。
+- [GKMSMainWheel](https://github.com/exysakuya/GKMSMainWheel)：考试引擎与原生核心、培育模拟器、出牌网络合在一起的仓库，本项目的搜索算法改进也提交到这里。
+- [gakumas-engine](https://github.com/huochai67/gakumas-engine)（huochai67）：独立的考试引擎，本项目把它接成可选的考试出牌插件。
+- [gakumasu-diff](https://github.com/vertesan/gakumasu-diff)（vertesan）：追踪游戏主数据变化，本项目的主数据来源。
+- [PlayCover 社区分支](https://github.com/hguandl/PlayCover)（hguandl）：在 Apple 芯片的 Mac 上运行 iOS 版游戏，内置 MaaTools 服务。
+- [Gakumas-Player](https://github.com/a1415102876-alt/Gakumas-Player)（沢田羽）：学マス 3D 剧情播放器。
 
 ## 致谢与许可
 
-- 识别层的部分逻辑基于 [KAA（kotones-auto-assistant）](https://github.com/XcantloadX/kotones-auto-assistant) 的识别接口、主数据与界面模板；早期培育流程沿用过 KAA 任务流程，2026-11-24 换成自建主循环，2026-11-25 起不再引入 KAA 子模块。识别用的技能卡 / 偶像卡 / 饮料原图来自公开数据包 `kaa-game-data`（b9577da 版副本，由本仓库 Release `game-images-b9577da` 托管，安装时下载）；主数据来自社区公开的 [gakumasu-diff](https://github.com/vertesan/gakumasu-diff)。
+- 主数据来自社区公开的 [gakumasu-diff](https://github.com/vertesan/gakumasu-diff)。
 - **许可**：本仓库自己的代码以 **AGPL-3.0-or-later** 发布（[LICENSE](LICENSE)）。从 KAA 派生的文件保留 GPL-3.0（文件头注明，全文见 [LICENSE.GPL-3.0](LICENSE.GPL-3.0)），按第 13 条合并发布。改过的版本分发出去，或放到网上给别人用，需同样公开源码。
 - macOS 的截图和点击通过 [hguandl 的 PlayCover 分支](https://github.com/hguandl/PlayCover) 中 [PlayTools](https://github.com/hguandl/PlayTools) 内置的 MaaTools 服务完成，本仓库只实现客户端协议，不包含其代码。致谢 MaaTools 的作者们。
 - 考试出牌用到 yuzeis 的 [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（UINet），GNRPA 搜索思路受 yuzeis 的 GKMS 项目启发，本仓库按 Cazenave（2020）论文在 Rust 引擎里自行实现。
@@ -297,3 +284,4 @@ open /tmp/hiro-view/demo-run.html
 [ai-gif]: https://github.com/user-attachments/assets/REPLACE_DEMO_AI_ASSISTANT_GIF
 [daily-plan-gif]: https://github.com/user-attachments/assets/REPLACE_DEMO_DAILY_AND_PLAN_GIF
 [overview-img]: https://github.com/user-attachments/assets/REPLACE_SHOWCASE_OVERVIEW_PNG
+[how-it-works-img]: https://github.com/user-attachments/assets/REPLACE_HOW_IT_WORKS_PNG
