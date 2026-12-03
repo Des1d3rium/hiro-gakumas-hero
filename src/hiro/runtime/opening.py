@@ -309,7 +309,7 @@ def step1_next_disabled(img) -> bool:
     return m is not None and primary_button_enabled(img, m) is False
 
 
-def step1(rt, skin_id: str) -> None:
+def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
     """第 1 步：目标偶像没选上就去一览里选（最多 IDOL_TRIES 次），然后点「次へ」到第 2 步。"""
     f = rt.drive(
         lambda f: f if nav.find(f, "Produce.TextStepIndicator1") is not None else None, STEP_TIMEOUT, "等第 1 步"
@@ -344,6 +344,10 @@ def step1(rt, skin_id: str) -> None:
                 dim["since"] = now
             dim["last"] = now
             if now - dim["since"] >= STEP1_LOCKED_S:
+                if scope:  # N197：记下来，下次同卡同模式在写编成前就停
+                    from hiro.state import idol_locks
+
+                    idol_locks.record(skin_id, scope)
                 raise ResumeBlocked(
                     f"第 1 步「次へ」是灰的：{skin_id} 在这个模式里锁着（偶像卡上有锁图标，要满足出场条件才能选），换一张偶像卡"
                 )
@@ -560,12 +564,12 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 # ---------------------------------------------------------------- 串起来
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
-            note_boost: bool = False, pt_boost: bool = False) -> bool:  # fmt: skip
+            note_boost: bool = False, pt_boost: bool = False, scope: str | None = None) -> bool:  # fmt: skip
     """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
     if mode == "qualify":
-        step1(rt, idol)
+        step1(rt, idol, scope=scope)
         step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
         step3(rt, set_no=memory_set, plan=plan)
     else:
@@ -695,7 +699,7 @@ def _new_produce(rt, mode: str, **prep) -> None:
     if mode == "main" and on_start_confirm(rt.screen.shot()):
         # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
         logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
-        if prepare(rt, mode, **prep):
+        if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)
         return
@@ -705,6 +709,6 @@ def _new_produce(rt, mode: str, **prep) -> None:
     if choose_mode(rt, mode) == "started":
         logger.warning("点了「本戦」后画面已经是培育里的页面（本战已经开始，没经过开始确认页）：交给主循环")
         return
-    if prepare(rt, mode, **prep):
+    if prepare(rt, mode, scope="hif", **prep):
         return
     start(rt)

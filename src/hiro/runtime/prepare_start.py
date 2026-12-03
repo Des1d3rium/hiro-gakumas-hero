@@ -155,6 +155,36 @@ def _stop(why: str, code: int) -> int:
     return code
 
 
+def _flag(argv: list[str], name: str) -> str | None:
+    """开局命令里 --name 的值（--name v 或 --name=v）；没有 None。"""
+    for i, a in enumerate(argv):
+        if a == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
+    """N197：这张偶像卡最近在这个模式里认出锁着（opening.step1 记的）就返回停下的原因，写编成之前就停。"""
+    import time
+
+    from hiro.state import idol_locks
+
+    idol = _flag(inner, "--idol")
+    scope = idol_locks.scope_for(mode, _flag(inner, "--difficulty"))
+    if not idol or not scope:
+        return None
+    at = idol_locks.locked(idol, scope, home=home)
+    if at is None:
+        return None
+    when = time.strftime("%m-%d %H:%M", time.localtime(at))
+    return (
+        f"{idol} 在这个模式（{scope}）里是锁着的（{when} 开局第 1 步「次へ」是灰的），{idol_locks.TTL_DAYS} 天内不再试；"
+        f"请换一张偶像卡。已经解锁的话删掉 {idol_locks.path(home)} 里这一条再开"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args:
@@ -177,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     if not inner:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
+    if why := locked_reason(opts.mode, inner):
+        return _stop(why, 7)
 
     from hiro.brain import formation_plan as fp
 
