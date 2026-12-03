@@ -274,6 +274,7 @@ class DmmWin32Device:
         self.screen = LogicalScreen()
         self._fg_warned_at: float | None = None
         self._cover_warned_at: float | None = None
+        self._raise_failed_at: float | None = None  # 上次提 Z 序没提上去的时间：COVER_WARN_EVERY_S 内不再重试
         self._promoted = (
             False  # 我们设过置顶、还没确认取消（只补自己留下的置顶，不动用户 / 别的程序设的，CodeRabbit #336）
         )
@@ -358,22 +359,31 @@ class DmmWin32Device:
         if covering is None or covering(hwnd) is None:
             return False
         raise_ = getattr(a, "raise_no_activate", None)
-        if raise_ is not None:
+        # 游戏本来就置顶（用户或 PowerToys 设的）：不走 TOPMOST→NOTOPMOST，末尾的 NOTOPMOST 会去掉用户的置顶
+        was_topmost = bool(topmost(hwnd)) if topmost is not None else False
+        moved = False
+        if raise_ is not None and not was_topmost and not self._raise_cooling_down():
             self._promoted = True
             raise_(hwnd)
+            moved = True
             self._sleep(0.05)  # Z 序改动是异步投递的：等一下再核对
             if topmost is not None and not topmost(hwnd):
                 self._promoted = False
             if covering(hwnd) is None:
+                self._raise_failed_at = None
                 logger.info("初星助手窗口盖住了游戏，已把游戏提到上面（没有激活游戏）")
                 return True
+            self._raise_failed_at = time.monotonic()  # 提不上去：冷却期内不再每次点击都重试
         now = time.monotonic()
         if self._cover_warned_at is None or now - self._cover_warned_at >= COVER_WARN_EVERY_S:
             self._cover_warned_at = now
             logger.warning(
                 "初星助手窗口盖住了游戏：游戏被盖住时可能卡成「未响应」。请把初星助手缩小或挪开，别盖住游戏窗口（程序不会替你改窗口大小）"
             )
-        return raise_ is not None
+        return moved
+
+    def _raise_cooling_down(self) -> bool:
+        return self._raise_failed_at is not None and time.monotonic() - self._raise_failed_at < COVER_WARN_EVERY_S
 
     def _leave_foreground(self, hwnd: int) -> None:
         """游戏是前台活动窗口就先把焦点交出去（N185）；交不出去记警告（每 FOREGROUND_WARN_EVERY_S 秒最多一条），照常点。

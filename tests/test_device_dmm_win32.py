@@ -435,3 +435,38 @@ def test_realigns_after_raise():
     dev.connect()
     dev.tap(360, 640)
     assert len(moves) >= 2  # 对齐两次
+
+
+def test_already_topmost_game_covered_is_warned_not_raised(caplog):
+    """游戏本来就置顶（用户或 PowerToys 设的）又被盖住：不走 TOPMOST→NOTOPMOST（末尾的 NOTOPMOST 会去掉用户的置顶），只警告，置顶原样保留。"""
+    api = CoveredWin32()
+    api.topmost, api.demotes = True, 0
+    api.is_topmost = lambda h: api.topmost
+    api.demote = lambda h: (setattr(api, "demotes", api.demotes + 1), setattr(api, "topmost", False))
+    dev = device(api)
+    dev.connect()
+    with caplog.at_level("WARNING"):
+        dev.tap(360, 640)
+        dev.tap(360, 640)
+    assert api.raises == 0 and api.demotes == 0 and api.topmost
+    assert not dev._promoted
+    warns = [r for r in caplog.records if "盖住了游戏" in r.getMessage()]
+    assert len(warns) == 1
+    assert api.posted[-1][0] == WM_LBUTTONUP  # 照常点
+
+
+def test_failed_raise_cools_down_instead_of_retrying_every_click(monkeypatch):
+    """提不上去后冷却：COVER_WARN_EVERY_S 内不再重试提 Z 序（不再多等 0.05s、不再对齐），过了冷却再试一次。"""
+    from hiro.devices import dmm_win32
+
+    now = [1000.0]
+    monkeypatch.setattr(dmm_win32.time, "monotonic", lambda: now[0])
+    api = CoveredWin32(can_raise=False)
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)
+    dev.tap(360, 640)
+    assert api.raises == 1
+    now[0] += dmm_win32.COVER_WARN_EVERY_S + 1
+    dev.tap(360, 640)
+    assert api.raises == 2
