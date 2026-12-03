@@ -94,7 +94,29 @@ def test_survey_modes_mode_locked_at_runtime_is_recorded(monkeypatch):
 
     out = m.survey_modes(None, ("hajime", "hif"), {}, survey_fn=fn)
     assert out["modes"] == ["hajime"] and out["skipped"][0]["reason"] == "locked" and out["complete"] is True
-    assert rec == [("modes.hif", "locked", "親愛度Lv27で解放")]
+    assert [r for r in rec if r[1] == "locked"] == [("modes.hif", "locked", "親愛度Lv27で解放")]
+
+
+def test_survey_modes_success_records_open(monkeypatch):
+    """读成功的模式回写 open（档案里 unknown 的变 open）；档案已是 open 的不重复写；锁住 / 读失败的不写 open。"""
+    from hiro.produce.formation_writer import FormationWriteError
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+
+    def fn(dev, mode, **kw):
+        if mode == "nia":
+            raise FormationWriteError("等不到模式切到N.I.A")
+        if mode == "hif":
+            raise fm.ModeLocked("modes.hif", "x")
+        return _rows(mode)
+
+    m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert [r for r in rec if r[1] == "open"] == [("modes.hajime", "open", None)]
+    rec.clear()
+    m.survey_modes(None, ("hajime",), {"modes": {"hajime": {"state": "open", "hint": None}}}, survey_fn=fn)
+    assert rec == []
 
 
 def test_survey_modes_switch_failure_skips_that_mode_only():

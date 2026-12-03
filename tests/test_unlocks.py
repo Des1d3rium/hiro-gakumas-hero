@@ -57,7 +57,10 @@ def test_store_unlocks_per_account(store):
 
 
 def test_record_writes_back_and_load_reads(tmp_path, monkeypatch):
+    from hiro.cli.store import open_store
+
     monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    open_store().switch_account("AAA")
     unlocks.record("modes.hif", "locked", "親愛度Lv27で解放")
     arch = unlocks.load()
     assert unlocks.state_of(arch, "modes.hif") == "locked" and unlocks.hint_of(arch, "modes.hif") == "親愛度Lv27で解放"
@@ -70,6 +73,17 @@ def test_load_never_raises(monkeypatch):
     monkeypatch.setattr(unlocks, "_open_store", boom)
     assert unlocks.load() == {"modes": {}, "features": {}}
     unlocks.record("modes.hif", "locked", "x")  # 回写失败只记日志
+
+
+def test_record_without_current_account_writes_nothing(tmp_path, monkeypatch):
+    """当前账号还没识别出来：不往空账号（unlocks:）写，免得之后串到别的账号。"""
+    from hiro.cli.store import open_store
+
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    unlocks.record("modes.hif", "locked", "親愛度Lv27で解放")
+    st = open_store()
+    assert st.db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'unlocks:%'").fetchone()[0] == 0
+    assert unlocks.state_of(st.unlocks(), "modes.hif") == "unknown"
 
 
 def test_unlocking_a_mode_clears_its_locked_skip_slices(store):

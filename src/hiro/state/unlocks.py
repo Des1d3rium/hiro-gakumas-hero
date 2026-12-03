@@ -83,9 +83,14 @@ def load() -> dict:
 
 
 def record(feature: str, state: str, hint: str | None = None) -> None:
-    """运行中撞到锁时回写（下次开跑前就跳过）；写不进去只记日志。"""
+    """运行中撞到锁 / 切成功时回写（下次开跑前就跳过）；写不进去只记日志。
+    当前账号还没识别出来就不写：档案按账号存，不往空账号的 key 里写。"""
     group, _, key = feature.partition(".")
     try:
-        _open_store().save_unlocks({group: {key: {"state": state, "hint": hint}}})
+        store = _open_store()
+        if store.current_account() is None:
+            logger.info("还没识别出当前账号，开放档案不回写（%s=%s）", feature, state)
+            return
+        store.save_unlocks({group: {key: {"state": state, "hint": hint}}})
     except Exception as e:  # noqa: BLE001
         logger.warning("开放档案没写成（%s=%s）：%s", feature, state, e)

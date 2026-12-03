@@ -391,6 +391,24 @@ def _no_real_hiro_home(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _unlocks_never_touch_real_home(monkeypatch):
+    """开放档案会在切模式成功 / 撞锁时回写（hiro.state.unlocks.record）：没设 HIRO_HOME 的用例不能写进开发者真的 hiro.db。
+    这时 _open_store 直接报错（record / load 都吞掉，只记日志）；用例自己 setenv HIRO_HOME 就照常读写。"""
+    import os
+
+    from hiro.state import unlocks
+
+    real = unlocks._open_store
+
+    def guarded():
+        if not os.environ.get("HIRO_HOME"):
+            raise RuntimeError("测试没设 HIRO_HOME，不碰真实的资料库")
+        return real()
+
+    monkeypatch.setattr(unlocks, "_open_store", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _bench_advisor_off(monkeypatch, request):
     """缺省出招器是 bench 算法（hiro.bench_bridge）：装了 gkbench 时构造它会去下载 UINet 模型。
     测试里默认关掉（不联网、行为和以前的规则出招一致）；bench 中转层自己的测试（标 bench_on）再打开。"""
