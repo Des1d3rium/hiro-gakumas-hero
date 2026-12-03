@@ -25,6 +25,7 @@ _MODULES: tuple[str, ...] = (
     "hiro.cli.cmd_storage",
     "hiro.cli.cmd_plugins",
     "hiro.cli.cmd_data",
+    "hiro.cli.cmd_schedule",
 )
 
 
@@ -40,7 +41,7 @@ PENDING_EXIT = 3  # 待确认：信封 ok=true，data.pending 有编号
 # 删文件的存储命令虽然是 READ 级（不碰游戏），也不让对话模式自己跑：只能玩家在设置页点（CodeRabbit #215）；
 # 更新游戏数据也只由玩家在设置页点（P2）
 AGENT_READONLY_DENY = {"confirm", "cancel", "secret copy", "secret set", "secret delete", "storage delete",
-                       "storage clear-cache", "storage prune", "data update"}  # fmt: skip
+                       "storage clear-cache", "storage prune", "data update", "schedule init"}  # fmt: skip
 
 
 class _ArgError(Exception):

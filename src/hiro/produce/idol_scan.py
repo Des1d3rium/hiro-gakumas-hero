@@ -104,14 +104,60 @@ def card_key(c: dict) -> tuple[str, str]:
     return c["title"], c["character"]
 
 
-def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS) -> dict:
-    """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。"""
+class ListLost(RuntimeError):
+    """扫描中画面离开了偶像一览（N203）：不再按网格坐标盲点。partial 是已经读到的结果（同 scan 的返回）。"""
+
+    def __init__(self, partial: dict):
+        super().__init__(f"偶像卡扫描中画面离开了偶像一览（已读到 {len(partial['idols'])} 张），不再盲点")
+        self.partial = partial
+
+
+LIST_ORANGE = (250, 1070, 470, 1135)  # 一览底部「決定」橙色大按钮
+# 两条一起判（12-04 全量 1221 帧标定）：一览橙色 0.936–0.937、白色 0.82–0.85。
+# 起作用的余量看「另一条也过了」的帧：白色 ≥ 0.7 的非一览帧 221 张，橙色最高 0.729（特別指導选卡页）；
+# 橙色 ≥ 0.83 的非一览帧白色最高 0.28。橙色阈值取 0.729 和 0.936 的中间，两边各留约 0.1（DMM 颜色偏一点也不掉）
+LIST_ORANGE_MIN = 0.83
+LIST_PANEL = (20, 200, 700, 500)  # 一览上半屏的白色信息面板（选中卡的属性 / 技能卡 / P道具）
+LIST_PANEL_MIN = 0.7
+
+
+def on_idol_list(img) -> bool:
+    """画面是偶像一览（N212）：底部「決定」橙色大按钮 + 上半屏白色信息面板，零 OCR。「決定」字样太通用（确认框 / 支援卡或回忆
+    选择页都有），详情页又读得出卡头，所以按像素认这一页；弹窗压暗时两样都过不了线，也算离开。"""
+    if img is None or not hasattr(img, "shape"):
+        return False
+    import cv2  # pyright: ignore[reportMissingImports]
+
+    if img.shape[:2] != (1280, 720):
+        img = cv2.resize(img, (720, 1280))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    x1, y1, x2, y2 = LIST_ORANGE
+    b = hsv[y1:y2, x1:x2]
+    orange = float(((b[..., 0] >= 5) & (b[..., 0] <= 22) & (b[..., 1] >= 150) & (b[..., 2] >= 200)).mean())
+    if orange < LIST_ORANGE_MIN:
+        return False
+    x1, y1, x2, y2 = LIST_PANEL
+    t = hsv[y1:y2, x1:x2]
+    return float(((t[..., 1] < 40) & (t[..., 2] >= 225)).mean()) >= LIST_PANEL_MIN
+
+
+def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS, on_list=None) -> dict:
+    """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。
+    on_list(img) -> bool：每次点击前核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
+    继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
+
+    def check() -> None:
+        if on_list is not None and not on_list(shoot()):
+            raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
+                            "idols": list(seen.values())})  # fmt: skip
+
     for _ in range(max_screens):
         new = 0
         for y in ROW_Y:
             for x in COL_X:
+                check()
                 tap(x, y)
                 sleep(0.8)
                 head = read_header(ocr(shoot()))
@@ -129,10 +175,13 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                         head["plan"],
                         head["effect"],
                     )
+        # 这一屏最后一下点完可能已经离开一览（读不到卡头就 continue）：先核，不然会把「没新卡」算进到底、点 BACK、报完整（CodeRabbit #367）
+        check()
         idle = idle + 1 if new == 0 else 0
         if idle >= 2:
             complete = True
             break
+        check()  # 滑动前
         before = _grid(shoot())
         swipe(*SWIPE)
         sleep(1.2)
@@ -142,6 +191,7 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
             if _moved(before, _grid(shoot())):
                 break
             logger.info("偶像卡列表没动，再滑一次")
+            check()  # N214：再滑之前也核（离开一览时会一直「没动」，不再往别的页面上滑）
             swipe(*SWIPE)
             sleep(1.2)
         else:
@@ -149,6 +199,7 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                 logger.info("偶像卡列表滑不动了：到底")
                 complete = True
                 break
+    check()  # 点「<<」前：滑动中离开一览会被当成滑不动 = 到底，这里拦下，不盲点 BACK、不报完整
     tap(*BACK)
     sleep(1.0)
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": complete, "idols": list(seen.values())}
@@ -298,7 +349,26 @@ def main() -> int:
     if not has(LIST_MARKS, LIST_CROP):
         print("停下：没打开偶像一览（找不到「決定」）", flush=True)
         return 3
-    inv = attach_ids(scan(d.screenshot, d.tap, lambda x1, y1, x2, y2: d.swipe(x1, y1, x2, y2, duration=0.6), ocr))
+
+    def on_list(img) -> bool:
+        # 一闪而过的过场 / 点完卡头刷新中：像素判据不过时隔一会儿再看两眼，都不过才算离开
+        for i in range(3):
+            if on_idol_list(img):
+                return True
+            if i < 2:
+                _sleep(0.6)
+                img = d.screenshot()
+        return False
+
+    try:
+        inv = attach_ids(
+            scan(
+                d.screenshot, d.tap, lambda x1, y1, x2, y2: d.swipe(x1, y1, x2, y2, duration=0.6), ocr, on_list=on_list
+            )
+        )
+    except ListLost as e:
+        print(f"停下：{e}；回到首页后再扫一次", flush=True)
+        return 3
     d.tap(*HOME)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")

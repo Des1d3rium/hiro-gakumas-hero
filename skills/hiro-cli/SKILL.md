@@ -71,6 +71,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hiro plan formation --idol <偶像卡编号> [--mode hajime\|nia\|hif] [--support-set N] [--memory-set N] [--main-attr Vo\|Da\|Vi] [--fixed-main] [--sp-main N] [--sp-sub N]` | 按社区规则，用最新的支援卡 / 回忆库存出编成方案：支援卡 5 张 + 租借 1 张、回忆 4 份，每张带理由。给了 `--mode` 且这个模式有排行榜统计时，支援卡按推荐率排、再保证 SP 卡数量（主属性至少 `--sp-main` 张，缺省 2；副属性 `--sp-sub`，缺省 1；全属性 SP 两边都算），并列出「缺的卡」。返回 `report`（给人看的全文）。报 `no_inventory` 时先扫描 |
 | `hiro plan show` | 看现在的方案 |
 | `hiro plan slots --mode hif` | 编成登记：这个模式每个登记过的编成号放的是谁的什么卡、游戏里叫什么、是不是程序写的 |
+| `hiro plan set-slots --mode hif [--support-set N] [--memory-set N]` | 只改当前方案写进第几号编成（1–20），不重新选卡；改了的那样记成「还没写进游戏」。方案不是这个模式的报 `wrong_mode`，没有方案报 `no_plan`。初星助手编成页「写入游戏」前用它 |
 
 方案只存在本机；要写进游戏用下面的 `write-formation` 任务（先 `--dry-run` 看差在哪几格）。开局时程序按方案核对编成，对不上就停。
 
@@ -124,6 +125,16 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 插件只能交数据和出主意：不能直接点击、不能绕过安全拦截。每一步记录是哪个插件定的（事件 `source` 是 `plugin:<id@版本>`），每局报告里有插件一节；用过插件给的隐藏信息（画面上看不到的）的对局会单独标出来。写插件见 `docs/plugins.md`。
 
 开局前先确认：游戏停在首页；没有别的设备上进行中的培育（那种情况开局确认页绝不按「開始する」，程序会停下来）。
+
+## 日程模板（只读文件，直接执行）
+
+| 命令 | 返回 |
+|---|---|
+| `hiro schedule show --mode <hif.qualify / hajime.pro / nia.master …> [--idol …] [--stamina N --p N]` | 这个模式（和这位偶像）每一天 / 每一周用哪个文件哪一层的哪条模板，规则直接执行还是交给 LLM 参考 |
+| `hiro schedule check [--file …]` | 核对日程模板写得对不对；有问题返回失败并列出每一条 |
+| `hiro schedule init` | 在 `HIRO_HOME` 建一份空的 `schedule-templates.json`（什么都不改）；已有就不动 |
+
+日程模板只在选行动页的合法选项里挑，不合法交回内置规则，不能绕过安全拦截。写法见 `docs/schedule-templates.md`；用户想改日程时帮他写进 `HIRO_HOME/schedule-templates.json`，写完跑 `hiro schedule check`。
 
 ## 看进度、暂停、接手（直接执行）
 

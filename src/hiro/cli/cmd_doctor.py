@@ -233,9 +233,7 @@ def _plugins() -> dict | None:
     if not path.is_file():
         return None
     cfg = load(path)
-    want = [("observation_source", i) for i in cfg.sources]
-    want += [("exam_advisor", i) for i in set(cfg.exam.values())]
-    want += [("produce_advisor", i) for i in set(cfg.produce.values())]
+    want = cfg.referenced_plugins()
     bad = []
     for kind, pid in want:
         if plugins.get_by_id(kind, pid) is None:
@@ -252,6 +250,31 @@ def _plugins() -> dict | None:
             optional=True,
         )
     return _item("plugins", "插件", True, f"strategy.json 里配的 {len(want)} 个插件都能用", optional=True)
+
+
+def _schedule_templates() -> dict | None:
+    """使用者日程模板（HIRO_HOME/schedule-templates.json 或 HIRO_SCHEDULE_TEMPLATES）：有才出这一项，写错的地方列出来。"""
+    from hiro.state import schedule_templates as stt
+
+    paths = stt.user_paths()
+    if not paths:
+        return None
+    files = [stt.read_file(p) for p in paths]
+    problems = [f"{Path(f.path).name}：{x}" for f in files for x in [*f.errors, *f.warnings]]
+    if problems:
+        return _item(
+            "schedule_templates",
+            "日程模板",
+            False,
+            f"有 {len(problems)} 处写得不对："
+            + "；".join(problems[:3])
+            + ("…" if len(problems) > 3 else "")
+            + "，这几处按内置规则",
+            "运行 hiro schedule check 看全部问题，照 docs/schedule-templates.md 改",
+            optional=True,
+        )
+    names = "、".join(f.name or Path(f.path).name for f in files)
+    return _item("schedule_templates", "日程模板", True, f"用你的日程模板：{names}", optional=True)
 
 
 def _vision_installed() -> bool:
@@ -329,5 +352,7 @@ def _doctor(a: dict) -> dict:
     ]
     if (pl := _plugins()) is not None:
         items.append(pl)
+    if (sc := _schedule_templates()) is not None:
+        items.append(sc)
     ready = all(i["ok"] is not False for i in items if not i["optional"] and i["id"] not in ("scan",))
     return {"items": items, "ready": ready}

@@ -309,7 +309,7 @@ def step1_next_disabled(img) -> bool:
     return m is not None and primary_button_enabled(img, m) is False
 
 
-def step1(rt, skin_id: str) -> None:
+def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
     """第 1 步：目标偶像没选上就去一览里选（最多 IDOL_TRIES 次），然后点「次へ」到第 2 步。"""
     f = rt.drive(
         lambda f: f if nav.find(f, "Produce.TextStepIndicator1") is not None else None, STEP_TIMEOUT, "等第 1 步"
@@ -329,10 +329,19 @@ def step1(rt, skin_id: str) -> None:
             nav.find(f, "Produce.TextStepIndicator2") is not None
             or nav.find(f, "Produce.TextStepIndicator4Or2") is not None
         ):
+            if scope:  # N197：能进第 2 步说明卡没锁（玩家解锁了），旧记录作废
+                from hiro.state import idol_locks
+
+                idol_locks.clear(skin_id, scope)
             return True
         if _is_idol_switch(f):
             if (b := _idol_switch_keep(f)) is None:
+                # N210（12-04 Windows 第 24 张）：认出弹框时框还在滑入、底部按钮还没出来，当场判就停了。等 IDOL_SWITCH_WAIT_S 再判
+                first = switch.setdefault("since", rt.clock())
+                if rt.clock() - first < IDOL_SWITCH_WAIT_S:
+                    return None
                 raise ResumeBlocked("第 1 步弹「プロデュースアイドル変更」，没找到「切り替えない」按钮，不开局")
+            switch.clear()
             logger.info("第 1 步：弹「プロデュースアイドル変更」，点「切り替えない」保留选中的偶像卡")
             dim.clear()  # 弹窗前后的灰不连起来算
             rt.device.tap(*b.rect.center)
@@ -344,6 +353,10 @@ def step1(rt, skin_id: str) -> None:
                 dim["since"] = now
             dim["last"] = now
             if now - dim["since"] >= STEP1_LOCKED_S:
+                if scope:  # N197：记下来，下次同卡同模式在写编成前就停
+                    from hiro.state import idol_locks
+
+                    idol_locks.record(skin_id, scope)
                 raise ResumeBlocked(
                     f"第 1 步「次へ」是灰的：{skin_id} 在这个模式里锁着（偶像卡上有锁图标，要满足出场条件才能选），换一张偶像卡"
                 )
@@ -353,12 +366,14 @@ def step1(rt, skin_id: str) -> None:
         return None
 
     dim: dict = {}
+    switch: dict = {}  # 「プロデュースアイドル変更」第一次认出（按钮还没出来）的时刻
     rt.drive(next_step, STEP_TIMEOUT, "第 1 步点次へ")
 
 
 # 第 1 步点「次へ」后可能弹：「新しく切り替え可能なプロデュースアイドルを入手しています。切り替えますか？」
 # （拿到同一偶像的另一版卡后第一次培育她时，Mac 11-24 18:27 藤田ことね）。开局方案是按选中的这张卡出的，一律点「切り替えない」。
 IDOL_SWITCH_TITLE = "プロデュースアイドル変更"
+IDOL_SWITCH_WAIT_S = 4.0  # 认出这个弹框后，底部按钮（滑入动画）最多等这么久再判「没找到切り替えない」
 IDOL_SWITCH_ASK = "切り替えますか"  # 正文「新しく切り替え可能な…切り替えますか？」
 
 
@@ -459,11 +474,31 @@ def step2(
     def next_step(f):
         if nav.find(f, "Produce.TextStepIndicator3") is not None:
             return True
+        if nav.find(f, "Produce.TextRentAvailable") is not None and _rent_tip_is_memory(f):
+            # N207：第 2 步点次へ后页面换得慢（Windows 9 秒），过了 STEP1_RETAP_S 又点一下，落在第 3 步的次へ上，
+            # 弹出回忆的「レンタル可能（レンタルメモリーを編成せず…）」→ 已经到第 3 步：点キャンセル关掉，回忆核对交给 step3。
+            # 框里读不到「メモリー」（比如是支援卡的租借提示）就不当成已翻页，照原来等第 3 步指示器
+            if (b := _dialog_cancel(f)) is not None:
+                logger.info("第 2 步：次へ 多点了一下，第 3 步弹了「レンタル可能」，点キャンセル %s", b)
+                rt.device.tap(*b)
+                return True
+            return None
         if (m := _next_enabled(f, "Produce.Step2.ButtonNext")) is not None:
             _tap_next_once(rt, f, "Produce.TextStepIndicator2", m, 2)
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ")
+
+
+def _rent_tip_is_memory(f) -> bool:
+    """「レンタル可能」框说的是回忆（「メモリーレンタル回数」「レンタルメモリーを編成せず」），不是支援卡。"""
+    return any("メモリー" in t.text for t in f.texts if 800 < t.rect.center.y < 1100)
+
+
+def _dialog_cancel(f) -> tuple[int, int] | None:
+    """确认框底部「キャンセル」的位置（OCR 字，同第 3 步「メモリー編成確認」的取法）。"""
+    b = next((t for t in f.texts if "キャンセル" in t.text and t.rect.center.y > 1080), None)
+    return None if b is None else (int(b.rect.center.x), int(b.rect.center.y))
 
 
 # ---------------------------------------------------------------- 第 3 步：回忆编成（同 KAA prepare.step3 + kaa_patches._snap_step3）
@@ -560,12 +595,12 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 # ---------------------------------------------------------------- 串起来
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
-            note_boost: bool = False, pt_boost: bool = False) -> bool:  # fmt: skip
+            note_boost: bool = False, pt_boost: bool = False, scope: str | None = None) -> bool:  # fmt: skip
     """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
     if mode == "qualify":
-        step1(rt, idol)
+        step1(rt, idol, scope=scope)
         step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
         step3(rt, set_no=memory_set, plan=plan)
     else:
@@ -695,7 +730,7 @@ def _new_produce(rt, mode: str, **prep) -> None:
     if mode == "main" and on_start_confirm(rt.screen.shot()):
         # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
         logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
-        if prepare(rt, mode, **prep):
+        if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)
         return
@@ -705,6 +740,6 @@ def _new_produce(rt, mode: str, **prep) -> None:
     if choose_mode(rt, mode) == "started":
         logger.warning("点了「本戦」后画面已经是培育里的页面（本战已经开始，没经过开始确认页）：交给主循环")
         return
-    if prepare(rt, mode, **prep):
+    if prepare(rt, mode, scope="hif", **prep):
         return
     start(rt)

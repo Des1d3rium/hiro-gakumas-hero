@@ -335,28 +335,31 @@ func TestIdolPickerShowsChineseName(t *testing.T) {
 	}
 }
 
-func TestScanIdolsEndReloadsList(t *testing.T) {
-	h, p := host(), New()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
-	if err := tt.Click("初"); err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, c := range h.Calls {
-		if strings.Join(c, " ") == "info idols" {
-			n++
-		}
-	}
-	p.OnJobEnd(h, "J1", &plugin.JobView{Job: &plugin.Job{ID: "J1", Kind: "scan-idols"}, State: "done"})
-	tt.Frame()
-	m := 0
-	for _, c := range h.Calls {
-		if strings.Join(c, " ") == "info idols" {
-			m++
-		}
-	}
-	if m != n+1 {
-		t.Errorf("扫完偶像卡没重读列表：%d → %d", n, m)
+// 扫完偶像卡、一键全收集（也扫偶像卡）结束：偶像列表都要重读（12-03 群友：全收集后开局页还是扫描前的空列表）
+func TestIdolScanJobsEndReloadList(t *testing.T) {
+	for _, kind := range []string{"scan-idols", "collect-all"} {
+		t.Run(kind, func(t *testing.T) {
+			h, p := host(), New()
+			tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+			if err := tt.Click("初"); err != nil {
+				t.Fatal(err)
+			}
+			count := func() int {
+				n := 0
+				for _, c := range h.Calls {
+					if strings.Join(c, " ") == "info idols" {
+						n++
+					}
+				}
+				return n
+			}
+			n := count()
+			p.OnJobEnd(h, "J1", &plugin.JobView{Job: &plugin.Job{ID: "J1", Kind: kind}, State: "done"})
+			tt.Frame()
+			if m := count(); m != n+1 {
+				t.Errorf("%s 结束没重读偶像列表：%d → %d", kind, n, m)
+			}
+		})
 	}
 }
 

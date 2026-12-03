@@ -188,6 +188,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | `HIRO_SUPPORT_SET` / `HIRO_MEMORY_SET` | 游戏里的编成号。没设、也没有开局编成方案时，在碰游戏前退出（码 2）。写 `auto` 等于游戏里的「おまかせ」，支援卡会直接确认列表第一张租借卡，只在你明确想这样时用 |
 | `HIRO_MEMORY_CARDS` | 回忆编成带进培育的技能卡 ID（逗号分隔）。决策器把它们算作已有，三选一里不再找；不设时用开局编成方案里的，都没有就当空。手动设编成号时记得一起设 |
 | `HIRO_FORMATION_PLAN` | 开局编成方案文件，默认 `conf/formation-plan.json`；`off` = 不读。见 [docs/formation-plan.md](docs/formation-plan.md) |
+| `HIRO_SCHEDULE_TEMPLATES` | 日程模板（选行动页每天 / 每周做什么，H.I.F / 初 / N.I.A 都能写，可按模式、难度、培育方针、角色、偶像卡分层覆盖）：缺省读 `HIRO_HOME/schedule-templates.json`（有才用），这个变量指定文件（多个用路径分隔符连起来，后面的优先），`off` = 只用内置的もりし模板（`hiro/defaults/schedule_templates.json`）。`rule` 直接执行、`hint` 交给 LLM 参考，都只在合法选项里选，不合法交回内置。没有使用者模板时和原来完全一样。`hiro schedule show / check / init`，见 [docs/schedule-templates.md](docs/schedule-templates.md) |
 | `HIRO_LLM` | LLM，如 `claude:sonnet`（默认，走 `claude -p`）、`codex[:<model>]`（走 OpenAI Codex CLI 的 `codex exec`，用 ChatGPT 账号登录，不要 API key；Windows 上能自动找到 Codex 应用自带的 `codex.exe`，或用 `HIRO_CODEX_BIN` 指定）、`openai:<model>`（OpenAI 兼容）。`--no-llm` 只用规则。需要代理的网络给进程设 `HTTPS_PROXY` |
 | `HIRO_KAA_GAME_DATA` | 识别用的游戏原图目录（`skill_cards/`、`idol_cards/`、`drinks/`，`tools/assets/game_images.py` 下载），默认 `resources/game_data`；名字沿用 KAA 时期的 |
 | `HIRO_MASTER_DB` | 主数据库路径：缺省 `cache/master/game.db`（`python -m hiro.state.master_db` 从模拟器主数据生成，模拟器主数据换提交自动重建；桌面版装的是 `HIRO_HOME/master/<提交>/game.db`，`hiro data update` 生成）；指向一份已有的库时原样用、不重建 |

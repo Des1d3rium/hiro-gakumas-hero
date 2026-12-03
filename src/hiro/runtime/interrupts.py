@@ -651,6 +651,28 @@ def legend_card_confirm(frame, rt) -> str | None:
     return "レジェンドスキルカード獲得確認：点「決定」（程序自己选的卡）"
 
 
+RETRY_END_TITLE = "再挑戦確認"
+RETRY_END_ASK = "本当に終了"  # 「再挑戦が可能ですが本当に終了しますか？」
+
+
+def retry_end_confirm(frame, rt) -> str | None:
+    """「再挑戦確認：再挑戦が可能ですが本当に終了しますか？プロデュース終了を選択した場合は失敗となります」（不合格后程序没再挑戦、
+    点了次へ）：选「プロデュース終了」这局就失败结束，不替用户选，停下写明。N199（12-03 Mac 藤田ことね N.I.A MASTER）：原来
+    没有处理器，「DIALOG 页 16s 认不出」停机，看不出是要决定结束还是再挑戦。用券的再挑戦确认框（再挑戦チケットを消費して…）不归这里。"""
+    if not frame.has_dialog:
+        return None
+    title = str((frame.dialog or {}).get("title") or "")
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if RETRY_END_TITLE not in title and not any(RETRY_END_TITLE in t for t in texts):
+        return None
+    if not any(RETRY_END_ASK in t for t in texts):
+        return None
+    raise ResumeBlocked(
+        "试镜不合格后弹「再挑戦確認」（再挑戦が可能ですが本当に終了しますか）：程序没有再挑戦（次数到上限 / 关了自动再挑戦 / "
+        "只剩要花ジュエル的次数），选「プロデュース終了」这局就算失败，不替你选；要再挑戦就点「再挑戦」后让我继续"
+    )
+
+
 TAP_NEXT = "TAPで次へ"
 TAP_NEXT_BLOCK = ("キャンセル", "購入", "ジュエル", "破棄", "削除")
 
@@ -722,6 +744,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     decision_confirm,
     support_event_effect,
     legend_card_confirm,
+    retry_end_confirm,
     tap_next_dialog,
     live_resume,
 )
