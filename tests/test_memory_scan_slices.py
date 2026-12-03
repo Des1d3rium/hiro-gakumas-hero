@@ -303,3 +303,62 @@ def test_left_picker_before_writing_ignores_stale_slice_file(fakes, tmp_path, mo
     monkeypatch.setattr(memory_picker, "scan", leaving_scan)
     out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None)
     assert out["slices"][0]["entries"] == [] and out["left_picker"]
+
+
+# ---- 低等级账号（设计 2026-12-03 low-level-account-fallback 5.1）
+
+
+def test_split_locked_skips_slices_of_locked_modes():
+    from hiro import memory_scan
+
+    arch = {"modes": {"hif": {"state": "locked", "hint": "親愛度Lv27で解放"}}}
+    keys = ["sense:hajime", "sense:hif", "logic:nia", "logic:hif"]
+    scan, skipped = memory_scan.split_locked(keys, arch)
+    assert scan == ["sense:hajime", "logic:nia"]
+    assert skipped == [{"key": "sense:hif", "reason": "locked", "hint": "親愛度Lv27で解放"},
+                       {"key": "logic:hif", "reason": "locked", "hint": "親愛度Lv27で解放"}]  # fmt: skip
+
+
+def test_pick_empty_set_ignores_locked_modes():
+    from hiro import memory_scan
+
+    rows = [
+        {"mode": "hif", "kind": "memory", "set": 19, "filled": 0},
+        {"mode": "nia", "kind": "memory", "set": 3, "filled": 2},
+    ]
+    arch = {"modes": {"hif": {"state": "locked", "hint": "x"}}}
+    assert memory_scan.pick_empty_set(rows, "hajime") == ("hif", 19)  # 不看档案：H.I.F 19 号是空的
+    assert memory_scan.pick_empty_set(rows, "hajime", arch) is None  # H.I.F 锁着：不挑它，从当前编成进
+
+
+def test_import_records_locked_slices_as_complete_empty(tmp_path, monkeypatch):
+    """终审 Important 2：没解锁模式的片在下游（覆盖率、出方案、开局补扫）不能当成「没扫过」：记成全读、0 份。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    open_store().save_unlocks({"modes": {"hif": {"state": "locked", "hint": "x"}}})  # 扫描时按档案跳过：档案里是锁着的
+    inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"}]}
+    got = import_inventory("memories", inv, source="t")
+    assert got["skipped"] == ["sense:hif"]
+    cov = open_store().slice_coverage()
+    assert cov["sense:hif"]["complete"] and cov["sense:hif"]["mode"] == "full"
+    assert cov["sense:hif"]["context"].get("locked_skip") is True  # 模式解锁时据此清掉
+
+
+def test_locked_skip_import_rechecks_archive_and_keeps_entries(tmp_path, monkeypatch):
+    """#371 CodeRabbit：锁住跳过的片入库前复查——档案里那个模式已开放就不写空片；已有条目的片不被空片覆盖。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    st = open_store()
+    st.save_unlocks({"modes": {"hif": {"state": "open", "hint": None}, "nia": {"state": "locked", "hint": "x"}}})
+    entry = {"card": {"card_id": "c-1", "upgrade": 0}, "stats": {}}
+    st.save_slice("common:nia", [entry], mode="full", complete=True, context={}, scanned_at="2026-12-01 00:00:00")
+    inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"},
+                                                    {"key": "common:nia", "reason": "locked", "hint": "x"}]}  # fmt: skip
+    import_inventory("memories", inv, source="t")
+    cov = open_store().slice_coverage()
+    assert "sense:hif" not in cov  # 档案里 H.I.F 已开放：不写空片
+    assert cov["common:nia"]["count"] == 1  # 已有条目：不覆盖
