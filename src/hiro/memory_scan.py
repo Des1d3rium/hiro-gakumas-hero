@@ -303,15 +303,15 @@ def main():
     filter_error = None  # 按片扫描设筛选出错的原因（N43）
     keep_scene = False  # 编成可能被改了：保留现场给人核对，收尾不再点
     left: str | None = None  # 进了回忆详情页退不回（LeftPicker，#255）：停下的原因；收尾同样不再点
+    from hiro.state import unlocks
+
+    arch = unlocks.load()  # 开放档案（低等级账号设计 5.1）：没解锁模式的片不扫、不挑那里的空编成
     try:
         if args.from_home:
             from hiro.produce import formation_menu
             from hiro.produce.memory_picker import picker_open
 
             rows = _formation_rows()
-            from hiro.state import unlocks
-
-            arch = unlocks.load()
             where = formation_menu.open_picker(
                 formation_menu.tool_device(d),
                 "memory",
