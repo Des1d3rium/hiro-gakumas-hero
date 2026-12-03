@@ -37,6 +37,10 @@ if (-not (Test-Path $Py)) {
 $Extras = if ($env:HIRO_SETUP_EXTRAS) { $env:HIRO_SETUP_EXTRAS } else { "dev,play" }
 Step "2/6 安装本仓库（.[$Extras]）"
 uv pip install --python $Py -e ".[$Extras]"
+# DMM 截图的 WGC 后端（HIRO_DMM_CAPTURE=wgc，缺省关，N191）：开关打开时才装（版本同 pyproject 的 wgc 组）。
+# --no-deps：windows-capture 声明依赖完整版 opencv-python，和基础依赖的 opencv-python-headless 是同一个 cv2 包，两个都装会互相覆盖、
+# 卸掉任一个 cv2 就坏；numpy / cv2 基础依赖里已经有（12-03 实测只装 headless 时 windows_capture 照常导入、截图）
+if ($env:HIRO_DMM_CAPTURE -eq "wgc") { uv pip install --python $Py -q --no-deps "windows-capture>=2.0.1,<3" }
 if ($LASTEXITCODE) { throw "安装失败" }
 # 文字识别：Windows 优先装 SIMD OCR（PP-OCRv6 small，约 26 MB + .NET 10 Runtime），成功时不再预装 RapidOCR（省 ~33 MB）。
 # 仅在 SIMD 装不上、显式 -NoSimd（非桌面版按需模式）或显式 -OcrDevice dml/auto 时按需安装 RapidOCR。

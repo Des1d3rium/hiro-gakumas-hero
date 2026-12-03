@@ -49,6 +49,12 @@ bench = [
     "onnxruntime",
 ]
 
+# DMM 版截图的 Windows.Graphics.Capture 后端（HIRO_DMM_CAPTURE=wgc，缺省关，N191）：只在 Windows 装；setup 时设了 HIRO_DMM_CAPTURE=wgc 才装。
+# setup.ps1 用 --no-deps 装这一个包：它声明依赖完整版 opencv-python，和基础依赖的 opencv-python-headless 冲突（同一个 cv2）
+wgc = [
+    "windows-capture>=2.0.1,<3; sys_platform == 'win32'",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

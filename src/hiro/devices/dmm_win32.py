@@ -5,6 +5,8 @@
     printwindow  缺省。PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)，和 KAA 现在的 DMM 截图同一种，窗口不用在前台。
                  游戏以管理员运行，hiro 也要以管理员跑（点击本来就要），2026-11-11 管理员下约 0.19 秒一张。
     gdi          BitBlt 窗口 DC。2026-11-11 普通权限实测约 11 ms 一张、画面正常；窗口被挡住 / 挪出屏幕的部分截不到，先作实验选项。
+    wgc          Windows.Graphics.Capture（hiro.devices.wgc_capture，N191，缺省关）：DWM 出帧、不经游戏窗口线程，游戏「応答なし」时
+                 截图不跟着卡；遮挡 / 部分出屏也截得到。要装 wgc 可选组（windows-capture）。
 点击 / 滑动：DMM 版游戏认的是真实光标位置。做法同 KAA（SendMessageImpl）：等光标停稳 → 把窗口挪到「目标点落在光标下」→
     PostMessage 发鼠标消息，不动真实鼠标。滑动到终点原地停 hold 秒再松手（列表不按松手速度惯性多滑，原 hiro.loop.win_desktop 的做法）。
     读光标报「拒绝访问」（UAC / 锁屏 / 远程切桌面）时等桌面恢复再做这一下，最多 hiro.devices.desktop.DESKTOP_WAIT_S 秒。
@@ -31,7 +33,7 @@ from .base import DeviceGone, DeviceUnavailable, LogicalScreen, settled_frame
 
 WINDOW_TITLE = "gakumas"
 WINDOW_CLASS = "UnityWndClass"
-CAPTURES = ("printwindow", "gdi")
+CAPTURES = ("printwindow", "gdi", "wgc")
 SWIPE_FPS = 60
 CURSOR_IDLE_SPEED = 50  # 像素 / 秒：光标比这慢就算停稳（同 KAA）
 CURSOR_SAMPLE_S = 0.05
@@ -63,6 +65,7 @@ class Win32:
     _wt: Any
     user32: Any
     gdi32: Any
+    _wgc: Any = None  # HIRO_DMM_CAPTURE=wgc 时第一次截图才建（hiro.devices.wgc_capture.WgcCapturer）
 
     def __init__(self) -> None:
         if not sys.platform.startswith("win"):  # 不写 != "win32"：类型检查按 Linux 分析时会把后面整段当成走不到
@@ -157,8 +160,23 @@ class Win32:
         if not self.user32.PostMessageW(hwnd, msg, wparam, lparam):
             raise self._err("PostMessage")
 
+    def frame_bounds(self, hwnd: int) -> tuple[int, int, int, int]:
+        """窗口可见边框（DWMWA_EXTENDED_FRAME_BOUNDS，不含看不见的缩放边）：WGC 出的整窗画面就是这块。"""
+        r = self._wt.RECT()
+        dwm = getattr(self._ct, "WinDLL")("dwmapi")  # noqa: B009  同 __init__：按名字取
+        if dwm.DwmGetWindowAttribute(self._wt.HWND(hwnd), 9, self._ct.byref(r), self._ct.sizeof(r)) != 0:
+            left, top, w, h = self.window_rect(hwnd)
+            return left, top, left + w, top + h
+        return r.left, r.top, r.right, r.bottom
+
     def capture(self, hwnd: int, method: str) -> np.ndarray:
-        """客户区截图（BGR）。printwindow / gdi。"""
+        """客户区截图（BGR）。printwindow / gdi / wgc。"""
+        if method == "wgc":
+            if self._wgc is None:
+                from .wgc_capture import WgcCapturer
+
+                self._wgc = WgcCapturer(self)
+            return self._wgc.grab(hwnd)
         import cv2
 
         ct, u, g = self._ct, self.user32, self.gdi32
