@@ -96,7 +96,7 @@ def test_run_hif_always_runs_new_runtime_without_kaa(monkeypatch, tmp_path):
     assert not hasattr(rh, "init_kaa") and not hasattr(rh, "HiroController")
 
 
-def _run_with(monkeypatch, new_effects, run_effects, command="new"):
+def _run_with(monkeypatch, new_effects, run_effects, command="new", mode="qualify", sets=(4, 5)):
     """play.run 的外壳：设备 / Runtime / 开局 / 续跑 / 主循环都换成替身，按给定顺序抛 DateChanged 或正常返回。"""
     from hiro import formation_env
     from hiro.devices import active
@@ -114,19 +114,20 @@ def _run_with(monkeypatch, new_effects, run_effects, command="new"):
         return f
 
     monkeypatch.setattr(formation_env, "apply_formation_plan", lambda idol: None)
-    monkeypatch.setattr(formation_env, "SUPPORT_SET", 4)
-    monkeypatch.setattr(formation_env, "MEMORY_SET", 5)
+    monkeypatch.setattr(formation_env, "SUPPORT_SET", sets[0])
+    monkeypatch.setattr(formation_env, "MEMORY_SET", sets[1])
     monkeypatch.setattr(
         "hiro.devices.open_device", lambda: NS(connect=lambda: None, close=lambda: calls.append("close"))
     )
-    rt = NS(run=effect(list(run_effects), "run"))
+    rt = NS(run=effect(list(run_effects), "run"), screen=NS(shot=lambda: None))
+    monkeypatch.setattr(opening, "on_start_confirm", lambda f: False)
     monkeypatch.setattr(play, "build", lambda args, session, device: (None, rt))
     monkeypatch.setattr(active, "use", lambda r: None)
     monkeypatch.setattr(opening, "new_produce", effect(list(new_effects), "new"))
     monkeypatch.setattr(finish, "finish_produce_end", lambda rt, go_home=False: None)
     monkeypatch.setattr(finish, "resume_produce", lambda rt: calls.append("resume"))
     monkeypatch.setattr(play, "recover_date_change", lambda rt, session: calls.append("recover"))
-    args = NS(command=command, idol="i", mode="qualify", main_attr="Da", expect_memory="")
+    args = NS(command=command, idol="i", mode=mode, main_attr="Da", expect_memory="")
     return play.run(args, NS()), calls
 
 
@@ -143,6 +144,19 @@ def test_date_change_during_play_resumes(monkeypatch):
 def test_too_many_date_changes_stop(monkeypatch):
     code, calls = _run_with(monkeypatch, ["ok"], ["date", "date", "date"])
     assert code == 3 and calls.count("recover") == play.MAX_DATE_CHANGES and calls[-1] == "close"
+
+
+def test_main_new_without_formation_sets_starts(monkeypatch):
+    """只开 H.I.F 本战（群友 12-03 群反馈）：本战不走编成步骤、用选拔得到的回忆，没有支援卡 / 回忆编成号也照常开局；
+    原来一律要编成号，没有开局编成方案时任务一启动就退出码 2（界面上看就是点了开始没反应）。"""
+    code, calls = _run_with(monkeypatch, ["ok"], ["ok"], mode="main", sets=(None, None))
+    assert code == 0 and calls == ["new", "run", "close"]
+
+
+def test_qualify_new_without_formation_sets_refuses(monkeypatch):
+    """选拔要编成步骤：没有编成号照旧碰游戏前就退出（码 2）。"""
+    code, calls = _run_with(monkeypatch, ["ok"], ["ok"], mode="qualify", sets=(None, 5))
+    assert code == 2 and calls == []
 
 
 def test_quick_pages_tap_through_or_wait(monkeypatch):
