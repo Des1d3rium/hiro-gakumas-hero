@@ -719,7 +719,10 @@ def _account_info(home: Path) -> tuple[str | None, float | None]:
         from hiro.cli.store import Store
 
         st = Store(db)
-        return st.current_account(), st.account_switched_at()
+        try:
+            return st.current_account(), st.account_switched_at()
+        finally:
+            st.db.close()  # 同 idol_locks.current_account：Windows 上连接不关会占住库文件
     except Exception:  # noqa: BLE001  信息库坏了不该让开任务失败
         return None, None
 
@@ -749,7 +752,8 @@ def resume_chain(
             continue
         prev = j
         break
-    if prev is not None and switched_at is not None:
+    if prev is not None and switched_at is not None and not prev.get("account"):
+        # 切换时间只用来挡没记账号的老任务：记了账号的上面已按账号比过（A→B→A 切回来，A 自己那局照样接，#370 审查）
         ended = float(prev.get("ended_at") or prev.get("started_at") or 0)
         if ended < switched_at:
             logger.info("续打：任务 %s 在切换账号之前就停了，不接", prev.get("id"))

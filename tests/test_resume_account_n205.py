@@ -51,6 +51,15 @@ def test_resume_skips_job_ended_before_account_switch(tmp_path):
     assert out == {}
 
 
+def test_resume_same_account_after_switching_away_and_back(tmp_path):
+    """A 打的局停下后切到 B、又切回 A（切换时间更新为现在）：A 自己记了账号的那局照样接，不被切换时间挡掉。"""
+    _job(tmp_path, "20261203-100000-aaaa", "hajime", {"idol": FKTN}, "stopped", ended=time.time() - 3600,
+         account="ZXCV9012")  # fmt: skip
+    out = jobs.resume_chain(jobs.jobs_dir(tmp_path), tmp_path / "work" / "traces", "hajime", {"command": "resume"},
+                            account="ZXCV9012", switched_at=time.time() - 60)  # fmt: skip
+    assert out["trace"] == "20261203-100000-aaaa-r1" and out["idol"] == FKTN
+
+
 def test_switch_account_records_time_only_on_real_switch(tmp_path):
     st = Store(tmp_path / "hiro.db")
     st.switch_account("QWER5678")  # 第一次识别：不算切换
