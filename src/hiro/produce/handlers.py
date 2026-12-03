@@ -110,6 +110,7 @@ def make_handlers(core) -> dict[str, Callable]:
         if not any(_in_ongoing_box(t, area) and _is_ongoing_text(t.text) for t in frame.texts):
             return STAY
         gate["exam_done"] = False
+        left_action_select()
         logger.warning("培育中回到了首页（通信错误重连 / 游戏重新加载）：点「%s」接着打", ONGOING)
         finish.resume_produce(rt)
         return DONE
