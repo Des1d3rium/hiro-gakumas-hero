@@ -62,3 +62,36 @@ def test_start_failure_is_announced(capsys):
     out = capsys.readouterr().out
     assert "⚠" in out and "TowerGnrpa" in out and "第 21 层" in out and "uinet" in out
     assert advisor.START_FAILURES and "编成里没有偶像卡" in advisor.START_FAILURES[0]
+
+
+def test_resolve_prefers_exact_title_then_reconciles_with_deck(master):
+    exact, how = tower_play.resolve_idol_card("Howling over the World", "kllj", None)
+    assert exact == "i_card-kllj-3-012" and how == "卡名"
+    fuzzy, how = tower_play.resolve_idol_card("HowIing over the WorId", "kllj", ["p_card-02-ido-3_132"])
+    assert fuzzy == "i_card-kllj-3-012" and "对得上" in how
+    # 卡名相似指向别的卡、专属卡指向 3-012：信专属卡
+    card, how = tower_play.resolve_idol_card("Atmospher", "kllj", ["p_card-02-ido-3_132"])
+    assert card == "i_card-kllj-3-012" and "按专属卡" in how
+    assert tower_play.resolve_idol_card("全然違う", "kllj", None) == (None, "认不出")
+
+
+def test_conflicting_deck_origins_are_ignored(monkeypatch):
+    from hiro import master as m
+
+    origin = {"a": "i_card-kllj-3-012", "b": "i_card-kllj-3-015"}
+    monkeypatch.setattr(
+        m, "rows", lambda sql, *args: [(origin[args[0]],)] if "originIdolCardId" in sql and args[0] in origin else []
+    )
+    assert tower_play.idol_card_from_deck(["a", "b"], "kllj") is None
+
+
+def test_announce_survives_broken_stdout(monkeypatch):
+    import builtins
+
+    from hiro.bench_bridge import advisor
+
+    def boom(*a, **k):
+        raise OSError("pipe closed")
+
+    monkeypatch.setattr(builtins, "print", boom)
+    advisor.announce_start_failure("偶像之路", "TowerGnrpa", "x")  # 不抛

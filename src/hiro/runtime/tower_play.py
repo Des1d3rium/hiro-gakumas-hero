@@ -97,17 +97,41 @@ def idol_card_id(title: str | None, code: str | None) -> str | None:
 
 
 def idol_card_from_deck(cards: list | None, code: str | None) -> str | None:
-    """牌组里这个偶像的专属技能卡（主数据 ProduceCard.originIdolCardId）→ 偶像卡 id；没有 / 对不上偶像代号返回 None（N196 兜底）。"""
+    """牌组里这个偶像的专属技能卡（主数据 ProduceCard.originIdolCardId）→ 偶像卡 id（N196 兜底）。
+    没有、对不上偶像代号、或指向这个偶像的不止一张偶像卡（证据互相冲突）都返回 None。"""
     from hiro import master
 
     if not cards or not code:
         return None
+    found: set[str] = set()
     for entry in cards:
         cid = str(entry).split("+", 1)[0]
         row = next(iter(master.rows("SELECT DISTINCT originIdolCardId FROM ProduceCard WHERE id = ?", cid)), None)
         if row and row[0] and f"-{code}-" in str(row[0]):
-            return str(row[0])
-    return None
+            found.add(str(row[0]))
+    return found.pop() if len(found) == 1 else None
+
+
+def resolve_idol_card(title: str | None, code: str | None, cards: list | None) -> tuple[str | None, str]:
+    """编成页的偶像卡：卡名一字不差最可信；卡名只是相似（规整 / 相似度）时要和牌组专属卡对得上，对不上信专属卡
+    （主数据关系比 OCR 相似度可靠）；只有一边就用那一边。返回 (偶像卡 id, 怎么认的)（CodeRabbit #346）。"""
+    from hiro import master
+
+    if title and code:
+        row = next(
+            iter(master.rows("SELECT id FROM IdolCard WHERE name = ? AND characterId = ?", title.strip(), code)), None
+        )
+        if row:
+            return row[0], "卡名"
+    fuzzy = idol_card_id(title, code)
+    deck = idol_card_from_deck(cards, code)
+    if fuzzy and deck and fuzzy != deck:
+        return deck, f"卡名相似认成 {fuzzy}，牌组专属卡指向 {deck}，按专属卡"
+    if fuzzy:
+        return fuzzy, "卡名相似" + ("（牌组专属卡对得上）" if deck else "")
+    if deck:
+        return deck, "牌组专属卡"
+    return None, "认不出"
 
 
 def loadout(fields: dict, tower_id: str | None, layer: int | None) -> dict:
@@ -399,9 +423,9 @@ class TowerPlay:
         tower_id = f"{TOWER_NO}-{code}" if (code := idol_code(self.idol_name)) else None
         self.run.tower_id = tower_id
         p1 = dict(p1 or {})
-        card = idol_card_id(p1.get("idol_card_title"), code)
-        if card is None and (card := idol_card_from_deck((self.deck or {}).get("cards"), code)) is not None:
-            logger.info("偶像之路编成：卡名「%s」认不出，按牌组里的专属卡认成 %s", p1.get("idol_card_title"), card)
+        card, how = resolve_idol_card(p1.get("idol_card_title"), code, (self.deck or {}).get("cards"))
+        if card is not None and how != "卡名":
+            logger.info("偶像之路编成：卡名读成「%s」，%s → %s", p1.get("idol_card_title"), how, card)
         if card is None:
             logger.warning(
                 "偶像之路编成：认不出偶像卡（卡名读成「%s」，偶像 %s，牌组里也没有专属卡），出牌搜索开不了局、会退回 uinet",
@@ -793,7 +817,10 @@ def run(args) -> int:
         from hiro.bench_bridge.advisor import START_FAILURES
 
         for line in dict.fromkeys(START_FAILURES):  # N196：搜索开局失败任务结束时再列一遍，不只留在中间的日志里
-            print(f"⚠ 出牌搜索没用上：{line}")
+            try:  # 写不出去也不能盖掉这一段的退出结果（CodeRabbit #346）
+                print(f"⚠ 出牌搜索没用上：{line}")
+            except (OSError, ValueError):
+                logger.warning("出牌搜索没用上：%s", line)
 
 
 def main(argv=None) -> int:

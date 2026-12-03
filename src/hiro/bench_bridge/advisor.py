@@ -489,7 +489,10 @@ def announce_start_failure(label: str, algo: str, why: str) -> None:
     """出牌搜索开局失败、这一场退回 uinet：打一行显眼的提示（进任务日志、驾驶舱看得到），记下来任务结束时再列（N196）。"""
     line = f"{label}：{algo} 开局失败，这一场出牌改用 uinet（{why}）"
     START_FAILURES.append(line)
-    print(f"⚠ {line}", flush=True)
+    try:  # 提示写不出去（输出管道断了等）不能打断出牌兜底（CodeRabbit #346）
+        print(f"⚠ {line}", flush=True)
+    except (OSError, ValueError):
+        logger.warning("%s", line)
 
 
 class _Waiting(Exception):
@@ -790,6 +793,9 @@ class BenchAdvisor:
                 self._tower_algos[spec] = got
             if isinstance(got, str):
                 self.round_note = f"{what}指定算法 {spec} 加载失败（{got}）"
+                announce_start_failure(
+                    self.label or what, spec.split(":")[-1], f"加载失败：{got}"
+                )  # N196：同开局失败一样显眼
             else:
                 self.round_algo, self.round_name = got, spec.split(":")[-1] if ":" in spec else spec
                 logger.info("[%s] %s出牌：%s", self.label, what, spec)
