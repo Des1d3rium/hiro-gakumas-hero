@@ -346,6 +346,134 @@ def test_background_game_is_not_touched():
     assert api.releases == 0
 
 
+class CoveredWin32(FakeWin32):
+    """游戏被初星助手窗口盖住；raise_no_activate 能否把游戏提到助手上面由 can_raise 决定。"""
+
+    def __init__(self, can_raise=True):
+        super().__init__()
+        self.covered = True
+        self.can_raise = can_raise
+        self.raises = 0
+
+    def covering_helper(self, hwnd):
+        return 777 if self.covered else None
+
+    def raise_no_activate(self, hwnd):
+        self.raises += 1
+        if self.can_raise:
+            self.covered = False
+
+
+def test_game_covered_by_helper_is_raised_without_activation():
+    """N189（12-03 Windows）：最大化的初星助手盖住游戏时游戏偶发「応答なし」（N181），把游戏切成前台又会让点击变长按（N185），
+    任务进程还交不出前台。点之前若助手盖着游戏，把游戏在 Z 序上提到助手上面（不激活、不挪光标、不改助手大小）。"""
+    api = CoveredWin32()
+    dev = device(api)
+    dev.connect()
+    api.posted = []
+    dev.tap(360, 640)
+    assert api.raises == 1 and not api.covered
+    assert [m for m, _, _ in api.posted] == [WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP]
+    dev.tap(360, 640)
+    assert api.raises == 1  # 不再被盖住：不重复提
+
+
+def test_helper_still_covering_warns_once_and_taps(caplog):
+    api = CoveredWin32(can_raise=False)
+    dev = device(api)
+    dev.connect()
+    with caplog.at_level("WARNING"):
+        dev.tap(360, 640)
+        dev.tap(360, 640)
+    warns = [r for r in caplog.records if "盖住了游戏" in r.getMessage()]
+    assert len(warns) == 1 and "缩小" in warns[0].getMessage()
+    assert api.posted[-1][0] == WM_LBUTTONUP  # 照常点
+
+
+def test_fake_without_cover_api_is_not_checked():
+    api = FakeWin32()
+    assert not hasattr(api, "covering_helper")
+    device(api).connect()
+
+
+def test_only_our_own_stranded_topmost_is_demoted():
+    """只补自己留下的置顶：我们提过 Z 序、取消没做成时下一次补上；用户自己设的置顶（我们没提过）不动（CodeRabbit #336）。"""
+    api = CoveredWin32()
+    api.topmost, api.demotes, api.demote_works = False, 0, False
+
+    def raise_no_activate(hwnd):
+        api.raises += 1
+        api.covered = False
+        api.topmost = not api.demote_works  # 取消置顶没做成：留着置顶
+
+    def demote(hwnd):
+        api.demotes += 1
+        api.topmost = False
+
+    api.raise_no_activate, api.is_topmost, api.demote = raise_no_activate, (lambda h: api.topmost), demote
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)  # 提了 Z 序，置顶没取消掉
+    assert api.raises == 1 and api.topmost
+    dev.tap(360, 640)  # 下一次先补上
+    assert api.demotes == 1 and not api.topmost
+
+    user = CoveredWin32()
+    user.covered, user.topmost = False, True  # 用户自己设的置顶，我们没提过
+    user.is_topmost, user.demote = (lambda h: user.topmost), (lambda h: setattr(user, "topmost", False))
+    d2 = device(user)
+    d2.connect()
+    d2.tap(360, 640)
+    assert user.topmost  # 不动
+
+
+def test_realigns_after_raise():
+    """提 Z 序时等了一下：按下前重新对齐一次（光标可能动了），点击照常落在目标上。"""
+    api = CoveredWin32()
+    moves = []
+    orig = api.move_window
+    api.move_window = lambda h, x, y, w, hh: (moves.append((x, y)), orig(h, x, y, w, hh))
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)
+    assert len(moves) >= 2  # 对齐两次
+
+
+def test_already_topmost_game_covered_is_warned_not_raised(caplog):
+    """游戏本来就置顶（用户或 PowerToys 设的）又被盖住：不走 TOPMOST→NOTOPMOST（末尾的 NOTOPMOST 会去掉用户的置顶），只警告，置顶原样保留。"""
+    api = CoveredWin32()
+    api.topmost, api.demotes = True, 0
+    api.is_topmost = lambda h: api.topmost
+    api.demote = lambda h: (setattr(api, "demotes", api.demotes + 1), setattr(api, "topmost", False))
+    dev = device(api)
+    dev.connect()
+    with caplog.at_level("WARNING"):
+        dev.tap(360, 640)
+        dev.tap(360, 640)
+    assert api.raises == 0 and api.demotes == 0 and api.topmost
+    assert not dev._promoted
+    warns = [r for r in caplog.records if "盖住了游戏" in r.getMessage()]
+    assert len(warns) == 1
+    assert api.posted[-1][0] == WM_LBUTTONUP  # 照常点
+
+
+def test_failed_raise_cools_down_instead_of_retrying_every_click(monkeypatch):
+    """提不上去后冷却：COVER_WARN_EVERY_S 内不再重试提 Z 序（不再多等 0.05s、不再对齐），过了冷却再试一次。"""
+    from hiro.devices import dmm_win32
+
+    now = [1000.0]
+    monkeypatch.setattr(dmm_win32.time, "monotonic", lambda: now[0])
+    api = CoveredWin32(can_raise=False)
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)
+    dev.tap(360, 640)
+    assert api.raises == 1
+    now[0] += dmm_win32.COVER_WARN_EVERY_S + 1
+    dev.tap(360, 640)
+    assert api.raises == 2
+
+
 class BlockingWin32(FakeWin32):
     """capture 卡在游戏窗口线程上（PrintWindow 发 WM_PRINT 等不到回应），直到 release 被 set。"""
 
