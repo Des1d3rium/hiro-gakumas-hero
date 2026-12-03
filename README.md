@@ -74,7 +74,7 @@
 ## 亮点功能
 
 - **自动培育**：支持 H.I.F、初（REGULAR / PRO / MASTER / LEGEND）、N.I.A（PRO / MASTER）和偶像之路。考试出牌用 Rust 引擎跑 GNRPA 世界采样搜索（退路 UINet / 社区规则），培育决策结合规则、模拟和大模型。
-- **培育策略可定制**：「开局」页可以按场次选快速出牌或搜索出牌；设置页能开全偶像攻略包、调考试未达标时的再挑战次数（只用免费次数和再挑战券）、决定未读剧情和培育结束 LIVE 怎么处理，也可以换成实验性的独立考试引擎。想换掉内置决策的话，育成选择、考试出牌和数据来源都能写成插件，在 `strategy.json` 里按页面、按模式指定（见 [docs/plugins.md](docs/plugins.md)）。插件只能出主意，点击和安全拦截仍由程序把关。
+- **培育策略可定制**：「开局」页可以按场次选快速出牌或搜索出牌；设置页能开全偶像攻略包、调考试未达标时的再挑战次数（只用免费次数和再挑战券）、决定未读剧情和培育结束 LIVE 怎么处理，也可以换成实验性的独立考试引擎。选行动页每天 / 每周做什么可以写成日程模板（JSON，按模式、偶像分层覆盖，能分享，见 [docs/schedule-templates.md](docs/schedule-templates.md)）。想换掉内置决策的话，育成选择、考试出牌和数据来源都能写成插件，在 `strategy.json` 里按页面、按模式指定（见 [docs/plugins.md](docs/plugins.md)）。插件只能出主意，点击和安全拦截仍由程序把关。
 - **页面模式 + AI 助手**：默认是点按钮就能用的页面界面；切到侧栏「AI 助手」也可以直接打字发任务（比如「帮我领日常奖励」「用广打一把 N.I.A」）。动游戏前会出确认卡写清要做什么，不花ジュエル（钻石）、不点破棄（放弃培育）。
 - **本地资料库、用量与扩展**：扫描并检索账号里的支援卡、回忆和偶像卡；按月/日/局统计 Token 用量与预估人民币花费；支持应用内自更新、游戏主数据按表更新，以及从 GitHub 安装外部插件（见 [docs/plugins.md](docs/plugins.md)）。
 - **一键领日常**：支持活动费、礼物、工作派遣、竞赛（可选综合力最低或第 1/2/3 位对手）、金币/体力商店、硬币扭蛋、任务奖励和社团，勾过的选项会记住，默认不花钻石。
@@ -203,7 +203,7 @@ python tools/viewer/build_exam_view.py demo-run --traces examples/traces --out /
 open /tmp/hiro-view/demo-run.html
 ```
 
-开发检查、素材说明与编成方案见 [docs/development.md](docs/development.md)、[docs/assets.md](docs/assets.md)、[docs/formation-plan.md](docs/formation-plan.md) 和 [AGENTS.md](AGENTS.md)。
+开发检查、素材说明与编成方案见 [docs/development.md](docs/development.md)、[docs/assets.md](docs/assets.md)、[docs/formation-plan.md](docs/formation-plan.md)、[docs/schedule-templates.md](docs/schedule-templates.md) 和 [AGENTS.md](AGENTS.md)。
 
 ### 目录结构
 

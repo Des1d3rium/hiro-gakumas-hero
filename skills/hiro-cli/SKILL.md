@@ -125,6 +125,16 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 
 开局前先确认：游戏停在首页；没有别的设备上进行中的培育（那种情况开局确认页绝不按「開始する」，程序会停下来）。
 
+## 日程模板（只读文件，直接执行）
+
+| 命令 | 返回 |
+|---|---|
+| `hiro schedule show --mode <hif.qualify / hajime.pro / nia.master …> [--idol …] [--stamina N --p N]` | 这个模式（和这位偶像）每一天 / 每一周用哪个文件哪一层的哪条模板，规则直接执行还是交给 LLM 参考 |
+| `hiro schedule check [--file …]` | 核对日程模板写得对不对；有问题返回失败并列出每一条 |
+| `hiro schedule init` | 在 `HIRO_HOME` 建一份空的 `schedule-templates.json`（什么都不改）；已有就不动 |
+
+日程模板只在选行动页的合法选项里挑，不合法交回内置规则，不能绕过安全拦截。写法见 `docs/schedule-templates.md`；用户想改日程时帮他写进 `HIRO_HOME/schedule-templates.json`，写完跑 `hiro schedule check`。
+
 ## 看进度、暂停、接手（直接执行）
 
 | 命令 | 用途 |

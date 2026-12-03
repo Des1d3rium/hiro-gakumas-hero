@@ -25,6 +25,7 @@ _MODULES: tuple[str, ...] = (
     "hiro.cli.cmd_storage",
     "hiro.cli.cmd_plugins",
     "hiro.cli.cmd_data",
+    "hiro.cli.cmd_schedule",
 )
 
 

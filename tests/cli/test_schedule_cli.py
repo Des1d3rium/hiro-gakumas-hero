@@ -1,0 +1,116 @@
+"""`hiro schedule show / check / init` 与自检里的「日程模板」一项。"""
+
+from __future__ import annotations
+
+import json
+
+from hiro.state import schedule_templates as stt
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.delenv(stt.ENV, raising=False)
+    stt.reset()
+    yield
+    stt.reset()
+
+
+def _user(hiro_home, data):
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    (hiro_home / stt.USER_FILE).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    stt.reset()
+
+
+def test_show_builtin_hif(run_cli):
+    code, env = run_cli("schedule", "show", "--mode", "hif.qualify", "--stamina", "18")
+    assert code == 0 and env["ok"]
+    d = env["data"]
+    assert d["produce_id"] == "produce-007" and d["user_files"] == []
+    steps = {r["step"]: r for r in d["steps"]}
+    assert len(steps) == 20
+    assert steps[1]["template"] == ["gift"] and steps[1]["exec"] == "rule" and steps[1]["source"] == "内置"
+    assert steps[2]["exec"] == "hint"
+    assert steps[8]["template"] == ["outing"]  # 体力 18 < 21
+    assert steps[7]["template"] is None
+
+
+def test_show_without_condition_values(run_cli):
+    code, env = run_cli("schedule", "show", "--mode", "produce-007")
+    assert code == 0
+    s8 = next(r for r in env["data"]["steps"] if r["step"] == 8)
+    assert s8["template"] is None and "条件判断不了" in s8["text"]
+
+
+def test_show_user_layers_by_idol(run_cli, hiro_home):
+    _user(hiro_home, {"idols": {"shro": {"modes": {"hif.main": {"steps": {"1": "training:main:sp"}}}}}})
+    code, env = run_cli("schedule", "show", "--mode", "hif.main", "--idol", "i_card-skin-shro-3-007")
+    assert code == 0
+    s1 = env["data"]["steps"][0]
+    assert s1["template"] == ["training:main:sp"] and s1["layer"] == "idols.shro · hif.main"
+    code, env = run_cli("schedule", "show", "--mode", "hif.main")
+    assert env["data"]["steps"][0]["template"] == ["class"]
+
+
+def test_show_bad_mode(run_cli):
+    code, env = run_cli("schedule", "show", "--mode", "hif.final")
+    assert code == 2 and env["error"]["code"] == "bad_mode"
+
+
+def test_check_no_user_file(run_cli):
+    code, env = run_cli("schedule", "check")
+    assert code == 0 and env["data"]["valid"] and env["data"]["files"] == []
+
+
+def test_check_reports_problems(run_cli, hiro_home):
+    _user(hiro_home, {"modes": {"hif.qualify": {"steps": {"1": "dance"}}}})
+    code, env = run_cli("schedule", "check")
+    assert code == 1 and env["error"]["code"] == "invalid_template" and "dance" in env["error"]["message"]
+
+
+def test_check_explicit_file_and_example(run_cli, tmp_path):
+    from pathlib import Path
+
+    ex = Path(__file__).resolve().parents[2] / "examples" / "schedule-templates" / "example.json"
+    code, env = run_cli("schedule", "check", "--file", str(ex))
+    assert code == 0 and env["data"]["valid"] and env["data"]["blocks"] >= 5
+    bad = tmp_path / "x.json"
+    bad.write_text("{", encoding="utf-8")
+    code, env = run_cli("schedule", "check", "--file", str(bad))
+    assert code == 1 and "JSON" in env["error"]["message"]
+
+
+def test_init_creates_noop_skeleton(run_cli, hiro_home):
+    code, env = run_cli("schedule", "init")
+    assert code == 0
+    path = hiro_home / stt.USER_FILE
+    assert path.is_file() and env["data"]["path"] == str(path)
+    assert stt.read_file(path).warnings == [] and stt.read_file(path).errors == []
+    # 空模板什么都不改
+    assert stt.resolve("produce-007", 1, stamina=30).builtin
+    code, env = run_cli("schedule", "init")
+    assert code == 1 and env["error"]["code"] == "exists"
+    path.write_text('{"version": 1, "name": "old"}', encoding="utf-8")
+    code, env = run_cli("schedule", "init", "--force")
+    assert code == 0 and json.loads((hiro_home / (stt.USER_FILE + ".bak")).read_text(encoding="utf-8"))["name"] == "old"
+
+
+def test_doctor_item(hiro_home):
+    from hiro.cli.cmd_doctor import _schedule_templates
+
+    assert _schedule_templates() is None
+    _user(hiro_home, {"name": "广专用", "modes": {"hif": {"steps": {"1": "gift"}}}})
+    item = _schedule_templates()
+    assert item["ok"] is True and "广专用" in item["detail"] and item["optional"]
+    _user(hiro_home, {"modes": {"hif": {"steps": {"1": "dance"}}}})
+    item = _schedule_templates()
+    assert item["ok"] is False and "hiro schedule check" in item["next"]
+
+
+def test_commands_registered_read_only():
+    import hiro.cli.main  # noqa: F401
+    from hiro.cli import registry
+
+    for name in ("schedule show", "schedule check", "schedule init"):
+        assert registry.COMMANDS[name].risk is registry.Risk.READ
