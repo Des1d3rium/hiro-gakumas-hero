@@ -50,7 +50,7 @@
 
 前往 [Releases](https://github.com/matto49/hiro-gakumas-hero/releases) 下载最新 `desktop-v*` 安装包（由 GitHub Actions 从源码构建，附 `SHA256SUMS.txt`）：
 
-- **macOS**（Apple 芯片和 Intel 通用）：`chu-xing-zhu-shou-*.dmg`
+- **macOS**（安装包 Apple 芯片和 Intel 通用；玩游戏要 Apple 芯片，PlayCover 只支持 Apple 芯片）：`chu-xing-zhu-shou-*.dmg`
 - **Windows**（64 位）：`chu-xing-zhu-shou-setup-*-amd64.exe`
 
 第一次打开时，向导会带你走完装运行环境、连接游戏、静音、配置模型（如 DeepSeek API Key，也可以选「不使用模型」）和首次扫描库存，不需要敲命令。之后版本更新和游戏主数据更新都可以在设置页直接完成，不用重装。
@@ -127,7 +127,7 @@
 
 | 平台 | 连接方式 | 注意事项 |
 |---|---|---|
-| macOS（Apple Silicon / Intel） | [PlayCover（MaaTools 分支）](https://github.com/hguandl/PlayCover) | 进程内截图和注入触摸，不要求游戏在前台，也不动鼠标。需要在 PlayCover 游戏设置里打开 `maaTools`，**不支持原版 PlayCover** |
+| macOS（Apple Silicon） | [PlayCover（MaaTools 分支）](https://github.com/hguandl/PlayCover) | 进程内截图和注入触摸，不要求游戏在前台，也不动鼠标。需要在 PlayCover 游戏设置里打开 `maaTools`，**不支持原版 PlayCover** |
 | Windows · DMM 版 | Win32 窗口（需管理员权限） | 需使用日文原版客户端（不支持汉化补丁）。DMM 版只认真实光标位置，运行期间请不要移动鼠标 |
 | Windows · MuMu 12 | ADB | 后台运行，不占鼠标；hiro 进程约占 3 GB 内存，建议留足空间 |
 
