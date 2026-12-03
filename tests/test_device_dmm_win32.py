@@ -392,3 +392,25 @@ def test_fake_without_cover_api_is_not_checked():
     api = FakeWin32()
     assert not hasattr(api, "covering_helper")
     device(api).connect()
+
+
+def test_game_left_topmost_is_demoted_on_next_input():
+    """上次取消置顶没做成、游戏一直置顶：下一次点之前先取消（CodeRabbit #336）。"""
+    api = CoveredWin32()
+    api.covered = False
+    api.topmost, api.demotes = True, 0
+
+    def is_topmost(hwnd):
+        return api.topmost
+
+    def demote(hwnd):
+        api.demotes += 1
+        api.topmost = False
+
+    api.is_topmost, api.demote = is_topmost, demote
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)
+    assert api.demotes == 1 and not api.topmost
+    dev.tap(360, 640)
+    assert api.demotes == 1

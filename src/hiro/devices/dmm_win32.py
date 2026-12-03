@@ -137,14 +137,23 @@ class Win32:
             h = u.GetWindow(h, 3)
         return None
 
+    # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS：异步，游戏窗口线程卡住时只是投递、不等它（CodeRabbit #336）
+    _ZORDER_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x4000
+
     def raise_no_activate(self, hwnd: int) -> None:
         """把游戏窗口提到 Z 序最上（非置顶层），不激活、不挪、不改大小。
         先设置顶再取消置顶：12-03 Windows 实测，初星助手是前台窗口时，后台进程直接 SetWindowPos(HWND_TOP) 不生效（游戏照样被盖着），
         HWND_TOPMOST → HWND_NOTOPMOST 能把游戏提到助手上面，前台窗口仍是助手。"""
-        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-        topmost, notopmost = self._ct.c_void_p(-1), self._ct.c_void_p(-2)
-        self.user32.SetWindowPos(hwnd, topmost, 0, 0, 0, 0, flags)
-        self.user32.SetWindowPos(hwnd, notopmost, 0, 0, 0, 0, flags)
+        self.user32.SetWindowPos(hwnd, self._ct.c_void_p(-1), 0, 0, 0, 0, self._ZORDER_FLAGS)
+        self.demote(hwnd)
+
+    def demote(self, hwnd: int) -> None:
+        """取消置顶（HWND_NOTOPMOST）。raise_no_activate 的第二步；上次第二步没做成、游戏一直置顶时也用它补（CodeRabbit #336）。"""
+        self.user32.SetWindowPos(hwnd, self._ct.c_void_p(-2), 0, 0, 0, 0, self._ZORDER_FLAGS)
+
+    def is_topmost(self, hwnd: int) -> bool:
+        """游戏窗口带着置顶（WS_EX_TOPMOST）。"""
+        return bool(self.user32.GetWindowLongW(hwnd, -20) & 0x0008)  # GWL_EXSTYLE
 
     def is_hung(self, hwnd: int) -> bool:
         """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
@@ -334,12 +343,17 @@ class DmmWin32Device:
         """游戏被初星助手窗口盖住就把游戏在 Z 序上提到上面（不激活）；提不上去记警告（每 COVER_WARN_EVERY_S 秒最多一条），照常点。
         不替用户改助手窗口大小、不动光标（N189）。接口没有 covering_helper（测试替身）就不查。"""
         a = self.api()
+        topmost, demote = getattr(a, "is_topmost", None), getattr(a, "demote", None)
+        if topmost is not None and demote is not None and topmost(hwnd):
+            demote(hwnd)  # 上次取消置顶没做成，游戏一直置顶：补上（CodeRabbit #336）
+            logger.info("游戏窗口还带着置顶，已取消")
         covering = getattr(a, "covering_helper", None)
         if covering is None or covering(hwnd) is None:
             return
         raise_ = getattr(a, "raise_no_activate", None)
         if raise_ is not None:
             raise_(hwnd)
+            self._sleep(0.05)  # Z 序改动是异步投递的：等一下再核对
             if covering(hwnd) is None:
                 logger.info("初星助手窗口盖住了游戏，已把游戏提到上面（没有激活游戏）")
                 return
