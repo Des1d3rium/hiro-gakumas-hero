@@ -124,3 +124,17 @@ def test_scan_formations_job_accepts_open(tmp_path):
     k = KINDS["scan-formations"]
     argv = k.argv({"scenario": "open"}, tmp_path)
     assert argv[argv.index("--mode") + 1] == "open" and k.summary({"scenario": "open"}) == "读取所有已开放模式的编成位"
+
+
+def test_survey_modes_menu_unreachable_collapses_to_one_skip():
+    """终审 Important 5 / 设计 8.1-6：编成菜单整个进不去（每个模式都失败）：记一条「编成菜单进不去」，一个模式都没读。"""
+    from hiro.produce.formation_writer import FormationWriteError
+
+    def fn(dev, mode, **kw):
+        raise FormationWriteError("游戏不在首页，也没能自己退回首页：请先回到首页再试")
+
+    out = m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == [] and out["sets"] == []
+    assert out["skipped"] == [
+        {"mode": "all", "reason": "menu", "hint": "游戏不在首页，也没能自己退回首页：请先回到首页再试"}
+    ]

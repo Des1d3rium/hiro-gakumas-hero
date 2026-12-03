@@ -109,6 +109,13 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
         read.append(mode)
         rows += [{**r, "mode": mode} for r in out["sets"]]
         complete = complete and bool(out.get("complete"))
+    failed = [s for s in skipped if s["reason"] == "failed"]
+    if not read and failed:
+        # 一个开放的模式都没读成 = 编成菜单整个进不去（设计 8.1-6，低等级账号可能还没开放编成）：合成一条，不算失败
+        skipped = [s for s in skipped if s["reason"] == "locked"] + [
+            {"mode": "all", "reason": "menu", "hint": failed[0]["hint"]}
+        ]
+        complete = False
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "open", "modes": read, "complete": complete,
             "sets": rows, "skipped": skipped}  # fmt: skip
 

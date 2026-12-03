@@ -331,10 +331,14 @@ def test_pick_empty_set_ignores_locked_modes():
     assert memory_scan.pick_empty_set(rows, "hajime", arch) is None  # H.I.F 锁着：不挑它，从当前编成进
 
 
-def test_import_ignores_skipped_slices(tmp_path, monkeypatch):
+def test_import_records_locked_slices_as_complete_empty(tmp_path, monkeypatch):
+    """终审 Important 2：没解锁模式的片在下游（覆盖率、出方案、开局补扫）不能当成「没扫过」：记成全读、0 份。"""
     monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
     from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
 
     inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"}]}
     got = import_inventory("memories", inv, source="t")
-    assert got["slices"] == 0 and got["skipped"] == ["sense:hif"]
+    assert got["skipped"] == ["sense:hif"]
+    cov = open_store().slice_coverage()
+    assert cov["sense:hif"]["complete"] and cov["sense:hif"]["mode"] == "full"

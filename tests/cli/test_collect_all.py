@@ -246,3 +246,21 @@ def test_formation_step_reads_all_open_modes(tmp_path):
     calls, _imported, runner, importer = _fake()
     collect_all.run(tmp_path, ["formations"], runner=runner, importer=importer)
     assert calls[0][calls[0].index("--mode") + 1] == "open"
+
+
+def test_formation_step_with_nothing_read_does_not_overwrite_snapshot(tmp_path, capsys):
+    """终审 Important 5：编成一个模式都没读成时不入库（不拿空快照盖掉原来读好的编成位），汇总写明跳过。"""
+    imported = []
+
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(
+                {"modes": [], "sets": [], "skipped": [{"mode": "all", "reason": "menu", "hint": "游戏不在首页"}]}, f
+            )
+        return R(0)
+
+    assert collect_all.run(tmp_path, ["formations"], runner=runner,
+                           importer=lambda kind, inv, source: imported.append(kind) or {"count": 0}) == 0  # fmt: skip
+    assert imported == []
+    assert "编成：跳过（编成菜单进不去）" in capsys.readouterr().out

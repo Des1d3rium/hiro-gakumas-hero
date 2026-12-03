@@ -510,13 +510,26 @@ var collectAllSteps = []string{"account", "idols", "supports", "formations", "me
 
 var reCollectStep = regexp.MustCompile(`一键全收集：第 (\d+)/\d+ 步`)
 
+// 按步隔离后（低等级账号设计）一步失败照样往下做：失败的步写「第 N 步（…）运行出错」，保留现场停下的写「第 N 步（…）要保留现场」
+var reCollectFailed = regexp.MustCompile(`一键全收集：第 (\d+) 步（[^）]*）(运行出错|要保留现场)`)
+
 // resumeCollectAll：一键全收集出错后「再试一次」从出错的那一步接着做，前面做完、已入库的几步不再重扫
 // （N41，G2 11-26：第 3 步支援卡出错，重试又从首页数值、偶像卡做起，白扫 8 分钟）。读不出第几步时原样返回。
 func resumeCollectAll(params map[string]any, events []plugin.JobEvent) map[string]any {
 	at := 0
+	redo := map[int]bool{} // 按步隔离后：只重做失败的几步；保留现场停下的那步起都没做
 	for _, e := range events {
 		if m := reCollectStep.FindStringSubmatch(e.Text); m != nil {
 			at, _ = strconv.Atoi(m[1])
+		}
+		if m := reCollectFailed.FindStringSubmatch(e.Text); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			redo[n] = true
+			if m[2] == "要保留现场" {
+				for k := n + 1; k <= len(collectAllSteps); k++ {
+					redo[k] = true
+				}
+			}
 		}
 	}
 	if at < 1 || at > len(collectAllSteps) {
@@ -530,7 +543,11 @@ func resumeCollectAll(params map[string]any, events []plugin.JobEvent) map[strin
 	}
 	var left []string
 	for i, k := range collectAllSteps {
-		if i+1 >= at && (len(want) == 0 || want[k]) {
+		pick := i+1 >= at // 旧格式（出错就停）：从停下的那步接着做
+		if len(redo) > 0 {
+			pick = redo[i+1]
+		}
+		if pick && (len(want) == 0 || want[k]) {
 			left = append(left, k)
 		}
 	}

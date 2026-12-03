@@ -67,6 +67,8 @@ def _skipped(kind: str, out: Path) -> list[str]:
         return []
     why = {"locked": "未解锁", "failed": "读不了"}
     if kind == "formations":
+        if any(x.get("mode") == "all" for x in items):  # 编成菜单整个进不去（设计 8.1-6）
+            return ["编成：跳过（编成菜单进不去）"]
         return [f"{NAMES.get(x['mode'], x['mode'])} 编成：{why.get(x.get('reason'), '跳过')}"
                 + (f"（{x['hint']}）" if x.get("hint") and x.get("reason") == "locked" else "") for x in items]  # fmt: skip
     if kind == "memories":
@@ -97,6 +99,9 @@ def _one(job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, im
             print(f"一键全收集：第 {i} 步（{label}）的结果读不出来，没能入库：{e}", flush=True)
             return r.returncode or 1
         # 出错时只导入按片逐片落盘的回忆（带 slices）；整表扫描的半截结果不存成最新快照（设计 I2，#116 第三轮）
+        if kind == "formations" and inv.get("modes") == []:
+            # 一个模式都没读成（编成菜单进不去等，终审 Important 5）：不入库，免得拿空快照盖掉原来读好的编成位
+            return r.returncode
         if r.returncode == 0 or (kind == "memories" and "slices" in inv):
             try:
                 res = importer(k.output, inv, source=f"collect:{job_dir.name}:{kind}")

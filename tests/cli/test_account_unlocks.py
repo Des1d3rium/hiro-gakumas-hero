@@ -48,3 +48,26 @@ def test_read_unlocks_safe_returns_modes(monkeypatch):
     monkeypatch.setattr(fm, "Menu", FakeMenu)
     got = account_scan.read_unlocks_safe(object(), go_home=lambda: None)
     assert got == {"modes": {"hif": {"state": "locked", "hint": "x"}, "hajime": {"state": "open", "hint": None}}}
+
+
+def test_main_reads_unlocks_through_guarded_device(tmp_path, monkeypatch):
+    """终审 Important 4：读开放情况要走 rt.device（带危险点击拦截），不能用裸设备。"""
+    import hiro.daily as daily
+    import hiro.devices as devices
+    from hiro.daily import account_scan
+
+    raw, guarded, seen = object(), object(), []
+
+    class RT:
+        device = guarded
+
+    class Raw:
+        def connect(self):
+            pass
+
+    monkeypatch.setattr(devices, "open_device", lambda: Raw())
+    monkeypatch.setattr(daily, "make_runtime", lambda dev, popup=None: RT())
+    monkeypatch.setattr(account_scan, "run", lambda rt: {"plv": 1})
+    monkeypatch.setattr(account_scan, "read_unlocks_safe", lambda dev, go_home: seen.append(dev) or {})
+    assert account_scan.main(["--out", str(tmp_path / "o.json")]) == 0
+    assert seen == [guarded] and raw is not guarded

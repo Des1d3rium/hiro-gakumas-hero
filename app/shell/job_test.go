@@ -824,3 +824,18 @@ func TestRentalMismatchReasonIsRetryable(t *testing.T) {
 		t.Error("别的原因不算租借失败")
 	}
 }
+
+// 低等级账号设计（按步隔离）：一步失败后后面照样做完，「再试一次」只重做失败的那几步，不能只从最后一步接着做。
+func TestCollectAllRetryRedoesOnlyFailedSteps(t *testing.T) {
+	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 1/5 步 首页数值"}, {Type: "log", Text: "一键全收集：第 3/5 步 支援卡"},
+		{Type: "log", Text: "一键全收集：第 3 步（支援卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
+		{Type: "log", Text: "一键全收集：第 4/5 步 编成"}, {Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
+		{Type: "log", Text: "一键全收集：第 5 步（回忆）运行出错（退出码 3），已入库的照样保留，接着做下一步"}}
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "supports,memories" {
+		t.Errorf("只重做失败的第 3、5 步：%v", got)
+	}
+	keep := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"}, {Type: "log", Text: "一键全收集：第 2 步（偶像卡）要保留现场，后面的步骤不做了"}}
+	if got := resumeCollectAll(map[string]any{}, keep); got["only"] != "idols,supports,formations,memories" {
+		t.Errorf("保留现场停下的：从那一步起都没做：%v", got)
+	}
+}
