@@ -476,8 +476,8 @@ class ProduceDeciders:
         # 日程模板（hiro.state.schedule_templates，使用者按模式 / 偶像写的；内置没有初 / N.I.A 的条目）：刷回忆时不用
         tpl_note = None
         res = (None if farm.mode() == "bad" else
-               _schedule_safe(prod.get("mode"), st.step or None, idol=st.idol, produce_point=st.produce_point,
-                              stamina=None if "stamina" in missing else st.stamina,
+               _schedule_safe(prod.get("mode"), st.step or None, idol=st.idol, produce_point=prod.get("produce_point"),
+                              stamina=prod.get("stamina"),
                               max_stamina=None if missing else st.max_stamina))  # fmt: skip
         if res is not None and res.specs:
             from hiro.brain.hajime_nia import choose_by_template
@@ -857,8 +857,9 @@ class ProduceDeciders:
             )
         produce = produce or {}
         if produce.get("mode") and produce.get("step"):
+            stamina = produce.get("stamina")
             res = _schedule_safe(produce["mode"], produce["step"], idol=produce.get("idol_card_id"),
-                                 stamina=produce.get("stamina") or 33, max_stamina=produce.get("max_stamina"),
+                                 stamina=33 if stamina is None else stamina, max_stamina=produce.get("max_stamina"),
                                  produce_point=produce.get("produce_point"))  # fmt: skip
             # 优先级列表：第一个在页面上的动作；是课程 / 授業（要看属性、体力）就不按模板
             first = next((s for s in (res.specs if res else ()) if any(o["option"] == s.option for o in opts)), None)

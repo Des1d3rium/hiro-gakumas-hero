@@ -370,7 +370,16 @@ def _parse_modes(raw: Any, scope: str, key: str, where: str, tf: TemplateFile) -
 
 
 def parse(data: Any, path: str = "", *, builtin: bool = False) -> TemplateFile:
-    """JSON 对象 → TemplateFile。结构错的部分只记 warnings；整份用不了（不是对象、版本不对）记 errors。"""
+    """JSON 对象 → TemplateFile。结构错的部分只记 warnings；整份用不了（不是对象、版本不对、嵌套太深）记 errors。"""
+    try:
+        return _parse(data, path, builtin=builtin)
+    except RecursionError:  # 超深嵌套的条目：这份文件整份不用（内置照常），不能把异常抛给决策
+        tf = TemplateFile(path=path or ("builtin" if builtin else "?"), builtin=builtin)
+        tf.errors.append("嵌套太深，读不了")
+        return tf
+
+
+def _parse(data: Any, path: str = "", *, builtin: bool = False) -> TemplateFile:
     tf = TemplateFile(path=path or ("builtin" if builtin else "?"), builtin=builtin)
     if not isinstance(data, dict):
         tf.errors.append("文件内容要是 JSON 对象")
@@ -426,6 +435,10 @@ def read_file(path: Path | str, *, builtin: bool = False) -> TemplateFile:
     except ValueError as e:
         tf = TemplateFile(path=str(p), builtin=builtin)
         tf.errors.append(f"不是合法的 JSON：{e}")
+        return tf
+    except RecursionError:  # 超深嵌套的 JSON（[[[…]]]）
+        tf = TemplateFile(path=str(p), builtin=builtin)
+        tf.errors.append("JSON 嵌套太深，读不了")
         return tf
     return parse(data, str(p), builtin=builtin)
 
@@ -519,6 +532,7 @@ def load(paths: list[Path] | None = None) -> Templates:
 
 def reset() -> None:
     _CACHE.clear()
+    _WARNED.clear()
 
 
 # ---------------------------------------------------------------- 解析某一步
@@ -562,6 +576,63 @@ def _eval(node: Node, ctx: dict, params: dict, trail: list[str]) -> Leaf | None:
     return node
 
 
+def _merged_params(t: Templates, layers: list[tuple[str, TemplateFile, Block]]) -> dict:
+    """参数合并：文件从低到高（内置最低），每个文件先合文件级 params，再合它适用的块（粗 → 细）；后合的盖前面的。"""
+    params: dict = {}
+    for f in t.files:
+        params.update(f.params)
+        for _, ff, b in reversed(layers):
+            if ff is f:
+                params.update(b.params)
+    return params
+
+
+def _refs(node: Node) -> set[str]:
+    """条目里条件引用的 $参数名（沿 then / else 递归）。"""
+    out: set[str] = set()
+    while isinstance(node, Branch):
+        out.update(v[1:] for _, v in node.cond if isinstance(v, str))
+        out |= _refs(node.then)
+        node = node.other
+    return out
+
+
+def undefined_refs(node: Node, params: dict) -> list[str]:
+    return sorted(n for n in _refs(node) if params.get(n) is None)
+
+
+def param_problems(files: list[TemplateFile]) -> list[str]:
+    """条件里写了、但所有文件（含内置）的 params 都没定义的 $参数。给 `hiro schedule check` 用。"""
+    known: set[str] = set()
+    for f in files:
+        known.update(f.params)
+        for b in f.blocks.values():
+            known.update(b.params)
+    out = []
+    for f in files:
+        for (scope, key, mk), b in f.blocks.items():
+            where = (f"{scope}.{key} · " if scope else "") + mk
+            nodes = [*b.exact.items(), *((f"{lo}-{hi}", n) for lo, hi, n in b.ranges)]
+            if b.star is not None:
+                nodes.append(("*", b.star))
+            for step, node in nodes:
+                bad = sorted(n for n in _refs(node) if n not in known)
+                if bad:
+                    out.append(
+                        f"{Path(f.path).name}：{where} 第 {step} 步：条件里的 {'、'.join('$' + n for n in bad)} 没有在 params 里定义"
+                    )
+    return out
+
+
+_WARNED: set[str] = set()
+
+
+def _warn_once(msg: str) -> None:
+    if msg not in _WARNED:
+        _WARNED.add(msg)
+        logger.warning(msg)
+
+
 def resolve(
     mode: str | None,
     step: int | None,
@@ -581,16 +652,18 @@ def resolve(
     layers = t.layers(mode, idol, plan)
     if not layers:
         return None
-    params: dict = {}
-    for f in t.files:  # 文件级 params：粗 → 细
-        params.update(f.params)
-    for _, _, b in reversed(layers):
-        params.update(b.params)
+    params = _merged_params(t, layers)
     for label, f, b in layers:
         got = b.node(step)
         if got is None:
             continue
         node, step_key = got
+        bad = undefined_refs(node, params)
+        if bad:  # 写错的 $参数：这一层不用，往下找（不挡住下层 / 内置）
+            _warn_once(
+                f"日程模板 {f.path} {label} 第 {step} 步：条件里的 {'、'.join('$' + n for n in bad)} 没有定义，这一层跳过"
+            )
+            continue
         ctx = {"stamina": stamina, "produce_point": produce_point,
                "stamina_pct": (100.0 * stamina / max_stamina) if stamina is not None and max_stamina else None}  # fmt: skip
         trail: list[str] = []
@@ -611,11 +684,7 @@ def resolve(
 def param(name: str, default: float, *, mode: str | None = None, idol: str | None = None) -> float:
     """合并后的模板参数（如 outing_hp_line）。"""
     t = load()
-    params: dict = {}
-    for f in t.files:
-        params.update(f.params)
-    for _, _, b in reversed(t.layers(mode, idol, _plan_of(idol) if t.needs_plan else None)):
-        params.update(b.params)
+    params = _merged_params(t, t.layers(mode, idol, _plan_of(idol) if t.needs_plan else None))
     v = params.get(name)
     return v if v is not None else default
 

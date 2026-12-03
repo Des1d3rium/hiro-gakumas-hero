@@ -69,6 +69,19 @@ def test_check_reports_problems(run_cli, hiro_home):
     assert code == 1 and env["error"]["code"] == "invalid_template" and "dance" in env["error"]["message"]
 
 
+def test_check_lists_every_problem(run_cli, hiro_home):
+    _user(hiro_home, {"modes": {"hif.qualify": {"steps": {str(i): f"dance{i}" for i in range(1, 11)}}}})
+    code, env = run_cli("schedule", "check")
+    msg = env["error"]["message"]
+    assert code == 1 and "10 处问题" in msg and all(f"dance{i}" in msg for i in range(1, 11)) and "…" not in msg
+
+
+def test_check_reports_undefined_param(run_cli, hiro_home):
+    _user(hiro_home, {"modes": {"hif.qualify": {"steps": {"1": {"if": {"stamina_lt": "$nope"}, "then": "outing"}}}}})
+    code, env = run_cli("schedule", "check")
+    assert code == 1 and "$nope" in env["error"]["message"]
+
+
 def test_check_explicit_file_and_example(run_cli, tmp_path):
     from pathlib import Path
 
@@ -114,3 +127,9 @@ def test_commands_registered_read_only():
 
     for name in ("schedule show", "schedule check", "schedule init"):
         assert registry.COMMANDS[name].risk is registry.Risk.READ
+
+
+def test_agent_readonly_denies_schedule_init():
+    from hiro.cli.main import AGENT_READONLY_DENY
+
+    assert "schedule init" in AGENT_READONLY_DENY

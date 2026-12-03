@@ -316,3 +316,22 @@ def test_hajime_template_error_never_breaks_decision(use, monkeypatch):
     monkeypatch.setattr(hajime_nia, "choose_by_template", boom)
     d = _act(_hn([_opt("allowance"), _opt("gift"), _opt("rest")], stamina=28))
     assert d.action.args["option"] == "allowance" and any("出错" in w for w in d.warnings)
+
+
+def test_missing_produce_point_is_undecidable_not_zero(use):
+    """P 点没读到（None）：使用者的 p_gte 条件判断不了、交回内置；读到的 0 保留，条件照算。"""
+    use({"modes": {"hajime": {"steps": {"*": {"if": {"p_gte": 100}, "then": "shop", "else": "gift"}}}}})
+    opts = [_opt("allowance"), _opt("gift"), _opt("rest")]
+    assert _act(_hn(opts, stamina=28, p=None)).action.args["option"] == "allowance"  # 内置规则
+    assert _act(_hn(opts, stamina=28, p=0)).action.args["option"] == "gift"  # 0 是读到的值，p_gte 100 不成立 → else
+
+
+def test_without_state_keeps_read_zero_stamina(use):
+    opts = [{"option": "gift"}, {"option": "outing"}, {"option": "rest"}]
+
+    def pick(stamina):
+        produce = {"mode": "produce-007", "step": 8, "stamina": stamina, "idol_card_id": "i_card-shro-3-007"}
+        return ProduceDeciders(CAMPUS_HIRO, None)._action_select_without_state(opts, produce).action.args["option"]
+
+    assert pick(0) == "outing"  # 读到 0 体力（< 21）：外出
+    assert pick(None) == "gift"  # 没读到：仍按内置的缺省 33

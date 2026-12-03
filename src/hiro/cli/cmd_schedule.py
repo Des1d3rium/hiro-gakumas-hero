@@ -115,14 +115,11 @@ def _check(a: dict) -> dict:
         return {"files": [], "valid": True, "note": "没有使用者模板，只用内置的（H.I.F もりし模板）"}
     files = [stt.read_file(p) for p in paths]
     problems = [f"{Path(f.path).name}：{x}" for f in files for x in [*f.errors, *f.warnings]]
+    problems += stt.param_problems([stt.read_file(stt.BUILTIN_PATH, builtin=True), *files])
     if problems:
         raise CliError(
             "invalid_template",
-            "日程模板有 "
-            + str(len(problems))
-            + " 处问题："
-            + "；".join(problems[:8])
-            + ("…" if len(problems) > 8 else ""),
+            "日程模板有 " + str(len(problems)) + " 处问题：" + "；".join(problems),
             "照 docs/schedule-templates.md 改好再核对；运行时写错的部分会被跳过、那几步按内置规则",
         )
     blocks = sum(len(f.blocks) for f in files)

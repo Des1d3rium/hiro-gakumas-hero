@@ -340,7 +340,66 @@ def test_missing_param_reference_falls_back(tmp_path, monkeypatch):
         monkeypatch,
         _write(tmp_path, {"modes": {"hif": {"steps": {"1": {"if": {"stamina_lt": "$nope"}, "then": "rest"}}}}}),
     )
-    assert stt.resolve("produce-007", 1, stamina=10).specs == ()
+    r = stt.resolve("produce-007", 1, stamina=10)  # 拼错的 $参数：这一层跳过，往下找（内置第 1 天是 gift），不挡住下层
+    assert r.builtin and r.primary == "gift"
+
+
+def test_undefined_param_skips_layer_with_warning(tmp_path, monkeypatch, caplog):
+    import logging
+
+    _use(
+        monkeypatch,
+        _write(
+            tmp_path, {"modes": {"hif.qualify": {"steps": {"1": {"if": {"stamina_lt": "$nope"}, "then": "outing"}}}}}
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger=stt.logger.name):
+        r = stt.resolve("produce-007", 1, stamina=30)
+    assert r.builtin and r.primary == "gift"
+    assert any("$nope" in rec.getMessage() for rec in caplog.records)
+
+
+def test_param_order_later_file_top_level_beats_earlier_file_block(tmp_path, monkeypatch):
+    """多个文件：后面文件的顶层 params 要压过前面文件模式块里的 params（按文件从低到高，每个文件内粗 → 细）。"""
+    a = _write(tmp_path, {"modes": {"hif.qualify": {"params": {"outing_hp_line": 10}}}}, "a.json")
+    b = _write(tmp_path, {"params": {"outing_hp_line": 23}}, "b.json")
+    _use(monkeypatch, a, b)
+    r = stt.resolve("produce-007", 8, stamina=18)
+    assert r.primary == "outing" and r.params["outing_hp_line"] == 23
+    assert stt.param("outing_hp_line", 21, mode="produce-007") == 23
+    _use(monkeypatch, b, a)  # 反过来：a 的块在后，压过 b 的顶层
+    assert stt.resolve("produce-007", 8, stamina=18).primary == "gift"
+    assert stt.param("outing_hp_line", 21, mode="produce-007") == 10
+
+
+def test_deeply_nested_user_file_is_unusable_but_builtin_works(tmp_path, monkeypatch):
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    tf = stt.read_file(deep)
+    assert tf.errors and not tf.blocks
+    _use(monkeypatch, deep)
+    r = stt.resolve("produce-007", 1, stamina=30)
+    assert r.builtin and r.primary == "gift"
+    from hiro.brain.deciders import _schedule_safe
+
+    assert _schedule_safe("produce-007", 1, stamina=30).primary == "gift"
+
+
+def test_deeply_nested_branches_do_not_raise():
+    entry: object = "rest"
+    for _ in range(3000):
+        entry = {"if": {"stamina_lt": 5}, "then": "gift", "else": entry}
+    tf = stt.parse({"modes": {"hif": {"steps": {"1": entry}}}})
+    assert tf.errors and not tf.blocks
+
+
+def test_undefined_param_problems_listed(tmp_path):
+    p = _write(tmp_path, {"params": {"mine": 3}, "modes": {"hif": {"steps": {
+        "1": {"if": {"stamina_lt": "$nope"}, "then": "rest"},
+        "2": {"if": {"stamina_lt": "$mine"}, "then": "rest"},
+        "3": {"if": {"stamina_lt": "$outing_hp_line"}, "then": "rest"}}}}})  # fmt: skip
+    problems = stt.param_problems([stt.read_file(stt.BUILTIN_PATH, builtin=True), stt.read_file(p)])
+    assert len(problems) == 1 and "$nope" in problems[0]
 
 
 # ---------------------------------------------------------------- 优先级列表
