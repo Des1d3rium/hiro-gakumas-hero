@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -34,6 +35,13 @@ CAPTURES = ("printwindow", "gdi")
 SWIPE_FPS = 60
 CURSOR_IDLE_SPEED = 50  # 像素 / 秒：光标比这慢就算停稳（同 KAA）
 CURSOR_SAMPLE_S = 0.05
+# 游戏窗口「応答なし」（IsHungAppWindow：窗口线程 5 秒没处理消息）时等它恢复的时限和查询间隔。PrintWindow（WM_PRINT）、
+# SetWindowPos 都要等游戏窗口线程处理，窗口无响应时会一直卡着、没有超时（12-03 Windows 扫回忆无声卡死 24 分钟，
+# 把游戏切到前台后才恢复）。所以截图 / 点击前先查，等不到就报清楚的错停下（N181）
+HUNG_WAIT_S = 60.0
+HUNG_POLL_S = 2.0
+
+logger = logging.getLogger(__name__)
 
 WM_ACTIVATE, WA_ACTIVE = 0x0006, 1
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_BACK = 0x0100, 0x0101, 0x0102, 0x08
@@ -84,6 +92,11 @@ class Win32:
 
     def is_minimized(self, hwnd: int) -> bool:
         return bool(self.user32.IsIconic(hwnd))
+
+    def is_hung(self, hwnd: int) -> bool:
+        """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
+        游戏以管理员运行（UIPI 挡消息）时也照样能查。"""
+        return bool(self.user32.IsHungAppWindow(hwnd))
 
     def restore_if_minimized(self, hwnd: int) -> bool:
         """窗口最小化了就还原（SW_SHOWNOACTIVATE：不抢焦点）。返回原来是不是最小化的。
@@ -243,12 +256,32 @@ class DmmWin32Device:
         except Exception:  # noqa: BLE001
             return False
 
+    def _wait_responsive(self, hwnd: int) -> None:
+        """游戏窗口无响应时先等它恢复（最多 HUNG_WAIT_S 秒），等不到抛 DeviceUnavailable。接口没有 is_hung（测试替身）就不查。
+        放在截图 / 输入的重试循环外面调：无响应不是重找窗口能好的，不再白等第二轮。"""
+        hung = getattr(self.api(), "is_hung", None)
+        if hung is None or not hung(hwnd):
+            return
+        logger.warning(
+            "游戏窗口无响应（Windows 判「応答なし」），先不截图 / 不点，等它恢复（最多 %.0f 秒）", HUNG_WAIT_S
+        )
+        for _ in range(max(1, round(HUNG_WAIT_S / HUNG_POLL_S))):
+            self._sleep(HUNG_POLL_S)
+            if not hung(hwnd):
+                logger.info("游戏窗口恢复响应，继续")
+                return
+        raise DeviceUnavailable(
+            f"游戏窗口 {HUNG_WAIT_S:.0f} 秒无响应（Windows 判「応答なし」）：截图和点击都会卡住。"
+            "点一下任务栏里的游戏把它切到前台，通常就能恢复"
+        )
+
     # -- 截图
     def _grab(self) -> np.ndarray:
         """截一张客户区；失败时重新找窗口再截一次。窗口没了抛 DeviceGone，还在但截不了抛 DeviceUnavailable。"""
         err: Exception | None = None
         for _ in (0, 1):
             hwnd = self._window()
+            self._wait_responsive(hwnd)
             if not self.restore_minimized:
                 minimized = getattr(self.api(), "is_minimized", None)
                 if minimized is not None and minimized(hwnd):
@@ -341,6 +374,7 @@ class DmmWin32Device:
         err: Exception | None = None
         for _ in (0, 1):
             hwnd = self._window()
+            self._wait_responsive(hwnd)  # 挪窗口（SetWindowPos）会等游戏窗口线程：无响应时先等它，不在这里卡死
             try:
                 fn(hwnd)
                 return

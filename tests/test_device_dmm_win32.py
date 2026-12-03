@@ -184,3 +184,60 @@ def test_look_only_does_not_restore_minimized_window():
     task = device(Minimized())  # 任务照旧还原
     task.connect()
     assert task.api().restored
+
+
+class HungWin32(FakeWin32):
+    """游戏窗口「応答なし」：前 hung 次查询都说无响应（IsHungAppWindow）。"""
+
+    def __init__(self, hung):
+        super().__init__()
+        self.hung = hung
+        self.hung_checks = 0
+
+    def is_hung(self, hwnd):
+        self.hung_checks += 1
+        if self.hung:
+            self.hung -= 1
+            return True
+        return False
+
+
+def test_hung_window_waits_then_continues(caplog):
+    """N181（12-03 Windows 扫回忆）：游戏窗口无响应时 PrintWindow / SetWindowPos 会一直等它，任务无声卡死 24 分钟。
+    现在先查窗口响不响应：无响应就记一条警告、等它恢复，恢复了照常截图 / 点击。"""
+    api = HungWin32(hung=0)
+    dev = device(api)
+    dev.connect()
+    api.hung, api.captures = 3, []
+    with caplog.at_level("WARNING"):
+        assert dev.screenshot().shape == (1280, 720, 3)
+    assert "无响应" in caplog.text and api.captures == ["printwindow"]
+    api.hung, api.posted = 2, []
+    dev.tap(360, 640)
+    assert [m for m, _, _ in api.posted] == [WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP]
+
+
+def test_hung_window_too_long_raises_clear_error_without_touching_it():
+    """一直无响应：到时限报「游戏窗口 N 秒无响应」，不去截图 / 挪窗口（这两个调用会跟着卡死），也不重试第二轮。"""
+    from hiro.devices import dmm_win32
+
+    api = HungWin32(hung=0)
+    dev = device(api)
+    dev.connect()
+    api.hung, api.captures, api.posted = 10**6, [], []
+    win = list(api.win)
+    with pytest.raises(DeviceUnavailable, match=r"游戏窗口 \d+ 秒无响应"):
+        dev.screenshot()
+    assert api.captures == []
+    checks = api.hung_checks
+    with pytest.raises(DeviceUnavailable, match=r"游戏窗口 \d+ 秒无响应"):
+        dev.tap(360, 640)
+    assert api.posted == [] and api.win == win
+    assert api.hung_checks - checks <= dmm_win32.HUNG_WAIT_S / dmm_win32.HUNG_POLL_S + 1  # 只等一轮
+
+
+def test_fake_without_is_hung_is_not_checked():
+    """老的测试替身 / 没有 IsHungAppWindow 的接口：不查，照旧。"""
+    api = FakeWin32()
+    assert not hasattr(api, "is_hung")
+    device(api).connect()
