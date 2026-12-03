@@ -724,6 +724,28 @@ for _k in ("hif", "hajime", "nia"):
     KINDS[_k] = _refresh_before_start(KINDS[_k])
 
 
+def _account_guard(kind: Kind) -> Kind:
+    """开局前核一次游戏账号（N218，用户 12-04 定账号隔离要自动）：对局命令最外面包 hiro.account_guard——读プロデューサーID，
+    换了账号就把信息库切过去、本任务停下写明。开关 HIRO_ACCOUNT_CHECK（缺省开），在调用时读。"""
+    from dataclasses import replace
+
+    keep_going = kind.name.startswith("scan-")  # 扫描：换了账号就切过去接着扫，结果记在新账号名下
+
+    def argv(p: dict, d: Path) -> list[str]:
+        from hiro.account_guard import enabled
+
+        orig = kind.argv(p, d)
+        if not enabled():
+            return orig
+        return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
+
+    return replace(kind, argv=argv)
+
+
+for _k in ("hif", "hajime", "nia", "tower", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
+    KINDS[_k] = _account_guard(KINDS[_k])
+
+
 RESUME_CHAIN = ("hif", "hajime", "nia")  # 续打时接上同一局上一段 trace 的任务种类
 RESUME_CHAIN_MAX_AGE_S = 2 * 86400  # 上一段停下超过两天就不接（中间多半在别处打完 / 放弃了）
 
