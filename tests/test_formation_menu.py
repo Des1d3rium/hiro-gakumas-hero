@@ -73,6 +73,7 @@ class FakeGame:
     def __init__(self, mode="hajime", tab="support", number=1, where="menu"):
         self.mode, self.tab, self.number, self.where = mode, tab, number, where
         self.pick = None
+        self.locked: set[str] = set()  # 没解锁的模式：横幅带「…で解放」，点了选不上
         self.clicks = []
 
     def shoot(self):
@@ -95,8 +96,12 @@ class FakeGame:
                 raise AssertionError(f"点了不该点的地方 {(x, y)}（{self.where}）")
         elif self.where == "dialog":
             banner = next((k for k, v in fm.MODE_BANNERS.items() if v == (x, y)), None)
-            if banner:
+            if banner and banner not in self.locked:
                 self.pick = banner
+            elif banner:
+                pass  # 锁住的横幅：游戏只弹提示，选不上
+            elif (x, y) == (232, 1161):
+                self.where = "menu"  # キャンセル（框的中心）
             elif (x, y) == (522, 1161):
                 self.mode, self.where = self.pick or self.mode, "menu"
         elif (x, y) == (569, 58):
@@ -124,7 +129,9 @@ def _menu_texts(img):
         return [("編成", (100, 520, 156, 542)), ("プロデュース編成", (140, 567, 256, 591)), ("スキルカード", (130, 630, 220, 654)),
                 ("プロデュース編成・スキルカード", (110, 818, 376, 846))]  # fmt: skip
     if img["where"] == "dialog":
-        return [("キャンセル", (154, 1144, 311, 1178)), ("決定", (493, 1146, 551, 1176))]
+        locks = [("いずれかのアイドルの親愛度Lv27で解放", (100, fm.MODE_BANNERS[m][1] + 5, 620, fm.MODE_BANNERS[m][1] + 35))
+                 for m in sorted(img["locked"])]  # fmt: skip
+        return [("キャンセル", (154, 1144, 311, 1178)), ("決定", (493, 1146, 551, 1176)), *locks]
     return [("menu", (0, 0, 1, 1))]
 
 
@@ -742,3 +749,59 @@ def test_switch_dialog_never_opens_saves_frame_and_stops(game, monkeypatch):
     with pytest.raises(FormationWriteError, match="切替框"):
         fm.Menu(dev).ensure_mode("hif")
     assert g.clicks.count((569, 58)) == fm.RETAP_MAX and snaps == ["switch-dialog-missing"]
+
+
+# ---- 低等级账号（设计 2026-12-03 low-level-account-fallback 4.1 / 4.2）
+
+
+def test_read_switch_dialog_on_locked_hif_frame():
+    """12-03 账号 3（PLv 38）实机：H.I.F 横幅带锁「いずれかのアイドルの親愛度Lv27で解放」，初 / N.I.A 开放。"""
+    img = _frame("switch-hif-locked")
+    got = fm.read_switch_dialog(fm._texts(img, _ocr))
+    assert got["hif"]["state"] == "locked" and "親愛度" in got["hif"]["hint"]
+    assert got["hajime"]["state"] == "open" and got["nia"]["state"] == "open"
+
+
+def test_read_switch_dialog_all_open_frame():
+    """H.I.F 已开放的账号（11-17 实机帧）：三个都是 open，没有误判。"""
+    got = fm.read_switch_dialog(fm._texts(_frame("switch-dialog"), _ocr))
+    assert {m: v["state"] for m, v in got.items()} == {"hajime": "open", "nia": "open", "hif": "open"}
+
+
+def test_read_switch_dialog_not_a_dialog_is_none():
+    assert fm.read_switch_dialog([("menu", (0, 0, 1, 1))]) is None
+
+
+def test_ensure_mode_locked_cancels_and_raises(game):
+    """切到没解锁的模式：读出锁就点キャンセル、抛 ModeLocked（带原文），不点横幅、不点決定。"""
+    from hiro.state.unlocks import FeatureLocked
+
+    g, dev = game
+    g.locked = {"hif"}
+    with pytest.raises(fm.ModeLocked) as ei:
+        fm.Menu(dev).ensure_mode("hif")
+    assert isinstance(ei.value, FeatureLocked) and isinstance(ei.value, FormationWriteError)
+    assert ei.value.feature == "modes.hif" and "親愛度Lv27" in ei.value.hint
+    assert (522, 1161) not in g.clicks and fm.MODE_BANNERS["hif"] not in g.clicks
+    assert g.where == "menu" and g.mode == "hajime"
+
+
+def test_ensure_mode_open_target_still_switches_when_other_locked(game):
+    g, dev = game
+    g.locked = {"hif"}
+    assert fm.Menu(dev).ensure_mode("nia")["mode"] == "nia"
+
+
+def test_read_unlocks_opens_dialog_reads_and_cancels(game):
+    g, dev = game
+    g.locked = {"hif"}
+    got = fm.Menu(dev).read_unlocks()
+    assert got["hif"]["state"] == "locked" and got["hajime"]["state"] == "open"
+    assert g.where == "menu" and (522, 1161) not in g.clicks
+
+
+def test_read_unlocks_dialog_never_opens_is_all_unknown(game):
+    g, dev = game
+    dev.click = lambda x, y: g.clicks.append((x, y))
+    got = fm.Menu(dev).read_unlocks()
+    assert {v["state"] for v in got.values()} == {"unknown"}

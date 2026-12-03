@@ -22,6 +22,7 @@ import re
 from collections.abc import Callable
 
 from hiro.produce.formation_writer import Device, FormationWriteError, fix_memory, fix_plan, fix_support
+from hiro.state.unlocks import LOCKED, OPEN, UNKNOWN, FeatureLocked
 from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
 
 import cv2
@@ -32,6 +33,7 @@ MODES = ("hajime", "nia", "hif")
 MODE_NAMES = {"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}
 # 切替框里的三条横幅（720x1280，协调 11-17 实机帧 79_switch）：初 / N.I.A / H.I.F 从上到下
 MODE_BANNERS = {"hajime": (360, 410), "nia": (360, 600), "hif": (360, 796)}
+BANNER_HALF = 85  # 横幅上下各这么高（横幅约 160 像素高，12-03 账号 3 实机帧）：锁住的说明字「…で解放」在横幅里
 ARROWS = {"prev": (40, 635), "next": (680, 635)}  # 编成号左右箭头（同 support_screens.ARROWS["formation"]）
 TAB_NAMES = {"support": "サポート編成（支援卡）", "memory": "メモリー編成（回忆）"}  # 报错里给人看的页签名
 IDOL_TAB = (236, 1130)  # 主页底栏「アイドル」（OCR 找不到时用）
@@ -336,6 +338,22 @@ def _back_button(texts):
     return _find(texts, "ホーム", y_min=1050)
 
 
+class ModeLocked(FeatureLocked, FormationWriteError):
+    """要切的模式这个账号还没解锁（切替框横幅上有「…で解放」）。是 FormationWriteError：原来接这类错的地方照旧接得住。"""
+
+
+def read_switch_dialog(texts) -> dict | None:
+    """切替框里每个模式开没开放：横幅范围内有「解放」字样 = locked（hint 是那行原文），没有 = open；不是切替框返回 None。
+    只在还没点横幅时读：点了锁住的横幅会弹同样文字的提示，正好落在上一条横幅上（12-03 实机帧 35-tap-hif）。"""
+    if _find(texts, "決定", y_min=1100) is None or _find(texts, "キャンセル", y_min=1100) is None:
+        return None
+    out = {}
+    for mode, (_, y) in MODE_BANNERS.items():
+        lines = [t.replace(" ", "") for t, b in texts if "解放" in t and abs((b[1] + b[3]) // 2 - y) <= BANNER_HALF]
+        out[mode] = {"state": LOCKED, "hint": lines[0]} if lines else {"state": OPEN, "hint": None}
+    return out
+
+
 class Menu:
     """编成菜单的导航。dev：formation_writer.Device（要带 ocr：img → [(text, conf, (x1, y1, x2, y2))]）。"""
 
@@ -434,17 +452,28 @@ class Menu:
         if m["buttons"]["switch"] is None:
             raise FormationWriteError("没找到「プロデュース切替」")
         logger.info("编成菜单：模式 %s → %s", MODE_NAMES.get(m["mode"], m["mode"]), MODE_NAMES[mode])
+        texts = self._open_switch(m)
+        state = (read_switch_dialog(texts) or {}).get(mode) or {}
+        if state.get("state") == LOCKED:  # 低等级账号（12-03 账号 3）：横幅带锁，点了也选不上，切不过去只会等超时
+            self._cancel_switch(texts)
+            logger.info("编成菜单：%s 还没解锁（%s），不切", MODE_NAMES[mode], state.get("hint"))
+            raise ModeLocked(f"modes.{mode}", state.get("hint"))
+        decide = _find(texts, "決定", y_min=1100)
+        self.dev.click(*MODE_BANNERS[mode])
+        self.dev.sleep(0.8)
+        self.dev.click(*_center(decide))
+        return self.wait_menu(lambda x: x["mode"] == mode, why=f"模式切到{MODE_NAMES[mode]}")[1]
+
+    def _open_switch(self, m: dict) -> list:
+        """点「プロデュース切替」，等切替框（「決定」「キャンセル」）出来，返回框里的字；出不来存帧报错。"""
         self.dev.click(*m["buttons"]["switch"])
-        decide = img = None
-        tapped, waited = 1, 0
+        img, tapped, waited = None, 1, 0
         for _ in range(WAIT_TRIES * 2):
             self.dev.sleep(WAIT_GAP)
             img = self.dev.shoot()
             texts = _texts(img, self.dev.ocr)
-            decide = _find(texts, "決定", y_min=1100)
-            if decide is not None and _find(texts, "キャンセル", y_min=1100) is not None:
-                break
-            decide = None
+            if _find(texts, "決定", y_min=1100) is not None and _find(texts, "キャンセル", y_min=1100) is not None:
+                return texts
             # N133（12-01 Windows 十王星南）：点了「プロデュース切替」框没出来、页面还是编成菜单——第一下没生效（DMM 负载高时常见，
             # 同 open() 的补点）。还在菜单页就补点，最多 RETAP_MAX 次；原来等 6 秒就报错，重试一次就好了
             waited += 1
@@ -458,13 +487,31 @@ class Menu:
                 logger.info("编成菜单：点了プロデュース切替 %d 次切替框没出来，补点", tapped)
                 self.dev.click(*again["buttons"]["switch"])
                 tapped, waited = tapped + 1, 0
-        if decide is None:
-            self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
-            raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
-        self.dev.click(*MODE_BANNERS[mode])
-        self.dev.sleep(0.8)
-        self.dev.click(*_center(decide))
-        return self.wait_menu(lambda x: x["mode"] == mode, why=f"模式切到{MODE_NAMES[mode]}")[1]
+        self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
+        raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
+
+    def _cancel_switch(self, texts) -> None:
+        """切替框点「キャンセル」退回菜单（不点決定）。"""
+        cancel = _find(texts, "キャンセル", y_min=1100)
+        self.dev.click(*(_center(cancel) if cancel is not None else (218, 1161)))
+        self.wait_menu(why="关掉切替框回到编成菜单")
+
+    def read_unlocks(self) -> dict:
+        """打开切替框看三个模式开没开放，看完点「キャンセル」（不点決定）。设计 4.1 / 8.1-6：
+        没有切替按钮 = 只有当前模式开放；框出不来 = 全记 unknown（不算出错）。"""
+        _, m = self.wait_menu(why="プロデュース編成页")
+        unknown = {k: {"state": UNKNOWN, "hint": None} for k in MODES}
+        if m["buttons"]["switch"] is None:
+            return {**unknown, **({m["mode"]: {"state": OPEN, "hint": None}} if m.get("mode") in MODES else {})}
+        try:
+            texts = self._open_switch(m)
+        except FormationWriteError as e:
+            logger.info("开放情况：%s，先全当不知道", e)
+            return unknown
+        got = read_switch_dialog(texts) or unknown
+        self._cancel_switch(texts)
+        logger.info("开放情况：%s", "、".join(f"{MODE_NAMES[k]} {v['state']}" for k, v in got.items()))
+        return got
 
     def ensure_tab(self, tab: str) -> dict:
         _, m = self.wait_menu(why="プロデュース編成页")
