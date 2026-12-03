@@ -342,3 +342,53 @@ def test_background_game_is_not_touched():
     dev.connect()
     dev.tap(360, 640)
     assert api.releases == 0
+
+
+class CoveredWin32(FakeWin32):
+    """游戏被初星助手窗口盖住；raise_no_activate 能否把游戏提到助手上面由 can_raise 决定。"""
+
+    def __init__(self, can_raise=True):
+        super().__init__()
+        self.covered = True
+        self.can_raise = can_raise
+        self.raises = 0
+
+    def covering_helper(self, hwnd):
+        return 777 if self.covered else None
+
+    def raise_no_activate(self, hwnd):
+        self.raises += 1
+        if self.can_raise:
+            self.covered = False
+
+
+def test_game_covered_by_helper_is_raised_without_activation():
+    """N189（12-03 Windows）：最大化的初星助手盖住游戏时游戏偶发「応答なし」（N181），把游戏切成前台又会让点击变长按（N185），
+    任务进程还交不出前台。点之前若助手盖着游戏，把游戏在 Z 序上提到助手上面（不激活、不挪光标、不改助手大小）。"""
+    api = CoveredWin32()
+    dev = device(api)
+    dev.connect()
+    api.posted = []
+    dev.tap(360, 640)
+    assert api.raises == 1 and not api.covered
+    assert [m for m, _, _ in api.posted] == [WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP]
+    dev.tap(360, 640)
+    assert api.raises == 1  # 不再被盖住：不重复提
+
+
+def test_helper_still_covering_warns_once_and_taps(caplog):
+    api = CoveredWin32(can_raise=False)
+    dev = device(api)
+    dev.connect()
+    with caplog.at_level("WARNING"):
+        dev.tap(360, 640)
+        dev.tap(360, 640)
+    warns = [r for r in caplog.records if "盖住了游戏" in r.getMessage()]
+    assert len(warns) == 1 and "缩小" in warns[0].getMessage()
+    assert api.posted[-1][0] == WM_LBUTTONUP  # 照常点
+
+
+def test_fake_without_cover_api_is_not_checked():
+    api = FakeWin32()
+    assert not hasattr(api, "covering_helper")
+    device(api).connect()

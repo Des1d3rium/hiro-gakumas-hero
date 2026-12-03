@@ -43,6 +43,10 @@ HUNG_POLL_S = 2.0
 # 游戏是前台活动窗口时，PostMessage 发的点击 / 滑动会被游戏当成长按（进回忆 / 支援卡详情页；12-03 Windows：之前 11 局 0 次，
 # 把游戏切到前台后扫描 13 次、写编成直接失败）。发输入前先把焦点交给任务栏；交不出去就记警告（N185）。
 FOREGROUND_WARN_EVERY_S = 300.0
+# 初星助手主窗口标题：游戏被它盖住时先在 Z 序上把游戏提上来（不激活）。最大化的助手盖住游戏时游戏偶发「応答なし」（N181），
+# 把游戏切成前台又会让点击变长按（N185），任务进程还交不出前台（前台锁）——所以既不动光标、也不激活，只改 Z 序（N189）
+HELPER_TITLE = "初星助手"
+COVER_WARN_EVERY_S = 300.0
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +112,35 @@ class Win32:
         if tray:
             u.SetForegroundWindow(tray)
         return not self.is_foreground(hwnd)
+
+    def covering_helper(self, hwnd: int) -> int | None:
+        """Z 序在游戏之上、和游戏窗口矩形相交、看得见的初星助手窗口句柄；没有返回 None。只读窗口信息，不发消息。"""
+        u, ct, wt = self.user32, self._ct, self._wt
+        g = wt.RECT()
+        if not u.GetWindowRect(hwnd, ct.byref(g)):
+            return None
+        buf = ct.create_unicode_buffer(64)
+        h = u.GetWindow(hwnd, 3)  # GW_HWNDPREV：Z 序在它上面的窗口，一路往上
+        while h:
+            if u.IsWindowVisible(h) and not u.IsIconic(h):
+                u.GetWindowTextW(h, buf, 64)
+                if buf.value == HELPER_TITLE:
+                    r = wt.RECT()
+                    if (
+                        u.GetWindowRect(h, ct.byref(r))
+                        and r.left < g.right
+                        and g.left < r.right
+                        and r.top < g.bottom
+                        and g.top < r.bottom
+                    ):
+                        return int(h)
+            h = u.GetWindow(h, 3)
+        return None
+
+    def raise_no_activate(self, hwnd: int) -> None:
+        """把游戏窗口提到 Z 序最上（非置顶层），不激活、不挪、不改大小。"""
+        # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER；hWndInsertAfter = HWND_TOP(0)
+        self.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200)
 
     def is_hung(self, hwnd: int) -> bool:
         """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
@@ -227,6 +260,7 @@ class DmmWin32Device:
         self._sleep = sleep
         self.screen = LogicalScreen()
         self._fg_warned_at: float | None = None
+        self._cover_warned_at: float | None = None
 
     @property
     def orientation(self) -> str:
@@ -291,6 +325,26 @@ class DmmWin32Device:
             f"游戏窗口 {HUNG_WAIT_S:.0f} 秒无响应（Windows 判「応答なし」）：截图和点击都会卡住。"
             "点一下任务栏里的游戏把它切到前台，通常就能恢复"
         )
+
+    def _uncover(self, hwnd: int) -> None:
+        """游戏被初星助手窗口盖住就把游戏在 Z 序上提到上面（不激活）；提不上去记警告（每 COVER_WARN_EVERY_S 秒最多一条），照常点。
+        不替用户改助手窗口大小、不动光标（N189）。接口没有 covering_helper（测试替身）就不查。"""
+        a = self.api()
+        covering = getattr(a, "covering_helper", None)
+        if covering is None or covering(hwnd) is None:
+            return
+        raise_ = getattr(a, "raise_no_activate", None)
+        if raise_ is not None:
+            raise_(hwnd)
+            if covering(hwnd) is None:
+                logger.info("初星助手窗口盖住了游戏，已把游戏提到上面（没有激活游戏）")
+                return
+        now = time.monotonic()
+        if self._cover_warned_at is None or now - self._cover_warned_at >= COVER_WARN_EVERY_S:
+            self._cover_warned_at = now
+            logger.warning(
+                "初星助手窗口盖住了游戏：游戏被盖住时可能卡成「未响应」。请把初星助手缩小或挪开，别盖住游戏窗口（程序不会替你改窗口大小）"
+            )
 
     def _leave_foreground(self, hwnd: int) -> None:
         """游戏是前台活动窗口就先把焦点交出去（N185）；交不出去记警告（每 FOREGROUND_WARN_EVERY_S 秒最多一条），照常点。
@@ -430,6 +484,7 @@ class DmmWin32Device:
             a.post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
             self._wait_cursor_idle()
             self._align(hwnd, nx, ny)
+            self._uncover(hwnd)  # 挪完位置再看有没有被助手盖住（盖不盖取决于挪到哪）
             a.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, _lparam(nx, ny))
             a.post(hwnd, WM_LBUTTONUP, 0, _lparam(nx, ny))
 
@@ -445,6 +500,7 @@ class DmmWin32Device:
             a.post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
             self._wait_cursor_idle()
             self._align(hwnd, a1, b1)
+            self._uncover(hwnd)
             a.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, _lparam(a1, b1))
             steps = max(2, int(duration * SWIPE_FPS))
             for i in range(1, steps + 1):
