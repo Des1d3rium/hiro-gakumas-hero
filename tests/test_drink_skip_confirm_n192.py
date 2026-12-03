@@ -87,3 +87,31 @@ def test_skip_commit_miss_is_recorded_not_executed(monkeypatch):
     strat.on_select_drink(None)
     assert commits == [None]
     assert len(records) == 1 and records[0].ok is False and "受け取らない" in records[0].error
+    assert strat._skip_incoming_drink is False  # 没提交「不拿」：不给之后的確認框放行
+
+
+def test_take_decision_retires_skip_permission(monkeypatch):
+    """之前留下的「不拿」放行，这次决定拿时作废（CodeRabbit #338）。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.card_ops as card_ops
+    import hiro.produce.hif as hif
+    from hiro.contracts import ExecutionResult
+
+    strat = hif.HifCore.__new__(hif.HifCore)
+    strat._skip_incoming_drink = True
+    take = Decision(Action.activate_effect(1), "拿第 2 瓶", "rule", 0.9, decider="select_drink")
+    ok = ExecutionResult(action=take.action, ok=True, taps=[], waited_s=0.0, page_before="SELECT_DRINK",
+                         page_after="X", expected_transition=True, retries=0, error=None)  # fmt: skip
+    strat.s = NS(observe=lambda **kw: NS(), state=NS(page_fields={"candidates": [1, 2, 3]}),
+                 verify=lambda action, **kw: ok, record=lambda *a, **kw: None, note=lambda *a: None, recover=lambda *a: None)  # fmt: skip
+    strat.deciders = NS(decide=lambda *a, **kw: take)
+    strat._note_fallback = lambda *a: None
+    strat._confirm_acquire = lambda: None
+    monkeypatch.setattr(strat, "_drink_full_skip", lambda: False, raising=False)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None))
+    monkeypatch.setattr(hif, "_confirm_on_top", lambda img: False)
+    monkeypatch.setattr(hif, "ops", NS(fast_acquire=lambda pos: True))
+    monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda img: True)
+    strat.on_select_drink(None)
+    assert strat._skip_incoming_drink is False

@@ -1457,9 +1457,11 @@ class HifCore:
         n = len(DRINK_SELECT_BOXES)
         d = self.deciders.decide("SELECT_DRINK", self.s.state, can_skip=can_skip, n_options=n)
         self._note_fallback("SELECT_DRINK", d)
+        skip_before = getattr(self, "_skip_incoming_drink", False)
         if d.action.kind is ActionKind.ACTIVATE_EFFECT:
             i = min(int(d.action.args["pick_indexes"][0]), n - 1)
             drink, act = i, Action.activate_effect(i)
+            self._skip_incoming_drink = False  # 决定拿：之前留下的「不拿」放行作废，随后的确认框不自动确认
         elif can_skip:
             drink, act = None, d.action
             self._skip_incoming_drink = True  # 决策不拿：随后的「報酬スキップ」确认是这一步的结果（main8 实机误停）
@@ -1484,7 +1486,9 @@ class HifCore:
 
         result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
         if skip_missed[0]:
-            # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框
+            # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框。
+            # 这次没提交「不拿」，不给之后的確認框放行：恢复成决策前的值（CodeRabbit #338）
+            self._skip_incoming_drink = skip_before
             result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
