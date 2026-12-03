@@ -56,7 +56,7 @@
 第一次打开时，向导会带你走完装运行环境、连接游戏、静音、配置模型（如 DeepSeek API Key，也可以选「不使用模型」）和首次扫描库存，不需要敲命令。之后版本更新和游戏主数据更新都可以在设置页直接完成，不用重装。
 
 <details>
-<summary>第一次打开被系统拦住怎么办？（安装包目前没有代码签名）</summary>
+<summary>第一次打开被系统拦住怎么办？（安装包没有受信任的代码签名）</summary>
 
 放行一次以后就不再问。签名打算、隐私说明和卸载方法见 [docs/code-signing-policy.md](docs/code-signing-policy.md)。
 
