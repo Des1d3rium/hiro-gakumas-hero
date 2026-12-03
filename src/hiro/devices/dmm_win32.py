@@ -138,9 +138,13 @@ class Win32:
         return None
 
     def raise_no_activate(self, hwnd: int) -> None:
-        """把游戏窗口提到 Z 序最上（非置顶层），不激活、不挪、不改大小。"""
-        # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER；hWndInsertAfter = HWND_TOP(0)
-        self.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200)
+        """把游戏窗口提到 Z 序最上（非置顶层），不激活、不挪、不改大小。
+        先设置顶再取消置顶：12-03 Windows 实测，初星助手是前台窗口时，后台进程直接 SetWindowPos(HWND_TOP) 不生效（游戏照样被盖着），
+        HWND_TOPMOST → HWND_NOTOPMOST 能把游戏提到助手上面，前台窗口仍是助手。"""
+        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        topmost, notopmost = self._ct.c_void_p(-1), self._ct.c_void_p(-2)
+        self.user32.SetWindowPos(hwnd, topmost, 0, 0, 0, 0, flags)
+        self.user32.SetWindowPos(hwnd, notopmost, 0, 0, 0, 0, flags)
 
     def is_hung(self, hwnd: int) -> bool:
         """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
