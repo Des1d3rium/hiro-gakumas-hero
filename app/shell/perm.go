@@ -87,7 +87,7 @@ func (a *App) assistantToggle(c *ui.Context) {
 	if !on {
 		label = "通用助手：关"
 	}
-	if ui.Button(c, label).Key("assistant-toggle").Tooltip("关掉后对话不调模型；设置 → AI 模型里是同一个开关").
+	if ui.Button(c, label).Key("assistant-toggle").Tooltip("关掉后对话不调模型，任务出错也不自动分析；设置 → AI 模型里是同一个开关").
 		FontSize(kit.FNote).TextColor(kit.Ink2).Padding(kit.S1, kit.S3).Radius(kit.R8).Background(ui.Transparent).Clicked() {
 		if err := a.d.SetAssistant(!on); err != nil {
 			a.permErr = "通用助手开关保存失败：" + err.Error() + "，请重试"
@@ -145,6 +145,9 @@ func (a *App) autoStart(m *Message, card plugin.Card) {
 		return
 	}
 	if from, _ := card["from"].(string); from != "" {
+		return
+	}
+	if card["manual"] == true { // 出错自动分析给的修复卡：一律等玩家点（终审 C1：不能无人值守地循环修复）
 		return
 	}
 	items := batchOf(card)

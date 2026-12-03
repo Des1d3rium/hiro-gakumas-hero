@@ -147,8 +147,16 @@ def _pick_frame(d: Path, which: str) -> Path | None:
     args=(Arg("id", "任务编号"), Arg("--which", "哪一张：last（缺省）或 job show 里列出的文件名", default="last")),
 )
 def _frame(a: dict) -> dict:
+    from hiro.cli.cmd_agent import _read_json
+
     import cv2
 
+    settings = _read_json(hiro_home() / "settings.json")
+    if isinstance(settings, dict) and settings.get("error_shots_to_model_off"):
+        # 设置里关了「出错分析附截图」：画面一律不交给模型，命令行模型（Claude / Codex）也拿不到（CodeRabbit #375）
+        raise CliError(
+            "frames_off", "设置里关了「出错分析附截图」，不能把游戏画面给模型看", "用 job show 看事件和判页结果"
+        )
     d = _job_dir(a["id"])
     src = _pick_frame(d, a.get("which") or "last")
     if src is None:
@@ -185,3 +193,38 @@ def _read_bytes(p: Path):
     import numpy as np
 
     return np.frombuffer(p.read_bytes(), np.uint8)  # 中文路径在 Windows 上 cv2.imread 读不了
+
+
+@command(
+    "job fixes",
+    Risk.READ,
+    "常见失败对照表全文：每条的白话原因、怎么修、可以先查的工具。",
+)
+def _fixes(a: dict) -> dict:
+    from hiro import agent_fixes
+
+    return {"fixes": [{k: v for k, v in e.items() if k != "patterns"} for e in agent_fixes.FIXES]}
+
+
+@command(
+    "job advise",
+    Risk.READ,
+    "按常见失败对照表给一个任务的修复建议：用它的出错原因和最后的事件去查（matches，命中的在前）。"
+    "任务出错先调它，命中了就照着说；没命中再照 diagnose-job skill 自己查。",
+    args=(Arg("id", "任务编号"),),
+)
+def _advise(a: dict) -> dict:
+    from hiro import agent_fixes
+
+    d = _job_dir(a["id"])
+    j = _read_job(d)
+    reason = j.get("reason") or ""
+    # 先只看任务自己的出错原因：命中了就只给这些，免得旧 warning 命中表里排在前面的条目抢了第一条
+    matches = agent_fixes.match(reason)
+    if not matches:
+        parts = [reason]
+        for e in _tail_events(d, 30):
+            parts.append(str(e.get("text") or ""))
+            parts.extend(str(w) for w in e.get("warnings") or [])
+        matches = agent_fixes.match("\n".join(parts))
+    return {"job": d.name, "reason": reason, "matches": matches}

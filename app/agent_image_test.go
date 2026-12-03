@@ -162,6 +162,36 @@ func TestSavingModelSettingsClearsNoImageMemory(t *testing.T) {
 	}
 }
 
+// 设计 2026-12-04「出错时自动分析」：一轮里工具最多调 12 次；到了上限不再给工具，让模型按已查到的回答
+func TestAgentCapsToolCallsPerRound(t *testing.T) {
+	h, calls := recordingHiro(t)
+	var mu sync.Mutex
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		n++
+		mu.Unlock()
+		if !strings.Contains(string(b), `"tools"`) { // 上限之后不再给工具：模型只能回答
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"按已查到的：原图没装全"}}]}`)
+			return
+		}
+		two := `{"id":"a","type":"function","function":{"name":"info_supports","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"info_supports","arguments":"{}"}}`
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[`+two+`]}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	r, err := newTestAgent(h, srv.URL).Ask(context.Background(), nil, "查一下")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(calls()); got > MaxToolCalls {
+		t.Fatalf("工具调了 %d 次，超过上限 %d", got, MaxToolCalls)
+	}
+	if r.Text != "按已查到的：原图没装全" {
+		t.Fatalf("到上限后应让模型按已查到的回答：%q", r.Text)
+	}
+}
+
 // CodeRabbit #373 第二轮：模型名里带 vision 的「找不到模型」404 不算不收图；记录文件不存地址里的账号密码、权限 0600
 func TestRejectsImagesIgnoresModelNameOn404(t *testing.T) {
 	if rejectsImages(modelError("模型服务返回异常", "", errors.New("HTTP 404：model vision-v1 not found"))) {

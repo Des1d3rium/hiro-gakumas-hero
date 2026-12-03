@@ -41,6 +41,8 @@ type Settings struct {
 	// AssistantOff 关掉「通用助手」（对话不调模型，任务出错也不自动分析）。缺省都开：没写就是开，玩家关了才记 true。
 	ProduceAIOff bool `json:"produce_ai_off,omitempty"`
 	AssistantOff bool `json:"assistant_off,omitempty"`
+	// ErrorShotsToModelOff：关掉「出错分析附截图」（缺省附：出错画面作为图片交给模型，设计 2026-12-04「看截图」）。
+	ErrorShotsToModelOff bool `json:"error_shots_to_model_off,omitempty"`
 	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
 	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
@@ -830,6 +832,7 @@ func (s *S) scanSection(c *ui.Context) {
 const (
 	produceAILabel = "育成兜底"
 	assistantLabel = "通用助手"
+	aiShotsLabel   = "出错分析附截图"
 )
 
 // aiModeSection：AI 两种模式（设计 2026-12-04），缺省都开，取消勾选才记 produce_ai_off / assistant_off。
@@ -842,10 +845,15 @@ func (s *S) aiModeSection(c *ui.Context) {
 	kit.Note(c, "育成里拿不准时问模型；关掉则只按规则和算法打。")
 	ui.Row(c).Key("ai-assistant").Children(func() {
 		ui.Checkbox(c, &assistant, assistantLabel)
-	}).Tooltip("AI 助手对话：能查任务、画面、运行环境和设置，帮你找出错原因。关掉后对话不调模型。")
-	kit.Note(c, "AI 助手对话，能帮你查任务出错的原因。")
-	if produce == st.ProduceAIOff || assistant == st.AssistantOff {
-		st.ProduceAIOff, st.AssistantOff = !produce, !assistant
+	}).Tooltip("AI 助手对话；任务出错时自动查看原因、给出修复步骤。关掉后对话不调模型，出错也不自动分析。")
+	kit.Note(c, "AI 助手对话，任务出错时自动分析原因并给出修复步骤。")
+	shots := !st.ErrorShotsToModelOff
+	ui.Row(c).Key("ai-shots").Children(func() {
+		ui.Checkbox(c, &shots, aiShotsLabel)
+	}).Tooltip("分析出错时把出错时的游戏画面作为图片发给模型。截图里可能有你的昵称和 ID；模型不支持看图时会自动只发文字。")
+	kit.Note(c, "把出错时的游戏画面发给模型一起看（画面里可能有昵称和 ID）。")
+	if produce == st.ProduceAIOff || assistant == st.AssistantOff || shots == st.ErrorShotsToModelOff {
+		st.ProduceAIOff, st.AssistantOff, st.ErrorShotsToModelOff = !produce, !assistant, !shots
 		_ = s.d.Save(st, "")
 	}
 }

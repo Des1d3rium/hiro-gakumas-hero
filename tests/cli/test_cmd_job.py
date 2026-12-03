@@ -121,3 +121,12 @@ def test_job_frame_keeps_only_recent_copies(run_cli, hiro_home):
     assert code == 0
     left = sorted(p.name for p in af.iterdir())
     assert len(left) == cmd_job.AGENT_FRAMES_KEEP and "J5-00001-a.jpg" in left and "OLD-000.jpg" not in left
+
+
+def test_job_frame_refused_when_error_shots_off(run_cli, hiro_home):
+    # CodeRabbit #375：关了「出错分析附截图」时 job frame 直接拒绝——Claude / Codex 命令行模型也拿不到画面，不只靠提示词
+    _job(hiro_home, "J6", frames=[("00001-a.jpg", 720, 1280)])
+    (hiro_home / "settings.json").write_text(json.dumps({"error_shots_to_model_off": True}), encoding="utf-8")
+    code, env = run_cli("job", "frame", "J6")
+    assert code != 0 and env["error"]["code"] == "frames_off"
+    assert not (hiro_home / "work" / "agent-frames").exists()

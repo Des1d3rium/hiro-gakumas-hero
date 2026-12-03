@@ -265,11 +265,13 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 		// 页面模式里开的局：下面 addTo 到页面记录时就会出提示条。对话里开的、命令行开的也出一条（两边都显示，用户 11-26 定）
 		a.toastFor(text, cards)
 	}
-	if t == nil {
-		return // 命令行等外部发起的：不进对话（11-25 review），在游戏运行现状的「后台任务」里看
+	if t != nil {
+		a.addTo(t, "agent", text, cards)
+		a.save(t)
+	} // 命令行等外部发起的（t == nil）：不进对话（11-25 review），在游戏运行现状的「后台任务」里看
+	if v.State == "failed" {
+		a.afterFailure(t, id, name, v.FailReason()) // 设计 2026-12-04：出错自动分析 / 固定修复建议
 	}
-	a.addTo(t, "agent", text, cards)
-	a.save(t)
 }
 
 // queuedAfter：这个任务后面还有排队等着做的（「全部开始」的合并确认卡记着 queueJob = 它、queue 还没空）。

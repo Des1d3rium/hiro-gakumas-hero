@@ -70,6 +70,11 @@ type Reply struct {
 // MaxSteps 是一轮里最多调几次模型（防止模型来回调工具停不下来）。
 const MaxSteps = 8
 
+// MaxToolCalls 是一轮里最多调几次工具（设计 2026-12-04：出错自动分析不能空转）；到了上限不再给工具，让模型按已查到的回答。
+const MaxToolCalls = 12
+
+const toolCapMsg = `{"error":"本轮工具调用已达上限，不再执行；请根据已经查到的信息回答玩家，说清楚查到了哪一步"}`
+
 // maxToolResult 是交回模型的工具结果最多多少字节（资料库、回忆列表可能很长）。
 const maxToolResult = 12000
 
@@ -302,13 +307,18 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	msgs = append(msgs, chatMessage{Role: "user", Content: text})
 	var cards []map[string]any
 	nudged := false
+	used := 0 // 这一轮已经调过几次工具
 	for step := 0; step < MaxSteps; step++ {
-		m, err := a.Provider.Chat(ctx, msgs, defs)
+		stepDefs := defs
+		if used >= MaxToolCalls {
+			stepDefs = nil
+		}
+		m, err := a.Provider.Chat(ctx, msgs, stepDefs)
 		if err != nil && hasImages(msgs) && rejectsImages(err) {
 			// 模型不收图：记住它，去掉图重试这一步（设计 2026-12-04「看截图」）
 			a.markNoImage()
 			msgs = withoutImages(msgs)
-			m, err = a.Provider.Chat(ctx, msgs, defs)
+			m, err = a.Provider.Chat(ctx, msgs, stepDefs)
 		}
 		if err != nil {
 			return Reply{}, err
@@ -332,6 +342,11 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		chose := false
 		for _, c := range m.ToolCalls {
 			a.last = nil
+			if used >= MaxToolCalls {
+				msgs = append(msgs, chatMessage{Role: "tool", ToolCallID: c.ID, Content: toolCapMsg})
+				continue
+			}
+			used++
 			if c.Function.Name == chooseIdolTool {
 				card, content := chooseIdolCard(c.Function.Arguments, cards)
 				msgs = append(msgs, chatMessage{Role: "tool", ToolCallID: c.ID, Content: content})

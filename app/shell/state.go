@@ -246,7 +246,18 @@ func (a *App) save(t *Thread) {
 	if t == nil || t == a.pages || len(t.Messages) == 0 {
 		return
 	}
-	b, err := json.Marshal(t)
+	// 占位消息（Pending）不存盘：重开程序后不能永远停在「分析中」
+	saved := *t
+	saved.Messages = make([]*Message, 0, len(t.Messages))
+	for _, m := range t.Messages {
+		if !m.Pending {
+			saved.Messages = append(saved.Messages, m)
+		}
+	}
+	if len(saved.Messages) == 0 {
+		return
+	}
+	b, err := json.Marshal(&saved)
 	if err == nil {
 		_ = a.d.Threads.Save(t.ID, b)
 	}
@@ -256,7 +267,7 @@ func history(t *Thread) []Turn {
 	var out []Turn
 	for _, m := range t.Messages {
 		text := strings.TrimSpace(m.Text)
-		if text == "" {
+		if text == "" || m.Pending {
 			continue
 		}
 		role := "user"

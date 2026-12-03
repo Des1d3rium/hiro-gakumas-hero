@@ -146,6 +146,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hiro job list [--limit N]` | 最近的任务（新的在前）：编号、种类、状态、出错原因。直接读 `HIRO_HOME/jobs`，服务没开也能用 |
 | `hiro job show <编号> [--events N]` | 一个任务的详情：参数、状态、出错原因、最后 N 条事件、存了几张画面。排查出错先看它 |
 | `hiro job frame <编号> [--which last\|文件名]` | 取一张画面（缺省最后一帧，没有就用实时画面），压成 ≤720 宽的 JPEG 存到 `HIRO_HOME/work/agent-frames/`，返回 `path`，直接打开看图 |
+| `hiro job advise <编号>` / `hiro job fixes` | 常见失败对照表：按一个任务的出错原因和最后的事件查修复建议；`fixes` 列出整张表（`src/hiro/agent_fixes.py`） |
 | `hiro settings show` | 初星助手现在的设置（`settings.json`），密钥一律打码；`model_keys` 只说每家服务商有没有存 Key |
 | `hiro skill list` / `hiro skill read <名字>` | 初星助手内置 agent 的 skill（`HIRO_HOME/agent/skills/`）：列名字和说明、读全文 |
 | `hiro run takeover` | 使用者要自己点几下：自动操作停下 |

@@ -1245,3 +1245,21 @@ func TestAIModeToggles(t *testing.T) {
 		t.Fatalf("取消勾选后应记成关：%+v", f.s)
 	}
 }
+
+// 设计 2026-12-04「看截图」：「出错分析附截图」缺省开，取消勾选记 error_shots_to_model_off
+func TestAIShotsToggle(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "model") }, 760, 2800)
+	tt.Frame()
+	_ = tt.Click("AI 模型")
+	tt.Frame()
+	if err := tt.Click(aiShotsLabel); err != nil {
+		t.Fatalf("AI 模型页没有「%s」：%v", aiShotsLabel, err)
+	}
+	tt.Frame()
+	if !f.s.ErrorShotsToModelOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	}
+}
