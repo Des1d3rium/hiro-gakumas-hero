@@ -700,7 +700,7 @@ def ensure_start_page(rt) -> None:
         ) from e
 
 
-def play_segment(rt, session, tp) -> None:
+def play_segment(rt, session, tp, *, start=None) -> None:
     """打到设定的层数。日切换（日本时间 5 点「日付変更」，只有「タイトルへ」）：回首页后清掉这一层打到一半的状态，
     游戏日变了就按新的一天清掉每日次数（tries / best / cleared / gave_up_three，和 tower_cache 每日记录同一约定：
     换了游戏日，重启进程读回来的也是空的），从首页重新走进偶像之路接着打（同初 / N.I.A 的 play.segment_with_date_changes，
@@ -723,8 +723,10 @@ def play_segment(rt, session, tp) -> None:
             logger.info("偶像之路：游戏日从 %s 换到 %s，每日次数从头算", day[0], today)
             day[0] = today
 
+    # start（开局准备 ensure_start_page）当成这一段的「开局」交给日切换外壳：开局准备时碰上日切换，照样回首页、在次数上限内重来
+    # （CodeRabbit #343：原来在外壳外面调，日切换框直接抛出去、不走恢复）
     play.segment_with_date_changes(
-        rt, session, new=None, resume=resume, play_until=lambda: rt.run(until=lambda: tp.finished)
+        rt, session, new=start, resume=resume, play_until=lambda: rt.run(until=lambda: tp.finished)
     )
 
 
@@ -751,8 +753,7 @@ def run(args) -> int:
                  dialog_words=DIALOG_WORDS, idle_stop_s=IDLE_STOP_S, rescue=not args.no_llm)  # fmt: skip
     active.use(rt)
     try:
-        ensure_start_page(rt)
-        play_segment(rt, session, tp)
+        play_segment(rt, session, tp, start=lambda: ensure_start_page(rt))
         return 0
     except ResumeBlocked as e:
         logger.error("%s", e)

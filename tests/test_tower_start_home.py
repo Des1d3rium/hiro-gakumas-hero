@@ -56,3 +56,23 @@ def test_unknown_page_goes_home_first(patched):
 def test_cannot_go_home_stops_and_says_where(patched):
     with pytest.raises(ResumeBlocked, match=r"偶像之路开局.*回不到首页.*unknown.*メモリー一覧"):
         tower_play.ensure_start_page(RT([_frame("unknown", ["メモリー一覧", "詳細を見る"])], home_raises=True))
+
+
+def test_date_change_during_start_is_recovered(monkeypatch):
+    """开局准备时碰上日切换：交给日切换外壳回首页、重来，不直接抛出去（CodeRabbit #343）。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import play
+
+    calls = []
+
+    def start():
+        calls.append("start")
+        if calls.count("start") == 1:
+            raise DateChanged("日付変更")
+
+    monkeypatch.setattr(play, "recover_date_change", lambda rt, session: calls.append("recover"))
+    tp = NS(finished=True, run=NS(tries={}, best={}, cleared=set(), gave_up_three=set()), result_handled=False,
+            _acted=None, _partial_since=None, exam_draws=None, _nav_reset=lambda: calls.append("reset"))  # fmt: skip
+    rt = NS(run=lambda until: calls.append("run"))
+    tower_play.play_segment(rt, None, tp, start=start)
+    assert calls[:2] == ["start", "recover"] and calls[-1] == "run"
