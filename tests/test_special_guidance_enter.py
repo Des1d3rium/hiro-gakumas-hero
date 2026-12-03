@@ -184,4 +184,4 @@ def test_leave_gives_up_when_end_never_appears():
     hint = ("カスタマイズ可能スキルカード あと2枚", 1.0, (170, 1000, 550, 1030))
     r = sg.leave(shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=lambda a, b: taps.append((a, b)),
                  clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), ocr=lambda img: [hint], calib=False)  # fmt: skip
-    assert not r.ok and taps == [] and t[0] <= sg.LEAVE_FIND_S + 1.0
+    assert not r.ok and taps == [] and sg.LEAVE_FIND_S <= t[0] <= sg.LEAVE_FIND_S + 1.0
