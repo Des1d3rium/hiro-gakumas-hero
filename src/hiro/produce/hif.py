@@ -286,7 +286,10 @@ class HifCore:
     ACTION_WAIT_RETRIES = 3
     # 判成选行动页、画面上却一个行动按钮都没有时，最多回主循环重判这么久（秒）才停机
     NO_ACTION_PAGE_MAX_S = 60.0
+    # 两次进入之间隔了这么久（秒）说明中间走过别的页（演出已结束），计时重新开始
+    NO_ACTION_GAP_S = 5.0
     _no_action_since: float | None = None
+    _no_action_last: float | None = None
 
     def _no_action_page_wait(self) -> bool:
         """N201：判成选行动页，但画面上一个行动按钮都没有、关键读数也缺（12-03 Windows 第 23 张：中间考试后「試験クリア」演出、支援效果弹出，
@@ -295,8 +298,11 @@ class HifCore:
         计时在读到真的决策、或主循环处理了别的页面时清零（reset_no_action_wait，hiro.produce.handlers），一段演出一段算。
         有按钮却决策 Wait 的（第十九局读数被拦那种）、没按钮但读数齐全的（按钮没认出来，要补逻辑）不走这里，照旧停。"""
         now = active_clock()  # 录屏暂停期间不走：暂停再恢复不会把暂停的时长算进 60 秒（#352 review）
-        if self._no_action_since is None:
+        if self._no_action_since is None or (
+            self._no_action_last is not None and now - self._no_action_last > self.NO_ACTION_GAP_S
+        ):
             self._no_action_since = now
+        self._no_action_last = now
         waited = now - self._no_action_since
         if waited > self.NO_ACTION_PAGE_MAX_S:
             return False
@@ -311,6 +317,7 @@ class HifCore:
     def reset_no_action_wait(self) -> None:
         """离开「没有行动按钮的选行动页」：计时清零（主循环处理别的页面时调）。"""
         self._no_action_since = None
+        self._no_action_last = None
 
     def _with_page_buttons(self, buttons: list) -> list:
         """模板认出的行动按钮 + 选行动页读数里有位置、但模板没认出的选项（N.I.A「自主レッスン」等，11-17 N.I.A 采样：

@@ -56,6 +56,15 @@ def _no_buttons(monkeypatch, st):
     return recovers
 
 
+def _spin(clock, st, ctx, seconds, step=2.0):
+    """连续进入「没有行动按钮」seconds 秒（每步间隔 < NO_ACTION_GAP_S，同一段演出）。"""
+    n = 0.0
+    while n < seconds:
+        clock[0] += step
+        n += step
+        st.on_action_select(ctx)
+
+
 def test_no_buttons_returns_to_loop_not_stop(monkeypatch):
     """N201，12-03 Windows 第 23 张：中间考试后「試験クリア」演出被判成选行动页（審査基準 + P手帳），没有一个行动按钮，
     重读 3 次仍 Wait 就停机了；游戏过一会儿自己走到了 Pアイテム 选择框。画面上没有行动按钮时回主循环重判，不停机。"""
@@ -71,12 +80,11 @@ def test_no_buttons_too_long_still_stops(monkeypatch):
     """一直认成「没有行动按钮的选行动页」超过 NO_ACTION_PAGE_MAX_S：照旧停机，不无限转圈。"""
     clock = [1000.0]
     monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
-    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 20)
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 1000)
     _no_buttons(monkeypatch, st)
     st.on_action_select(ctx)
-    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S + 1
     with pytest.raises(UnhandledPage):
-        st.on_action_select(ctx)
+        _spin(clock, st, ctx, HifCore.NO_ACTION_PAGE_MAX_S + 4)
 
 
 def test_real_action_resets_no_button_timer(monkeypatch):
@@ -118,16 +126,31 @@ def test_other_page_resets_no_button_timer(monkeypatch):
 
     clock = [1000.0]
     monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
-    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 20)
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 1000)
     _no_buttons(monkeypatch, st)
     st.on_select_pitem = lambda ctx, **kw: None
     handlers = make_handlers(st)
     st.on_action_select(ctx)  # 第一段演出：开始计时
-    clock[0] += 30
+    _spin(clock, st, ctx, 58)  # 连续判成选行动页 58 s
     handlers["SELECT_PITEM"](None, None, None)  # 处理了别的页面：清零
-    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S
+    clock[0] += 4  # 间隔 < NO_ACTION_GAP_S：只靠清零（不靠间隔判断）才不会因为距第一段已 62 s 而停
     st.on_action_select(ctx)  # 距第一段已超过上限，但中间离开过：不抛
     handlers["ACTION_SELECT"](None, None, None)  # 选行动页本身不清零（同一段演出连续判成选行动页）
-    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S + 1
     with pytest.raises(UnhandledPage):
-        st.on_action_select(ctx)
+        _spin(clock, st, ctx, HifCore.NO_ACTION_PAGE_MAX_S + 4)
+
+
+def test_gap_between_entries_restarts_no_button_timer(monkeypatch):
+    """#352 review：两次进入「没有行动按钮」之间隔了 NO_ACTION_GAP_S 以上（中间走了别的页），第二次从头算，60 秒内不停；
+    连续进入（间隔很短）仍从这一段的起点算起，超过上限照停。"""
+    clock = [1000.0]
+    monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 1000)
+    _no_buttons(monkeypatch, st)
+    st.on_action_select(ctx)  # 第一段演出：开始计时
+    _spin(clock, st, ctx, 40)
+    clock[0] += HifCore.NO_ACTION_GAP_S + 1  # 中间走了别的页（没经过 handlers 的清零也一样）
+    st.on_action_select(ctx)  # 第二段：重新开始计时
+    _spin(clock, st, ctx, 50)  # 距第一次已 > 90 s，距第二段起点 50 s：不抛
+    with pytest.raises(UnhandledPage):
+        _spin(clock, st, ctx, 20)  # 第二段自己超过 60 s：停
