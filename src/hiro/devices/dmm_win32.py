@@ -238,6 +238,14 @@ class DmmWin32Device:
         self.capture = (capture or os.environ.get("HIRO_DMM_CAPTURE") or "printwindow").strip().lower()
         if self.capture not in CAPTURES:
             raise ValueError(f"HIRO_DMM_CAPTURE={self.capture!r} 不认识；可选：{' / '.join(CAPTURES)}")
+        if self.capture == "wgc":
+            from .wgc_capture import available
+
+            if not available():  # 开关开了但没装上 windows-capture：退回 PrintWindow，不停机（N191）
+                logger.warning(
+                    "HIRO_DMM_CAPTURE=wgc 但没装 windows-capture（setup 时设 HIRO_DMM_CAPTURE=wgc 才装）：这次用 PrintWindow 截图"
+                )
+                self.capture = "printwindow"
         self.title = title
         self._api_override = api  # 测试注入假的 Win32
         self._api = None

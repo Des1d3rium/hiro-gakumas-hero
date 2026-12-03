@@ -2,7 +2,9 @@
 
 PrintWindow 发 WM_PRINT 要游戏窗口线程处理，游戏窗口一「応答なし」就跟着卡住（N181 / N190，12-03 Windows 一天 4 次）。
 WGC 由 DWM 合成层出帧，不经游戏窗口线程，窗口被遮挡、部分出屏也截得到（最小化截不到）。依赖 windows-capture
-（MIT，Rust 实现的 WGC 绑定），装在 pyproject 的 wgc 可选组里，只在 Windows、只在开关打开时装。
+（MIT，Rust 实现的 WGC 绑定）。它声明依赖完整版 opencv-python，和基础依赖的 opencv-python-headless 冲突（同一个 cv2），
+所以不进 pyproject 的可选组，只由 scripts/setup.ps1 在开关打开时 --no-deps 装，装完跑 `python -m hiro.devices.wgc_capture check`
+（导入 + 游戏开着时截一帧），不过就卸掉、保持 PrintWindow。开关打开但没装上时 DmmWin32Device 退回 PrintWindow 并记日志。
 
 做法：每个游戏窗口开一个常驻捕获会话（windows-capture 的独立线程），每来一帧就记下最新一帧；grab() 取最新一帧，
 按游戏窗口的可见边框（DWMWA_EXTENDED_FRAME_BOUNDS）和客户区位置裁出客户区。画面没变化时 WGC 不出新帧，最新一帧仍然有效。
@@ -23,6 +25,25 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 FIRST_FRAME_TIMEOUT_S = 3.0  # 新会话等第一帧最多这么久
+PACKAGE = "windows-capture>=2.0.1,<3"  # setup.ps1 用 --no-deps 装的版本
+
+
+def available() -> bool:
+    """windows-capture 装了没有（只查能不能找到模块，不导入）。"""
+    import importlib.util
+
+    return importlib.util.find_spec("windows_capture") is not None
+
+
+def opencv_conflict() -> bool:
+    """同时装了 opencv-python 和 opencv-python-headless（同一个 cv2 包，会互相覆盖）。"""
+    from importlib import metadata
+
+    names = set()
+    for d in metadata.distributions():
+        name = (d.metadata["Name"] or "").lower().replace("_", "-")
+        names.add(name)
+    return "opencv-python" in names and "opencv-python-headless" in names
 
 
 def client_crop(frame_shape: tuple[int, ...], bounds: tuple[int, int, int, int], client_origin: tuple[int, int],
@@ -117,3 +138,46 @@ class WgcCapturer:
         if self.session is not None:
             self.session.stop()
             self.session = None
+
+
+def self_check() -> tuple[bool, str]:
+    """setup 装完的自检：能导入；游戏窗口开着就截一帧看尺寸对不对。返回 (通过, 说明)。"""
+    if not available():
+        return False, "windows-capture 没装上"
+    try:
+        import windows_capture  # noqa: F401  # pyright: ignore[reportMissingImports]
+    except Exception as e:  # noqa: BLE001
+        return False, f"windows-capture 导入失败：{e!r}"
+    try:
+        from hiro.devices.dmm_win32 import WINDOW_TITLE, Win32
+    except Exception as e:  # noqa: BLE001  不在 Windows 上
+        return False, f"拿不到窗口接口：{e!r}"
+    w = Win32()
+    hwnd = w.find(WINDOW_TITLE)
+    if hwnd is None:
+        return True, "能导入；游戏没开，没截图（开局时第一次截图再验）"
+    c = WgcCapturer(w)
+    try:
+        img = c.grab(hwnd)
+    except Exception as e:  # noqa: BLE001
+        return False, f"截图失败：{e!r}"
+    finally:
+        c.close()
+    cw, ch = w.client_size(hwnd)
+    if img.shape[:2] != (ch, cw) or not img.any():
+        return False, f"截出来的画面不对（{img.shape[1]}x{img.shape[0]}，客户区 {cw}x{ch}）"
+    return True, f"能导入，截了一帧 {cw}x{ch}"
+
+
+def main() -> None:
+    import sys
+
+    if sys.argv[1:] != ["check"]:
+        raise SystemExit("用法：python -m hiro.devices.wgc_capture check")
+    ok, msg = self_check()
+    print(("WGC 自检通过：" if ok else "WGC 自检没过：") + msg)
+    raise SystemExit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
