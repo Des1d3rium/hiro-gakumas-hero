@@ -413,6 +413,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	}
 	if produce && r.Flags["idol"] != "" && r.Flags["command"] != "resume" {
 		switch {
+		case r.Kind == "hif" && r.Flags["mode"] == "main":
+			// 本战不走编成步骤、也不选偶像：打的是游戏里选拔通过的那一局（群友 12-03：原来落到「沿用游戏当前编成」；#372 评审：写明以游戏为准）
+			e.Rows = append(e.Rows, [2]string{"编成", "本战打游戏里选拔通过的那一局（偶像和回忆以游戏为准），不用编成"})
 		case r.Flags["support-set"] != "" || r.Flags["memory-set"] != "":
 			e.Rows = append(e.Rows, [2]string{"编成", fmt.Sprintf("游戏里的支援卡 %s 号、回忆 %s 号", or(r.Flags["support-set"], "当前"), or(r.Flags["memory-set"], "当前"))})
 		default:

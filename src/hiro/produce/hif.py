@@ -2619,6 +2619,19 @@ class HifCore:
             # 选拔也要等：11-24 mao4 选拔第 2 场进考试那一刻还在过场，判成 lesson-1（不探圆盘、场次错），
             # 再挑戦后计数往回减又成了 qualify-1。公開レッスン 等满 EXAM_SCENE_SETTLE_S 还不是 HIF_EXAM 才算课程
             scene = self._settle_exam_scene(scene)
+        if scene == "HIF_EXAM" and self.scenario == "qualify":
+            # 界面续跑 H.I.F 一律带 --mode qualify（不知道停在哪一段）：只开本战续跑时本战考试被标成 qualify-N、
+            # 按选拔出牌（群友 12-03 群反馈）。考试顶部是本战 3 人名次条（没有突破线）就切到本战
+            # 只看名次条（is_finals_strip 不走 OCR / 主数据）：OCR 测试集 23 张选拔考试帧、25 张本战帧全判对
+            try:
+                from hiro.vision.hif import is_finals_strip
+
+                finals = is_finals_strip(device.screenshot())
+            except Exception:
+                finals = False
+            if finals:
+                logger.warning("选拔模式下读到本战名次条：按本战处理（续跑时界面带的 --mode qualify 不对）")
+                self.scenario = "main"
         if scene == "HIF_EXAM" and self.scenario != "qualify":
             try:
                 from hiro.vision.hif import read_hif_exam
