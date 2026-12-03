@@ -71,13 +71,23 @@ def _viewer():
     return build_exam_view
 
 
+def is_lesson(label: str | None) -> bool:
+    """初 / N.I.A 的课程（hajime-lesson-vo-sp、nia-lesson-da…）：复盘页按考试切分时也算一段，但不是考试。"""
+    return "-lesson" in (label or "").lower()
+
+
 def exam_scores(base: str, traces: Path) -> list[dict]:
-    """每场考试的最终分（复盘页的考试切分）。读不了就空。"""
+    """每场考试的最终分（复盘页的考试切分，有结算名次页就用结算分）。课程不算考试（N80：「6 场考试：2 / 0 / 837 / 0 / 4 / 13,928」
+    把课程分也列进来，运行状态的成绩格同样）；课程照旧在复盘页里。读不了就空。"""
     try:
         data = _viewer().build(base, traces)
     except Exception:  # noqa: BLE001 复盘工具对老 trace 读不了不影响摘要
         return []
-    return [{"label": e.get("label"), "score": e.get("final_score")} for e in data.get("exams") or []]
+    return [
+        {"label": e.get("label"), "score": e.get("final_score")}
+        for e in data.get("exams") or []
+        if not is_lesson(e.get("label"))
+    ]
 
 
 def build_review_html(base: str, traces: Path) -> str:

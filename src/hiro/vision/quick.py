@@ -47,8 +47,24 @@ EVENT_PURCHASE_WORDS = ("引く", "購入", "ガシャ", "パック", "円")
 EVENT_PURCHASE_STRIP = (900, 1280)  # 只 OCR 屏幕下部（按钮 / 价格所在），约 50ms
 
 
+# 送的扭蛋券（「学マ水曜日ガシャチケット」，OCR 常读成「…ガシャチケッ」）是道具名，不是扭蛋按钮：去掉再看购买字样。
+# N149（12-02 Mac）：日切换后的「学マ水曜日」登录奖励送券，券名的「ガシャ」让回首页一直等「閉じる」，240 s 停机。
+# 扭蛋页的「ガシャチケットで10回引く」去掉券名后还有「引く」，照样拦
+GACHA_TICKET_RE = re.compile(r"ガシャチケ[ットッ]*")
+
+
+# 「円」只在像价格的位置算：单独一个「円」（价格被拆成两个框）或前面是数字 / 逗号 / ¥。
+# 「学マス水曜日」的花体 logo 整屏 OCR 读成「曜日円」（#304 review：rapidocr 实读），前面是汉字，不是价格
+YEN_PRICE_RE = re.compile(r"(?:^|[\d,，¥￥])円")
+
+
+def _purchase_word_in(t: str) -> bool:
+    t = GACHA_TICKET_RE.sub("", t.replace(" ", ""))
+    return any(w in t for w in EVENT_PURCHASE_WORDS if w != "円") or bool(YEN_PRICE_RE.search(t))
+
+
 def has_purchase_words(texts) -> bool:
-    return any(w in t.replace(" ", "") for t in texts for w in EVENT_PURCHASE_WORDS)
+    return any(_purchase_word_in(t) for t in texts)
 
 
 def event_purchase_page(img) -> bool:
@@ -155,6 +171,25 @@ def _tpl(name: str) -> np.ndarray:
 def _score(gray: np.ndarray, name: str) -> float:
     (x1, y1, x2, y2), _ = GRAY_TPL[name]
     return float(cv2.matchTemplate(gray[y1:y2, x1:x2], _tpl(name), cv2.TM_CCOEFF_NORMED).max())
+
+
+BRIEF_HINT_BAND = (220, 1150, 500, 1250)  # 考前说明页底部「タップして次へ」那一条（x1, y1, x2, y2）
+
+
+def _brief_hint_by_ocr(img: np.ndarray) -> tuple[int, int] | None:
+    """考前说明页的「タップして次へ」：灰度模板认不出时（N177，12-03 Windows 选拔①：提示压在浅色衣服上，模板 0.47 / 线 0.85，
+    三场选拔都判成 exam_bonus 不点、12 秒后交 LLM），读提示那一条的字。认出返回那一条的中心，读不出 / 出错返回 None。"""
+    from hiro.vision.ocr import ocr
+
+    x1, y1, x2, y2 = BRIEF_HINT_BAND
+    try:
+        boxes = ocr(img[y1:y2, x1:x2])
+    except Exception:  # noqa: BLE001  兜底 OCR 出错：当没认出（照旧等）
+        return None
+    text = "".join(t for t, _ in boxes).replace(" ", "")
+    if ("タップ" in text and "次" in text) or "して次" in text:  # 末尾「へ」常读丢（rapidocr：「タップして次」）
+        return ((x1 + x2) // 2, (y1 + y2) // 2)  # 提示居中，点那一条中间
+    return None
 
 
 def _hit(gray: np.ndarray, name: str) -> bool:
@@ -411,6 +446,8 @@ def quick_page(img: MatLike) -> dict | None:
     if _hit(gray, "quick_pass_label") or _hit(gray, "quick_finals_label"):
         # 考前说明页（选拔「合格条件」/ 本战「優勝条件」）：各属性倍率是本场考试的真值（用户 2026-11-02「读那个最准」）。
         # 「タップして次へ」出来 = 倍率定格：整屏 OCR 读一次（约 1.5 秒）再点提示；之前是ボーナス演出（倍率在跳），不读不点。
+        if hint_xy is None:
+            hint_xy = _brief_hint_by_ocr(img)  # N177：提示压在浅色背景上灰度模板认不出，读那一条的字
         if hint_xy is not None:
             from hiro.vision.pages import _texts, read_exam_briefing
 

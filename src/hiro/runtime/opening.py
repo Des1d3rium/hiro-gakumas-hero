@@ -205,12 +205,18 @@ def idol_selected(f, skin_id: str) -> bool:
     from hiro.produce.idol_select import card_key, has_image, selected_by_name
     from hiro.vision import idols
 
-    if not has_image(skin_id):  # 图库没这张卡（新卡）：读右上「[卡名] / 角色名」（11-28 【標】有村麻央）
+    def by_name() -> bool:  # 读右上「[卡名] / 角色名」
         texts = getattr(f, "texts", None) or []
         return selected_by_name([(t.text, tuple(int(v) for v in t.rect)) for t in texts], skin_id)
+
+    if not has_image(skin_id):  # 图库没这张卡（新卡，11-28 【標】有村麻央）
+        return by_name()
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
-    return hit is not None and card_key(hit[0]) == card_key(skin_id)
+    if hit is not None and card_key(hit[0]) == card_key(skin_id):
+        return True
+    # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows 账号 1）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
+    return by_name()
 
 
 def _close_dialog(rt, f) -> bool:
@@ -224,8 +230,8 @@ def _close_dialog(rt, f) -> bool:
     return False
 
 
-def select_idol(rt, skin_id: str) -> None:
-    """打开偶像一览 → 翻页找到 skin_id → 点它 → 确认，回到第 1 步。"""
+def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
+    """打开偶像一览 → 翻页找到 skin_id → 点它 → 确认，回到第 1 步。by_name：直接点开读名字找（上一次按图选错了，N141）。"""
     from hiro.produce import idol_select
 
     def open_list(f):
@@ -242,7 +248,8 @@ def select_idol(rt, skin_id: str) -> None:
     pos = idol_select.locate(skin_id, shoot=lambda: rt.screen.shot().img, sleep=rt.sleep,
                              swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
                              tap=rt.device.tap,
-                             ocr=lambda: [(t.text, tuple(int(v) for v in t.rect)) for t in rt.screen.shot().texts])  # fmt: skip
+                             ocr=lambda: [(t.text, tuple(int(v) for v in t.rect)) for t in rt.screen.shot().texts],
+                             by_name=by_name)  # fmt: skip
     if pos is None:
         why = "" if idol_select.has_image(skin_id) else "（这张卡偶像卡图库里没有图，按名字也没认出）"
         raise ResumeBlocked(f"偶像一览里找不到 {skin_id}{why}")
@@ -294,11 +301,12 @@ def step1(rt, skin_id: str) -> None:
     f = rt.drive(
         lambda f: f if nav.find(f, "Produce.TextStepIndicator1") is not None else None, STEP_TIMEOUT, "等第 1 步"
     )
-    for _ in range(IDOL_TRIES):
+    for n in range(IDOL_TRIES):
         if _selected_settled(rt, f, skin_id):
             break
         logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
-        select_idol(rt, skin_id)
+        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
+        select_idol(rt, skin_id, by_name=n >= 1)
         f = rt.screen.shot()
     else:
         raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
@@ -371,6 +379,8 @@ def _rental_blocked_reason(set_no: int, plan: dict | None, rental_attr: str | No
     info = rental.last_failure() or {}
     if info.get("reason") == "refind_failed":
         return f"支援卡编成 {set_no} 的租借格未选中目标卡，未消耗体力已停下，可重试"
+    if info.get("reason") == "decide_failed":
+        return f"支援卡编成 {set_no} 的租借卡点了「決定」列表一直没关，没租上，未消耗体力已停下，可重试"
     if info.get("reason") == "mismatch":
         return (
             f"支援卡编成 {set_no} 连续 {info.get('tries') or 3} 张租借卡都和培育方案不一致（プラン不一致），"

@@ -46,6 +46,7 @@ SET_NUMBER_LEFT = 70  # 「/20」左边裁多宽去补读编号（两位数「20
 WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
+SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
 
 # ---------------------------------------------------------------- 读页面
@@ -82,8 +83,9 @@ def read_mode(texts) -> str | None:
     for t, b in texts:
         if b[1] > 90 or b[0] > 320:
             continue
-        u = t.upper()
-        if "FESTIVAL" in u or "H.I.F" in u or "HIF" in u:
+        u = t.upper().replace(" ", "")
+        # 「Hatsuboshi IDOL FESTIVAL」OCR 会拆成几段 / 读走样（N133：Windows 读成「模式 None」）：认任一段
+        if any(k in u for k in ("FESTIVAL", "FESTIV", "H.I.F", "HIF", "HATSUBOSHI")):
             return "hif"
         if "AUDITION" in u or "N.I.A" in u or "NIA" in u:
             return "nia"
@@ -160,8 +162,46 @@ def read_memory_icons(img) -> list[dict]:
             and r["score"] <= MENU_SCORE_MAX
         ):
             r["known"] = True
+        if not r["known"] and r["card"] and slot_title_matches(img, i, r["card"]):
+            # N158（12-02 Mac）：图标右上角压着「4」角标，最像的是对的卡但分数不够认出线。读格子上方印的卡名跟主数据对上就算认出
+            logger.info("回忆第 %d 格：图标认不准（最像 %s），上方卡名对上，算认出", i + 1, r["card"])
+            r = dict(r, known=True, by_title=True)
         out.append(dict(r, slot=i))
     return out
+
+
+# 回忆页每格大图标上方印的卡名（两行，y 约 300–345）：横向按图标左缘往左 20、往右 150 裁
+TITLE_Y = (290, 345)
+
+
+def slot_title_matches(img, slot: int, key: str) -> bool:
+    """回忆页第 slot 格上方印的卡名（OCR，两行拼起来、去「+」和空白）是不是卡键 key 的卡名（主数据 ProduceCard，任一强化档）。"""
+    from hiro.state.catalog import catalog
+    from hiro.vision.ocr import ocr
+
+    if img is None or getattr(img, "ndim", 0) < 2 or slot >= len(MEMORY_ICON_X):
+        return False
+    try:
+        names = {_plain(r["name"]) for r in catalog().rows("ProduceCard") if str(r.get("id", "")).endswith(key)}
+    except Exception:  # noqa: BLE001  主数据读不了：不放行
+        return False
+    x = MEMORY_ICON_X[slot]
+    crop = img[TITLE_Y[0] : TITLE_Y[1], max(0, x - 20) : x + 150]
+    try:
+        title = _plain("".join(t for t, _ in ocr(crop)))
+    except Exception as e:  # noqa: BLE001  兜底的 OCR 出错：当这一格认不出，别让整个读数抛出去（扫描库存靠它切回原编成，CodeRabbit #309）
+        logger.warning("回忆第 %d 格读卡名出错，当认不出：%s", slot + 1, e)
+        return False
+    return bool(title) and title in names
+
+
+def _plain(s: str) -> str:
+    """卡名比对用：NFKC 规整后去掉「+」和空白。SIMD 把「+」读成上标「⁺」（12-02 Mac 实机），NFKC 会把它变回「+」；
+    Windows 的 OCR 把单独一行的「+」读成汉字「十」（N168：12-03 ['アイドル宣言', '十']），末尾的「十」也当「+」去掉
+    （主数据里没有以「十」结尾的卡名；卡名中间的「十」不动）。"""
+    import unicodedata
+
+    return re.sub(r"十+$", "", re.sub(r"[+\s]", "", unicodedata.normalize("NFKC", s)))
 
 
 def header_name(texts) -> str | None:
@@ -179,6 +219,9 @@ NAME_Y = (95, 160)  # 编成名那一行（720x1280：y≈125）
 NAME_PENCIL = (590, 125)  # 编成名右边的铅笔（支援卡 / 回忆页同一处，11-28 DMM 截图）
 NAME_FIELD = (360, 972)  # 改名框的输入框（读不到「N/14」计数时用）
 FIELD_ABOVE_COUNTER = 47  # 输入框在「N/14」计数上方这么多
+# 输入框里的字从 x≈196 起，14 个字也到不了 x≈470；框右端的铅笔图标在 x≈505–535，OCR 会把它读成「CI」之类
+# （11-29 DMM：打进去的「Mao HIF Vo」读成「MaoHIFVo CI」，判成打错没保存）。左边起点在这之后的框不算打进去的字
+FIELD_TEXT_RIGHT = 495
 NAME_MAX = 14
 
 
@@ -218,7 +261,7 @@ def _close_rename_dialog(dev: Device) -> None:
 
 
 def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
-    from hiro.brain.formation_names import check_name, overwritable, same_name
+    from hiro.brain.formation_names import check_name, overwritable, same_name, typed_matches
 
     if (why := check_name(name)) is not None:
         return why
@@ -259,9 +302,9 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     c = _counter(texts)
     fy = int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER if c else NAME_FIELD[1]
     typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
-                     if abs((b[1] + b[3]) / 2 - fy) < 25 and 150 <= (b[0] + b[2]) / 2 <= 560)  # fmt: skip
+                     if abs((b[1] + b[3]) / 2 - fy) < 25 and (b[0] + b[2]) / 2 >= 150 and b[0] < FIELD_TEXT_RIGHT)  # fmt: skip
     count_ok = c is not None and c[0] == f"{len(name)}/14"
-    if not (count_ok and same_name(typed, name)):
+    if not (count_ok and typed_matches(typed, name)):
         dev.snap(img, "rename-typed-wrong")
         _close_rename_dialog(dev)
         return f"打进去读到「{typed or '?'}」（{c[0] if c else '没读到字数'}），没保存"
@@ -392,8 +435,9 @@ class Menu:
             raise FormationWriteError("没找到「プロデュース切替」")
         logger.info("编成菜单：模式 %s → %s", MODE_NAMES.get(m["mode"], m["mode"]), MODE_NAMES[mode])
         self.dev.click(*m["buttons"]["switch"])
-        decide = None
-        for _ in range(WAIT_TRIES):
+        decide = img = None
+        tapped, waited = 1, 0
+        for _ in range(WAIT_TRIES * 2):
             self.dev.sleep(WAIT_GAP)
             img = self.dev.shoot()
             texts = _texts(img, self.dev.ocr)
@@ -401,8 +445,22 @@ class Menu:
             if decide is not None and _find(texts, "キャンセル", y_min=1100) is not None:
                 break
             decide = None
+            # N133（12-01 Windows 十王星南）：点了「プロデュース切替」框没出来、页面还是编成菜单——第一下没生效（DMM 负载高时常见，
+            # 同 open() 的补点）。还在菜单页就补点，最多 RETAP_MAX 次；原来等 6 秒就报错，重试一次就好了
+            waited += 1
+            again = read_menu(img, texts)
+            if (
+                again is not None
+                and again["buttons"]["switch"] is not None
+                and waited >= RETAP_AFTER
+                and tapped < RETAP_MAX
+            ):
+                logger.info("编成菜单：点了プロデュース切替 %d 次切替框没出来，补点", tapped)
+                self.dev.click(*again["buttons"]["switch"])
+                tapped, waited = tapped + 1, 0
         if decide is None:
-            raise FormationWriteError("点了プロデュース切替，没看到切替框")
+            self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
+            raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
         self.dev.click(*MODE_BANNERS[mode])
         self.dev.sleep(0.8)
         self.dev.click(*_center(decide))
@@ -426,42 +484,81 @@ class Menu:
         raise AssertionError("unreachable")
 
     def ensure_set(self, number: int) -> dict:
-        """左右箭头翻到编成号 number（每点一下都核对编号变了，不靠首尾循环）。"""
+        """左右箭头翻到编成号 number（每点一下都核对编号变了，不靠首尾循环）。
+        编号按两次一样的读数算（_stable_number）；未读稳或点一下编号不是 ±1 时不停下，按读数接着翻，
+        但这样到的号要「往旁边翻一下再翻回来」核对一次才算（11-29 审查：只凭一帧 OCR，17 读成 18 会写进玩家的 17 号）。"""
         if not 1 <= number <= 20:
             raise ValueError("编成号要在 1–20")
-        _, m = self.wait_menu(why="プロデュース編成页")
+        m, stable = self._stable_number()
+        jumped = not stable
         for _ in range(SET_MAX_TAPS):
             cur = m["number"]
             if cur == number:
-                return m
+                if not jumped or self._bounce_ok(number):
+                    return m
+                raise FormationWriteError(
+                    f"编成号读数不可信：翻到 {number} 号后往旁边翻一下再翻回来，读数对不上，停下不写"
+                )
+            step = 1 if number > cur else -1
             for attempt in range(ARROW_RETRIES + 1):
                 # DMM 后台点击偶尔丢一下（11-21：12→18 都翻了，18 这一下没反应）：编号没变就再点，最多 ARROW_RETRIES 次
-                self.dev.click(*ARROWS["next" if number > cur else "prev"])
+                self.dev.click(*ARROWS["next" if step > 0 else "prev"])
                 try:
-                    _, m = self.wait_menu(lambda x, cur=cur: x["number"] != cur, why=f"编成号从 {cur} 变")
+                    self.wait_menu(lambda x, cur=cur: x["number"] != cur, why=f"编成号从 {cur} 变")
                     break
                 except FormationWriteError:
                     if attempt == ARROW_RETRIES:
                         raise
-                    _, m = self.wait_menu(why="プロデュース編成页")
-                    if m["number"] != cur:
+                    if self._stable_number()[0]["number"] != cur:
                         break
+            m, stable = self._stable_number()
+            if not stable or m["number"] != cur + step:
+                logger.warning(
+                    "点了一下箭头，编成号应该是 %d，读到 %s（%s）：按读数接着翻，到了再核对",
+                    cur + step,
+                    m["number"],
+                    "稳态" if stable else "未读稳",
+                )
+                jumped = True
         raise FormationWriteError(f"点了 {SET_MAX_TAPS} 次箭头还没到编成 {number}")
+
+    def _stable_number(self) -> tuple[dict, bool]:
+        """编成号连续两次读到一样才算稳（隔 WAIT_GAP）；SET_REREADS 次内读不稳时返回 (最后一帧, False)。"""
+        _, m = self.wait_menu(why="プロデュース編成页")
+        for _ in range(SET_REREADS):
+            self.dev.sleep(WAIT_GAP)
+            _, again = self.wait_menu(why="プロデュース編成页")
+            if again["number"] == m["number"]:
+                return again, True
+            m = again
+        return m, False
+
+    def _bounce_ok(self, number: int) -> bool:
+        """往旁边翻一下（稳态读到的应是 number ∓ 1），再翻回来（稳态读到的应是 number）：两次都稳态且对上才信 number。"""
+        away, back = ("prev", "next") if number > 1 else ("next", "prev")
+        side = number - 1 if away == "prev" else number + 1
+        self.dev.click(*ARROWS[away])
+        with contextlib.suppress(FormationWriteError):
+            self.wait_menu(lambda x: x["number"] != number, why=f"编成号从 {number} 变")
+        m_side, ok1 = self._stable_number()
+        if not ok1 or m_side["number"] != side:
+            return False
+        self.dev.click(*ARROWS[back])
+        with contextlib.suppress(FormationWriteError):
+            self.wait_menu(lambda x: x["number"] != side, why=f"编成号从 {side} 变")
+        m_back, ok2 = self._stable_number()
+        return ok2 and m_back["number"] == number
 
 
 # ---------------------------------------------------------------- 写入 + 回读
-def _settle_icons(dev: Device, tries: int = 6):
-    """回忆大图标读两次一样才算（翻编号 / 決定 后有动画）。"""
-    prev = None
-    reads = []
-    for _ in range(tries):
-        reads = read_memory_icons(dev.shoot())
-        cur = [r.get("card") if r.get("known") else None for r in reads]
-        if cur == prev:
-            return reads
-        prev = cur
-        dev.sleep(WAIT_GAP)
-    return reads
+def _settle_icons(dev: Device, tries: int = 12):
+    """回忆大图标读数稳定才算（翻编号 / 決定 后有动画）：认出了卡的连续两次一样；一份都没认出的要多读几次
+    （formation_writer.settle_reads，11-29 审查：两帧都认不出也算稳定，4 份回忆全部重写）。"""
+    from hiro.produce.formation_writer import settle_reads
+
+    return settle_reads(lambda: read_memory_icons(dev.shoot()),
+                        lambda reads: [r.get("card") if r.get("known") else None for r in reads],
+                        tries=tries, gap=WAIT_GAP, sleep=dev.sleep) or []  # fmt: skip
 
 
 def memory_diff(plan: dict, reads: list[dict]) -> list[tuple[int, str]]:

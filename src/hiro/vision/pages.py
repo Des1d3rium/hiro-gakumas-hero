@@ -318,6 +318,11 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
         boxes, "獲得", (1100, 1220)
     ):
         return "LEGEND_CARD_PICK", {}
+    # N.I.A P 道具（ポーチ）「スキルカードを選択してコピー」：左上标题「コピー」、底部「コピー」键（N171，12-03 Windows）
+    if any(t.strip() == "コピー" and b[3] <= 90 and b[0] < 200 for t, b in boxes) and any(
+        t.strip().endswith("コピー") and 1100 <= (b[1] + b[3]) // 2 <= 1220 for t, b in boxes
+    ):
+        return "SKILL_CARD_COPY", {}
     if (_has(boxes, "突破ライン") and _has(boxes, "合格条件")) or _has(boxes, "優勝条件"):
         return "HIF_EXAM_BRIEFING", read_exam_briefing(img, boxes)
     if _has(boxes, "カスタマイズ完了"):

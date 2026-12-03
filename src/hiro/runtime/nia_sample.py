@@ -230,9 +230,14 @@ def make_advance(sampler: Sampler, stop_s: float = UNKNOWN_STOP_S):
 
     def advance(rt, frame, hit) -> bool:
         t = rt.clock()
-        if state["last"] is not None and t - state["last"] > IDLE_GAP_S:
+        acted = getattr(rt, "_acted_at", None)
+        if state["last"] is not None and (
+            t - state["last"] > IDLE_GAP_S or (isinstance(acted, (int, float)) and acted > state["last"])
+        ):
             # N121（11-30 Mac G2r2）：两次调用隔了很久 = 中间别的处理器（考试执行器等）在干活，画面早就变过；
-            # 不重新计时的话，考试前一张过场开始的计时会把整场考试算进去，考试后第一张过场就「认不出 177s」停机
+            # 不重新计时的话，考试前一张过场开始的计时会把整场考试算进去，考试后第一张过场就「认不出 177s」停机。
+            # N173（12-03 Windows）：特別指導处理器干了 24 秒（隔 26 秒，没到 IDLE_GAP_S），出来第一张效果条就「认不出 26s」停：
+            # Runtime 记的最后一次操作晚于上次 advance 调用，也算中间有处理器干过活
             state["since"], state["quiet"], state["unknown_since"] = None, 0, None
         state["last"] = t
         landscape = frame.img is not None and frame.img.shape[1] > frame.img.shape[0]
@@ -293,7 +298,15 @@ def _quiet_tap(rt, frame, state) -> bool:
 
 
 BUBBLE_TAP = (12, 12)
-BUBBLE_WORDS = ("上昇した", "を強化しました", "をカスタマイズしまし", "を削除しまし", "を除去しまし", "獲得しました")
+BUBBLE_WORDS = (
+    "上昇した",
+    "を強化しました",
+    "をカスタマイズしまし",
+    "を削除しまし",
+    "を除去しまし",
+    "獲得しました",
+    "コピーしまし",  # N171：P 道具复制完「○○を1枚コピーしました」（12-03 Windows，原来交 LLM 兜底才点过去）
+)
 
 
 def _connecting(img) -> bool:
@@ -419,9 +432,14 @@ def run(args) -> int:
     from hiro.vision.classify import classify
 
     guides.refresh_if_stale()  # 偶像卡攻略包：没有或超过 24 小时就下载，失败不阻塞（协调 11-20）
-    formation_env.apply_formation_plan(args.idol)
-    support_set = args.support_set or formation_env.SUPPORT_SET
-    memory_set = args.memory_set or formation_env.MEMORY_SET
+    sup_arg = getattr(args, "support_set", None)
+    mem_arg = getattr(args, "memory_set", None)
+    if sup_arg is not None or mem_arg is not None:
+        formation_env.apply_formation_plan(args.idol, support_set=sup_arg, memory_set=mem_arg)
+    else:
+        formation_env.apply_formation_plan(args.idol)
+    support_set = sup_arg if sup_arg is not None else formation_env.SUPPORT_SET
+    memory_set = mem_arg if mem_arg is not None else formation_env.MEMORY_SET
     if args.command == "new" and (support_set is None or memory_set is None):
         logger.error("new 开局要编成号：--support-set / --memory-set，或开局编成方案")
         return 2
