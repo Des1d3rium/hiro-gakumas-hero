@@ -61,14 +61,16 @@ def test_no_buttons_returns_to_loop_not_stop(monkeypatch):
     重读 3 次仍 Wait 就停机了；游戏过一会儿自己走到了 Pアイテム 选择框。画面上没有行动按钮时回主循环重判，不停机。"""
     st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 10)
     recovers = _no_buttons(monkeypatch, st)
-    st.on_action_select(ctx)  # 不抛 UnhandledPage
+    from hiro.runtime.loop import STAY
+
+    assert st.on_action_select(ctx) is STAY  # 不抛 UnhandledPage；没做事，不算「有操作」
     assert committed == [] and recovers and recovers[-1][0] == "page_misjudged"
 
 
 def test_no_buttons_too_long_still_stops(monkeypatch):
     """一直认成「没有行动按钮的选行动页」超过 NO_ACTION_PAGE_MAX_S：照旧停机，不无限转圈。"""
     clock = [1000.0]
-    monkeypatch.setattr(hif.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
     st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 20)
     _no_buttons(monkeypatch, st)
     st.on_action_select(ctx)
@@ -80,7 +82,7 @@ def test_no_buttons_too_long_still_stops(monkeypatch):
 def test_real_action_resets_no_button_timer(monkeypatch):
     """中途真的选成了一次行动：计时清零，之后再遇到演出不会因为旧的计时直接停。"""
     clock = [1000.0]
-    monkeypatch.setattr(hif.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
     real = Decision(Action.produce_next("class", attr="Da"), "Da 授業", "rule", 0.9)
     st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 4 + [real] + [WAIT] * 4)
     from hiro.vision.action_buttons import ActionButton
@@ -108,3 +110,24 @@ def test_no_buttons_but_fields_complete_still_stops(monkeypatch):
     with pytest.raises(UnhandledPage):
         st.on_action_select(ctx)
     assert committed == []
+
+
+def test_other_page_resets_no_button_timer(monkeypatch):
+    """#352 review：演出之后主循环处理了别的页面（Pアイテム 选择等）再遇到下一段演出，计时重新算，不沿用上一段的起点。"""
+    from hiro.produce.handlers import make_handlers
+
+    clock = [1000.0]
+    monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 20)
+    _no_buttons(monkeypatch, st)
+    st.on_select_pitem = lambda ctx, **kw: None
+    handlers = make_handlers(st)
+    st.on_action_select(ctx)  # 第一段演出：开始计时
+    clock[0] += 30
+    handlers["SELECT_PITEM"](None, None, None)  # 处理了别的页面：清零
+    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S
+    st.on_action_select(ctx)  # 距第一段已超过上限，但中间离开过：不抛
+    handlers["ACTION_SELECT"](None, None, None)  # 选行动页本身不清零（同一段演出连续判成选行动页）
+    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S + 1
+    with pytest.raises(UnhandledPage):
+        st.on_action_select(ctx)

@@ -24,6 +24,7 @@ from hiro.brain.llm import from_spec
 from hiro.brain.state import profile_for
 from hiro.contracts import Action, ActionKind, Candidate, Decision, ExecutionResult  # noqa: F401
 from hiro.devices.active import Loop, device, sleep
+from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import ResumeBlocked
 from hiro.loop.session import Session
@@ -291,8 +292,9 @@ class HifCore:
         """N201：判成选行动页，但画面上一个行动按钮都没有、关键读数也缺（12-03 Windows 第 23 张：中间考试后「試験クリア」演出、支援效果弹出，
         審査基準 + 右下 P手帳 都在，被判成选行动页；重读 3 次仍 Wait 就停机了，游戏过一会儿自己走到了 Pアイテム 选择框）。
         这不是真的选行动页：记 page_misjudged、回主循环重判，返回 True。从第一次遇到算起超过 NO_ACTION_PAGE_MAX_S 返回 False（照旧停机）。
+        计时在读到真的决策、或主循环处理了别的页面时清零（reset_no_action_wait，hiro.produce.handlers），一段演出一段算。
         有按钮却决策 Wait 的（第十九局读数被拦那种）、没按钮但读数齐全的（按钮没认出来，要补逻辑）不走这里，照旧停。"""
-        now = time.monotonic()
+        now = active_clock()  # 录屏暂停期间不走：暂停再恢复不会把暂停的时长算进 60 秒（#352 review）
         if self._no_action_since is None:
             self._no_action_since = now
         waited = now - self._no_action_since
@@ -305,6 +307,10 @@ class HifCore:
             )
         sleep(1.0)
         return True
+
+    def reset_no_action_wait(self) -> None:
+        """离开「没有行动按钮的选行动页」：计时清零（主循环处理别的页面时调）。"""
+        self._no_action_since = None
 
     def _with_page_buttons(self, buttons: list) -> list:
         """模板认出的行动按钮 + 选行动页读数里有位置、但模板没认出的选项（N.I.A「自主レッスン」等，11-17 N.I.A 采样：
@@ -356,7 +362,9 @@ class HifCore:
                 self._stop("ACTION_SELECT", f"文字识别失效（{bad}），选项读不出；重开进程续跑", obs=obs, decision=d,
                            exc=OcrUnavailable)  # fmt: skip
             if not buttons and _missing_key_fields(obs) and self._no_action_page_wait():
-                return
+                from hiro.runtime.loop import STAY
+
+                return STAY  # 没做事：不算「有操作」，主循环的空闲看门狗照常计时（#352 review）
             self._stop(
                 "ACTION_SELECT",
                 f"选行动重读 {self.ACTION_WAIT_RETRIES} 次决策仍是 Wait（{d.reason}），不交给 KAA 盲选",

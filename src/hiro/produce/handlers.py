@@ -51,10 +51,19 @@ def _is_ongoing_text(text: str) -> bool:
 
 def make_handlers(core) -> dict[str, Callable]:
     gate = {"exam_done": False}  # 考试打完、还没见过别的已处理页面
+    action_select = getattr(core, "on_action_select", None)
+
+    def left_action_select() -> None:
+        """处理了选行动以外的页面：「选行动页没有行动按钮」的计时清零（N201，#352 review），下一段演出重新算 60 秒。"""
+        reset = getattr(core, "reset_no_action_wait", None)
+        if reset is not None:
+            reset()
 
     def page(fn) -> Callable:
         def handler(rt, frame, hit) -> Outcome:
             gate["exam_done"] = False
+            if fn != action_select:
+                left_action_select()
             out = fn(None)
             return (
                 out if isinstance(out, Outcome) else DONE
@@ -66,6 +75,7 @@ def make_handlers(core) -> dict[str, Callable]:
     def exam(rt, frame, hit) -> Outcome:
         if gate["exam_done"] and not getattr(core, "exam_restarted", False):
             return STAY  # 刚打完的考试还有残帧：不重进，等画面走到下一页
+        left_action_select()
         core.exam_restarted = False
         core.on_exam_entered(None)
         gate["exam_done"] = not getattr(core, "exam_restarted", False)
@@ -76,6 +86,7 @@ def make_handlers(core) -> dict[str, Callable]:
         from hiro.runtime import finish
 
         gate["exam_done"] = False
+        left_action_select()
         core.s.record(core.s.observe(scene="PRODUCE_END", fields=False, save_frame=True))
         return finish.on_produce_end(rt, frame, hit)
 
@@ -84,6 +95,7 @@ def make_handlers(core) -> dict[str, Callable]:
         from hiro.runtime import finish
 
         gate["exam_done"] = False
+        left_action_select()
         obs = core.s.observe(scene="ALLOWANCE")
         out = finish.on_allowance(rt, frame, hit)
         core.s.record(obs)
