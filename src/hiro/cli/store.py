@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -98,11 +99,24 @@ class Store:
         return row[0] if row else None
 
     def switch_account(self, producer_id: str) -> bool:
-        """当前账号切到 producer_id；返回是否真的换了账号。"""
-        changed = producer_id != self.current_account()
+        """当前账号切到 producer_id；返回是否真的换了账号。从一个账号换到另一个时记下切换时刻（N205：续打不接切换前的局）。"""
+        prev = self.current_account()
+        changed = producer_id != prev
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('account', ?)", (producer_id,))
+            if changed and prev is not None:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('account_switched_at', ?)", (str(time.time()),)
+                )
         return changed
+
+    def account_switched_at(self) -> float | None:
+        """最近一次从一个账号换到另一个账号的时刻（epoch 秒）；没换过 None。"""
+        row = self.db.execute("SELECT value FROM meta WHERE key='account_switched_at'").fetchone()
+        try:
+            return float(row[0]) if row else None
+        except (TypeError, ValueError):
+            return None
 
     def _scope(self) -> tuple[str, tuple]:
         """查询条件：识别过账号就只看它的快照；没识别过不限。"""

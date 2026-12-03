@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import logging
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ import hiro
 from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
 from hiro.state.modes import DEFAULT_FAMILY
+
+logger = logging.getLogger(__name__)
 
 REPO = Path(hiro.__file__).resolve().parents[2]  # 仓库根（tools/ 下的脚本从这里找）
 LIVE = ("running", "paused", "takeover")
@@ -707,22 +710,50 @@ RESUME_CHAIN = ("hif", "hajime", "nia")  # 续打时接上同一局上一段 tra
 RESUME_CHAIN_MAX_AGE_S = 2 * 86400  # 上一段停下超过两天就不接（中间多半在别处打完 / 放弃了）
 
 
-def resume_chain(jobs: Path, traces: Path, kind: str, params: dict) -> dict:
+def _account_info(home: Path) -> tuple[str | None, float | None]:
+    """信息库里的当前账号（首页扫描读到的プロデューサーID）和最近一次切换账号的时刻；没有信息库 / 读不了时 (None, None)。"""
+    db = home / "hiro.db"
+    if not db.exists():
+        return None, None
+    try:
+        from hiro.cli.store import Store
+
+        st = Store(db)
+        return st.current_account(), st.account_switched_at()
+    except Exception:  # noqa: BLE001  信息库坏了不该让开任务失败
+        return None, None
+
+
+def resume_chain(
+    jobs: Path, traces: Path, kind: str, params: dict, *, account: str | None = None, switched_at: float | None = None
+) -> dict:
     """续打（command=resume）接上同一局：找同种类最近一个任务，它没打完（不是 done）就沿用它的 trace 基名和偶像卡。
 
     N10 / N11（11-26 G1）：桌面端「接着打」每次用新任务号当 trace 名、不带偶像卡编号，
     hif.Core._prior_trace_dirs 按基名找不到上一段——拿过的卡、考完的场数、局面打底都丢了；偶像退回空，
     提示词的「偶像」一节当成篠澤広写（藤田ことね的局 LLM 理由里出现「和篠澤広的打法契合」）。
-    返回要并进参数的 {"trace": "<基名>-rN", "idol": ..., "difficulty": ...}；接不上返回 {}。调用方已给的 idol / difficulty 不覆盖。"""
+    返回要并进参数的 {"trace": "<基名>-rN", "idol": ..., "difficulty": ...}；接不上返回 {}。调用方已给的 idol / difficulty 不覆盖。
+
+    N205（12-03 Mac 账号 3）：续打拿了上一个账号的 trace。account：现在的账号，跳过记了别的账号的任务；
+    switched_at：最近一次切换账号的时刻，在那之前就停了的任务不接（老任务没记账号）。"""
     prev = None
     for d in sorted(jobs.glob("*"), reverse=True):
         try:
             j = json.loads((d / "job.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if j.get("kind") == kind:
-            prev = j
-            break
+        if j.get("kind") != kind:
+            continue
+        if account and j.get("account") and j["account"] != account:
+            logger.info("续打：任务 %s 是账号 %s 的（现在是 %s），不接", j.get("id"), j["account"], account)
+            continue
+        prev = j
+        break
+    if prev is not None and switched_at is not None:
+        ended = float(prev.get("ended_at") or prev.get("started_at") or 0)
+        if ended < switched_at:
+            logger.info("续打：任务 %s 在切换账号之前就停了，不接", prev.get("id"))
+            return {}
     if prev is None or prev.get("state") in ("done", "running"):
         return {}  # 上一局打完了：这次续的是别处开的新局
     if time.time() - float(prev.get("ended_at") or prev.get("started_at") or 0) > RESUME_CHAIN_MAX_AGE_S:
@@ -807,8 +838,19 @@ class Job:
         self.work = home / "work"
         self.work.mkdir(parents=True, exist_ok=True)
         self.flag = self.dir / "pause.flag"
+        self.account, switched_at = _account_info(home)  # N205：开局时的账号，续打按它挑上一局
         if params.get("command") == "resume" and kind.name in RESUME_CHAIN:
-            self.params = params = {**params, **resume_chain(jobs_dir(home), self.work / "traces", kind.name, params)}
+            self.params = params = {
+                **params,
+                **resume_chain(
+                    jobs_dir(home),
+                    self.work / "traces",
+                    kind.name,
+                    params,
+                    account=self.account,
+                    switched_at=switched_at,
+                ),
+            }
         # hif / tower / selftest 用 --trace <任务编号>；续打接上一段时是 <上一段基名>-rN（resume_chain）
         self.trace = self.work / "traces" / (params.get("trace") or self.id)
         self.state = "running"
@@ -895,6 +937,7 @@ class Job:
             "dir": str(self.dir),
             "pid": self.proc.pid if self.proc else None,
             "pausable": self.kind.pausable,
+            "account": self.account,
         }
 
     def _save(self) -> None:
