@@ -191,6 +191,7 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
             if _moved(before, _grid(shoot())):
                 break
             logger.info("偶像卡列表没动，再滑一次")
+            check()  # N214：再滑之前也核（离开一览时会一直「没动」，不再往别的页面上滑）
             swipe(*SWIPE)
             sleep(1.2)
         else:

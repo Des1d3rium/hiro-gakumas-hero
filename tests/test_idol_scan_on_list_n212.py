@@ -6,6 +6,7 @@
 from pathlib import Path
 
 from hiro.produce import idol_scan as m
+from tests.test_idol_scan import head
 
 import pytest
 
@@ -54,3 +55,31 @@ def test_scan_checks_before_every_tap():
         m.scan(lambda: None, lambda x, y: taps.append((x, y)), lambda *a: None, lambda img: [], sleep=lambda s: None,
                on_list=lambda img: next(states))  # fmt: skip
     assert len(taps) == 1 and "停下" not in str(e.value)
+
+
+def test_scan_checks_before_swipe():
+    """N214：滑动前也核——离开一览时不滑（_moved 判不动会当「到底」再盲点 BACK）。"""
+    swipes, taps = [], []
+    n = {"checks": 0}
+
+    def on_list(img):
+        n["checks"] += 1
+        return n["checks"] <= len(m.ROW_Y) * len(m.COL_X)  # 第一屏的点击前都在一览，之后离开
+
+    ocr = lambda img: head("A卡", "有村麻央")  # noqa: E731
+    with pytest.raises(m.ListLost):
+        m.scan(lambda: None, lambda x, y: taps.append((x, y)), lambda *a: swipes.append(a), ocr, sleep=lambda s: None,
+               on_list=on_list)  # fmt: skip
+    assert swipes == [] and m.BACK not in taps
+
+
+def test_scan_checks_before_retry_swipe():
+    """N214：滑完列表「没动」要再滑之前也核；第一次滑完就离开一览时，不再往别的页面上滑。"""
+    import numpy as np
+
+    swipes, taps = [], []
+    with pytest.raises(m.ListLost):
+        m.scan(lambda: np.zeros((1280, 720, 3), np.uint8), lambda x, y: taps.append((x, y)),
+               lambda *a: swipes.append(a), lambda img: head("A卡", "有村麻央"), sleep=lambda s: None,
+               on_list=lambda img: not swipes)  # fmt: skip
+    assert len(swipes) == 1 and m.BACK not in taps
