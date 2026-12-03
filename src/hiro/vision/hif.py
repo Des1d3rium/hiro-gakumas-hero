@@ -376,14 +376,34 @@ FINALS_BADGE_MIN = 400  # 橙金像素：本战考试 1409–1451，选拔考试
 FINALS_NPC_W = 69  # NPC 卡宽；玩家卡约 122
 
 
+SIX_STRIP_RIGHT = (
+    500,
+    15,
+    712,
+    165,
+)  # 6 人名次条 4th–6th 那几列（偶像之路 / N.I.A / 初 LEGEND）；本战 3 人条卡片止于 x≈483
+SIX_STRIP_GREEN_MIN = 0.01  # 那片里 NPC 卡黄绿底的比例：6 人条 0.026–0.093，本战帧 0–0.001（12-03 私有样例 46 帧）
+
+
+def six_strip_right(img: MatLike) -> bool:
+    """顶部右侧有 6 人名次条的 NPC 卡（黄绿底）：是偶像之路 / N.I.A / 初 LEGEND 的 6 人条，不是本战 3 人条。"""
+    x1, y1, x2, y2 = SIX_STRIP_RIGHT
+    h = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    g = (h[..., 0] >= 28) & (h[..., 0] <= 48) & (h[..., 1] >= 80) & (h[..., 2] >= 150)
+    return bool(g.size) and float(g.mean()) >= SIX_STRIP_GREEN_MIN
+
+
 def is_finals_strip(img: MatLike) -> bool:
-    """本战（produce-008）考试顶部是 3 人名次条（1st / 2nd / 3rd 徽章），选拔赛是突破线 + 多人分数。"""
+    """本战（produce-008）考试顶部是 3 人名次条（1st / 2nd / 3rd 徽章），选拔赛是突破线 + 多人分数。
+    N198（12-03 Mac 藤田ことね N.I.A MASTER）：N.I.A 的 6 人条也有橙色 1st–3rd 徽章，原来判成本战条、按本战读法读分（34 → 43,830 卡死）；
+    右侧 4th–6th 有 NPC 卡的就不是。"""
     x1, y1, x2, y2 = FINALS_BADGE_BOX
     hsv = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    return (
+    badge = (
         int(((hsv[:, :, 0] >= 5) & (hsv[:, :, 0] <= 25) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 200)).sum())
         >= FINALS_BADGE_MIN
     )
+    return badge and not six_strip_right(img)
 
 
 FINALS_CARD_X0 = 223  # 名次条第一张卡左缘

@@ -412,11 +412,14 @@ def nia_core(scenario_mode: str):
                 self.nia_audition_number = None
             return label
 
+        def retry_allowed(self) -> bool:
+            return os.environ.get("HIRO_NIA_RETRY", "1").strip().lower() not in ("0", "false", "off")
+
         def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
             """试镜结算：H.I.F 版式的结算页交回 HifCore；N.I.A 的「合格 / 不合格」名次页（同初，1st / 2nd + Pt）按 hajime.exam_rank 读，
             记 HIF_EXAM_RESULT（my_score / rank / passed）。N176 / N175（12-03 Mac 倉本千奈 N.I.A PRO）：原来只认 H.I.F 版式，
             这页等 10 s 就走——结算分没进 trace（报告写成考试最后一步的分），再挑戦也没走到。
-            不合格时有免费再挑戦就用（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。只用免费次数，不碰再挑戦券 / ジュエル。"""
+            不合格就再挑戦：先免费，免费用完用再挑戦チケット（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。绝不花ジュエル。"""
             import hiro.produce.hif as hifmod
             import hiro.vision.hajime as hv
             from hiro.vision.hif import is_hif_result
@@ -448,11 +451,12 @@ def nia_core(scenario_mode: str):
             if passed:
                 return False
             retry = res.get("retry") or {}
-            if not (retry.get("free") and retry.get("left")):
+            if not retry.get("left"):
                 return False
-            # 用户 12-03：N.I.A 不合格有免费再挑戦就用（同 H.I.F 11-01 的授权）；HIRO_NIA_RETRY=0 关
-            if os.environ.get("HIRO_NIA_RETRY", "1").strip().lower() in ("0", "false", "off"):
-                sess.note(f"{label} 不合格（{res.get('score')} Pt），有免费再挑戦，HIRO_NIA_RETRY=0，不用")
+            # 用户 12-03：N.I.A 不合格就再挑戦——先免费、免费用完用再挑戦チケット（下午改定，N199；同 H.I.F 11-01 的授权），
+            # 绝不花ジュエル；HIRO_NIA_RETRY=0 关
+            if not self.retry_allowed():
+                sess.note(f"{label} 不合格（{res.get('score')} Pt），还能再挑戦，HIRO_NIA_RETRY=0，不用")
                 return False
             from hiro.produce.ops import button_text
             from hiro.vision.ocr import screen_texts
@@ -474,13 +478,14 @@ def nia_core(scenario_mode: str):
                 img = hifmod.device.screenshot()
                 now = hv.exam_rank(img)
                 again = (now or {}).get("retry") or {}
-                if now is None or not now.get("failed") or not (again.get("free") and again.get("left")):
+                if now is None or not now.get("failed") or not again.get("left"):
                     return False
                 texts = screen_texts(img)
                 btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
                 if btn is None:
                     return False
-            kind = self._click_retry(label, btn, texts, free_only=True)  # 用户 12-03 只授权免费次数，不用再挑戦券
+            # 用户 12-03 下午改定（N199）：免费用完也用再挑戦チケット（同 H.I.F）；要花ジュエル的照旧在 _click_retry 里取消
+            kind = self._click_retry(label, btn, texts)
             if kind is None or not self._retry_took_effect(label):
                 return False
             logger.info("%s 不合格（%s Pt），使用再挑戦（%s）", label, res.get("score"), kind)

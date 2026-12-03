@@ -2755,6 +2755,24 @@ class HifCore:
     MAX_RETRIES_PER_EXAM = 3  # 游戏规则：同一场考试最多再挑戦 3 次（画面「あと N回」按这个算已用次数）
     # 我们自己的上限另由 HIRO_RETRY_MAX 定（retry_cap，缺省同游戏 3 次）：打法 / 引擎没改时重复挑戦只花时间
 
+    def retry_allowed(self) -> bool:
+        """这个模式允许自动再挑戦（N.I.A 由 HIRO_NIA_RETRY 关）。H.I.F / 初：用户 11-01 授权免费 / 券随便用。"""
+        return True
+
+    def _end_produce_blocked(self, label: str, img) -> str | None:
+        """N200（12-03 Mac 藤田ことね N.I.A MASTER）：考试收尾循环看到「再挑戦確認」框就点「プロデュース終了」（KAA 留下的），
+        当时画面还有「あと1回」、用户也刚授权用券，这局就失败结束了。点之前确认：画面还能再挑戦、没到我们的上限、这个模式允许自动
+        再挑戦 —— 那就是再挑戦没点上，不替用户结束培育，返回停下的原因；真没得挑（あと0回 / 到上限 / 关了）才放行。"""
+        from hiro.vision.ocr import screen_texts
+
+        left = screen_retries_left(screen_texts(img))
+        if not left or not self.retry_allowed() or self._retries_so_far(label) >= self.retry_cap():
+            return None
+        return (
+            f"{label} 不合格，画面还能再挑戦（あと {left} 回），但程序没有点上再挑戦；"
+            "「プロデュース終了」会让这局失败，不替你选。要再挑戦就点「再挑戦」后让我继续"
+        )
+
     def retry_cap(self) -> int:
         """同一场考试最多再挑戦几次：HIRO_RETRY_MAX（0–3，缺省 3）。用户 11-20：失败后最多重试 1 次，别把次数用光。"""
         import os
@@ -3072,6 +3090,8 @@ class HifCore:
             if btn := tpl("Common.ButtonNext").find(before):
                 device.click(*btn.center)
             elif btn := tpl("InProduce.TextRechallengeEndProduce").find(before):
+                if why := self._end_produce_blocked(label, before):
+                    self._stop("HIF_EXAM_RESULT", why)
                 device.click(*btn.center)
                 self.rec.log("exam_failed", exam=label)
                 self.s.note(f"{label} 未过线，游戏提示重挑战 / 结束培育")
