@@ -181,6 +181,8 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
         if st.switch_account(pid):
             logger.info("信息库切到账号 %s（%s）", pid, inv.get("name") or "?")
         out["account"] = pid
+    if kind == "account" and inv.get("unlocks"):  # 开放档案（低等级账号设计 4.1）：切到这个账号之后再写，记在它名下
+        st.save_unlocks(inv["unlocks"])
     sid = st.save_snapshot(kind, rows, source=source, scanned_at=scanned_at, complete=complete, raw=inv)
     return {"kind": kind, "snapshot": sid, "count": len(rows), **out}
 

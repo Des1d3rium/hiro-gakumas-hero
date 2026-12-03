@@ -1,0 +1,50 @@
+"""读首页数值时顺手读开放情况并入库（低等级账号设计 4.1）。"""
+
+from hiro.state import unlocks
+
+
+def test_import_account_saves_unlocks_under_that_account(hiro_home):
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    hif = {"state": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}
+    inv = {"plv": 38, "producer_id": "ZXCV9012", "name": "P", "unlocks": {"modes": {"hif": hif}}}
+    import_inventory("account", inv, source="t")
+    st = open_store()
+    assert st.current_account() == "ZXCV9012"
+    assert unlocks.state_of(st.unlocks(), "modes.hif") == "locked"
+    import_inventory("account", {"plv": 65, "producer_id": "QWER5678"}, source="t")  # 换号：另一份档案
+    assert unlocks.state_of(open_store().unlocks(), "modes.hif") == "unknown"
+
+
+def test_read_unlocks_safe_never_raises(monkeypatch):
+    from hiro.daily import account_scan
+    from hiro.produce import formation_menu as fm
+
+    class Boom:
+        def __init__(self, dev):
+            raise fm.FormationWriteError("游戏不在首页")
+
+    monkeypatch.setattr(fm, "Menu", Boom)
+    homes = []
+    got = account_scan.read_unlocks_safe(object(), go_home=lambda: homes.append(1))
+    assert got == {} and homes == [1]  # 出错也回首页
+
+
+def test_read_unlocks_safe_returns_modes(monkeypatch):
+    from hiro.daily import account_scan
+    from hiro.produce import formation_menu as fm
+
+    class FakeMenu:
+        def __init__(self, dev):
+            pass
+
+        def open(self):
+            return {}
+
+        def read_unlocks(self):
+            return {"hif": {"state": "locked", "hint": "x"}, "hajime": {"state": "open", "hint": None}}
+
+    monkeypatch.setattr(fm, "Menu", FakeMenu)
+    got = account_scan.read_unlocks_safe(object(), go_home=lambda: None)
+    assert got == {"modes": {"hif": {"state": "locked", "hint": "x"}, "hajime": {"state": "open", "hint": None}}}

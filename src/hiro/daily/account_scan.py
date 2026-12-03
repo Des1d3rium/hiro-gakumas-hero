@@ -89,6 +89,25 @@ def run(rt) -> dict:
     return {**{k: vals.get(k) for k in ("plv", "ap", "ap_max", "jewel")}, **prof}
 
 
+def read_unlocks_safe(dev, *, go_home) -> dict:
+    """首页 → 编成菜单 → 看切替框里哪些模式开放 → 回首页（低等级账号设计 4.1）。读不出来返回 {}，不让读首页数值失败。
+    dev 是设备（screenshot / tap / swipe）；go_home() 回首页（出错也回）。"""
+    from hiro.produce import formation_menu as fm
+
+    try:
+        menu = fm.Menu(fm.tool_device(dev) if hasattr(dev, "screenshot") else dev)
+        menu.open()
+        return {"modes": menu.read_unlocks()}
+    except Exception as e:  # noqa: BLE001  开放情况只是提示：读不到就全当不知道，运行中再兜底
+        logger.warning("没读出开放情况（%s），先全当不知道", e)
+        return {}
+    finally:
+        try:
+            go_home()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("读完开放情况回首页失败：%s", e)
+
+
 def main(argv: list[str] | None = None) -> int:
     """命令行（初星助手的「读首页数值」任务）：python -m hiro.daily.account_scan --out out.json。"""
     import argparse
@@ -108,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     dev.connect()
     rt = make_runtime(dev, popup=Popup())
     result = run(rt)
+    result["unlocks"] = read_unlocks_safe(dev, go_home=lambda: nav.goto_home(rt))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(
         json.dumps({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), **result}, ensure_ascii=False), encoding="utf-8"
