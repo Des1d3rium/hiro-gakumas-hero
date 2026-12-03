@@ -514,6 +514,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_locked_logged = False
         self._ge_stats = {"engine": 0, "fallback": 0}
         self._ge_missing_logged = False
+        self._ge_options: dict[str, Any] = {}
 
     def close(self) -> None:
         if self._ge_client is not None:
@@ -539,7 +540,45 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_last_used = False
         self._ge_locked_logged = False
         self._ge_stats = {"engine": 0, "fallback": 0}
-        self._ge_disabled_round = self._round_eligibility(context or {})
+        ctx = context or {}
+        if isinstance(ctx.get("options"), dict):
+            self._ge_options = dict(ctx["options"])
+        else:
+            from hiro import strategy as _strategy
+            from hiro.exec.exam import mode_of_exam
+
+            sess = ctx.get("session")
+            produce = ((getattr(getattr(sess, "state", None), "produce", None)) or {}) if sess is not None else {}
+            mode = mode_of_exam(ctx.get("exam"), produce.get("mode"))
+            idol = ctx.get("idol") or produce.get("idol")
+            self._ge_options = _strategy.current().options_for(self.id, mode=mode, idol=idol)
+        self._ge_disabled_round = self._round_eligibility(ctx)
+
+    def _effective_budget_ms(self) -> int:
+        raw = self._ge_options.get("budget_ms")
+        if raw is not None and not isinstance(raw, bool):
+            try:
+                return max(50, min(MAX_BUDGET_MS, int(raw)))
+            except (TypeError, ValueError):
+                pass
+        return configured_budget_ms()
+
+    def _effective_threads(self) -> int:
+        raw = self._ge_options.get("threads")
+        if raw is not None and not isinstance(raw, bool):
+            try:
+                return max(0, min(64, int(raw)))
+            except (TypeError, ValueError):
+                pass
+        return configured_threads()
+
+    def _effective_mode(self) -> str:
+        raw = self._ge_options.get("mode")
+        if isinstance(raw, str):
+            m = raw.strip().lower()
+            if m in SEEDLOCK_MODES or m == SAFE_MODE:
+                return m
+        return configured_mode()
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         if self._ge_stats["engine"] or self._ge_stats["fallback"]:
@@ -576,9 +615,9 @@ class GakumasEngineAdvisor(SearchAdvisor):
             exe,
             gkmp,
             nn_model=nn_path,
-            threads=configured_threads(),
+            threads=self._effective_threads(),
             default_mode=SAFE_MODE,
-            default_budget_ms=configured_budget_ms(),
+            default_budget_ms=self._effective_budget_ms(),
         )
         self._ge_began = False
         return self._ge_client
@@ -683,7 +722,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
     def _pick_round_mode(self, obs: dict[str, Any], loadout: dict[str, Any]) -> str:
         """缺省 `public-tree`（不看种子）。只有显式开了种子还原：写死 seedlock-fast / seedlock / hybrid 就用它；
         `auto` 要 T1 + 完整实测日程 + 有效牌组才 `seedlock-fast`，否则 `public-tree`。"""
-        override = configured_mode()
+        override = self._effective_mode()
         if override != "auto":
             return override
         ex = obs.get("exam") or {}
@@ -760,7 +799,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
                 return self._fallback_super(state, memory, previews, legal, "没有可用合法动作")
 
             client = self._ensure_client()
-            budget_ms = configured_budget_ms()
+            budget_ms = self._effective_budget_ms()
             if not self._ge_began:
                 loadout = self._build_engine_loadout(engine_obs)
                 self._ge_mode = self._pick_round_mode(engine_obs, loadout)
@@ -775,7 +814,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
                     budget_ms=budget_ms,
                     loadout=loadout,
                     online_hosted=online_hosted,
-                    threads=configured_threads(),
+                    threads=self._effective_threads(),
                 )
                 self._ge_began = True
                 logger.info(

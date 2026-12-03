@@ -186,9 +186,20 @@ class ProduceDeciders:
         t0 = time.monotonic()
         # 2026-11-25 插件架构：strategy.json 给这一页配了育成插件时先问它；它不管 / 不合格就走下面的内置逻辑
         from hiro.brain import plugin_gate
+        from hiro.state import modes as _modes
 
+        _produce = state.produce or {}
+        _fam = _modes.family(_produce.get("mode")) or ("tower" if page.startswith("TOWER_") else None)
+        _idol = getattr(self.profile, "idol_id", None) or _produce.get("idol")
         pd, plugin_why = plugin_gate.produce_decide(
-            page, state, n_options, kw, context=lambda: self._plugin_context(state), invalid=_invalid_decision
+            page,
+            state,
+            n_options,
+            kw,
+            context=lambda: self._plugin_context(state),
+            invalid=_invalid_decision,
+            mode=_fam,
+            idol=_idol,
         )
         if pd is not None:
             self._note_drink_skip(page, pd)

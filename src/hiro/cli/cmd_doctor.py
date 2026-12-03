@@ -233,9 +233,7 @@ def _plugins() -> dict | None:
     if not path.is_file():
         return None
     cfg = load(path)
-    want = [("observation_source", i) for i in cfg.sources]
-    want += [("exam_advisor", i) for i in set(cfg.exam.values())]
-    want += [("produce_advisor", i) for i in set(cfg.produce.values())]
+    want = cfg.referenced_plugins()
     bad = []
     for kind, pid in want:
         if plugins.get_by_id(kind, pid) is None:

@@ -902,9 +902,7 @@ class Job:
         over = strategy.parse_overrides(self.params.get("plugins"), self.params.get("sources"))
         cfg = strategy.from_dict(strategy.merge(base, over))
         texts = list(cfg.warnings)
-        want = [("observation_source", i) for i in cfg.sources]
-        want += [("exam_advisor", i) for i in sorted({v for v in cfg.exam.values() if v != plugins.BUILTIN})]
-        want += [("produce_advisor", i) for i in sorted(set(cfg.produce.values()))]
+        want = cfg.referenced_plugins()
         for kind, pid in want:
             if plugins.get_by_id(kind, pid) is None:
                 why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
