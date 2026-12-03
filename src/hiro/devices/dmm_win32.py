@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -40,6 +41,9 @@ CURSOR_SAMPLE_S = 0.05
 # 把游戏切到前台后才恢复）。所以截图 / 点击前先查，等不到就报清楚的错停下（N181）
 HUNG_WAIT_S = 60.0
 HUNG_POLL_S = 2.0
+# 一次截图最多等这么久（N190）：游戏窗口在 PrintWindow 进行中变「応答なし」时，调用前的 IsHungAppWindow 检查兜不住，
+# 截图会一直卡在游戏窗口线程上（12-03 Windows 第 20 张写回忆时）。截图放守护线程里，超时就按无响应处理
+CAPTURE_TIMEOUT_S = 10.0
 # 游戏是前台活动窗口时，PostMessage 发的点击 / 滑动会被游戏当成长按（进回忆 / 支援卡详情页；12-03 Windows：之前 11 局 0 次，
 # 把游戏切到前台后扫描 13 次、写编成直接失败）。发输入前先把焦点交给任务栏；交不出去就记警告（N185）。
 FOREGROUND_WARN_EVERY_S = 300.0
@@ -226,6 +230,7 @@ class DmmWin32Device:
         self._hwnd: int | None = None
         self._sleep = sleep
         self.screen = LogicalScreen()
+        self._stuck: threading.Thread | None = None  # 卡在游戏窗口线程上、还没返回的截图线程（N190）
         self._fg_warned_at: float | None = None
 
     @property
@@ -328,7 +333,9 @@ class DmmWin32Device:
             if restore is not None and restore(hwnd):
                 self._sleep(1.0)  # 等还原动画
             try:
-                image = self.api().capture(hwnd, self.capture)
+                image = self._capture(hwnd)
+            except DeviceUnavailable:
+                raise
             except Exception as e:  # noqa: BLE001  GDI 资源、窗口正在关……都重试一次
                 err, self._hwnd = e, None
                 continue
@@ -338,6 +345,54 @@ class DmmWin32Device:
             return np.ascontiguousarray(image)
         self._window()  # 窗口没了：抛 DeviceGone
         raise DeviceUnavailable(f"截图失败（{self.capture}）：{err}")
+
+    def _wait_stuck(self) -> None:
+        """上一次截图还卡在游戏窗口线程上：等它返回（最多 HUNG_WAIT_S 秒），等不到抛 DeviceUnavailable。不开新的截图线程叠上去。"""
+        t = self._stuck
+        if t is None:
+            return
+        deadline = time.monotonic() + HUNG_WAIT_S
+        while t.is_alive() and time.monotonic() < deadline:
+            t.join(HUNG_POLL_S)
+        if t.is_alive():
+            raise DeviceUnavailable(
+                f"游戏窗口 {HUNG_WAIT_S + CAPTURE_TIMEOUT_S:.0f} 秒无响应（截图卡在游戏窗口上没返回）：截图和点击都会卡住。"
+                "点一下任务栏里的游戏把它切到前台，通常就能恢复"
+            )
+        self._stuck = None
+        logger.info("卡住的截图返回了，游戏窗口恢复响应，继续")
+
+    def _capture(self, hwnd: int, *, retry: bool = True) -> np.ndarray:
+        """在守护线程里截图，CAPTURE_TIMEOUT_S 秒没返回就当游戏窗口无响应：记警告、等它返回后重截（N190）。"""
+        self._wait_stuck()
+        box: dict[str, Any] = {}
+        api = self.api()
+
+        def run() -> None:
+            try:
+                box["image"] = api.capture(hwnd, self.capture)
+            except Exception as e:  # noqa: BLE001  交回调用线程按原来的方式处理
+                box["error"] = e
+
+        t = threading.Thread(target=run, name="dmm-capture", daemon=True)
+        t.start()
+        t.join(CAPTURE_TIMEOUT_S)
+        if t.is_alive():
+            self._stuck = t
+            logger.warning(
+                "截图 %.0f 秒没返回：游戏窗口多半无响应（Windows 判「応答なし」），等它恢复（最多 %.0f 秒）",
+                CAPTURE_TIMEOUT_S,
+                HUNG_WAIT_S,
+            )
+            self._wait_stuck()
+            if not retry:
+                raise DeviceUnavailable(
+                    f"游戏窗口 {CAPTURE_TIMEOUT_S:.0f} 秒无响应（截图连着两次卡住）：点一下任务栏里的游戏把它切到前台，通常就能恢复"
+                )
+            return self._capture(hwnd, retry=False)  # 卡住的那张可能是很久以前的画面：重截一张（只重截一次）
+        if "error" in box:
+            raise box["error"]
+        return box["image"]
 
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；窗口正在横竖屏切换时重截（base.settled_frame）。"""
