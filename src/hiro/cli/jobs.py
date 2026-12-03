@@ -59,33 +59,51 @@ _RECOVERED = re.compile(r"改用 RapidOCR|改到子进程里跑")
 _CENTERING: threading.Thread | None = None  # 还没返回的挪窗口线程（窗口无响应时会一直卡着）
 
 
-def _center_dmm_once() -> None:
-    """任务结束时在后台线程挪 DMM 窗口、最多等 CENTER_TIMEOUT_S 秒（CodeRabbit #337）。上一次的还卡着就不再开新的：
-    免得卡住的线程越积越多，也免得它晚些时候突然把下一局摆好的窗口挪走。"""
+def _center_dmm_once(start: tuple[int, int, int, int] | None = None) -> None:
+    """任务结束时在后台线程挪 DMM 窗口（restore_dmm_window）、最多等 CENTER_TIMEOUT_S 秒（CodeRabbit #337）。
+    上一次的还卡着就不再开新的：免得卡住的线程越积越多，也免得它晚些时候突然把下一局摆好的窗口挪走。"""
     global _CENTERING
     if _CENTERING is not None and _CENTERING.is_alive():
         _say("上一次任务结束时挪游戏窗口还没返回（游戏窗口无响应？），这次不挪")
         return
-    _CENTERING = threading.Thread(target=center_dmm_window, name="center-dmm", daemon=True)
+    _CENTERING = threading.Thread(target=restore_dmm_window, args=(start,), name="restore-dmm", daemon=True)
     _CENTERING.start()
     _CENTERING.join(CENTER_TIMEOUT_S)
 
 
-def center_dmm_window() -> None:
-    """任务结束后把 DMM 游戏窗口放回屏幕正中（11-25 用户：后台点击会把窗口挪到最后一次点击的位置，
-    标题栏有时跑到屏幕外，手动都拖不回来）。只在 Windows + DMM 版；没有窗口 / 没权限就算了。
-    是不是 DMM 按 hiro.devices.device_name 判（HIRO_DEVICE 没设 = auto，Windows 上就是 DMM）：11-28 用户：原来只认字面上的
-    HIRO_DEVICE=dmm，初星助手不设这个变量，任务结束从来没居中过（未读剧情的居中走 device_name，所以那个一直好的）。"""
+def _is_dmm() -> bool:
+    """Windows + DMM 版（按 hiro.devices.device_name 判：HIRO_DEVICE 没设 = auto，Windows 上就是 DMM；11-28 用户：
+    原来只认字面上的 HIRO_DEVICE=dmm，初星助手不设这个变量，任务结束从来没挪过窗口）。"""
     if sys.platform != "win32":
-        return
+        return False
+    from hiro.devices import device_name
+
+    return device_name(env=os.environ) == "dmm"
+
+
+def dmm_window_rect() -> tuple[int, int, int, int] | None:
+    """开局前游戏窗口的外框位置（任务结束时挪回去用，N211）；不是 DMM / 没窗口 / 读不了返回 None。"""
     try:
-        from hiro.devices import device_name, win_window
+        if not _is_dmm():
+            return None
+        from hiro.devices import win_window
 
-        if device_name(env=os.environ) != "dmm":
+        return win_window.rect()
+    except Exception:  # noqa: BLE001  记不到就按「没记到」处理
+        return None
+
+
+def restore_dmm_window(start: tuple[int, int, int, int] | None) -> None:
+    """任务结束后把 DMM 游戏窗口挪回开局前的位置（11-25 用户：后台点击会把窗口挪到最后一次点击的位置，标题栏有时跑到屏幕外）。
+    N211（12-04 和明日方舟 MuMu 同屏）：原来一律挪到屏幕正中，压进了右半边 MuMu 的区域。现在挪回开局前的位置；
+    没记到时只在窗口出屏 / 最小化时才居中（hiro.devices.win_window.restore_pos）。没有窗口 / 没权限就算了。"""
+    try:
+        if not _is_dmm():
             return
+        from hiro.devices import win_window
 
-        win_window.center()
-    except Exception:  # noqa: BLE001, S110  居中失败不影响任务结果
+        win_window.restore(start)
+    except Exception:  # noqa: BLE001, S110  挪窗口失败不影响任务结果
         pass
 
 
@@ -1019,6 +1037,7 @@ class Job:
         else:
             kw["start_new_session"] = True  # 自成一个进程组：停止时连下一层子进程一起结束（终审 I1）
         self.emit("start", self.kind.summary(self.params), kind=self.kind.name)
+        self._dmm_start = dmm_window_rect()  # 开局前游戏窗口在哪：结束时挪回这里（N211）
         try:
             self.strategy_warnings()
         except Exception as e:  # noqa: BLE001  配置检查出错不影响开局
@@ -1135,7 +1154,7 @@ class Job:
                 self._awake = None
                 awake.release()
         # 游戏窗口卡成「応答なし」时把窗口挪回中间（SetWindowPos）也会跟着卡：放线程里、最多等几秒，不让任务停在「运行中」（CodeRabbit #337）
-        _center_dmm_once()
+        _center_dmm_once(getattr(self, "_dmm_start", None))
         try:
             self._read_steps()  # 最后几步
             with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
