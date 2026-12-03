@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -34,6 +35,16 @@ CAPTURES = ("printwindow", "gdi")
 SWIPE_FPS = 60
 CURSOR_IDLE_SPEED = 50  # 像素 / 秒：光标比这慢就算停稳（同 KAA）
 CURSOR_SAMPLE_S = 0.05
+# 游戏窗口「応答なし」（IsHungAppWindow：窗口线程 5 秒没处理消息）时等它恢复的时限和查询间隔。PrintWindow（WM_PRINT）、
+# SetWindowPos 都要等游戏窗口线程处理，窗口无响应时会一直卡着、没有超时（12-03 Windows 扫回忆无声卡死 24 分钟，
+# 把游戏切到前台后才恢复）。所以截图 / 点击前先查，等不到就报清楚的错停下（N181）
+HUNG_WAIT_S = 60.0
+HUNG_POLL_S = 2.0
+# 游戏是前台活动窗口时，PostMessage 发的点击 / 滑动会被游戏当成长按（进回忆 / 支援卡详情页；12-03 Windows：之前 11 局 0 次，
+# 把游戏切到前台后扫描 13 次、写编成直接失败）。发输入前先把焦点交给任务栏；交不出去就记警告（N185）。
+FOREGROUND_WARN_EVERY_S = 300.0
+
+logger = logging.getLogger(__name__)
 
 WM_ACTIVATE, WA_ACTIVE = 0x0006, 1
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_BACK = 0x0100, 0x0101, 0x0102, 0x08
@@ -84,6 +95,24 @@ class Win32:
 
     def is_minimized(self, hwnd: int) -> bool:
         return bool(self.user32.IsIconic(hwnd))
+
+    def is_foreground(self, hwnd: int) -> bool:
+        return int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
+
+    def release_foreground(self, hwnd: int) -> bool:
+        """把前台活动窗口从游戏交给任务栏（不最小化、不挪游戏）。返回游戏是否已经不是前台窗口。
+        后台进程的 SetForegroundWindow 可能被系统拒绝，这时只返回 False 由调用方记警告；不用 AttachThreadInput 挂到游戏的
+        输入线程上重试：游戏窗口线程卡住时那一步会跟着卡死，正是要躲开的情况。"""
+        u = self.user32
+        tray = u.FindWindowW("Shell_TrayWnd", None)
+        if tray:
+            u.SetForegroundWindow(tray)
+        return not self.is_foreground(hwnd)
+
+    def is_hung(self, hwnd: int) -> bool:
+        """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
+        游戏以管理员运行（UIPI 挡消息）时也照样能查。"""
+        return bool(self.user32.IsHungAppWindow(hwnd))
 
     def restore_if_minimized(self, hwnd: int) -> bool:
         """窗口最小化了就还原（SW_SHOWNOACTIVATE：不抢焦点）。返回原来是不是最小化的。
@@ -197,6 +226,7 @@ class DmmWin32Device:
         self._hwnd: int | None = None
         self._sleep = sleep
         self.screen = LogicalScreen()
+        self._fg_warned_at: float | None = None
 
     @property
     def orientation(self) -> str:
@@ -243,6 +273,44 @@ class DmmWin32Device:
         except Exception:  # noqa: BLE001
             return False
 
+    def _wait_responsive(self, hwnd: int) -> None:
+        """游戏窗口无响应时先等它恢复（最多 HUNG_WAIT_S 秒），等不到抛 DeviceUnavailable。接口没有 is_hung（测试替身）就不查。
+        放在截图 / 输入的重试循环外面调：无响应不是重找窗口能好的，不再白等第二轮。"""
+        hung = getattr(self.api(), "is_hung", None)
+        if hung is None or not hung(hwnd):
+            return
+        logger.warning(
+            "游戏窗口无响应（Windows 判「応答なし」），先不截图 / 不点，等它恢复（最多 %.0f 秒）", HUNG_WAIT_S
+        )
+        for _ in range(max(1, round(HUNG_WAIT_S / HUNG_POLL_S))):
+            self._sleep(HUNG_POLL_S)
+            if not hung(hwnd):
+                logger.info("游戏窗口恢复响应，继续")
+                return
+        raise DeviceUnavailable(
+            f"游戏窗口 {HUNG_WAIT_S:.0f} 秒无响应（Windows 判「応答なし」）：截图和点击都会卡住。"
+            "点一下任务栏里的游戏把它切到前台，通常就能恢复"
+        )
+
+    def _leave_foreground(self, hwnd: int) -> None:
+        """游戏是前台活动窗口就先把焦点交出去（N185）；交不出去记警告（每 FOREGROUND_WARN_EVERY_S 秒最多一条），照常点。
+        接口没有 is_foreground（测试替身）就不查。"""
+        a = self.api()
+        is_fg = getattr(a, "is_foreground", None)
+        if is_fg is None or not is_fg(hwnd):
+            return
+        release = getattr(a, "release_foreground", None)
+        if release is not None and release(hwnd):
+            logger.info("游戏是前台活动窗口，已把焦点交给任务栏再点")
+            return
+        now = time.monotonic()
+        if self._fg_warned_at is None or now - self._fg_warned_at >= FOREGROUND_WARN_EVERY_S:
+            self._fg_warned_at = now
+            logger.warning(
+                "游戏是前台活动窗口，焦点交不出去：这时 DMM 的点击 / 滑动容易被当成长按（误进详情页）。"
+                "请点一下别的窗口，让游戏留在后台"
+            )
+
     # -- 截图
     def _grab(self) -> np.ndarray:
         """截一张客户区；失败时重新找窗口再截一次。窗口没了抛 DeviceGone，还在但截不了抛 DeviceUnavailable。"""
@@ -256,6 +324,7 @@ class DmmWin32Device:
                 restore = None
             else:
                 restore = getattr(self.api(), "restore_if_minimized", None)
+            self._wait_responsive(hwnd)  # 最小化先报（不白等 60 秒）；还原窗口也要等窗口线程，所以放在还原前
             if restore is not None and restore(hwnd):
                 self._sleep(1.0)  # 等还原动画
             try:
@@ -341,6 +410,8 @@ class DmmWin32Device:
         err: Exception | None = None
         for _ in (0, 1):
             hwnd = self._window()
+            self._wait_responsive(hwnd)  # 挪窗口（SetWindowPos）会等游戏窗口线程：无响应时先等它，不在这里卡死
+            self._leave_foreground(hwnd)
             try:
                 fn(hwnd)
                 return
