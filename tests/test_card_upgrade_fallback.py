@@ -23,16 +23,37 @@ def _db():
     return db
 
 
-def test_card_falls_back_to_existing_upgrade(monkeypatch):
+def test_card_stays_strict_and_card_nearest_falls_back(monkeypatch):
+    """card() 照旧精确（强化 / 换卡决策靠 KeyError 判断能不能强化，CodeRabbit #341）；摘要用的 card_nearest 才退回已有档。"""
     from hiro.state import catalog as m
 
     monkeypatch.setattr(m, "_sim_catalog", lambda: None)
     c = m.Catalog(_db())
-    assert c.card("p_card-03-men-100_015", 1)["upgradeCount"] == 0  # 没有 +1：退回 +0
-    assert c.card("p_card-01-act-1_001", 1)["name"] == "アピールの基本+"  # 有 +1：照旧精确
-    assert c.card("p_card-01-act-1_001", 2)["upgradeCount"] == 1  # 要 +2：退回不超过它的最高档
     with pytest.raises(KeyError):
-        c.card("p_card-xx-none", 0)  # id 本身不存在：照旧报错
+        c.card("p_card-03-men-100_015", 1)
+    assert c.card_nearest("p_card-03-men-100_015", 1)["upgradeCount"] == 0  # 没有 +1：退回 +0
+    assert c.card_nearest("p_card-01-act-1_001", 1)["name"] == "アピールの基本+"  # 有 +1：照旧精确
+    assert c.card_nearest("p_card-01-act-1_001", 2)["upgradeCount"] == 1  # 要 +2：退回不超过它的最高档
+    with pytest.raises(KeyError):
+        c.card_nearest("p_card-xx-none", 0)  # id 本身不存在：照旧报错
+
+
+def test_clamp_on_production_path(monkeypatch):
+    """不替换存在性检查：走 card_version → master.card → catalog 的真实路径，只有 +0 的卡读成 +1 时记成 0（CodeRabbit #341）。"""
+    from hiro import master
+    from hiro.state import catalog as m
+    from hiro.vision import cards, deck
+
+    monkeypatch.setattr(m, "_sim_catalog", lambda: None)
+    cat = m.Catalog(_db())
+    monkeypatch.setattr(master, "rows", lambda sql, *a: [])  # game.db 查不到：走 catalog 退路
+    monkeypatch.setattr(master, "catalog", lambda: cat, raising=False)
+    monkeypatch.setattr(m, "catalog", lambda: cat)
+    cards.card_version.cache_clear()
+    try:
+        assert deck._clamp_upgrade("p_card-03-men-100_015", 1) == 0
+    finally:
+        cards.card_version.cache_clear()
 
 
 def test_deck_reader_clamps_upgrade_that_does_not_exist(monkeypatch):

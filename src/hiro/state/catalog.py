@@ -80,25 +80,29 @@ class Catalog:
     def one(self, table: str, key: str, variant: int | None = None) -> dict:
         rows = self.by_id(table, key)
         if variant is not None and rows and "upgradeCount" in rows[0]:
-            exact = [r for r in rows if r.get("upgradeCount") == variant]
-            if not exact:
-                # 要的强化档主数据里没有（N187：Legend 卡只有 +0，牌组一览把它读成 +1）：退回不超过它的最高档，
-                # 都比它高就取最低档；查不到不再让整个决策器走兜底
-                below = [r for r in rows if (r.get("upgradeCount") or 0) <= variant]
-                pick = (
-                    max(below, key=lambda r: r.get("upgradeCount") or 0)
-                    if below
-                    else min(rows, key=lambda r: r.get("upgradeCount") or 0)
-                )
-                logger.debug("%s:%s 没有强化档 %s，退回 %s", table, key, variant, pick.get("upgradeCount"))
-                exact = [pick]
-            rows = exact
+            rows = [r for r in rows if r.get("upgradeCount") == variant]
         if len(rows) != 1:
             raise KeyError(f"{table}:{key} 找到 {len(rows)} 行")
         return rows[0]
 
     def card(self, card_id: str, upgrade: int = 0) -> dict:
+        """精确的强化档；没有这一档抛 KeyError（强化 / 换卡决策靠它判断「能不能强化」，不能退回别的档）。"""
         return self.one("ProduceCard", card_id, upgrade)
+
+    def card_nearest(self, card_id: str, upgrade: int = 0) -> dict:
+        """给局面摘要用：要的强化档主数据里没有（N187：Legend 卡只有 +0，牌组一览读成 +1）就退回不超过它的最高档，
+        都比它高取最低档，记 debug；id 本身不存在照旧 KeyError。判断能不能强化别用它，用 card()（CodeRabbit #341）。"""
+        try:
+            return self.card(card_id, upgrade)
+        except KeyError:
+            rows = [r for r in self.by_id("ProduceCard", card_id) if "upgradeCount" in r]
+            if not rows:
+                raise
+        below = [r for r in rows if (r.get("upgradeCount") or 0) <= upgrade]
+        pick = (max(below, key=lambda r: r.get("upgradeCount") or 0) if below
+                else min(rows, key=lambda r: r.get("upgradeCount") or 0))  # fmt: skip
+        logger.debug("ProduceCard:%s 没有强化档 %s，退回 %s", card_id, upgrade, pick.get("upgradeCount"))
+        return pick
 
 
 _LOCAL = threading.local()
