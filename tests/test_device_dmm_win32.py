@@ -1,6 +1,8 @@
 """DMM 版（Windows）设备：自己调 Win32（不依赖 MaaFramework / KAA）。截图 PrintWindow（缺省，同 KAA）或 GDI，
 点击 / 滑动用「挪窗口让目标点落在光标下 + PostMessage」（同 KAA 的 SendMessageImpl）。系统调用由假的 Win32 接口代替。"""
 
+import time
+
 from hiro.devices.base import DeviceGone, DeviceUnavailable
 from hiro.devices.dmm_win32 import WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, DmmWin32Device
 
@@ -353,10 +355,12 @@ class BlockingWin32(FakeWin32):
 
         self.block = False
         self.release = threading.Event()
+        self.started = threading.Event()  # 卡住的那次截图已经开始（测试据此放行，不靠固定延时，CodeRabbit #337）
 
     def capture(self, hwnd, method):
         self.captures.append(method)
         if self.block:
+            self.started.set()
             self.release.wait(5)
         return self.image
 
@@ -379,7 +383,15 @@ def test_capture_stuck_then_recovers(monkeypatch, caplog):
     dev = device(api)
     dev.connect()
     api.block, api.captures = True, []
-    threading.Timer(0.12, api.release.set).start()
+
+    def release_after_timeout():  # 截图真的开始、并且等过了截图超时之后才放行
+        api.started.wait(5)
+        time.sleep(dmm_win32.CAPTURE_TIMEOUT_S * 2)
+        api.release.set()
+
+    from hiro.devices import dmm_win32
+
+    threading.Thread(target=release_after_timeout, daemon=True).start()
     with caplog.at_level("WARNING"):
         assert dev.screenshot().shape == (1280, 720, 3)
     assert "截图" in caplog.text and "无响应" in caplog.text

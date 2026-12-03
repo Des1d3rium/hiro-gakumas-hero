@@ -728,7 +728,8 @@ def jobs_dir(home: Path) -> Path:
     return d
 
 
-TASKKILL_TIMEOUT_S = 10.0  # Windows 上一次 taskkill 最多等这么久
+TASKKILL_TIMEOUT_S = 10.0
+CENTER_TIMEOUT_S = 5.0  # 任务结束时把 DMM 窗口挪回中间最多等这么久（窗口无响应时 SetWindowPos 会卡住）  # Windows 上一次 taskkill 最多等这么久
 
 
 def _signal_tree(proc: subprocess.Popen, *, kill: bool) -> None:
@@ -1116,7 +1117,10 @@ class Job:
             if (awake := getattr(self, "_awake", None)) is not None:
                 self._awake = None
                 awake.release()
-        center_dmm_window()
+        # 游戏窗口卡成「応答なし」时把窗口挪回中间（SetWindowPos）也会跟着卡：放线程里、最多等几秒，不让任务停在「运行中」（CodeRabbit #337）
+        t = threading.Thread(target=center_dmm_window, name="center-dmm", daemon=True)
+        t.start()
+        t.join(CENTER_TIMEOUT_S)
         try:
             self._read_steps()  # 最后几步
             with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
