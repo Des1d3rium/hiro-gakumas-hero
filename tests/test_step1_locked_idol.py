@@ -91,3 +91,26 @@ def test_step1_lock_timer_restarts_after_gap(monkeypatch):
 
     rt = _locked_run(monkeypatch, disabled)
     assert rt.clock() - seen["after_gap"] >= opening.STEP1_LOCKED_S
+
+
+def test_step1_lock_timer_restarts_after_idol_switch_dialog(monkeypatch):
+    """中间弹过「プロデュースアイドル変更」（点了切り替えない）：弹窗后重新计时（CodeRabbit #334）。"""
+    from hiro.vision.ocr import Box
+    from hiro.vision.ui_templates import Match
+
+    seen = {"n": 0, "after": None}
+
+    def is_switch(f):
+        seen["n"] += 1
+        return seen["n"] == 6
+
+    monkeypatch.setattr(opening, "_is_idol_switch", is_switch)
+    monkeypatch.setattr(opening, "_idol_switch_keep", lambda f: Match(Box(10, 10, 20, 20), 0.9))
+
+    def disabled(rt):
+        if seen["n"] >= 6 and seen["after"] is None:
+            seen["after"] = rt.clock()
+        return True
+
+    rt = _locked_run(monkeypatch, disabled)
+    assert rt.clock() - seen["after"] >= opening.STEP1_LOCKED_S

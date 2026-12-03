@@ -334,6 +334,7 @@ def step1(rt, skin_id: str) -> None:
             if (b := _idol_switch_keep(f)) is None:
                 raise ResumeBlocked("第 1 步弹「プロデュースアイドル変更」，没找到「切り替えない」按钮，不开局")
             logger.info("第 1 步：弹「プロデュースアイドル変更」，点「切り替えない」保留选中的偶像卡")
+            dim.clear()  # 弹窗前后的灰不连起来算
             rt.device.tap(*b.rect.center)
             return None
         if nav.find(f, "Produce.TextStepIndicator1") is not None and step1_next_disabled(f.img):
