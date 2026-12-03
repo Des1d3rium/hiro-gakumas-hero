@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
-from hiro.runtime import tower_cache
+from hiro.runtime import nav, tower_cache
 from hiro.runtime.loop import DONE, STAY, Outcome
 from hiro.runtime.tower import DIALOG_WORDS, MAX_TRIES, TowerRun
 
@@ -749,7 +749,49 @@ class TowerPlay:
         return {k: track(k, v if k in ("TOWER_RESULT", "TOWER_RANKING") else reopen(v)) for k, v in hs.items()}
 
 
-def play_segment(rt, session, tp) -> None:
+# 画面上有这些字就是偶像之路自己的页（tower_page / contest_page 用的词），判页没认出来也不回首页
+TOWER_WORDS = ("コンテスト", "への道", "ヘの道", "ステージ別", "審査基準", "編成中", "編成して", "同じ編成", "残りターン", "再挑戦", "一覧に戻る", "応援/トラブル")  # fmt: skip
+START_RECHECK_S = 1.0  # 开局第一帧判成 unknown：隔这么久再看一帧，还是 unknown 才当成停在别的页
+
+
+def _has_tower_words(f) -> bool:
+    return any(
+        w in (getattr(t, "text", "") or "").replace(" ", "")
+        for t in (getattr(f, "texts", None) or [])
+        for w in TOWER_WORDS
+    )
+
+
+def _foreign_page(f):
+    """这一帧是不是「停在别的页」：判页是 unknown（LOADING / commu / DIALOG / 首页 / 偶像之路各页都不算，照常交给 rt.run），
+    并且画面文字也看不出偶像之路的特征。返回判页结果，不是就返回 None。"""
+    hit = tower_classify(f.img)
+    return hit if hit.name == "unknown" and not _has_tower_words(f) else None
+
+
+def ensure_start_page(rt) -> None:
+    """开局准备（N193，12-03 Windows：游戏停在「メモリー一覧」，偶像之路判页认不出、没有处理器，181 秒停机）：
+    只有判页是 unknown、画面文字也看不出偶像之路的特征、隔一会儿再看一帧还是这样，才回首页（同初 / H.I.F 开局准备）；
+    别的情况（首页、偶像之路各页、LOADING、commu 入口剧情、弹窗、考试 / 结果页打到一半）一律不动，照常交给 rt.run。
+    回不了首页就停下（ResumeBlocked），写明停在哪页、画面上有哪些字。"""
+    f = rt.drive(lambda f: f, 10.0, "偶像之路开局：看当前画面")
+    if _foreign_page(f) is None:
+        return
+    rt.sleep(START_RECHECK_S)  # 过渡帧（加载 / 转场）可能一时认不出：再看一帧确认
+    f = rt.drive(lambda f: f, 10.0, "偶像之路开局：再看当前画面")
+    if (hit := _foreign_page(f)) is None:
+        return
+    logger.info("偶像之路开局：当前页 %s 不是首页 / 偶像之路的页，先回首页", hit.name)
+    try:
+        nav.goto_home(rt)
+    except ResumeBlocked as e:
+        words = "、".join(t.text for t in (getattr(f, "texts", None) or [])[:6])
+        raise ResumeBlocked(
+            f"偶像之路开局：回不到首页（{e}），停在 {hit.name} 页（画面上有：{words or '读不到字'}）"
+        ) from e
+
+
+def play_segment(rt, session, tp, *, start=None) -> None:
     """打到设定的层数。日切换（日本时间 5 点「日付変更」，只有「タイトルへ」）：回首页后清掉这一层打到一半的状态，
     游戏日变了就按新的一天清掉每日次数（tries / best / cleared / gave_up_three，和 tower_cache 每日记录同一约定：
     换了游戏日，重启进程读回来的也是空的），从首页重新走进偶像之路接着打（同初 / N.I.A 的 play.segment_with_date_changes，
@@ -772,8 +814,15 @@ def play_segment(rt, session, tp) -> None:
             logger.info("偶像之路：游戏日从 %s 换到 %s，每日次数从头算", day[0], today)
             day[0] = today
 
+    # start（开局准备 ensure_start_page）当成这一段的「开局」交给日切换外壳：开局准备时碰上日切换，照样回首页、在次数上限内重来
+    # （CodeRabbit #343：原来在外壳外面调，日切换框直接抛出去、不走恢复）
+    def begin():  # 开局准备前也先对一次游戏日：日切换后在次数上限内重来时，昨天的次数不带进今天（CodeRabbit #343）
+        resume()
+        if start is not None:
+            start()
+
     play.segment_with_date_changes(
-        rt, session, new=None, resume=resume, play_until=lambda: rt.run(until=lambda: tp.finished)
+        rt, session, new=begin if start else None, resume=resume, play_until=lambda: rt.run(until=lambda: tp.finished)
     )
 
 
@@ -800,7 +849,7 @@ def run(args) -> int:
                  dialog_words=DIALOG_WORDS, idle_stop_s=IDLE_STOP_S, rescue=not args.no_llm)  # fmt: skip
     active.use(rt)
     try:
-        play_segment(rt, session, tp)
+        play_segment(rt, session, tp, start=lambda: ensure_start_page(rt))
         return 0
     except ResumeBlocked as e:
         logger.error("%s", e)
