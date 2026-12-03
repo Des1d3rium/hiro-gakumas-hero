@@ -41,7 +41,7 @@ def test_records_settled_score_and_no_retry_when_switched_off(monkeypatch):
     f = obs[0]["fields"]
     assert (f["my_score"], f["rank"], f["passed"]) == (43424, 2, False)
     assert logs and logs[0][0][0] == "exam_result" and clicked == []
-    assert any("免费再挑戦" in n for n in notes)  # 记一句有免费再挑戦但没用
+    assert any("再挑戦" in n and "HIRO_NIA_RETRY=0" in n for n in notes)  # 记一句还能再挑戦但关了没用
 
 
 def test_retry_by_default(monkeypatch):
