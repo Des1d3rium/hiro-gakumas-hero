@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from hiro.brain.deciders import ProduceDeciders
 from hiro.brain.llm import LLMResult
 from hiro.brain.state import CAMPUS_HIRO
-from hiro.contracts import GameState
+from hiro.contracts import ActionKind, GameState
 from hiro.state import schedule_templates as stt
 
 import pytest
@@ -110,11 +111,11 @@ def test_hif_illegal_template_falls_back_with_warning(use):
 
 @pytest.mark.master
 def test_hif_template_option_not_on_page_falls_back(use):
+    """玩家写的外出今天没有：记 warning，内置模板（第 1 天 差し入れ）接着用，不再像没有模板一样走兜底。"""
     use({"modes": {"hif.qualify": {"steps": {"1": "outing"}}}})
     d = _decide(_hif(1, DAY1))
-    assert d.source == "fallback" and _args(d)[0] != "outing"
+    assert d.source == "rule" and _args(d)[0] == "gift" and d.reason.startswith("社区模板：第 1 天")
     assert any("今天没有" in w for w in d.warnings)
-    assert "兜底（日程模板（" in d.reason
 
 
 @pytest.mark.master
@@ -176,7 +177,22 @@ def test_hif_template_error_never_breaks_decision(monkeypatch):
 
     monkeypatch.setattr(stt, "resolve", boom)
     d = _decide(_hif(1, DAY1))
-    assert d.action is not None and d.decider == "action_select"
+    # 选行动页上真能执行的动作（不是 decider=action_select 的 WAIT）
+    assert d.action.kind == ActionKind.PRODUCE_NEXT and d.action.args["option"] in {o["option"] for o in DAY1}
+    assert d.decider == "action_select"
+
+
+@pytest.mark.master
+def test_hif_user_layer_error_still_uses_builtin_template(monkeypatch):
+    """使用者那层读 / 解析出错：重试只有内置的模板，第 1 天照内置选 差し入れ。"""
+
+    def boom():
+        raise RuntimeError("broken user files")
+
+    monkeypatch.setattr(stt, "user_paths", boom)
+    d = _decide(_hif(1, DAY1))
+    assert d.action.kind == ActionKind.PRODUCE_NEXT and _args(d)[0] == "gift" and d.source == "rule"
+    assert d.reason == "社区模板：第 1 天 差し入れ（规则直接定，不调 LLM）"
 
 
 # ---------------------------------------------------------------- 初 / N.I.A
@@ -335,3 +351,102 @@ def test_without_state_keeps_read_zero_stamina(use):
 
     assert pick(0) == "outing"  # 读到 0 体力（< 21）：外出
     assert pick(None) == "gift"  # 没读到：仍按内置的缺省 33
+
+
+# ---------------------------------------------------------------- 状态不全降级路径
+def _nostate(produce, opts, profile=CAMPUS_HIRO):
+    return ProduceDeciders(profile, None)._action_select_without_state(opts, produce)
+
+
+def test_without_state_uses_resolved_idol(use):
+    """卡级 / 角色级模板在状态不全时也要匹配：原始局面有 idol_card_id 用它，没有用本局配置的偶像。"""
+    use({"idols": {"kllj": {"modes": {"hif.qualify": {"steps": {"1": "shop"}}}}}})
+    opts = [{"option": "shop"}, {"option": "gift"}, {"option": "rest"}]
+    base = {"mode": "produce-007", "step": 1, "stamina": 30}
+    assert _nostate(base, opts).action.args["option"] == "gift"  # 配置的偶像是 shro：kllj 的模板不适用
+    assert (
+        _nostate({**base, "idol_card_id": "i_card-kllj-3-001"}, opts).action.args["option"] == "shop"
+    )  # 局面里有就用局面的
+    kllj = replace(CAMPUS_HIRO, idol_id="i_card-kllj-3-001")
+    assert _nostate(base, opts, kllj).action.args["option"] == "shop"  # 局面没写偶像：本局配置指定的偶像
+    assert _nostate({**base, "idol_card_id": "i_card-shro-3-007"}, opts, kllj).action.args["option"] == "gift"
+
+
+def test_without_state_player_template_gets_raw_stamina(use):
+    """玩家模板的条件收到原始体力：没读到（None）判断不了，不能拿内置的缺省 33 去比；读到的 0 照常比较。"""
+    use({"modes": {"hif.qualify": {"steps": {"1": {"if": {"stamina_gte": 21}, "then": "shop", "else": "rest"}}}}})
+    opts = [{"option": "shop"}, {"option": "gift"}, {"option": "rest"}]
+
+    def pick(stamina):
+        return _nostate({"mode": "produce-007", "step": 1, "stamina": stamina}, opts).action.args["option"]
+
+    assert pick(None) != "shop"  # 33 ≥ 21 会误选 相談
+    assert pick(None) == "gift"  # 玩家那条判断不了 → 交回内置模板（缺省 33 只给内置用）：第 1 天 差し入れ
+    assert pick(0) == "rest" and pick(30) == "shop"
+
+
+def test_without_state_explicit_hint_is_not_executed_directly(use):
+    opts = [{"option": "gift"}, {"option": "shop"}, {"option": "rest"}]
+    produce = {"mode": "produce-007", "step": 1, "stamina": 30}
+    use({"modes": {"hif.qualify": {"steps": {"1": {"do": "shop", "exec": "hint"}}}}})
+    d = _nostate(produce, opts)
+    assert d.action.args["option"] == "gift"  # 玩家的 hint 不直接执行：照内置模板（第 1 天 差し入れ）
+    assert "选 shop" not in d.reason
+    use({"modes": {"hif.qualify": {"steps": {"1": {"do": "shop", "exec": "rule"}}}}})
+    d = _nostate(produce, opts)
+    assert "按日程模板" in d.reason and d.action.args["option"] == "shop"
+    use({"modes": {"hif.qualify": {"steps": {"1": "shop"}}}})  # auto + 非课程动作 = rule：照旧
+    assert _nostate(produce, opts).action.args["option"] == "shop"
+
+
+# ---------------------------------------------------------------- 取消过的选项
+def test_all_declined_options_do_not_let_template_pick_one(use):
+    """这一周的选项都被取消过：不让模板在「全部可选」里再选到取消项，走原来的路径（和没有模板时一样）。"""
+    opts = [_opt("shop"), _opt("gift"), _opt("allowance"), _opt("rest")]
+    declined = [o["option"] for o in opts]
+    gs0 = _hn(opts, p=150, stamina=28)
+    gs = GameState(produce=gs0.produce, page_fields={"options": opts, "declined_options": declined})
+    plain = _act(gs)
+    use({"modes": {"hajime": {"steps": {"*": ["shop", "gift"]}}}})
+    d = _act(gs)
+    assert d.action.args == plain.action.args and d.reason == plain.reason
+    assert d.source == plain.source
+
+
+# ---------------------------------------------------------------- 玩家模板没有合法匹配时用内置模板
+@pytest.mark.master
+def test_hif_user_template_miss_reuses_builtin_template(use):
+    """玩家写的动作今天都没有：保留 warning，再用内置模板走规则（第 12 天内置是 相談）。"""
+    use({"modes": {"hif.qualify": {"steps": {"12": "outing"}}}})
+    d = _decide(_hif(12, [{"option": "shop"}, {"option": "special_guidance"}, {"option": "rest"}]))
+    assert d.source == "rule" and _args(d)[0] == "shop" and d.reason.startswith("社区模板：第 12 天")
+    assert any("外出今天没有" in w and "交回内置规则" in w for w in d.warnings)
+
+
+@pytest.mark.master
+def test_hif_user_template_miss_builtin_preference_in_fallback(use):
+    """内置模板只给倾向（授業）时，兜底评分也带上它：体力低（7）时休息自己有加分，没有内置的授業偏好就会去休息。"""
+    use({"modes": {"hif.qualify": {"steps": {"3": "outing"}}}})
+    opts = [{"option": "class", "attr": a, "hp_cost": 5} for a in ("Vo", "Da", "Vi")] + [{"option": "rest"}]
+    d = _decide(_hif(3, opts, stamina=7))
+    assert d.source == "fallback" and _args(d)[0] == "class" and "社区模板：class" in d.reason
+    assert any("外出今天没有" in w for w in d.warnings)
+
+
+@pytest.mark.master
+def test_hif_null_still_masks_builtin_template(use):
+    use({"modes": {"hif.qualify": {"steps": {"12": None}}}})
+    d = _decide(_hif(12, [{"option": "shop"}, {"option": "special_guidance"}, {"option": "rest"}]))
+    assert d.warnings == [] and "社区模板：无" in d.reason
+
+
+# ---------------------------------------------------------------- 兜底评分按模板顺序
+@pytest.mark.master
+def test_fallback_priority_not_beaten_by_later_template_action(use):
+    """优先级列表：先找第一个合法动作，只在它的命中项里评分；后面的模板动作不能凭成长率高胜过前面的。"""
+    use({"modes": {"hif.qualify": {"steps": {"2": {"do": ["training:Vi", "training:Da"], "exec": "hint"}}}}})
+    d = _decide(_hif(2, LESSONS[:3] + [{"option": "rest"}]))  # 成长率 Da 1300 > Vi 1000
+    assert d.source == "fallback" and _args(d)[:2] == ("training", "Vi")
+    # 第一个动作不合法时才轮到下一个
+    d = _decide(_hif(2, [{"option": "training", "attr": "Da", "hp_cost": 6, "sp": False}, {"option": "rest"}]))
+    assert _args(d)[:2] == ("training", "Da")

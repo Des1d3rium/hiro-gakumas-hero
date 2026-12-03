@@ -143,16 +143,29 @@ SKELETON = {
     args=(Arg("--force", "已有文件时覆盖（原文件先备份成 .bak）", type="bool", agent=False),),
 )
 def _init(a: dict) -> dict:
-    from hiro.cli.home import ensure_home
+    from hiro.cli import home
     from hiro.state import schedule_templates as stt
 
-    path = ensure_home() / stt.USER_FILE
+    try:
+        path = home.ensure_home() / stt.USER_FILE
+    except OSError as e:
+        raise CliError(
+            "init_failed", f"建不了 HIRO_HOME 目录 {home.hiro_home()}：{e}", "检查目录权限 / 磁盘空间后重试"
+        ) from e
     backup = None
     if path.exists():
         if not a.get("force"):
             raise CliError("exists", f"已经有 {path}，没有覆盖", "要重建加 --force（原文件会备份成 .bak）")
         backup = path.with_suffix(path.suffix + ".bak")
-        backup.write_bytes(path.read_bytes())
-    path.write_text(json.dumps(SKELETON, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        try:
+            backup.write_bytes(path.read_bytes())
+        except OSError as e:  # 备份不成就停，不动原文件
+            raise CliError(
+                "init_failed", f"备份 {path} 到 {backup} 失败：{e}，原文件没有动", "检查目录权限 / 磁盘空间后重试"
+            ) from e
+    try:
+        path.write_text(json.dumps(SKELETON, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError as e:
+        raise CliError("init_failed", f"写不了 {path}：{e}", "检查目录权限 / 磁盘空间后重试") from e
     stt.reset()
     return {"path": str(path), "backup": str(backup) if backup else None}

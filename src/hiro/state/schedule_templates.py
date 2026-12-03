@@ -350,8 +350,8 @@ def _parse_params(raw: Any, where: str, warnings: list[str]) -> dict:
 
 
 def _mode_key_ok(k: str) -> bool:
-    fam, _, diff = k.partition(".")
-    return fam in DIFFICULTIES and (not diff or diff in DIFFICULTIES[fam])
+    fam, dot, diff = k.partition(".")
+    return fam in DIFFICULTIES and (not dot or diff in DIFFICULTIES[fam])  # "hif." 这种带句点却没写难度的不算
 
 
 def _parse_modes(raw: Any, scope: str, key: str, where: str, tf: TemplateFile) -> None:
@@ -557,7 +557,8 @@ def _value(v: Any, params: dict) -> float | None:
 def _eval(node: Node, ctx: dict, params: dict, trail: list[str]) -> Leaf | None:
     """条件分支走到叶子。条件要的局面字段 / 参数缺了返回 None（这一步不用模板）。"""
     while isinstance(node, Branch):
-        ok = True
+        # 先看这个 if 要的读数 / 参数是不是都在：缺任何一个都判断不了（不能因为前面的条件已经不成立、提前进 else）
+        vals = []
         for k, raw in node.cond:
             fieldname, op = CONDITIONS[k]
             have, want = ctx.get(fieldname), _value(raw, params)
@@ -565,6 +566,9 @@ def _eval(node: Node, ctx: dict, params: dict, trail: list[str]) -> Leaf | None:
                 miss = COND_LABEL[fieldname] if have is None else f"参数 {raw}"
                 trail.append(f"条件要的{miss}没有")
                 return None
+            vals.append((fieldname, op, have, want))
+        ok = True
+        for fieldname, op, have, want in vals:
             hit = have < want if op == "lt" else have >= want
             trail.append(
                 f"{COND_LABEL[fieldname]} {have:g} {'<' if op == 'lt' else '≥'} {want:g} {'成立' if hit else '不成立'}"
@@ -601,13 +605,38 @@ def undefined_refs(node: Node, params: dict) -> list[str]:
     return sorted(n for n in _refs(node) if params.get(n) is None)
 
 
+def _mode_set(mk: str) -> set[tuple[str, str]]:
+    """模式写法 → 它管得到的 (家族, 难度)：hif → qualify + main，hif.main → 只有 main。"""
+    fam, dot, diff = mk.partition(".")
+    return {(fam, diff)} if dot else {(fam, d) for d in DIFFICULTIES.get(fam, ())}
+
+
+def _layers_meet(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    """两个块的层（scope, key）会不会在同一局里一起生效：不分偶像的层和谁都能一起；同是偶像层要是同一张卡 / 同一个角色
+    （卡级和角色级可以一起），同是 plan 层要是同一个 plan；偶像和 plan 的对应要查主数据，这里按可能一起算。"""
+    (sa, ka), (sb, kb) = a, b
+    if not sa or not sb:
+        return True
+    if sa == sb == "plans":
+        return ka == kb
+    if sa == sb == "idols":
+        from hiro.strategy import idol_char
+
+        return ka == kb or (
+            idol_char(ka) == idol_char(kb) and not (ka.startswith("i_card-") and kb.startswith("i_card-"))
+        )
+    return True
+
+
 def param_problems(files: list[TemplateFile]) -> list[str]:
-    """条件里写了、但所有文件（含内置）的 params 都没定义的 $参数。给 `hiro schedule check` 用。"""
-    known: set[str] = set()
+    """条件里写了、但这个条目生效时拿不到的 $参数：文件顶层 params 跨模式都能用；块里的 params 只有模式和层都对得上才算
+    （只在别的模式 / 别的偶像的块里定义的不算）。给 `hiro schedule check` 用。"""
+    top: set[str] = set()
+    blocks: list[tuple[tuple[str, str], set[tuple[str, str]], set[str]]] = []
     for f in files:
-        known.update(f.params)
-        for b in f.blocks.values():
-            known.update(b.params)
+        top.update(f.params)
+        for (scope, key, mk), b in f.blocks.items():
+            blocks.append(((scope, key), _mode_set(mk), set(b.params)))
     out = []
     for f in files:
         for (scope, key, mk), b in f.blocks.items():
@@ -615,12 +644,21 @@ def param_problems(files: list[TemplateFile]) -> list[str]:
             nodes = [*b.exact.items(), *((f"{lo}-{hi}", n) for lo, hi, n in b.ranges)]
             if b.star is not None:
                 nodes.append(("*", b.star))
+            modes = sorted(_mode_set(mk))
             for step, node in nodes:
-                bad = sorted(n for n in _refs(node) if n not in known)
+                bad: dict[str, list[str]] = {}
+                for n in sorted(_refs(node)):
+                    if n in top:
+                        continue
+                    for m in modes:
+                        if not any(n in ps and m in ms and _layers_meet((scope, key), lk) for lk, ms, ps in blocks):
+                            bad.setdefault(n, []).append(f"{m[0]}.{m[1]}")
                 if bad:
-                    out.append(
-                        f"{Path(f.path).name}：{where} 第 {step} 步：条件里的 {'、'.join('$' + n for n in bad)} 没有在 params 里定义"
+                    names = "、".join(
+                        "$" + n + (f"（在 {' / '.join(ms)} 下）" if len(modes) > 1 and len(ms) < len(modes) else "")
+                        for n, ms in bad.items()
                     )
+                    out.append(f"{Path(f.path).name}：{where} 第 {step} 步：条件里的 {names} 没有在 params 里定义")
     return out
 
 

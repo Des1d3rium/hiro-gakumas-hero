@@ -437,7 +437,8 @@ class ProduceDeciders:
             for o in (state.page_fields.get("options") or [])
             if o.get("option") and o.get("option") not in self.unavailable_options
         ]
-        opts = [o for o in all_opts if o["option"] not in declined] or all_opts
+        fresh = [o for o in all_opts if o["option"] not in declined]
+        opts = fresh or all_opts
         cands = [Candidate(Action.produce_next(o["option"], attr=o.get("attr"), sp=o.get("sp"))) for o in opts]
         if not opts:
             return Decision(
@@ -484,12 +485,13 @@ class ProduceDeciders:
 
             if res.exec == "rule":
                 try:
-                    k, why = choose_by_template(st, opts, res)
+                    # 只在没取消过的选项里选；都取消过时（opts 退回了全部可选）模板不参与，走原来的路径，免得又选到取消项
+                    k, why = choose_by_template(st, fresh, res) if fresh else (None, "可选项都取消过，日程模板不参与")
                 except Exception:  # noqa: BLE001  模板出问题不影响决策
                     logger.exception("初 / N.I.A 日程模板选择出错，按内置规则")
                     k, why = None, "日程模板选择出错，交回内置规则"
                 if k is not None:
-                    o = opts[k]
+                    o = fresh[k]
                     warn = [f"状态缺 {missing}，按默认值选"] if missing else []
                     return Decision(Action.produce_next(o["option"], attr=o.get("attr"), sp=o.get("sp")), why,
                                     "fallback" if missing else "rule", 0.5 if missing else 0.85, cands, warnings=warn,
@@ -689,10 +691,15 @@ class ProduceDeciders:
             blocked = [_rest_blocked(ps, rows, i) for i in range(len(rows)) if _rest_blocked(ps, rows, i)]
             why = f"只剩一个可选行动（休息被拦：{blocked[0]}）" if blocked else "只有一个体力够的行动"
             return Decision(previews[legal[0]].action, why, "rule", 1.0, cands, decider="action_select")
-        res = _schedule(ps)
-        template = res.primary if res else None
+        res = user_res = _schedule(ps)
         warn: list[str] = []
-        if (hit := self._action_select_rule(ps, rows, legal, res, warn)) is not None:
+        if (miss := _template_miss(ps, rows, legal, res)) is not None:
+            # 玩家要直接执行的模板，今天的动作都不可选 / 不合法：记 warning，内置模板照常参与规则选择和兜底评分
+            # （显式 null 不走这里：它是「这一步不用模板」，照旧挡住内置条目）
+            warn.append(miss)
+            res = _schedule(ps, builtin_only=True)
+        template = res.primary if res else None
+        if (hit := self._action_select_rule(ps, rows, legal, res)) is not None:
             return Decision(previews[hit[0]].action, hit[1], "rule", 0.9, cands, warnings=warn, decider="action_select")
         fb = self._action_select_fallback(ps, rows, legal, template, res)
         if self.llm is None:
@@ -704,8 +711,8 @@ class ProduceDeciders:
             "今天": community.primary if community else None,
             "说明": "もりし的选拔/本战日程模板；第 8、14 天按考后体力是否 ≥21 在差し入れ和外出之间选",
         }
-        if res is not None and not res.builtin:
-            user["玩家日程模板"] = _template_hint(ps, res)
+        if user_res is not None and not user_res.builtin:
+            user["玩家日程模板"] = _template_hint(ps, user_res)
         data, calls = self._ask(["action_select.md", "hif_produce.md", *self.playbook], user)
         choice = _int(data, "choice")
         if choice not in legal:
@@ -726,7 +733,7 @@ class ProduceDeciders:
     LESSON_MIN_STAMINA = 8  # 只剩课程可选时，体力不低于它才按规则上主属性课程；更低时交给 LLM 权衡休息
 
     def _action_select_rule(
-        self, ps: ProduceState, rows: list[dict], legal: list[int], res=None, warn: list[str] | None = None
+        self, ps: ProduceState, rows: list[dict], legal: list[int], res=None
     ) -> tuple[int, str] | None:
         """规则能明确决定的选行动，不调 LLM（协调 2026-11-03 选拔提速：第二十一局选拔 LLM 4.9 分钟 / 29 次，选行动 14 次里多数是这两类）：
         1. 当天有社区模板、模板动作可选，且是 差し入れ / 外出 / 相談 / 特別指導（第 8、14 天的 差し入れ / 外出 已按考后体力 ≥ 21 分好）；
@@ -737,7 +744,7 @@ class ProduceDeciders:
         from hiro.state.context import main_attr_basis
         from hiro.state.produce import FINALS
 
-        if res is not None and (hit := self._template_rule(ps, rows, legal, res, warn)) is not None:
+        if res is not None and (hit := self._template_rule(ps, rows, legal, res)) is not None:
             return hit
         if res is not None and not res.builtin and res.specs and res.exec == "hint":
             return None  # 玩家写了「交给 LLM 参考」的模板：不用下面的主属性课程规则抢先定
@@ -758,13 +765,11 @@ class ProduceDeciders:
                 )
         return None
 
-    def _template_rule(
-        self, ps: ProduceState, rows: list[dict], legal: list[int], res, warn: list[str] | None
-    ) -> tuple[int, str] | None:
+    def _template_rule(self, ps: ProduceState, rows: list[dict], legal: list[int], res) -> tuple[int, str] | None:
         """日程模板（hiro.state.schedule_templates）里 exec=rule 的条目：优先级列表里第一个今天可选、合法（legal：体力够、休息没被拦）的动作。
         内置模板（もりし）的写法和原来一样：差し入れ / 外出 / 相談 / 特別指導 只有一个对得上的选项才直接定。
         对得上的选项不止一个（如只写了 training）：exec 是 auto 时交回下面的规则 / LLM；明写 rule 时按兜底规则在这几项里挑。
-        都不合法时不选，交回内置规则 / LLM（玩家的模板记一条 warning）。"""
+        都不合法时不选，交回内置规则 / LLM（玩家的模板的 warning 和改用内置模板在 _action_select_decide 里做，见 _template_miss）。"""
         from hiro.state.context import main_attr
         from hiro.state.schedule_templates import pick
 
@@ -773,10 +778,6 @@ class ProduceDeciders:
         main = main_attr(ps)
         spec, hits, skipped = pick(res, rows, legal, main)
         if spec is None:
-            if warn is not None and not res.builtin:
-                warn.append(
-                    f"日程模板（{res.source}）第 {ps.step} 天要 {res.describe(main)}：{'、'.join(skipped)}，交回内置规则"
-                )
             return None
         if len(hits) > 1 and res.auto:
             return None
@@ -803,11 +804,18 @@ class ProduceDeciders:
             weakest = min((a for a in ATTRS if a != main), key=lambda a: ps.params[a] / r1[a])
         except ExamRequirementsUnavailable:  # 没有考试要求数据：补数值最低的非主属性
             weakest = min((a for a in ATTRS if a != main), key=lambda a: ps.params.get(a) or 0)
+        specs = res.specs if res is not None and not res.builtin else ()  # 玩家的模板（内置的照原来按 template 比）
+        # 玩家的模板：先按模板顺序找第一个合法动作（同 _template_rule），只在它的命中项里评分，后面的模板动作不能凭高分胜过它
+        if specs and res is not None:
+            from hiro.state.schedule_templates import pick
+
+            first, hits, _ = pick(res, rows, legal, main)
+            if first is not None:
+                legal = hits
         # 本战：课程 / 授業按 R1 倍率增量选（手册「主属性达到安全线后再补缺口属性」，协调 2026-11-04 与审计共用 context.r1_bonus_gain）
         gain = {i: rows[i]["R1倍率增量"] for i in legal if ps.mode == FINALS and rows[i].get("R1倍率增量") is not None}
         top = max(gain.values(), default=0) or 1
 
-        specs = res.specs if res is not None and not res.builtin else ()  # 玩家的模板（内置的照原来按 template 比）
         tpl = (
             f"日程模板（{res.source}）：{res.describe(main)}"
             if res is not None and specs
@@ -816,11 +824,7 @@ class ProduceDeciders:
 
         def score(i: int) -> float:
             r = rows[i]
-            if specs:  # 玩家的模板：优先级列表里越靠前分越高（只算第一个对得上的）
-                k = next((k for k, sp in enumerate(specs) if sp.matches(r, main)), None)
-                s = 10.0 - 0.5 * k if k is not None else 0.0
-            else:
-                s = 10.0 if r["option"] == template else 0.0
+            s = 10.0 if not specs and r["option"] == template else 0.0  # 玩家的模板已经在上面缩小了候选
             if i in gain:
                 s += 3 * gain[i] / top
             elif r["option"] == "training":
@@ -858,9 +862,15 @@ class ProduceDeciders:
         produce = produce or {}
         if produce.get("mode") and produce.get("step"):
             stamina = produce.get("stamina")
-            res = _schedule_safe(produce["mode"], produce["step"], idol=produce.get("idol_card_id"),
-                                 stamina=33 if stamina is None else stamina, max_stamina=produce.get("max_stamina"),
-                                 produce_point=produce.get("produce_point"))  # fmt: skip
+            # 偶像：原始局面有 idol_card_id 用它，没有用本局配置指定的偶像（卡级 / 角色级模板才匹配得上）
+            kw = {"idol": produce.get("idol_card_id") or (self.profile.idol_id if self.profile else None),
+                  "max_stamina": produce.get("max_stamina"), "produce_point": produce.get("produce_point")}  # fmt: skip
+            # 玩家的模板按原始体力（没读到是 None，条件判断不了）；缺省 33 只给内置模板用
+            res = _schedule_safe(produce["mode"], produce["step"], stamina=stamina, **kw)
+            if res is None or res.builtin or (res.exec == "hint" and not res.auto):
+                # 内置模板；玩家显式写的 hint 是「交给 LLM 参考」，这里没有预演也没有 LLM，不能因为动作名对得上就直接执行：照内置模板
+                res = _schedule_safe(produce["mode"], produce["step"], builtin_only=True,
+                                     stamina=33 if stamina is None else stamina, **kw)  # fmt: skip
             # 优先级列表：第一个在页面上的动作；是课程 / 授業（要看属性、体力）就不按模板
             first = next((s for s in (res.specs if res else ()) if any(o["option"] == s.option for o in opts)), None)
             want = first.option if first else None
@@ -5229,14 +5239,37 @@ def _builtin_outing_line() -> int:
     return OUTING_HP_LINE
 
 
+def _template_miss(ps: ProduceState, rows: list[dict], legal: list[int], res) -> str | None:
+    """玩家的日程模板（exec=rule）今天没有一个合法的动作：返回给人看的 warning；别的情况（内置模板、hint、写了 null、有合法动作）返回 None。"""
+    from hiro.state.context import main_attr
+    from hiro.state.schedule_templates import pick
+
+    if res is None or res.builtin or res.exec != "rule" or not res.specs:
+        return None
+    main = main_attr(ps)
+    spec, _hits, skipped = pick(res, rows, legal, main)
+    if spec is not None:
+        return None
+    return f"日程模板（{res.source}）第 {ps.step} 天要 {res.describe(main)}：{'、'.join(skipped)}，交回内置规则"
+
+
 def _schedule_safe(mode, step, *, builtin_only: bool = False, **kw):
-    """日程模板（hiro.state.schedule_templates.resolve）；模板出任何问题都不影响决策：记日志、当没有模板（交回内置规则）。"""
+    """日程模板（hiro.state.schedule_templates.resolve）；模板出任何问题都不影响决策：记日志，使用者那层出错就改用只有内置的模板
+    （再出错才当没有模板，交回内置规则）。"""
     from hiro.state import schedule_templates as st
 
     try:
         return st.resolve(mode, step, templates=st.builtin() if builtin_only else None, **kw)
     except Exception:  # noqa: BLE001
-        logger.exception("日程模板解析出错，这一步按没有模板走")
+        logger.exception(
+            "日程模板解析出错，这一步按没有模板走" if builtin_only else "日程模板解析出错，这一步改用内置模板"
+        )
+    if builtin_only:
+        return None
+    try:
+        return st.resolve(mode, step, templates=st.builtin(), **kw)
+    except Exception:  # noqa: BLE001
+        logger.exception("内置日程模板解析也出错，这一步按没有模板走")
         return None
 
 

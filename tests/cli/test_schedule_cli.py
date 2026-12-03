@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from hiro.state import schedule_templates as stt
 
@@ -107,6 +108,50 @@ def test_init_creates_noop_skeleton(run_cli, hiro_home):
     path.write_text('{"version": 1, "name": "old"}', encoding="utf-8")
     code, env = run_cli("schedule", "init", "--force")
     assert code == 0 and json.loads((hiro_home / (stt.USER_FILE + ".bak")).read_text(encoding="utf-8"))["name"] == "old"
+
+
+def test_init_force_backup_failure_keeps_original(run_cli, hiro_home, monkeypatch):
+    """--force 备份失败（磁盘满 / 没权限）：停下报错、带上失败的路径，原文件一个字不动。"""
+    run_cli("schedule", "init")
+    path = hiro_home / stt.USER_FILE
+    path.write_text('{"version": 1, "name": "mine"}', encoding="utf-8")
+    real = Path.write_bytes
+
+    def boom(self, data):
+        if self.name.endswith(".bak"):
+            raise OSError("disk full")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", boom)
+    code, env = run_cli("schedule", "init", "--force")
+    assert code == 1 and env["error"]["code"] != "exists"
+    assert str(path) + ".bak" in env["error"]["message"] or "schedule-templates.json.bak" in env["error"]["message"]
+    assert json.loads(path.read_text(encoding="utf-8"))["name"] == "mine"
+
+
+def test_init_write_failure_is_cli_error(run_cli, hiro_home, monkeypatch):
+    def boom(self, *a, **k):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(Path, "write_text", boom)
+    code, env = run_cli("schedule", "init")
+    assert code == 1 and env["ok"] is False and stt.USER_FILE in env["error"]["message"]
+
+
+def test_init_home_creation_failure_is_cli_error(run_cli, hiro_home, monkeypatch):
+    import hiro.cli.home as home
+
+    def boom():
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(home, "ensure_home", boom)
+    code, env = run_cli("schedule", "init")
+    assert (
+        code == 1
+        and env["ok"] is False
+        and "denied" in env["error"]["message"]
+        and str(hiro_home) in env["error"]["message"]
+    )
 
 
 def test_doctor_item(hiro_home):

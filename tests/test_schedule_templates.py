@@ -440,3 +440,76 @@ def test_shipped_example_is_valid():
     tf = stt.read_file(ex)
     assert tf.errors == [] and tf.warnings == []
     assert tf.blocks
+
+
+# ---------------------------------------------------------------- PR #353 第三轮审查
+def test_conftest_forces_templates_off(monkeypatch):
+    """测试入口把 HIRO_SCHEDULE_TEMPLATES 设成 off（不是 setdefault）：开发机 shell 里设过也不继承。"""
+    import importlib.util
+    import os
+    from pathlib import Path
+
+    monkeypatch.setenv(stt.ENV, "/some/dev/machine/templates.json")
+    spec = importlib.util.spec_from_file_location("_conftest_probe", Path(__file__).parent / "conftest.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert os.environ[stt.ENV] == "off"
+
+
+def test_mode_key_rejects_trailing_dot():
+    for bad in ("hif.", "hajime.", "nia.", "hif.nope"):
+        assert not stt._mode_key_ok(bad), bad
+    for ok in ("hif", "hif.qualify", "hif.main", "hajime", "hajime.pro", "nia.master"):
+        assert stt._mode_key_ok(ok), ok
+    tf = stt.parse({"modes": {"hif.": {"steps": {"1": "gift"}}}})
+    assert not tf.blocks and any("不认识的模式" in w for w in tf.warnings)
+
+
+def test_condition_with_any_missing_reading_is_undecidable_regardless_of_key_order():
+    """条件里任何一个读数 / 参数缺了就交回内置：前面的条件已经不成立也一样（不能因为键的顺序提前进 else）。"""
+    for cond in ({"stamina_lt": 21, "p_gte": 100}, {"p_gte": 100, "stamina_lt": 21}):
+        tf = stt.parse({"modes": {"hif.qualify": {"steps": {"1": {"if": cond, "then": "outing", "else": "gift"}}}}})
+        node = tf.blocks[("", "", "hif.qualify")].exact[1]
+        trail: list[str] = []
+        got = stt._eval(
+            node, {"stamina": 30, "produce_point": None}, {}, trail
+        )  # 体力 30：stamina_lt 21 不成立；P 点没读到
+        assert got is None and trail and "没有" in trail[-1], cond
+        got = stt._eval(node, {"stamina": 10, "produce_point": 150}, {}, [])  # 读数齐全：照旧 AND
+        assert [s.option for s in got.specs] == ["outing"]
+        got = stt._eval(node, {"stamina": 30, "produce_point": 150}, {}, [])
+        assert [s.option for s in got.specs] == ["gift"]
+    tf = stt.parse(
+        {
+            "modes": {
+                "hif.qualify": {
+                    "steps": {"1": {"if": {"stamina_lt": 21, "p_gte": "$nope"}, "then": "outing", "else": "gift"}}
+                }
+            }
+        }
+    )
+    node = tf.blocks[("", "", "hif.qualify")].exact[1]
+    assert stt._eval(node, {"stamina": 30, "produce_point": 150}, {}, []) is None  # 参数没定义也一样
+
+
+def test_param_problems_only_counts_params_that_can_apply(tmp_path):
+    def probe(data):
+        p = _write(tmp_path, data)
+        return stt.param_problems([stt.read_file(stt.BUILTIN_PATH, builtin=True), stt.read_file(p)])
+
+    step = {"if": {"stamina_lt": "$x"}, "then": "rest"}
+    # 只在别的模式块里定义：不算
+    assert len(probe({"modes": {"hif.qualify": {"steps": {"1": step}}, "hif.main": {"params": {"x": 5}}}})) == 1
+    assert len(probe({"modes": {"hif.main": {"steps": {"1": step}}, "hajime": {"params": {"x": 5}}}})) == 1
+    # 家族块里的步骤只在 qualify 定义：main 里用不到，也算缺
+    assert len(probe({"modes": {"hif": {"steps": {"1": step}}, "hif.qualify": {"params": {"x": 5}}}})) == 1
+    # 文件顶层跨模式可用；同模式 / 家族块里定义可用
+    assert probe({"params": {"x": 5}, "modes": {"hif.qualify": {"steps": {"1": step}}}}) == []
+    assert probe({"modes": {"hif": {"steps": {"1": step}, "params": {"x": 5}}}}) == []
+    assert probe({"modes": {"hif.qualify": {"steps": {"1": step}}, "hif": {"params": {"x": 5}}}}) == []
+    # 别的偶像层里定义的：不算
+    other = {"idols": {"kllj": {"modes": {"hif": {"params": {"x": 5}}}}}}
+    assert len(probe({**other, "idols": {**other["idols"], "shro": {"modes": {"hif": {"steps": {"1": step}}}}}})) == 1
+    # 同偶像的卡级 / 角色级互相可用
+    assert probe({"idols": {"shro": {"modes": {"hif": {"params": {"x": 5}}}},
+                            "i_card-shro-3-007": {"modes": {"hif": {"steps": {"1": step}}}}}}) == []  # fmt: skip
