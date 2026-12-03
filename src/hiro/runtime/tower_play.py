@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
-from hiro.runtime import tower_cache
+from hiro.runtime import nav, tower_cache
 from hiro.runtime.loop import DONE, STAY, Outcome
 from hiro.runtime.tower import DIALOG_WORDS, MAX_TRIES, TowerRun
 
@@ -675,6 +675,31 @@ class TowerPlay:
         return {k: track(k, v if k in ("TOWER_RESULT", "TOWER_RANKING") else reopen(v)) for k, v in hs.items()}
 
 
+# 开局时就在这些页上照常接着走（首页、偶像之路自己的页、日切换后的「アイドルへの道再開」框）；别的页先回首页（N193）
+START_PAGES = frozenset(
+    {"home", "TOWER_CONTEST", "TOWER_LIST", "TOWER_LAYERS", "TOWER_LAYER_INFO", "TOWER_FORMATION", "TOWER_MEMORY_SELECT",
+     "TOWER_EXAM", "EXAM", "TOWER_RANKING", "TOWER_RESULT", "TOWER_RETRY_CONFIRM", "TOWER_RESUME"}
+)  # fmt: skip
+
+
+def ensure_start_page(rt) -> None:
+    """开局准备（N193，12-03 Windows：游戏停在「メモリー一覧」，偶像之路判页认不出、没有处理器，181 秒停机）：
+    第一帧是首页或偶像之路自己的页就照常（打到一半的考试 / 结果页不能离开）；别的页先回首页（同初 / H.I.F 开局准备）；
+    回不了首页就停下（ResumeBlocked），写明停在哪页、画面上有哪些字。"""
+    f = rt.drive(lambda f: f, 10.0, "偶像之路开局：看当前画面")
+    hit = tower_classify(f.img)
+    if hit.name in START_PAGES:
+        return
+    logger.info("偶像之路开局：当前页 %s 不是首页 / 偶像之路的页，先回首页", hit.name)
+    try:
+        nav.goto_home(rt)
+    except ResumeBlocked as e:
+        words = "、".join(t.text for t in (getattr(f, "texts", None) or [])[:6])
+        raise ResumeBlocked(
+            f"偶像之路开局：回不到首页（{e}），停在 {hit.name} 页（画面上有：{words or '读不到字'}）"
+        ) from e
+
+
 def play_segment(rt, session, tp) -> None:
     """打到设定的层数。日切换（日本时间 5 点「日付変更」，只有「タイトルへ」）：回首页后清掉这一层打到一半的状态，
     游戏日变了就按新的一天清掉每日次数（tries / best / cleared / gave_up_three，和 tower_cache 每日记录同一约定：
@@ -726,6 +751,7 @@ def run(args) -> int:
                  dialog_words=DIALOG_WORDS, idle_stop_s=IDLE_STOP_S, rescue=not args.no_llm)  # fmt: skip
     active.use(rt)
     try:
+        ensure_start_page(rt)
         play_segment(rt, session, tp)
         return 0
     except ResumeBlocked as e:
