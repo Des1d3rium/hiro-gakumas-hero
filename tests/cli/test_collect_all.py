@@ -198,3 +198,10 @@ def test_whole_list_fallback_failure_still_stops(tmp_path, monkeypatch):
     calls, imported, runner, importer = _fake_slices(6, whole_rc=3)
     assert collect_all.run(tmp_path, ["memories"], runner=runner, importer=importer) == 3
     assert len(calls) == 2 and [s for _, s in imported if s.endswith(":whole")] == []
+
+
+def test_formation_step_reads_all_open_modes(tmp_path):
+    """低等级账号设计：一键全收集的「编成」这步读所有已开放模式（没开放的跳过），不再只读缺省的那一个。"""
+    calls, _imported, runner, importer = _fake()
+    collect_all.run(tmp_path, ["formations"], runner=runner, importer=importer)
+    assert calls[0][calls[0].index("--mode") + 1] == "open"

@@ -38,7 +38,9 @@ def run(job_dir: Path, only: list[str] | None, *, runner=None, importer=None) ->
         d = job_dir / f"{i}-{kind}"
         d.mkdir(parents=True, exist_ok=True)
         print(f"一键全收集：第 {i}/{len(STEPS)} 步 {label}", flush=True)
-        r = runner(k.argv({"full": True} if kind == "memories" else {}, d), env={**os.environ, **k.env})
+        # 编成读所有已开放的模式（低等级账号设计：没开放的跳过，不再只读缺省的那一个）
+        params = {"full": True} if kind == "memories" else {"scenario": "open"} if kind == "formations" else {}
+        r = runner(k.argv(params, d), env={**os.environ, **k.env})
         out = d / "out.json"
         if k.output and out.is_file():
             try:

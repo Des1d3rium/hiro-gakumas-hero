@@ -80,9 +80,42 @@ def survey(
     return out
 
 
+def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
+    """读几个模式的编成位（低等级账号设计 5.1）：档案里锁着的不去切；切的时候撞到锁（ModeLocked）回写档案、跳过；
+    切不过去（原因认不出）截帧后跳过，接着读下一个模式。每行带 mode；skipped 写明哪个模式、为什么（locked / failed）。
+    complete：读了的模式都读全、且没有因为「切不过去」漏掉开放的模式（锁住的不算漏）。"""
+    from hiro.produce import formation_menu as fm
+    from hiro.produce.formation_writer import FormationWriteError
+    from hiro.state import unlocks
+
+    survey_fn = survey_fn or survey
+    rows, read, skipped, complete = [], [], [], True
+    for mode in modes:
+        if unlocks.state_of(arch, f"modes.{mode}") == unlocks.LOCKED:
+            skipped.append({"mode": mode, "reason": "locked", "hint": unlocks.hint_of(arch, f"modes.{mode}")})
+            logger.info("编成位：%s 没解锁，跳过", fm.MODE_NAMES[mode])
+            continue
+        try:
+            out = survey_fn(dev, mode, **kw)
+        except fm.ModeLocked as e:
+            unlocks.record(e.feature, unlocks.LOCKED, e.hint)
+            skipped.append({"mode": mode, "reason": "locked", "hint": e.hint})
+            continue
+        except FormationWriteError as e:
+            logger.warning("编成位：%s 读不了（%s），跳过这个模式", fm.MODE_NAMES[mode], e)
+            skipped.append({"mode": mode, "reason": "failed", "hint": str(e)})
+            complete = False
+            continue
+        read.append(mode)
+        rows += [{**r, "mode": mode} for r in out["sets"]]
+        complete = complete and bool(out.get("complete"))
+    return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "open", "modes": read, "complete": complete,
+            "sets": rows, "skipped": skipped}  # fmt: skip
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="编成位现状（只读：翻编成号、读图，不点格子）")
-    ap.add_argument("--mode", required=True, choices=["hajime", "nia", "hif"])
+    ap.add_argument("--mode", required=True, choices=["hajime", "nia", "hif", "open"])  # open：所有已开放的模式
     ap.add_argument("--out", default="reports/live/formation-survey.json")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
@@ -92,7 +125,12 @@ def main() -> int:
     from hiro.vision.support_screens import read_support_formation
 
     dev = formation_menu.tool_device(open_tool_device())
-    out = survey(dev, args.mode, read_formation=read_support_formation)
+    if args.mode == "open":
+        from hiro.state import unlocks
+
+        out = survey_modes(dev, formation_menu.MODES, unlocks.load(), read_formation=read_support_formation)
+    else:
+        out = survey(dev, args.mode, read_formation=read_support_formation)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     import os
@@ -102,9 +140,13 @@ def main() -> int:
     raw = (os.environ.get("HIRO_FORMATION_PLAN") or "conf/formation-plan.json").strip()
     try:  # 编成登记：游戏里每个号现在叫什么、有几格（用户 11-28）；方案关掉（off）时不记，免得写到当前目录
         if raw.lower() != "off":
-            record_seen(Path(raw).parent, args.mode, out["sets"])
+            for mode in out.get("modes") or [args.mode]:
+                record_seen(Path(raw).parent, mode, [r for r in out["sets"] if r.get("mode", mode) == mode])
     except OSError as e:
         logging.getLogger(__name__).warning("编成登记没写成：%s", e)
+    for s in out.get("skipped") or []:
+        print(f"跳过 {formation_menu.MODE_NAMES[s['mode']]} 编成：{'未解锁' if s['reason'] == 'locked' else '读不了'}"
+              + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)  # fmt: skip
     empty = [r["set"] for r in out["sets"] if r["filled"] == 0]
     print(
         f"读了 {len(out['sets'])} 个编成位，空的 {len(empty)} 个 → {args.out}（complete={out['complete']}）", flush=True

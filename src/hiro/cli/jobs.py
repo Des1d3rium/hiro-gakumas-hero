@@ -669,7 +669,7 @@ KINDS: dict[str, Kind] = {
             str(d / "out.json"),
         ],
         lambda p: (
-            f"读取 {({'hif': 'H.I.F', 'hajime': '初', 'nia': 'N.I.A'}).get(p.get('scenario') or DEFAULT_FAMILY)} 编成位"
+            f"读取{({'hif': ' H.I.F ', 'hajime': ' 初 ', 'nia': ' N.I.A ', 'open': '所有已开放模式的'}).get(p.get('scenario') or DEFAULT_FAMILY)}编成位"
         ),
         output="formations",
         pausable=False,

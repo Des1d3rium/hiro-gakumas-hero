@@ -65,7 +65,7 @@ def normalize_idols(inv: dict) -> list[dict]:
 
 def normalize_formations(inv: dict) -> list[dict]:
     """编成位现状（hiro.produce.formation_survey）→ 每个编成号一行（模式写在每行里，换模式读会覆盖整份）。"""
-    return [{"mode": inv.get("mode"), "kind": r.get("kind"), "set": r.get("set"), "filled": r.get("filled"), "cards": r.get("cards")}
+    return [{"mode": r.get("mode") or inv.get("mode"), "kind": r.get("kind"), "set": r.get("set"), "filled": r.get("filled"), "cards": r.get("cards")}
             for r in inv.get("sets") or []]  # fmt: skip
 
 

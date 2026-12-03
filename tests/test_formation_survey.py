@@ -56,3 +56,71 @@ def test_survey_stop_at_blank_reads_until_first_empty(monkeypatch):
     assert [r["set"] for r in mem] == [1, 2, 3] and mem[-1]["filled"] == 0  # 回忆读到 3 号空的就停
     assert out["complete"] is False and out["stopped_at_blank"] is True
     assert len(seen) == 23
+
+
+# ---- 低等级账号（设计 2026-12-03 low-level-account-fallback 5.1）：读所有开放的模式，锁住 / 切不过去的跳过
+
+
+def _rows(mode):
+    return {
+        "mode": mode,
+        "complete": True,
+        "sets": [{"kind": "support", "set": 1, "filled": 0, "name": None, "cards": []}],
+    }
+
+
+def test_survey_modes_skips_locked_in_archive_without_touching(monkeypatch):
+    called = []
+    arch = {"modes": {"hif": {"state": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}}}
+    out = m.survey_modes(
+        None, ("hajime", "nia", "hif"), arch, survey_fn=lambda dev, mode, **kw: called.append(mode) or _rows(mode)
+    )
+    assert called == ["hajime", "nia"]  # 档案里锁着的不去切
+    assert out["modes"] == ["hajime", "nia"] and out["complete"] is True
+    assert {r["mode"] for r in out["sets"]} == {"hajime", "nia"}
+    assert out["skipped"] == [{"mode": "hif", "reason": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}]
+
+
+def test_survey_modes_mode_locked_at_runtime_is_recorded(monkeypatch):
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+
+    def fn(dev, mode, **kw):
+        if mode == "hif":
+            raise fm.ModeLocked("modes.hif", "親愛度Lv27で解放")
+        return _rows(mode)
+
+    out = m.survey_modes(None, ("hajime", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == ["hajime"] and out["skipped"][0]["reason"] == "locked" and out["complete"] is True
+    assert rec == [("modes.hif", "locked", "親愛度Lv27で解放")]
+
+
+def test_survey_modes_switch_failure_skips_that_mode_only():
+    from hiro.produce.formation_writer import FormationWriteError
+
+    def fn(dev, mode, **kw):
+        if mode == "nia":
+            raise FormationWriteError("等不到模式切到N.I.A")
+        return _rows(mode)
+
+    out = m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == ["hajime", "hif"]
+    assert out["skipped"] == [{"mode": "nia", "reason": "failed", "hint": "等不到模式切到N.I.A"}]
+    assert out["complete"] is False  # 开放的模式没读成：不算读全
+
+
+def test_normalize_formations_uses_row_mode():
+    from hiro.cli.cmd_info import normalize_formations
+
+    inv = {"mode": "open", "sets": [{"mode": "nia", "kind": "memory", "set": 2, "filled": 0, "cards": []}]}
+    assert normalize_formations(inv)[0]["mode"] == "nia"
+
+
+def test_scan_formations_job_accepts_open(tmp_path):
+    from hiro.cli.jobs import KINDS
+
+    k = KINDS["scan-formations"]
+    argv = k.argv({"scenario": "open"}, tmp_path)
+    assert argv[argv.index("--mode") + 1] == "open" and k.summary({"scenario": "open"}) == "读取所有已开放模式的编成位"
