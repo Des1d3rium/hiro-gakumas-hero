@@ -711,13 +711,30 @@ def test_step2_slow_transition_retap_lands_on_step3_rent_tip(monkeypatch):
     s2.lit = True
     tip = frame(
         {"Produce.TextRentAvailable": (360, 600), "Produce.RentAvailableConfirmButton": (500, 1160)},
-        [Text("キャンセル", Box(180, 1145, 300, 1175)), Text("次へ", Box(460, 1145, 540, 1175))],
-    )
+        [Text("レンタルメモリーを編成せず次へ進みますか?", Box(100, 975, 620, 1000)),
+         Text("キャンセル", Box(180, 1145, 300, 1175)), Text("次へ", Box(460, 1145, 540, 1175))],
+    )  # fmt: skip
     s3 = frame({"Produce.TextStepIndicator3": (1, 1)})
     # 第 1 下没反应（页面还是第 2 步），第 2 下出现第 3 步的租借提示，点キャンセル后是第 3 步
     rt, _ = rig(monkeypatch, [s2], on_tap=lambda taps: None if len(taps) == 1 else ([tip] if len(taps) == 2 else [s3]))
     opening.step2(rt, set_no=4)
     assert rt.raw_device.taps == [(500, 1150), (500, 1150), (240, 1160)]  # 没点提示框里的「次へ」
+
+
+def test_step2_support_rent_tip_is_not_taken_as_step3(monkeypatch):
+    """第 2 步自己弹的支援卡租借提示（没有「メモリー」字样）：不当成已到第 3 步、不点キャンセル，照原来等（到时限停）。"""
+    _step2(monkeypatch)
+    tip = frame(
+        {"Produce.TextRentAvailable": (360, 600), "Produce.RentAvailableConfirmButton": (500, 1160)},
+        [Text("レンタルサポートカードを編成せず次へ進みますか?", Box(100, 975, 620, 1000)),
+         Text("キャンセル", Box(180, 1145, 300, 1175)), Text("次へ", Box(460, 1145, 540, 1175))],
+    )  # fmt: skip
+    s2 = frame({"Produce.TextStepIndicator2": (1, 1), "Produce.Step2.ButtonNext": (500, 1150)})
+    s2.lit = True
+    rt, _ = rig(monkeypatch, [s2], on_tap=lambda taps: [tip])
+    with pytest.raises(ResumeBlocked, match="第 2 步点次へ"):
+        opening.step2(rt, set_no=4)
+    assert (240, 1160) not in rt.raw_device.taps
 
 
 def test_step2_rent_tip_real_frame_n207():
@@ -735,6 +752,7 @@ def test_step2_rent_tip_real_frame_n207():
     tip = Frame(load(cv2.imread(tip_path)), 0.0)
     assert nav.find(tip, "Produce.TextRentAvailable") is not None
     assert nav.find(tip, "Produce.TextStepIndicator3") is None
+    assert opening._rent_tip_is_memory(tip)  # 框里读得到「メモリー」：是第 3 步回忆的租借提示
     x, y = opening._dialog_cancel(tip)
     assert 150 < x < 330 and 1130 < y < 1190
     s2 = Frame(load(cv2.imread(s2_path)), 0.0)
