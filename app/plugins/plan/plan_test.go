@@ -801,3 +801,36 @@ func TestSlotPicksFollowPlan(t *testing.T) {
 		t.Errorf("没选号不能写：%v", h.RunArgs_)
 	}
 }
+
+// 一键全收集也扫编成位和偶像卡：结束后编成位和偶像列表都要重读（12-03，同开局页）
+func TestCollectAllEndReloadsSlotsAndIdols(t *testing.T) {
+	// 没有方案：页面上有选偶像卡的生成表单（会读偶像列表）
+	h := plugintest.New(map[string]string{"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`,
+		"info formations": `{"items":[]}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 2000)
+	tt.Frame()
+	tt.Frame()
+	count := func(cmd string) int {
+		n := 0
+		for _, c := range h.Calls {
+			if strings.Join(c, " ") == cmd {
+				n++
+			}
+		}
+		return n
+	}
+	slots, idols := count("info formations"), count("info idols")
+	if slots == 0 || idols == 0 {
+		t.Fatalf("面板一开始就该读编成位和偶像列表：%v", h.Calls)
+	}
+	p.OnJobEnd(h, "J1", &plugin.JobView{Job: &plugin.Job{ID: "J1", Kind: "collect-all"}, State: "done"})
+	tt.Frame()
+	tt.Frame()
+	if n := count("info formations"); n != slots+1 {
+		t.Errorf("一键全收集结束没重读编成位：%d → %d", slots, n)
+	}
+	if n := count("info idols"); n != idols+1 {
+		t.Errorf("一键全收集结束没重读偶像列表：%d → %d", idols, n)
+	}
+}

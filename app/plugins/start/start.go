@@ -235,8 +235,10 @@ func New() *plugin.Plugin {
 			s.startBar(c, h)
 		},
 		OnJobEnd: func(_ plugin.Host, _ string, v *plugin.JobView) {
-			if v != nil && v.Job != nil && v.Job.Kind == "scan-idols" {
-				s.pick.Reload() // 扫完偶像卡：下次画面板重读列表（原来只读一次，要重开程序才看得到）
+			if v != nil && v.Job != nil && (v.Job.Kind == "scan-idols" || v.Job.Kind == "collect-all") {
+				// 扫完偶像卡、一键全收集（也扫偶像卡）：下次画面板重读列表（原来只读一次，要重开程序才看得到；
+				// 12-03 群友：漏了一键全收集，全收集后开局页还是扫描前的空列表）
+				s.pick.Reload()
 			}
 			s.recentAt = time.Time{} // 「最近几局」也重读
 		},

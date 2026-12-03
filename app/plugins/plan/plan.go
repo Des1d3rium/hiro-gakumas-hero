@@ -267,8 +267,10 @@ func (s *state) onJobEnd(h plugin.Host, v *plugin.JobView) {
 		// 写编成会记「已写进游戏」，开局准备可能改挑空位：重读方案（号没变时下拉框里玩家选的号保留）
 		s.load(h)
 	}
+	if v.Job.Kind == "scan-idols" || v.Job.Kind == "collect-all" {
+		s.pick.Reload() // 一键全收集也扫偶像卡（12-03 群友：全收集后列表还是扫描前的）
+	}
 	if v.Job.Kind == "scan-idols" {
-		s.pick.Reload()
 		return
 	}
 	// 其他任务（写编成、扫编成位、开局准备等）都可能动编成位：空位和编成登记下次画的时候重读
