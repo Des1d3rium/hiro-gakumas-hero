@@ -462,7 +462,11 @@ class Menu:
         self.dev.click(*MODE_BANNERS[mode])
         self.dev.sleep(0.8)
         self.dev.click(*_center(decide))
-        return self.wait_menu(lambda x: x["mode"] == mode, why=f"模式切到{MODE_NAMES[mode]}")[1]
+        got = self.wait_menu(lambda x: x["mode"] == mode, why=f"模式切到{MODE_NAMES[mode]}")[1]
+        from hiro.state import unlocks
+
+        unlocks.record(f"modes.{mode}", OPEN)  # 切成功就是开放的：档案误记 locked 时在这里改回来
+        return got
 
     def _open_switch(self, m: dict) -> list:
         """点「プロデュース切替」，等切替框（「決定」「キャンセル」）出来，返回框里的字；出不来存帧报错。"""

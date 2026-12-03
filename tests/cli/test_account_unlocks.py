@@ -73,6 +73,48 @@ def test_main_reads_unlocks_through_guarded_device(tmp_path, monkeypatch):
     assert seen == [guarded] and raw is not guarded
 
 
+def _skipped_hif_slice(st):
+    from hiro.cli.cmd_info import import_inventory
+
+    st.save_unlocks({"modes": {"hif": {"state": "locked", "hint": "x"}}})
+    import_inventory("memories", {"slices": [], "skipped": [{"key": "common:hif"}]}, source="t")
+    assert st.slice_coverage()["common:hif"]["complete"] and st.slice_summary()["done"] == 1
+
+
+def test_locked_to_open_invalidates_that_modes_slices(hiro_home):
+    """误记 locked 时「全读 0 份」的片：模式变 open 后不能再算读过（覆盖率 / 出方案 / 开局补扫要重扫）。"""
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    st = open_store()
+    st.switch_account("AAA")
+    _skipped_hif_slice(st)
+    st.save_slice("common:hajime", [{"card": {"card_id": "a"}}], mode="full", complete=True)  # 别的模式不动
+    st.switch_account("BBB")  # 别的账号同一个片不动
+    st.save_unlocks({"modes": {"hif": {"state": "locked", "hint": "x"}}})
+    import_inventory("memories", {"slices": [], "skipped": [{"key": "common:hif"}]}, source="t")
+    st.switch_account("AAA")
+
+    st.save_unlocks({"modes": {"hif": {"state": "open", "hint": None}}})
+    cov = st.slice_coverage()
+    assert not any(k.endswith(":hif") for k in cov) and cov["common:hajime"]["full_at"]
+    assert st.slice_summary()["done"] == 1  # 只剩 common:hajime
+    assert len(st.slice_entries("common:hajime")) == 1
+    st.switch_account("BBB")
+    assert st.slice_coverage()["common:hif"]["complete"]
+
+
+def test_still_locked_or_unknown_keeps_slices(hiro_home):
+    from hiro.cli.store import open_store
+
+    st = open_store()
+    st.switch_account("AAA")
+    _skipped_hif_slice(st)
+    st.save_unlocks({"modes": {"hif": {"state": "locked", "hint": "y"}}})  # 仍锁
+    st.save_unlocks({"modes": {"hif": {"state": "unknown", "hint": None}}})
+    assert st.slice_coverage()["common:hif"]["complete"]
+
+
 def test_read_unlocks_safe_reraises_stop_signal_without_going_home(monkeypatch):
     """#371 CodeRabbit：危险弹窗等停机信号（ResumeBlocked）不能吞掉，也不回首页，画面留给人看。"""
     from hiro.daily import account_scan

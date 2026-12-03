@@ -849,3 +849,22 @@ func TestCollectAllRetryWithoutSummaryKeepsSuffix(t *testing.T) {
 		t.Errorf("没有汇总：失败的第 2 步 + 第 3 步起都要做：%v", got)
 	}
 }
+
+// 按步隔离后进程被杀 / 崩溃：第 2 步出错、第 4 步只有开始行没有结束，重试要做 2、4、5，不能漏掉没跑完的 4、5。
+func TestCollectAllRetryAlsoRedoesStepsLeftUnfinished(t *testing.T) {
+	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 1/5 步 首页数值"}, {Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
+		{Type: "log", Text: "一键全收集：第 2 步（偶像卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
+		{Type: "log", Text: "一键全收集：第 3/5 步 支援卡"}, {Type: "log", Text: "一键全收集：第 4/5 步 编成"}}
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "idols,formations,memories" {
+		t.Errorf("应重做第 2 步和没跑完的第 4、5 步：%v", got)
+	}
+	// 跑完了（有汇总行）：最后一个开始行的那步是正常做完的，不多加
+	done := append(append([]plugin.JobEvent{}, ev...), plugin.JobEvent{Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
+		plugin.JobEvent{Type: "log", Text: "一键全收集：完成 3 步，失败 1 步（偶像卡）"})
+	if got := resumeCollectAll(map[string]any{}, done); got["only"] != "idols" {
+		t.Errorf("已有汇总行：只重做失败的第 2 步：%v", got)
+	}
+	if got := resumeCollectAll(map[string]any{"only": "idols,memories"}, ev); got["only"] != "idols,memories" {
+		t.Errorf("原来只做几步时取交集：%v", got)
+	}
+}

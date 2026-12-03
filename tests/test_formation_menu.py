@@ -786,6 +786,29 @@ def test_ensure_mode_locked_cancels_and_raises(game):
     assert g.where == "menu" and g.mode == "hajime"
 
 
+def test_ensure_mode_success_records_open(game, monkeypatch):
+    """档案误记 locked、实际切成功：把档案改回 open（成功路径也能纠正，不只靠读首页数值）。"""
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    _g, dev = game
+    assert fm.Menu(dev).ensure_mode("nia")["mode"] == "nia"
+    assert rec == [("modes.nia", "open", None)]
+
+
+def test_ensure_mode_locked_does_not_record_open(game, monkeypatch):
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    g, dev = game
+    g.locked = {"hif"}
+    with pytest.raises(fm.ModeLocked):
+        fm.Menu(dev).ensure_mode("hif")
+    assert rec == []
+
+
 def test_ensure_mode_open_target_still_switches_when_other_locked(game):
     g, dev = game
     g.locked = {"hif"}

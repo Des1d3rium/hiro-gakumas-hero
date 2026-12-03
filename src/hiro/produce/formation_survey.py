@@ -107,6 +107,8 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
             complete = False
             continue
         read.append(mode)
+        if unlocks.state_of(arch, f"modes.{mode}") != unlocks.OPEN:
+            unlocks.record(f"modes.{mode}", unlocks.OPEN)  # 读成功 = 开放的（档案里 unknown 的记下来）
         rows += [{**r, "mode": mode} for r in out["sets"]]
         complete = complete and bool(out.get("complete"))
     failed = [s for s in skipped if s["reason"] == "failed"]
