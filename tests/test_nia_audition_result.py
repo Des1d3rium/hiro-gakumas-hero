@@ -52,3 +52,45 @@ def test_retry_by_default(monkeypatch):
     core._retry_took_effect = lambda label: True
     assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True
     assert core.exam_restarted and core.exam_count == 2
+
+
+def test_retry_keeps_audition_label_for_the_rerun(monkeypatch):
+    """再挑戦同一场：重进考试时标签照旧带 #audition-N（下游按档位取试镜基准），不能变成不带档位的 nia-final（CodeRabbit #327）。"""
+    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
+    core, _obs, _logs, _notes = _core(monkeypatch)
+    core._click_retry = lambda label, btn, texts: "free"
+    core._retry_took_effect = lambda label: True
+    core.nia_stage, core.nia_audition_number, core.next_exam_file = None, None, None
+    assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True
+    assert core._battle_label(None) == "nia-final#audition-4"
+    assert core.exam_count == 3  # 再挑戦同一场：场次不加
+    core.nia_stage, core.nia_audition_number = "final", 5  # 下一场新读到的场次和档位照常用
+    assert core._battle_label(None) == "nia-final#audition-5"
+
+
+def test_retry_handoff_respected(monkeypatch):
+    """HIRO_RETRY_HANDOFF=1：再挑戦交给人，程序不自己点（同 H.I.F，CodeRabbit #327）。"""
+    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
+    core, _obs, _logs, _notes = _core(monkeypatch)
+    clicked = []
+    core._click_retry = lambda *a, **k: clicked.append(a) or "free"
+    core._handoff_retry = lambda label: True
+    core._handoff_in_exam = False
+    assert core._retry_if_failed("nia-final#audition-4", timeout=1) is False and clicked == []
+
+
+def test_retry_handoff_back_in_exam_keeps_label_and_count(monkeypatch):
+    """交给人、交回时人已点了再挑戦（还在考试里）：同一场，标签沿用、场次只减一次（_handoff_retry 已经减了）。"""
+    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
+    core, _obs, _logs, _notes = _core(monkeypatch)
+    core.nia_stage, core.nia_audition_number, core.next_exam_file = None, None, None
+
+    def handoff(label):
+        core._handoff_in_exam = True
+        core.exam_restarted = True
+        core.exam_count -= 1
+        return True
+
+    core._handoff_retry = handoff
+    assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True
+    assert core.exam_count == 2 and core._battle_label(None) == "nia-final#audition-4" and core.exam_count == 3

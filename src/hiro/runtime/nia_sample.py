@@ -389,6 +389,10 @@ def nia_core(scenario_mode: str):
             n = self.exam_count
             self.exam_count += 1
             type(self).exams_done = self.exam_count
+            if (again := getattr(self, "_retry_label", None)) is not None:
+                # 再挑戦同一场：沿用这一场的完整标签（含 #audition-N，下游按档位取试镜基准；CodeRabbit #327）
+                self._retry_label = None
+                return again
             if self.nia_stage is None and self.next_exam_file is not None and self.next_exam_file.exists():
                 import json
 
@@ -457,12 +461,18 @@ def nia_core(scenario_mode: str):
             btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
             if btn is None:
                 return False
+            if self._handoff_retry(label):
+                # HIRO_RETRY_HANDOFF=1：再挑戦交给人（同 H.I.F）；交回时还在考试里 = 人点了再挑戦，同一场重开
+                if self._handoff_in_exam:
+                    self._retry_label = label  # 场次已由 _handoff_retry 减回、标了 exam_restarted
+                return self._handoff_in_exam
             kind = self._click_retry(label, btn, texts)
             if kind is None or not self._retry_took_effect(label):
                 return False
             logger.info("%s 不合格（%s Pt），使用再挑戦（%s）", label, res.get("score"), kind)
             sess.note(f"{label} 不合格（{res.get('score')} Pt），使用再挑戦（{kind}）")
             self.exam_restarted = True
+            self._retry_label = label  # 重进同一场时沿用这个标签（_battle_label）
             self.exam_count -= 1
             type(self).exams_done = self.exam_count
             rec.log("exam_retry", exam=label, retry_kind=kind)
