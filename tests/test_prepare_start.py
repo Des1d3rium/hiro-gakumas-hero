@@ -395,3 +395,27 @@ def test_goto_home_closes_paid_pack_popup_on_real_frame():
     assert abs(x - 360) <= 30 and abs(y - 1187) <= 30  # 底部 ✕，不是「有償 2,000」按钮（y≈1053）
     word = guard.word_at(f, x, y) or ""
     assert not any(w in word for w in guard.HARD_WORDS)
+
+
+def test_plan_memory_error_stops_before_writing(home, calls, capsys):
+    """N216（12-04 Mac 账号 3 第 49 张）：方案的回忆段带 error（回忆库存没扫全），原来照样花 6 分钟写支援卡，开局时才报
+    「开局没有定用哪一套编成」（原因说错）。现在写编成之前就停，原因写回忆库存。"""
+    from hiro.brain import formation_plan as fp
+
+    plan = {"version": fp.PLAN_VERSION, "created": "2026-12-04 00:19:19", "idol": {"idol_card_id": KOTONE, "name": "琴音"},
+            "support": {"set": 19}, "memory": {"set": 19, "error": "没有回忆库存（先跑 tools.memory_inventory --live）", "cards": []}}  # fmt: skip
+    fp.save_plan(home, plan, "hajime")
+    assert ps.main(["--mode", "hajime", "--", "x"]) != 0
+    assert not [c for c in calls if c[0] in ("write", "exec", "survey")]
+    err = capsys.readouterr().err
+    assert "回忆" in err and "扫" in err
+
+
+def test_plan_memory_error_ignored_when_memory_not_prepared(home, calls):
+    """只准备支援卡（--what support）时，回忆段的 error 不拦。"""
+    from hiro.brain import formation_plan as fp
+
+    plan = {"version": fp.PLAN_VERSION, "created": "2026-12-04 00:19:19", "idol": {"idol_card_id": KOTONE, "name": "琴音"},
+            "support": {"set": 4}, "memory": {"set": None, "error": "没有回忆库存", "cards": []}}  # fmt: skip
+    fp.save_plan(home, plan, "hajime")
+    assert ps.main(["--mode", "hajime", "--what", "support", "--", "x"]) == 0
