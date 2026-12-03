@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
@@ -505,4 +506,14 @@ func countTexts(tt *ui.Tester, s string) int {
 		}
 	}
 	return n
+}
+
+// 12-03：没有最近几局时「接着打」按「初」（所有账号都开放；低等级账号 H.I.F 没解锁）
+func TestRecentProduceKindDefaultsToHajime(t *testing.T) {
+	if got := recentProduceKind(nil); got != "hajime" {
+		t.Errorf("没有最近几局要按初：%q", got)
+	}
+	if got := recentProduceKind([]plugin.Job{{Kind: "tower", StartedAt: 5}}); got != "hajime" {
+		t.Errorf("只有偶像之路也按初：%q", got)
+	}
 }

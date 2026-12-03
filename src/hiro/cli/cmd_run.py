@@ -12,6 +12,7 @@ from pathlib import Path
 from hiro.cli import client
 from hiro.cli.jobs import KINDS, LIVE, LLM_VARS
 from hiro.cli.registry import Arg, CliError, Risk, command
+from hiro.state.modes import DEFAULT_FAMILY
 
 _TERMINAL_WAIT = 0.5
 
@@ -87,7 +88,10 @@ def _precheck(a: dict) -> None:
                 w.strip() for w in (a.get("what") or "support,memory").split(",") if w.strip() in ("support", "memory")
             ]
             _check_plan_sets(
-                plan, what, ((plan.get("idol") or {}).get("idol_card_id") or ""), kind=a.get("scenario") or "hif"
+                plan,
+                what,
+                ((plan.get("idol") or {}).get("idol_card_id") or ""),
+                kind=a.get("scenario") or DEFAULT_FAMILY,
             )
         if a.get("name") and str(a["name"]).lower() != "off":
             from hiro.brain.formation_names import check_name
@@ -698,7 +702,7 @@ def _formation_slots_blank(a: dict) -> bool:
         plan = json.loads(paths.plan_path(hiro_home()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    mode = a.get("scenario") or "hif"
+    mode = a.get("scenario") or DEFAULT_FAMILY
     what = [w.strip() for w in (a.get("what") or "support,memory").split(",") if w.strip()]
     want = {(w, (plan.get(w) or {}).get("set")) for w in what}
     if any(n is None for _, n in want):
@@ -726,7 +730,11 @@ def _wrote_formation_since(scanned_at: str | None, mode: str) -> bool:
             continue
         p = j.get("params") or {}
         # 写编成任务（对照不算），和带 prepare 的开局任务（任务里先写编成，CodeRabbit #95）都算
-        writes = j.get("kind") == "write-formation" and not p.get("dry_run") and (p.get("scenario") or "hif") == mode
+        writes = (
+            j.get("kind") == "write-formation"
+            and not p.get("dry_run")
+            and (p.get("scenario") or DEFAULT_FAMILY) == mode
+        )
         writes = writes or (bool(p.get("prepare")) and j.get("kind") == mode)
         if not writes:
             continue
@@ -857,7 +865,11 @@ def _first_reason(out: str) -> str:
         Arg("--until", "story：看到第几话为止（缺省看完所有解锁的新话）", type="int"),
         Arg("--seconds", "selftest：跑几秒", type="int"),
         Arg("--no-llm", "决策只用规则和算法，不调用模型", type="bool"),
-        Arg("--scenario", "write-formation：写哪个模式的编成", choices=("hif", "hajime", "nia")),
+        Arg(
+            "--scenario",
+            "write-formation / scan-formations：哪个模式的编成（缺省 hajime 初）",
+            choices=("hif", "hajime", "nia"),
+        ),
         Arg("--what", "write-formation：写哪些（support / memory，逗号分隔，缺省都写）"),
         Arg(
             "--name",

@@ -139,7 +139,7 @@ func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 			"run start nia --command resume"},
 		{"最近一局初", `{"current":null,"recent":[{"id":"a","kind":"hajime","started_at":100},{"id":"b","kind":"scan-memories","started_at":200}]}`,
 			"run start hajime --command resume"},
-		{"没有培育任务", `{"current":null,"recent":[{"id":"b","kind":"daily","started_at":200}]}`, "run start hif --command resume"},
+		{"没有培育任务", `{"current":null,"recent":[{"id":"b","kind":"daily","started_at":200}]}`, "run start hajime --command resume"}, // 12-03：没有培育记录按初（低等级账号 H.I.F 没解锁）
 		{"读不到状态", ``, ""}, // #248 复审：读不到就不知道是哪种培育，不能接着打（原来按 H.I.F 续，N.I.A / 初进行中会用错模式）
 	}
 	for _, c := range cases {

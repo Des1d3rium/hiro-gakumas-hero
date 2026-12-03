@@ -517,9 +517,10 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 	}
 }
 
-// recentProduceKind 是「接着打」接的模式：最近一局培育任务（H.I.F / 初 / N.I.A）的模式；没有时按 H.I.F。
+// recentProduceKind 是「接着打」接的模式：最近一局培育任务（H.I.F / 初 / N.I.A）的模式；没有时按初
+// （所有账号都开放；H.I.F 要任一偶像親愛度 Lv27 才解锁，12-03 低等级账号）。
 func recentProduceKind(recent []plugin.Job) string {
-	best, at := "hif", 0.0
+	best, at := "hajime", 0.0
 	for _, j := range recent {
 		switch j.Kind {
 		case "hif", "hajime", "nia":
