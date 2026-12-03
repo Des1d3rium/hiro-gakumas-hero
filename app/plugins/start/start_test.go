@@ -759,12 +759,13 @@ func TestExplainHifMainNoFormationRow(t *testing.T) {
 	h := host()
 	p := New()
 	pd := hiroapi.Pending{Command: "hiro run start hif --command new --mode main --idol i_card-skin-ttmr-3-0012", Summary: "H.I.F 本战"}
-	p.Explain(h, pd)
 	e, ok := p.Explain(h, pd)
 	if !ok {
 		t.Fatal("认不出 run start")
 	}
-	if len(e.Rows) == 0 || e.Rows[0][0] != "编成" || !strings.Contains(e.Rows[0][1], "选拔") || strings.Contains(e.Rows[0][1], "当前编成") {
+	// #372 评审：本战不选偶像，确认卡要写明打的是游戏里那一局
+	if len(e.Rows) == 0 || e.Rows[0][0] != "编成" || !strings.Contains(e.Rows[0][1], "选拔") ||
+		!strings.Contains(e.Rows[0][1], "以游戏为准") || strings.Contains(e.Rows[0][1], "当前编成") {
 		t.Errorf("本战的编成行 %+v", e.Rows)
 	}
 }
