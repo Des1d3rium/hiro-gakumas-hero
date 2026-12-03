@@ -57,7 +57,7 @@ def _no_buttons(monkeypatch, st):
 
 
 def test_no_buttons_returns_to_loop_not_stop(monkeypatch):
-    """12-03 Windows 第 23 张：中间考试后「試験クリア」演出被判成选行动页（審査基準 + P手帳），没有一个行动按钮，
+    """N201，12-03 Windows 第 23 张：中间考试后「試験クリア」演出被判成选行动页（審査基準 + P手帳），没有一个行动按钮，
     重读 3 次仍 Wait 就停机了；游戏过一会儿自己走到了 Pアイテム 选择框。画面上没有行动按钮时回主循环重判，不停机。"""
     st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 10)
     recovers = _no_buttons(monkeypatch, st)
@@ -97,3 +97,14 @@ def test_real_action_resets_no_button_timer(monkeypatch):
     shown[0] = []
     clock[0] += HifCore.NO_ACTION_PAGE_MAX_S - 10  # 距第一次已超过上限，但中间选过行动
     st.on_action_select(ctx)  # 不抛
+
+
+def test_no_buttons_but_fields_complete_still_stops(monkeypatch):
+    """没有行动按钮、但体力 / P 点 / 属性都读到了：像真的选行动页、只是按钮没认出来，照旧停机等补逻辑（N201）。"""
+    st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 10)
+    _no_buttons(monkeypatch, st)
+    full = NS(fields={"stamina": 23, "produce_point": 388, "params": [513, 300, 200]})
+    st.s.observe_complete = lambda *a, **k: full
+    with pytest.raises(UnhandledPage):
+        st.on_action_select(ctx)
+    assert committed == []

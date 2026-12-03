@@ -38,6 +38,16 @@ from hiro.vision.ui_templates import box, tap, tpl
 logger = logging.getLogger(__name__)
 
 ACTION_REQUIRED = ("stamina", "produce_point", "params", "options")
+# 选行动页的关键读数：没有行动按钮、这几项又有缺的，多半不是真的选行动页（考试后演出 / 弹出，N201）
+ACTION_KEY_FIELDS = ("stamina", "produce_point", "params")
+
+
+def _missing_key_fields(obs) -> list[str]:
+    """选行动页这帧缺了哪些关键读数（N201）。"""
+    fields = (getattr(obs, "fields", None) or {}) if obs is not None else {}
+    return [k for k in ACTION_KEY_FIELDS if fields.get(k) is None]
+
+
 TAP_RETRIES = 2
 EXAM_END_LOOP_TIMEOUT = 90.0  # 考试结束后点「次へ」/ 结果页的总时长上限
 
@@ -278,10 +288,10 @@ class HifCore:
     _no_action_since: float | None = None
 
     def _no_action_page_wait(self) -> bool:
-        """判成选行动页，但画面上一个行动按钮都没有（12-03 Windows 第 23 张：中间考试后「試験クリア」演出、支援效果弹出，
+        """N201：判成选行动页，但画面上一个行动按钮都没有、关键读数也缺（12-03 Windows 第 23 张：中间考试后「試験クリア」演出、支援效果弹出，
         審査基準 + 右下 P手帳 都在，被判成选行动页；重读 3 次仍 Wait 就停机了，游戏过一会儿自己走到了 Pアイテム 选择框）。
         这不是真的选行动页：记 page_misjudged、回主循环重判，返回 True。从第一次遇到算起超过 NO_ACTION_PAGE_MAX_S 返回 False（照旧停机）。
-        有按钮却决策 Wait 的不走这里（第十九局读数被拦那种，照旧停）。"""
+        有按钮却决策 Wait 的（第十九局读数被拦那种）、没按钮但读数齐全的（按钮没认出来，要补逻辑）不走这里，照旧停。"""
         now = time.monotonic()
         if self._no_action_since is None:
             self._no_action_since = now
@@ -345,7 +355,7 @@ class HifCore:
                 # 重读不会好（同一进程每次都读空），重开进程续跑可恢复：报成单独的原因，不当「没有可选的行动」
                 self._stop("ACTION_SELECT", f"文字识别失效（{bad}），选项读不出；重开进程续跑", obs=obs, decision=d,
                            exc=OcrUnavailable)  # fmt: skip
-            if not buttons and self._no_action_page_wait():
+            if not buttons and _missing_key_fields(obs) and self._no_action_page_wait():
                 return
             self._stop(
                 "ACTION_SELECT",
