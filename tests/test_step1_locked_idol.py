@@ -50,3 +50,44 @@ def test_step1_brief_dim_then_enabled_goes_on(monkeypatch):
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator2": (1, 1)})])
     opening.step1(rt, "i_card-skin-hski-3-007")
     assert rt.raw_device.taps == [(500, 1160)]
+
+
+def _locked_run(monkeypatch, disabled):
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: True)
+    s1 = frame({"Produce.TextStepIndicator1": (1, 1), "Produce.Step1.ButtonNext": (500, 1160)})
+    rt, _ = rig(monkeypatch, [s1])
+    monkeypatch.setattr(opening, "step1_next_disabled", lambda img: disabled(rt))
+    with pytest.raises(ResumeBlocked, match="锁"):
+        opening.step1(rt, "i_card-skin-hmsz-1-000")
+    return rt
+
+
+def test_step1_lock_timer_restarts_after_enabled_beat(monkeypatch):
+    """灰几拍、亮一拍（点了次へ）、再灰：从再灰那拍重新计时，不接着前面的灰算。"""
+    seen = {"n": 0, "regray": None}
+
+    def disabled(rt):
+        seen["n"] += 1
+        if seen["n"] == 8:
+            return False
+        if seen["n"] == 9:
+            seen["regray"] = rt.clock()
+        return True
+
+    rt = _locked_run(monkeypatch, disabled)
+    assert rt.clock() - seen["regray"] >= opening.STEP1_LOCKED_S
+
+
+def test_step1_lock_timer_restarts_after_gap(monkeypatch):
+    """两次看到灰之间隔太久（中断层接走了那几拍）：从头计时，不把中断前后连成持续灰（CodeRabbit #334）。"""
+    seen = {"n": 0, "after_gap": None}
+
+    def disabled(rt):
+        seen["n"] += 1
+        if seen["n"] == 5:
+            rt.sleep(opening.STEP1_LOCKED_GAP_S + 1.0)  # 模拟中间被中断层处理了几秒
+            seen["after_gap"] = rt.clock()
+        return True
+
+    rt = _locked_run(monkeypatch, disabled)
+    assert rt.clock() - seen["after_gap"] >= opening.STEP1_LOCKED_S

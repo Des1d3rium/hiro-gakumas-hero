@@ -297,6 +297,8 @@ def _selected_settled(rt, f, skin_id: str) -> bool:
 
 
 STEP1_LOCKED_S = 4.0  # 第 1 步「次へ」持续灰这么久：偶像卡在这个模式里锁着（过渡中短暂发灰不算）
+# 两次看到「次へ灰」之间隔了这么久（中间那几拍被中断层接走、没调到第 1 步）就从头计时：不把中断前后的两次灰连成「持续灰」
+STEP1_LOCKED_GAP_S = 2.5
 
 
 def step1_next_disabled(img) -> bool:
@@ -336,13 +338,16 @@ def step1(rt, skin_id: str) -> None:
             return None
         if nav.find(f, "Produce.TextStepIndicator1") is not None and step1_next_disabled(f.img):
             # N188（12-03 Mac【学園生活】秦谷美鈴 H.I.F 选拔）：卡锁着「次へ」是灰的，原来一直点到 20 秒超时、报「点次へ没完成」
-            since = dim.setdefault("since", rt.clock())
-            if rt.clock() - since >= STEP1_LOCKED_S:
+            now = rt.clock()
+            if now - dim.get("last", -1e9) > STEP1_LOCKED_GAP_S:
+                dim["since"] = now
+            dim["last"] = now
+            if now - dim["since"] >= STEP1_LOCKED_S:
                 raise ResumeBlocked(
                     f"第 1 步「次へ」是灰的：{skin_id} 在这个模式里锁着（偶像卡上有锁图标，要满足出场条件才能选），换一张偶像卡"
                 )
             return None
-        dim.pop("since", None)
+        dim.clear()
         _tap_step1_next(rt, f)
         return None
 
