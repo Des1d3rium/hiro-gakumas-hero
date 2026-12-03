@@ -17,6 +17,7 @@
 由操作层滑到底再读一屏，用 merge_deck_pages 按行号拼接。
 """
 
+import logging
 import os
 import re
 import unicodedata
@@ -26,6 +27,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from cv2.typing import MatLike
+
+logger = logging.getLogger(__name__)
 
 TEMPLATES = Path(__file__).with_name("templates")
 
@@ -183,6 +186,23 @@ def _plus(cell: MatLike) -> int | None:
     return 0 if biggest < need * PLUS_SPECKLE_FRAC else None
 
 
+def _has_version(card_id: str, upgrade: int) -> bool:
+    from hiro.vision.cards import card_version
+
+    return card_version(card_id, upgrade) is not None
+
+
+def _clamp_upgrade(card_id: str, upgrade: int | None) -> int | None:
+    """读到的强化档主数据里没有（这张卡不能强化、或没有这么高的档）就退回 0（N187：Legend 卡「エキスパート」只有 +0，
+    卡面配色让红色「+」检测误判成 +1，之后每次查卡都查不到）。看不清（None）的照旧交给后面按上次记录补。"""
+    if not upgrade:
+        return upgrade
+    if _has_version(card_id, upgrade):
+        return upgrade
+    logger.debug("牌组一览：%s 读成 +%d，主数据没有这一档，记成 0", card_id, upgrade)
+    return 0
+
+
 def _customized(cell: MatLike) -> bool:
     h, s, v, area = _hsv(cell, CUSTOM_BOX)
     green = int(((h >= 45) & (h <= 85) & (s >= 120) & (v >= 100)).sum())
@@ -239,7 +259,7 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
         gain = min(DIM_GAIN_MAX, DIM_TARGET_V / max(v_mean, 1.0))
         look = cv2.convertScaleAbs(crop, alpha=gain) if dimmed else crop
         card = _dimmed_card(crop, gain, match_grid_card) if dimmed else match_grid_card(crop)
-        upgrade = _plus(look) if card is not None else None
+        upgrade = _clamp_upgrade(card._id, _plus(look)) if card is not None else None
         out.append({
             "index": len(out), "row": len(row_ys) - 1, "col": int(col),
             "card_id": card._id if card else None, "name": card.name if card else None,
