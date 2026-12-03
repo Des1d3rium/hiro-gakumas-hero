@@ -147,13 +147,17 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
     继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
+
+    def check() -> None:
+        if on_list is not None and not on_list(shoot()):
+            raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
+                            "idols": list(seen.values())})  # fmt: skip
+
     for _ in range(max_screens):
         new = 0
         for y in ROW_Y:
             for x in COL_X:
-                if on_list is not None and not on_list(shoot()):
-                    raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
-                                    "idols": list(seen.values())})  # fmt: skip
+                check()
                 tap(x, y)
                 sleep(0.8)
                 head = read_header(ocr(shoot()))
@@ -171,10 +175,13 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                         head["plan"],
                         head["effect"],
                     )
+        # 这一屏最后一下点完可能已经离开一览（读不到卡头就 continue）：先核，不然会把「没新卡」算进到底、点 BACK、报完整（CodeRabbit #367）
+        check()
         idle = idle + 1 if new == 0 else 0
         if idle >= 2:
             complete = True
             break
+        check()  # 滑动前
         before = _grid(shoot())
         swipe(*SWIPE)
         sleep(1.2)
@@ -191,6 +198,7 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                 logger.info("偶像卡列表滑不动了：到底")
                 complete = True
                 break
+    check()  # 点「<<」前：滑动中离开一览会被当成滑不动 = 到底，这里拦下，不盲点 BACK、不报完整
     tap(*BACK)
     sleep(1.0)
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": complete, "idols": list(seen.values())}
