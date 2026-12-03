@@ -115,9 +115,9 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     if ($LASTEXITCODE) { Write-Host "  考试引擎用 Python 版（结果相同，慢一些）；装了 Rust（https://rustup.rs）后重跑本脚本可本地编译" }
 }
 
-# 独立考试出牌插件：huochai67/gakumas-engine（默认 seedlock-fast，退守 public-tree；约 4 MB）。装不上不影响开局：退回内置 SearchAdvisor / UINet
-Write-Host "  独立考试出牌插件（gakumas-engine，约 4 MB，可选）…"
-& $Py tools\assets\gakumas_engine.py install
+# 独立考试出牌插件：huochai67/gakumas-engine（约 4 MB）。可选的实验功能、默认关：只有设置里打开了「使用独立考试引擎」/
+# HIRO_GAKUMAS_ENGINE=1 / HIRO_SETUP_GAKUMAS_ENGINE=1 才下载；没打开就跳过。装不上不影响开局：退回内置 SearchAdvisor / UINet
+& $Py tools\assets\gakumas_engine.py install --if-enabled
 if ($LASTEXITCODE) { Write-Host "  ⚠ gakumas-engine 没装上：考试出牌将退回内置搜索 / UINet；网络好了重跑本脚本即可" }
 
 # 考试出牌：gakumas-bench 的开源算法（缺省 UINet，默认开；HIRO_BENCH_ADVISOR=0 关）。装不上不影响开局：考试出牌退回社区规则

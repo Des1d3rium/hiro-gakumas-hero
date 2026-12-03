@@ -1,4 +1,4 @@
-"""考试审查日程探测（默认开启；设 HIRO_EXAM_SCHEDULE_PROBE=0 关闭）。
+"""考试审查日程探测（HIRO_EXAM_SCHEDULE_PROBE=1 打开，默认关）。
 
 任务 ①（实战局面读准）：UINet 要后面回合的属性顺序，画面路径现在是按配额猜的（3.4% 的选择因此不同）。
 考试左上角「残りターン / ビジュアル 900%」那块在客户端布局里是 ExamAuditionBonusScheduleView，带可点的 BonusButtonArea
@@ -33,10 +33,7 @@ CHANGED_MIN = 8.0  # 整屏灰度平均差：面板盖上来远大于这个；�
 
 
 def enabled() -> bool:
-    raw = os.environ.get(ENABLED_ENV)
-    if raw is None or not raw.strip():
-        return True
-    return raw.strip().lower() not in ("0", "false", "off", "no")
+    return os.environ.get(ENABLED_ENV) == "1"
 
 
 # 只在有审查日程面板的考试 / 试镜里点（协调 11-18 初 PRO 实机：课程第 1 回合前点开了「残りターン数」框的回合详情，

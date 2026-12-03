@@ -171,12 +171,35 @@ def test_play_prefs_from_settings_override_env(hiro_home, monkeypatch):
     assert env["HIRO_LIVE"] == "play" and env["HIRO_PHOTO_PICK"] == "stop"
     assert env["HIRO_RETRY_MAX"] == "1" and env["HIRO_RETRY_HANDOFF"] == "1"
     assert env["HIRO_UNREAD_STORY"] == "skip"  # 设置里没有：按缺省，不沿用启动环境（页面上显示的就是实际用的）
-    assert env["HIRO_HIF_GUIDES"] == "0" and env["HIRO_EXAM_SCHEDULE_PROBE"] == "1"
-    (hiro_home / "settings.json").write_text(json.dumps({"exam_schedule_probe_off": True}), encoding="utf-8")
-    assert Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()["HIRO_EXAM_SCHEDULE_PROBE"] == "0"
+    assert env["HIRO_HIF_GUIDES"] == "0" and env["HIRO_EXAM_SCHEDULE_PROBE"] == "0"
     (hiro_home / "settings.json").unlink()
     env = Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()
     assert env["HIRO_LIVE"] == "play" and env["HIRO_PHOTO_PICK"] == "auto" and env["HIRO_RETRY_MAX"] == "3"
+
+
+def test_play_prefs_exam_engine_switches(hiro_home, monkeypatch):
+    """12-03：独立考试引擎默认关；种子还原是另一个开关、只有引擎开着才生效；设置页的值盖过启动环境；审查日程探测照旧读 exam_schedule_probe。"""
+    import json
+
+    def env_with(settings):
+        hiro_home.mkdir(parents=True, exist_ok=True)
+        (hiro_home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        return Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()
+
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", "1")  # 启动环境里有也不算：页面上没勾就是关
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "seedlock-fast")
+    env = env_with({})
+    assert "HIRO_GAKUMAS_ENGINE" not in env and env["HIRO_GAKUMAS_ENGINE_MODE"] == "public-tree"
+    assert env["HIRO_EXAM_SCHEDULE_PROBE"] == "0"  # 日程探测缺省关，和 main 一致，不被引擎开关带开
+    env = env_with({"exam_engine_gakumas": True})
+    assert env["HIRO_GAKUMAS_ENGINE"] == "1" and env["HIRO_GAKUMAS_ENGINE_MODE"] == "public-tree"
+    assert env["HIRO_EXAM_SCHEDULE_PROBE"] == "0"
+    env = env_with({"exam_engine_gakumas": True, "exam_engine_seedlock": True})
+    assert env["HIRO_GAKUMAS_ENGINE"] == "1" and env["HIRO_GAKUMAS_ENGINE_MODE"] == "auto"
+    env = env_with({"exam_engine_seedlock": True})  # 引擎没开：种子还原的勾不算
+    assert "HIRO_GAKUMAS_ENGINE" not in env and env["HIRO_GAKUMAS_ENGINE_MODE"] == "public-tree"
+    env = env_with({"exam_schedule_probe": True})  # 旧 settings.json 里的日程探测：true 才开
+    assert env["HIRO_EXAM_SCHEDULE_PROBE"] == "1"
 
 
 def test_dmm_settle_default(hiro_home, monkeypatch):

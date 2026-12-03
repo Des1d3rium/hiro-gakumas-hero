@@ -414,7 +414,6 @@ def exam_env(monkeypatch):
                 raise StopIteration
 
     frame = SimpleNamespace(img="img", t=0.0, remaining=5, hp=20, genki=10, cards=[], drinks=[], signature=("sig",))
-    monkeypatch.setenv("HIRO_EXAM_SCHEDULE_PROBE", "0")
     monkeypatch.setattr(ex, "Loop", FakeLoop)
     monkeypatch.setattr(ex, "device", SimpleNamespace(screenshot=lambda: "img", click=lambda *a: None))
     monkeypatch.setattr(ex, "_handle_dialogs", lambda img, slow=False: False)

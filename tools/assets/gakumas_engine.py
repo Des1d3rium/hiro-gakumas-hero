@@ -4,8 +4,12 @@
     python tools/assets/gakumas_engine.py hash                 # 12 位构建哈希（Release 标签 gakumas-engine-<哈希>）
     python tools/assets/gakumas_engine.py platform             # 本机平台键（darwin-arm64 / darwin-x86_64 / win32-amd64 / linux-x86_64）
     python tools/assets/gakumas_engine.py status [--deps DIR]  # 检查本机是否已装好可用二进制
-    python tools/assets/gakumas_engine.py install [--deps DIR] [--force]  # 下载、校验 SHA256、原子安装
+    python tools/assets/gakumas_engine.py install [--deps DIR] [--force] [--if-enabled]  # 下载、校验 SHA256、原子安装
     python tools/assets/gakumas_engine.py manifest <目录>      # CI 用：生成 manifest.json（平台键 → 文件名 + sha256）
+
+独立考试引擎是可选的实验功能、默认关（12-03 用户定）：安装脚本带 `--if-enabled` 调用，只有插件打开
+（环境变量 HIRO_GAKUMAS_ENGINE=1、设置页勾选后写进 settings.json 的 exam_engine_gakumas，或安装时设 HIRO_SETUP_GAKUMAS_ENGINE=1）
+才下载；没打开就跳过，不下 4 MB 预编译包。不带 `--if-enabled` 直接跑 `install` 是显式要装，照常下载。
 
 只用 Python 标准库；装在 `.deps/gakumas-engine/`（或 HIRO_GAKUMAS_ENGINE_DEPS），不改系统 PATH、不需要管理员权限。
 安装失败不中断 setup.sh / setup.ps1：运行时会自动回退到内置 SearchAdvisor / UINet / 规则。
@@ -44,6 +48,36 @@ CONNECT_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
 ATTEMPTS = 3
 BACKOFF = 3
+
+
+def _hiro_home() -> Path:
+    """与 hiro.cli.home.hiro_home 同一套规则（这个脚本只用标准库，不 import hiro）。"""
+    env = os.environ.get("HIRO_HOME")
+    if env:
+        return Path(env)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "hiro-console"
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "hiro-console"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hiro-console"
+
+
+def wanted(home: Path | None = None) -> tuple[bool, str]:
+    """要不要装：插件默认关，打开了（或安装时显式要求）才装。HIRO_GAKUMAS_ENGINE 显式写 0 压过设置。"""
+    flag = os.environ.get("HIRO_GAKUMAS_ENGINE", "").strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        return False, "HIRO_GAKUMAS_ENGINE=0，独立考试引擎已关闭"
+    if flag in ("1", "true", "on", "yes"):
+        return True, "HIRO_GAKUMAS_ENGINE=1"
+    if os.environ.get("HIRO_SETUP_GAKUMAS_ENGINE", "").strip().lower() in ("1", "true", "on", "yes"):
+        return True, "HIRO_SETUP_GAKUMAS_ENGINE=1"
+    try:
+        s = json.loads(((home or _hiro_home()) / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        s = {}
+    if isinstance(s, dict) and s.get("exam_engine_gakumas") is True:
+        return True, "设置里打开了「使用独立考试引擎」"
+    return False, "独立考试引擎是可选的实验功能，默认关"
 
 
 def default_deps_dir() -> Path:
@@ -322,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     p_in = sub.add_parser("install")
     p_in.add_argument("--deps", type=Path, default=None)
     p_in.add_argument("--force", action="store_true")
+    p_in.add_argument("--if-enabled", action="store_true", help="只在插件打开时才下载（安装脚本用；没打开就跳过）")
     p_mf = sub.add_parser("manifest")
     p_mf.add_argument("dist", type=Path)
     args = ap.parse_args(argv)
@@ -339,6 +374,11 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg = status(args.deps)
         print(("  " if ok else "  ⚠ ") + msg)
         return 0 if ok else 1
+    if args.if_enabled:
+        want, why = wanted()
+        if not want:
+            print(f"  跳过 gakumas-engine 预编译包（{why}；要用时在设置页打开后重跑安装 / 更新运行环境）")
+            return 0
     ok, msg = install(deps=args.deps, force=args.force)
     print(("  " if ok else "  ⚠ ") + msg)
     return 0 if ok else 1

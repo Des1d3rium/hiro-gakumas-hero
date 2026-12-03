@@ -115,11 +115,12 @@ def test_plugin_metadata_and_lightweight_init(monkeypatch: pytest.MonkeyPatch) -
     assert adv._ge_client is None  # __init__ 不得启动子进程
 
 
-def test_option_a_picks_seedlock_fast_when_full_schedule_probed(
+def test_seedlock_auto_picks_seedlock_fast_when_full_schedule_probed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     client = FakeClient()
     adv = _make_advisor(monkeypatch, tmp_path, client)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")  # 种子还原要显式打开（默认 public-tree）
     tt = ["Vo", "Da", "Vi", "Vo", "Da", "Vi", "Vo", "Da", "Vi", "Vi", "Da", "Vo"]
     adv.on_round_start(
         1,
@@ -147,12 +148,13 @@ def test_option_a_picks_seedlock_fast_when_full_schedule_probed(
     assert client.decides[0]["obs"]["exam"]["types"] == [1, 2, 3, 1, 2, 3, 1, 2, 3, 3, 2, 1]
 
 
-def test_option_a_picks_public_tree_without_schedule_or_on_resume(
+def test_seedlock_auto_picks_public_tree_without_schedule_or_on_resume(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # 1. 没有探测到审查日程 → 直走 public-tree
     c1 = FakeClient(reply={"ok": True, "action": ["play", 0], "elapsed_ms": 110.0, "rollouts": 800, "locked": False})
     adv = _make_advisor(monkeypatch, tmp_path, c1)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")
     adv.on_round_start(
         1,
         {"exam": "r1", "deck": [("p_card-01-act-1_001", 1)], "session": _fake_session(None)},
@@ -165,6 +167,7 @@ def test_option_a_picks_public_tree_without_schedule_or_on_resume(
     # 2. 有日程但中途续打（turn=4）→ 直走 public-tree
     c2 = FakeClient(reply={"ok": True, "action": ["play", 0], "elapsed_ms": 90.0, "rollouts": 700, "locked": False})
     adv2 = _make_advisor(monkeypatch, tmp_path, c2)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")
     tt = ["Vo", "Da", "Vi"] * 4
     adv2.on_round_start(
         1,
@@ -321,3 +324,185 @@ for line in sys.stdin:
     finally:
         client.close()
     assert not client.alive
+
+
+# ---- 12-03 用户定：默认关闭、作为可选项；不看种子（public-tree）；用了种子还原的对局打标记 ----
+
+
+def _full_schedule_ctx() -> dict[str, Any]:
+    tt = ["Vo", "Da", "Vi", "Vo", "Da", "Vi", "Vo", "Da", "Vi", "Vi", "Da", "Vo"]
+    return {
+        "exam": "r1",
+        "deck": [("p_card-01-act-1_001", 1), ("p_card-01-act-1_002", 0)],
+        "session": _fake_session(tt),
+    }
+
+
+def test_default_mode_is_public_tree_even_with_full_schedule(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """打开插件后缺省不看种子：就算读到了完整日程、有牌组，也走 public-tree。"""
+    client = FakeClient(reply={"ok": True, "action": ["play", 1], "elapsed_ms": 9.0, "rollouts": 900, "locked": False})
+    adv = _make_advisor(monkeypatch, tmp_path, client)
+    assert ge.configured_mode() == "public-tree"
+    adv.on_round_start(1, _full_schedule_ctx())
+    legal = [Action.play_card(0), Action.play_card(1), Action.skip()]
+    adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
+    assert client.begins[0]["mode"] == "public-tree"
+
+
+@pytest.mark.parametrize("raw", ["auto", "seedlock-fast", "seedlock", "hybrid"])
+def test_seedlock_modes_only_by_explicit_env(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", raw)
+    assert ge.configured_mode() == raw and ge.seedlock_requested()
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "public-tree")
+    assert not ge.seedlock_requested()
+    for junk in ("", "nonsense"):
+        monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", junk)
+        assert ge.configured_mode() == "public-tree" and not ge.seedlock_requested()
+    monkeypatch.delenv("HIRO_GAKUMAS_ENGINE_MODE")
+    assert ge.configured_mode() == "public-tree"
+
+
+def test_serve_process_default_mode_is_public_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """常驻子进程的缺省模式也不是 seedlock-fast（begin 没带 mode 时不会悄悄锁种）。"""
+    seen: dict[str, Any] = {}
+
+    class Spy:
+        alive = True
+
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            seen.update(kw)
+
+    adv = _make_advisor(monkeypatch, tmp_path)
+    monkeypatch.setattr(ge, "ensure_master_pack", lambda exe: tmp_path / "m.gkmp")
+    monkeypatch.setattr(ge, "GakumasEngineClient", Spy)
+    adv._ensure_client()
+    assert seen["default_mode"] == "public-tree"
+
+
+def test_engine_switch_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HIRO_GAKUMAS_ENGINE：=1 才默认接管；=0 关闭（即使显式选了这个类）；没设时只在显式选这个类时能用。"""
+    monkeypatch.delenv("HIRO_GAKUMAS_ENGINE", raising=False)
+    assert not ge.engine_requested() and ge.engine_enabled()
+    for on in ("1", "true", "on", "yes"):
+        monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", on)
+        assert ge.engine_requested() and ge.engine_enabled()
+    for off in ("0", "false", "off", "no"):
+        monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", off)
+        assert not ge.engine_requested() and not ge.engine_enabled()
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", "")
+    assert not ge.engine_requested() and ge.engine_enabled()
+
+
+def test_locked_decision_marks_run_as_seed_restore(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """真的锁到种子并按它出牌：plugins.json 的 uses_hidden（战绩单列）里记下 seed；没锁到不标。"""
+    from hiro.plugin_record import RECORD
+
+    RECORD.reset()
+    client = FakeClient()  # locked=True, seed=42
+    adv = _make_advisor(monkeypatch, tmp_path, client)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")
+    adv.on_round_start(1, _full_schedule_ctx())
+    legal = [Action.play_card(0), Action.play_card(1), Action.skip()]
+    d = adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
+    assert d.source == "plugin" and "种子还原" in d.reason
+    assert RECORD.uses_hidden
+    assert RECORD.hidden_fields == {"gakumas_engine@" + ge.GakumasEngineAdvisor.version: ["seed"]}
+    RECORD.reset()
+
+
+def test_unlocked_or_public_tree_does_not_mark(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from hiro.plugin_record import RECORD
+
+    RECORD.reset()
+    client = FakeClient(reply={"ok": True, "action": ["play", 0], "elapsed_ms": 9.0, "rollouts": 900, "locked": False})
+    adv = _make_advisor(monkeypatch, tmp_path, client)
+    adv.on_round_start(1, _full_schedule_ctx())
+    adv.decide(_fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.skip()])
+    assert not RECORD.uses_hidden
+
+    # seedlock 开了但引擎没锁到（锁种失败 / 退守 public-tree）：也不标
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")
+    client2 = FakeClient(
+        reply={
+            "ok": True,
+            "action": ["play", 0],
+            "elapsed_ms": 9.0,
+            "rollouts": 900,
+            "locked": False,
+            "public_retired": True,
+        }
+    )
+    adv2 = _make_advisor(monkeypatch, tmp_path, client2)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE_MODE", "auto")
+    adv2.on_round_start(1, _full_schedule_ctx())
+    adv2.decide(_fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.skip()])
+    assert not RECORD.uses_hidden
+    RECORD.reset()
+
+
+def test_plugin_not_default_exam_advisor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins 里 exam_advisor 缺省仍是 SearchAdvisor；HIRO_GAKUMAS_ENGINE=1 才换成独立插件；显式 HIRO_EXAM_ADVISOR 优先。"""
+    from hiro import plugins
+    from hiro.search.advisor import SearchAdvisor
+
+    monkeypatch.setenv("HIRO_BENCH_ADVISOR", "0")
+    monkeypatch.delenv("HIRO_EXAM_ADVISOR", raising=False)
+    for v in (None, "0", ""):
+        if v is None:
+            monkeypatch.delenv("HIRO_GAKUMAS_ENGINE", raising=False)
+        else:
+            monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", v)
+        plugins.reset()
+        assert plugins.source("exam_advisor") == "default:hiro.search.advisor:SearchAdvisor"
+        assert type(plugins.get("exam_advisor")) is SearchAdvisor
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", "1")
+    plugins.reset()
+    assert plugins.source("exam_advisor") == "default:hiro.search.gakumas_engine:GakumasEngineAdvisor"
+    assert type(plugins.get("exam_advisor")) is ge.GakumasEngineAdvisor
+    monkeypatch.setenv("HIRO_EXAM_ADVISOR", "hiro.search.advisor:SearchAdvisor")
+    plugins.reset()
+    assert type(plugins.get("exam_advisor")) is SearchAdvisor
+    plugins.reset()
+
+
+def test_off_switch_falls_back_to_search_advisor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    client = FakeClient()
+    adv = _make_advisor(monkeypatch, tmp_path, client)
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", "0")
+    adv.on_round_start(1, _full_schedule_ctx())
+    monkeypatch.setattr(
+        ge.SearchAdvisor, "decide", lambda self, s, m, p, lg: Decision(action=lg[-1], reason="fb", source="bench")
+    )
+    d = adv.decide(_fake_state(), SimpleNamespace(turn=1), None, [Action.play_card(0), Action.skip()])
+    assert d.source == "bench" and not client.decides
+
+
+def test_report_says_seed_restore_when_marked(tmp_path: Path) -> None:
+    """结束报告 / 运行状态成绩：plugins.json 里有 seed 隐藏字段时明确写「用了种子还原」，别的隐藏信息写通用说法，没用过为空。"""
+    import json
+
+    from hiro.cli import report as cli_report
+    from hiro.loop.report import markdown
+
+    seg = tmp_path / "job1"
+    seg.mkdir()
+    (seg / "steps.jsonl").write_text("")
+    assert cli_report.hidden_note(tmp_path, "job1") == ""
+    (seg / "plugins.json").write_text(json.dumps({"uses_hidden": True, "hidden_fields": {"hook@1": ["deck_order"]}}))
+    assert cli_report.hidden_note(tmp_path, "job1") == "用了隐藏信息，战绩单独统计"
+    (seg / "plugins.json").write_text(
+        json.dumps({"uses_hidden": True, "hidden_fields": {"gakumas_engine@0.2.0": ["seed"]}})
+    )
+    assert cli_report.hidden_note(tmp_path, "job1") == "用了种子还原，战绩单独统计"
+    assert cli_report.uses_hidden(tmp_path, "job1") is True
+
+    md = markdown(cli_report_loop(seg))
+    assert "用了种子还原" in md.splitlines()[0]
+    (seg / "plugins.json").write_text(json.dumps({"uses_hidden": True, "hidden_fields": {"hook@1": ["deck_order"]}}))
+    assert "用了隐藏信息" in markdown(cli_report_loop(seg)).splitlines()[0]
+
+
+def cli_report_loop(seg: Path) -> dict[str, Any]:
+    from hiro.loop.report import report
+
+    return report(seg)

@@ -159,6 +159,9 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	if exams := v.Report(); len(exams) > 0 {
 		block(c, "成绩", func() {
 			scoreStrip(c, exams)
+			if note := v.ReportHiddenNote(); note != "" { // 用了种子还原等隐藏信息：战绩单独统计，别和正常战绩混着看
+				kit.Note(c, note)
+			}
 			s.reviewButton(c, h, id)
 		})
 	}

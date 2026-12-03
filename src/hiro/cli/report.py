@@ -60,6 +60,31 @@ def uses_hidden(traces: Path, base: str) -> bool:
     return False
 
 
+def hidden_note(traces: Path, base: str) -> str:
+    """成绩旁的标注：这局没用过隐藏信息为空；用过种子还原（gakumas-engine 锁到种子，plugins.json 的 hidden_fields 里有 seed）
+    明确写「用了种子还原」；别的隐藏信息写通用说法。战绩汇总要把这些局单列、不和正常战绩混算。"""
+    import json
+
+    note = ""
+    for seg in segments(traces, base):
+        try:
+            plug = json.loads((seg / "plugins.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(plug, dict) or not plug.get("uses_hidden"):
+            continue
+        fields = plug.get("hidden_fields")
+        names = {n for v in fields.values() for n in v} if isinstance(fields, dict) else set()
+        if "seed" in names:
+            return SEED_NOTE
+        note = HIDDEN_NOTE
+    return note
+
+
+HIDDEN_NOTE = "用了隐藏信息，战绩单独统计"
+SEED_NOTE = "用了种子还原，战绩单独统计"
+
+
 def _viewer():
     from hiro.cli.paths import REPO
 

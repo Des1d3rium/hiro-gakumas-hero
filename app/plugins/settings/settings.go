@@ -51,11 +51,13 @@ type Settings struct {
 	UnreadStory       string `json:"unread_story,omitempty"`
 	RetryMax          string `json:"retry_max,omitempty"`
 	UserWait          string `json:"user_wait,omitempty"` // 所有「等你」的秒数："30" / "60"（空 = 60）/ "120" / "180" / "300"（hiro.cli.play_prefs）
-	RetryHandoff bool `json:"retry_handoff"`
-	HifGuides    bool `json:"hif_guides"`
-	// ExamScheduleProbeOff：关掉了「考试首回合读取审查日程」（缺省开，供 gakumas-engine seedlock-fast 与 UINet 获取真实回合序列；
-	// 玩家关了才记 true，与 MemorySlicesOff / FormationAnySlot 一致）
-	ExamScheduleProbeOff bool `json:"exam_schedule_probe_off,omitempty"`
+	RetryHandoff      bool   `json:"retry_handoff"`
+	HifGuides         bool   `json:"hif_guides"`
+	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	// ExamEngineGakumas：使用独立考试引擎（gakumas-engine，可选的实验功能，12-03 用户定缺省关；hiro.cli.play_prefs 变成 HIRO_GAKUMAS_ENGINE）。
+	// ExamEngineSeedlock：它的子开关「种子还原」（反推随机种子、提前知道抽牌，缺省关；用了的对局单独标记、不算进正常战绩；只在上一项开着时生效）。
+	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
+	ExamEngineSeedlock bool `json:"exam_engine_seedlock,omitempty"`
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
@@ -761,6 +763,25 @@ func (s *S) permNote(c *ui.Context) {
 		}
 	}
 	kit.Note(c, "当前档位：「"+name+"」。可在侧栏底部或 AI 助手输入框左下角随时切换。")
+}
+
+const (
+	examEngineLabel         = "使用独立考试引擎（实验功能）"
+	examEngineSeedlockLabel = "种子还原（会提前知道抽牌）"
+)
+
+// examEngineSection：独立考试出牌引擎（gakumas-engine）的两个开关。12-03 用户定：默认关、作为可选项；
+// 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
+func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
+	kit.Section(c, "考试出牌（实验）")
+	on, seed := st.ExamEngineGakumas, st.ExamEngineSeedlock
+	ui.Row(c).Key("exam-engine").Children(func() { ui.Checkbox(c, &on, examEngineLabel) })
+	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；首次开启需联网下载约 4 MB 引擎（在「运行环境」里重装一次），没装好时自动用内置出牌。")
+	ui.Row(c).Key("exam-engine-seedlock").Children(func() { ui.Checkbox(c, &seed, examEngineSeedlockLabel) })
+	kit.Note(c, "需先开启上一项，默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	if on != st.ExamEngineGakumas || seed != st.ExamEngineSeedlock {
+		st.ExamEngineGakumas, st.ExamEngineSeedlock, *changed = on, seed, true
+	}
 }
 
 const formationReservedLabel = "开局用固定编成位 18–20"
@@ -1478,12 +1499,14 @@ func (s *S) produceSection(c *ui.Context) {
 	ui.Row(c).Key("hif-guides").Children(func() {
 		ui.Checkbox(c, &guides, "启用全偶像攻略包（按对应流派策略选卡）")
 	})
-	probe := !st.ExamScheduleProbeOff
-	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取回合序列与倍率）") })
-	kit.Note(c, "默认开启，读取审查日程以辅助考试出牌；各场次快速 / 搜索出牌请在「开局」页配置。")
-	if guides != st.HifGuides || probe != !st.ExamScheduleProbeOff {
-		st.HifGuides, st.ExamScheduleProbeOff, changed = guides, !probe, true
+	probe := st.ExamScheduleProbe
+	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取三项倍率）") })
+	kit.Note(c, "各场次快速 / 搜索出牌请在「开局」页配置；使用搜索模式建议开启审查日程。")
+	if guides != st.HifGuides || probe != st.ExamScheduleProbe {
+		st.HifGuides, st.ExamScheduleProbe, changed = guides, probe, true
 	}
+
+	s.examEngineSection(c, &st, &changed)
 
 	kit.Section(c, "编成位")
 	reserved := !st.FormationAnySlot

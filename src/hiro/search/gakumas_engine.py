@@ -1,20 +1,28 @@
 """独立考试出牌插件：通过常驻子进程接入 `huochai67/gakumas-engine`（MIT）原生 Rust 引擎 + 算法。
 
-默认方案 A（开箱即用）：
-- 常规考试（H.I.F 选拔/本战、初 中間/最終、N.I.A 试镜）：
-  - 若第 1 回合拿到了完整的审查日程（`exam.turn_types`，默认已开启探测）且有培育牌组 → 以 `seedlock-fast` 启动
-    （实机 `online_hosted=True`，T1–T2 锁种后走明牌级 GNRPA 极速出牌；任何错锁/矛盾/耗尽时引擎内部自动退守 `public-tree`）。
-  - 若未探测到完整日程、中途续打（`turn > 1`）、或缺少牌组 → 直接走 `public-tree`（纯盲打高效搜索）。
+**默认关闭，是可选的实验功能**（用户 12-03 定）：缺省的考试出牌仍是内置 `SearchAdvisor`。打开方式二选一：
+设置页「考试出牌」里勾选「使用独立考试引擎」（settings.json 的 `exam_engine_gakumas`，任务启动时由 `hiro.cli.play_prefs`
+变成 `HIRO_GAKUMAS_ENGINE=1`），或直接设环境变量 `HIRO_GAKUMAS_ENGINE=1`。
+
+打开后缺省**不看种子**：
+- 常规考试（H.I.F 选拔/本战、初 中間/最終、N.I.A 试镜）一律 `public-tree`（只用画面上看得到的信息的盲打高效搜索）。
+- 种子还原（`seedlock-fast` / `hybrid`：反推随机种子、提前知道抽牌顺序）是另一个显式开关：设置页「使用种子还原」
+  （`exam_engine_seedlock`，变成 `HIRO_GAKUMAS_ENGINE_MODE=auto`）或直接设 `HIRO_GAKUMAS_ENGINE_MODE=auto|seedlock-fast|hybrid`。
+  `auto` = 第 1 回合拿到完整审查日程（`exam.turn_types`，要同时开「考试首回合读取审查日程」）且有培育牌组时用 `seedlock-fast`
+  （实机 `online_hosted=True`，T1–T2 锁种后走明牌级 GNRPA；任何错锁/矛盾/耗尽时引擎内部自动退守 `public-tree`），否则 `public-tree`。
+  **真的锁到种子并按它出牌的对局会打标记**：`plugins.json` 记 `uses_hidden` + `hidden_fields`（`seed`），报告 / 运行状态成绩标
+  「用了种子还原，战绩单独统计」，不和正常战绩混算。
 - 课程（`hajime-lesson-*`）与偶像之路（`tower*`）：保持交给父类 `SearchAdvisor` / `BenchAdvisor`
   （`ExamGnrpa` 有课程合格/满分线目标，`TowerGnrpa` 有重试已知抽牌顺序优化）。
-- 若未安装 `gakumas` 二进制、主数据包构建失败、进程异常或用户设 `HIRO_GAKUMAS_ENGINE=0`：
+- 若未安装 `gakumas` 二进制、主数据包构建失败、进程异常或设了 `HIRO_GAKUMAS_ENGINE=0`：
   平滑退回到父类 `SearchAdvisor` → `BenchAdvisor`（UINet）→ 规则，绝不中断对局。
+  二进制只在打开插件时由安装脚本下载（`tools/assets/gakumas_engine.py install --if-enabled`）。
 
 插件注册：
-- `pyproject.toml`: `[project.entry-points."hiro_gakumas.plugins"]` → `"exam_advisor.gakumas_engine"`
+- `pyproject.toml`: `[project.entry-points."hiro_gakumas.plugins"]` → `"exam_advisor.gakumas_engine"`（按 id 选用，strategy.json 的 exam 里写 `gakumas_engine`）
 - 环境变量：
-  - `HIRO_GAKUMAS_ENGINE=0`：禁用本插件，退回内置 `SearchAdvisor`
-  - `HIRO_GAKUMAS_ENGINE_MODE=auto|seedlock-fast|public-tree|hybrid`（默认 `auto`）
+  - `HIRO_GAKUMAS_ENGINE=1`：把本插件当缺省的考试出牌（没设 / 空 = 不接管；`0` = 关闭，即使显式选了本插件也退回 `SearchAdvisor`）
+  - `HIRO_GAKUMAS_ENGINE_MODE=public-tree`（缺省）`|auto|seedlock-fast|hybrid`：后三个会还原种子，用了的对局会标记
   - `HIRO_GAKUMAS_ENGINE_BUDGET_MS`：每步搜索预算毫秒数（默认 `800`）
   - `HIRO_GAKUMAS_ENGINE_THREADS`：工作线程数（默认 `0` = 自动）
   - `HIRO_GAKUMAS_ENGINE_BIN`：覆盖二进制路径（默认 `.deps/gakumas-engine/gakumas[.exe]`）
@@ -89,15 +97,30 @@ HIF_MAIN_ROUNDS = {"r1": "mid1", "r2": "final"}
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+_ENV_ON = ("1", "true", "on", "yes")
+_ENV_OFF = ("0", "false", "off", "no")
+SEEDLOCK_MODES = ("auto", "seedlock-fast", "seedlock", "hybrid")  # 会反推种子的模式
+SAFE_MODE = "public-tree"  # 不看种子，缺省
+
+
+def engine_requested() -> bool:
+    """HIRO_GAKUMAS_ENGINE=1：把本插件当缺省的考试出牌（hiro.plugins 选缺省实现时看这个）。没设 / 空 / 0 都不接管。"""
+    return os.environ.get("HIRO_GAKUMAS_ENGINE", "").strip().lower() in _ENV_ON
+
+
 def engine_enabled() -> bool:
-    return os.environ.get("HIRO_GAKUMAS_ENGINE", "1").strip().lower() not in ("0", "false", "off", "no")
+    """本插件被选中后还让不让它出牌：只有显式 =0 才关（显式选了这个类、或 strategy.json 里指定它，就是要用它）。"""
+    return os.environ.get("HIRO_GAKUMAS_ENGINE", "").strip().lower() not in _ENV_OFF
 
 
 def configured_mode() -> str:
-    raw = os.environ.get("HIRO_GAKUMAS_ENGINE_MODE", "auto").strip().lower()
-    if raw in ("auto", "seedlock-fast", "public-tree", "hybrid", "seedlock"):
-        return raw
-    return "auto"
+    """缺省 public-tree（不看种子）。只有 HIRO_GAKUMAS_ENGINE_MODE 显式写了 auto / seedlock-fast / seedlock / hybrid 才会还原种子。"""
+    raw = os.environ.get("HIRO_GAKUMAS_ENGINE_MODE", "").strip().lower()
+    return raw if raw in SEEDLOCK_MODES else SAFE_MODE
+
+
+def seedlock_requested() -> bool:
+    return configured_mode() != SAFE_MODE
 
 
 MAX_BUDGET_MS = 2100  # 上游 seedlock clamp 上限安全边界（<= 2100ms，避免 min > max panic）
@@ -223,7 +246,7 @@ class GakumasEngineClient:
         *,
         nn_model: Path | None = None,
         threads: int = 0,
-        default_mode: str = "seedlock-fast",
+        default_mode: str = SAFE_MODE,
         default_budget_ms: int = DEFAULT_BUDGET_MS,
     ) -> None:
         self.exe = exe
@@ -462,7 +485,7 @@ def _normalize_deck_cards(deck: list[Any], fallback_cards: list[Any] | None = No
 
 
 class GakumasEngineAdvisor(SearchAdvisor):
-    """默认考试出牌插件：优先用 `gakumas-engine`（方案 A：默认 seedlock-fast，错锁/无日程退守 public-tree）。
+    """可选的考试出牌插件（默认关）：打开后用 `gakumas-engine`，缺省 public-tree（不看种子）；种子还原要另外显式打开并会标记。
 
     课程 / 偶像之路 / 二进制缺失 / 任意运行错误均平滑回退到父类 `SearchAdvisor` → `BenchAdvisor`（UINet）→ 规则。
     """
@@ -476,7 +499,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_client: GakumasEngineClient | None = None
         self._ge_began = False
         self._ge_disabled_round: str | None = None
-        self._ge_mode = "seedlock-fast"
+        self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
         self._ge_stats = {"engine": 0, "fallback": 0}
@@ -502,7 +525,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
         super().on_round_start(round_no, context)
         self._ge_began = False
-        self._ge_mode = "seedlock-fast"
+        self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
         self._ge_stats = {"engine": 0, "fallback": 0}
@@ -544,7 +567,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
             gkmp,
             nn_model=nn_path,
             threads=configured_threads(),
-            default_mode="seedlock-fast",
+            default_mode=SAFE_MODE,
             default_budget_ms=configured_budget_ms(),
         )
         self._ge_began = False
@@ -648,7 +671,8 @@ class GakumasEngineAdvisor(SearchAdvisor):
         return lo
 
     def _pick_round_mode(self, obs: dict[str, Any], loadout: dict[str, Any]) -> str:
-        """方案 A 模式选择：优先 `seedlock-fast`（需要 T1 + 完整实测日程 + 有效牌组），否则直走 `public-tree`。"""
+        """缺省 `public-tree`（不看种子）。只有显式开了种子还原：写死 seedlock-fast / seedlock / hybrid 就用它；
+        `auto` 要 T1 + 完整实测日程 + 有效牌组才 `seedlock-fast`，否则 `public-tree`。"""
         override = configured_mode()
         if override != "auto":
             return override
@@ -660,7 +684,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         has_deck = bool(self.deck and loadout.get("deck_cards"))
         if turn == 1 and has_full_schedule and has_deck:
             return "seedlock-fast"
-        return "public-tree"
+        return SAFE_MODE
 
     def _fallback_super(
         self,
@@ -807,10 +831,15 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_stats["engine"] += 1
         locked = bool(rep.get("locked"))
         retired = bool(rep.get("public_retired"))
+        if locked:
+            # 真的锁到了种子并按它出牌：这一局用了画面上看不到的信息（抽牌顺序），打 uses_hidden 标记、战绩单列
+            from hiro.plugin_record import RECORD
+
+            RECORD.hidden(["seed"], f"{self.id}@{self.version}")
         if locked and not self._ge_locked_logged:
             self._ge_locked_logged = True
-            logger.info(
-                "[%s] gakumas-engine 已锁种（seed=%s, burn=%s）",
+            logger.warning(
+                "[%s] gakumas-engine 已锁种（seed=%s, burn=%s）：这一局用了种子还原，已打标记，战绩单独统计",
                 self.label,
                 rep.get("seed"),
                 rep.get("burn"),
@@ -820,7 +849,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         tag = self._ge_mode
         if self._ge_mode.startswith("seedlock"):
             if locked:
-                tag = f"{self._ge_mode}·已锁种"
+                tag = f"{self._ge_mode}·已锁种，用了种子还原"
             elif retired:
                 tag = f"{self._ge_mode}→public-tree"
         reason = f"gakumas-engine（{tag}，{elapsed_ms:.0f}ms，{rollouts:,} 局续打）：{what}"

@@ -79,3 +79,23 @@ def test_finished_produce_job_emits_report_event(hiro_home, monkeypatch):
     ev = [e for e in job.events() if e["type"] == "report"]
     assert ev and "343,538" in ev[0]["text"] and "644,347" in ev[0]["text"]
     assert ev[0]["exams"][1]["score"] == 644347
+
+
+def test_finished_job_with_seed_restore_is_marked_in_report_event(hiro_home, monkeypatch):
+    """gakumas-engine 锁到种子的局：成绩行和 report 事件明确标「用了种子还原」，战绩单独统计（12-03）。"""
+    from hiro.cli import report
+    from hiro.cli.jobs import KINDS, Job
+    from hiro.cli.service import Manager
+
+    monkeypatch.setattr(report, "exam_scores", lambda base, traces: [{"label": "r1", "score": 343538}])
+    mgr = Manager(hiro_home)
+    job = Job(hiro_home, KINDS["hif"], {})
+    _trace(hiro_home, job.id, [step(1, "HIF_EXAM", "bench")])
+    seg = report.traces_dir() / job.id
+    (seg / "plugins.json").write_text(
+        '{"uses_hidden": true, "hidden_fields": {"gakumas_engine@0.2.0": ["seed"]}}', encoding="utf-8"
+    )
+    mgr._exited(job)
+    ev = next(e for e in job.events() if e["type"] == "report")
+    assert "用了种子还原，战绩单独统计" in ev["text"]
+    assert ev["uses_hidden"] is True and ev["hidden_note"] == "用了种子还原，战绩单独统计"
