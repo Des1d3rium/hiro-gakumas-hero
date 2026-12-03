@@ -404,10 +404,6 @@ def _audition_stage(tx) -> str | None:
 def read_audition_select(texts, img=None) -> dict | None:
     tx = _t(texts)
     prompt = any("オーディションを選択" in s for s, _, _ in tx)
-    # Vision 会把前半读歪（「オテデイション開始」「オーディシヨン開始」，A16 11-26 nia-audition-select-*-chosen）：认后半，小ョ也可能读成ヨ
-    start = next(((x, y) for s, x, y in tx if re.search(r"シ[ョヨ]ン開始", s)), None)
-    if not (prompt or start):
-        return None
     labels = []
     for s, x, y in tx:
         if 250 <= x <= 470 and y >= 700:
@@ -415,6 +411,21 @@ def read_audition_select(texts, img=None) -> dict | None:
                 labels.append((y, 0))
             elif "以上" in s and (n := _num(s)) is not None:
                 labels.append((y, n))
+    # Vision 会把前半读歪（「オテデイション開始」「オーディシヨン開始」，A16 11-26 nia-audition-select-*-chosen）：认后半，小ョ也可能读成ヨ。
+    # N174（12-03 Windows 最终试镜）：FINALE 档展开后「オーディション開始」压在 FINALE 字样上，SIMD 读成「オイNAイ開始」：
+    # 「開始」结尾、紧挨在某档标签正上方（0–120 像素）的也算展开键（「営業開始」不算）
+    start = next(((x, y) for s, x, y in tx if re.search(r"シ[ョヨ]ン開始", s)), None)
+    if start is None:
+        start = next(
+            (
+                (x, y)
+                for s, x, y in tx
+                if s.endswith("開始") and "営業" not in s and any(0 < ly - y < 120 for ly, _ in labels)
+            ),
+            None,
+        )
+    if not (prompt or start):
+        return None
     if not labels:
         return None
     labels.sort()
