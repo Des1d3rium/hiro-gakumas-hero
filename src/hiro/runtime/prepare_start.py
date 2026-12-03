@@ -187,10 +187,23 @@ def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> s
         when = time.strftime("%m-%d %H:%M", time.localtime(at))
     except (OverflowError, OSError, ValueError):
         when = "时间不明"
+    # 诊断信息（记录键、环境变量名、文件路径）只写日志；停下的原因是玩家看的，不放这些
+    acct = idol_locks.current_account(home)
+    logger.warning(
+        "偶像卡锁定记录：%s 在 %s 里锁着，记录键 %s，%s 开局第 1 步「次へ」是灰的，%d 天内不再试；记录文件 %s",
+        idol, scope, idol_locks.key(idol, scope, acct or "?"), when, idol_locks.TTL_DAYS, idol_locks.path(home),
+    )  # fmt: skip
+    logger.info(
+        "玩家已经解锁的话：设环境变量 %s=1 重新开一次（只跳过这道检查，真锁着的话第 1 步还会停并重新记下），"
+        "或者删掉记录文件里上面那个键",
+        IGNORE_ENV,
+    )
+    from hiro.cli import catalog
+
+    name = catalog.idol_name(idol)  # 资料库没下载 / 查不到时原样返回编号
     return (
-        f"{idol} 在这个模式（{scope}）里是锁着的（记录键 {idol_locks.key(idol, scope)}，{when} 开局第 1 步「次へ」是灰的），"
-        f"{idol_locks.TTL_DAYS} 天内不再试；请换一张偶像卡。玩家已经解锁的话有两种办法：设环境变量 {IGNORE_ENV}=1 重新开一次"
-        f"（只跳过这道检查，真锁着的话第 1 步还会停并重新记下），或者删掉 {idol_locks.path(home)} 里「{idol_locks.key(idol, scope)}」这一条"
+        f"「{name}」在 {idol_locks.scope_label(scope)} 里锁着（上次开局时第 1 步「次へ」是灰的，{when}），"
+        f"{idol_locks.TTL_DAYS} 天内不再试，请换一张偶像卡。已经解锁的话，在下次开局前删掉锁定记录（详见日志）"
     )
 
 
