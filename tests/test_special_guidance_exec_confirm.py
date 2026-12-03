@@ -67,15 +67,26 @@ def test_no_confirm_returns_false_without_tapping():
     assert taps == []
 
 
-def test_title_only_falls_back_to_default_position_once_then_retries():
-    """一直读不到按钮（OCR 漏读）：沿用兜底坐标点，框还在就再点。"""
+def test_title_only_taps_default_position_once_and_does_not_retap():
+    """一直读不到按钮（OCR 漏读）：沿用兜底坐标点一下；之后框还在但按钮仍读不到，不补点（可能第一下已被接受、框正在关，CodeRabbit #335）。"""
 
     def frames(t, taps):
-        return [TOAST] if len(taps) >= 2 else [TITLE]
+        return [TITLE]
 
     r, taps = _run(frames)
     assert sg._exec_confirm(r, 0) is True
-    assert taps == [sg.EXEC_CONFIRM_TAP, sg.EXEC_CONFIRM_TAP]
+    assert taps == [sg.EXEC_CONFIRM_TAP]
+
+
+def test_no_retap_when_button_disappears_but_title_lingers():
+    """第一下之后按钮没了、标题还在（框正在淡出）：不补点。"""
+
+    def frames(t, taps):
+        return [TITLE] if taps else [TITLE, CANCEL, EXEC]
+
+    r, taps = _run(frames)
+    sg._exec_confirm(r, 0)
+    assert taps == [(522, 1158)]
 
 
 def test_real_frames_sliding_vs_settled():

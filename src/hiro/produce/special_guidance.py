@@ -320,7 +320,7 @@ def leave(
 
 
 CONFIRM_TAPS = 2  # 「実行する」最多点几次（第一下没落上、框还在就再点）
-CONFIRM_GONE_S = 2.0  # 点完等确认框消失 / 出提示的时间，过了框还在就再点
+CONFIRM_GONE_S = 3.0  # 点完等确认框消失 / 出提示的时间，过了框还在（按钮也还读得到）才再点
 
 
 def _exec_confirm(r: Run, level: int) -> bool:
@@ -336,7 +336,12 @@ def _exec_confirm(r: Run, level: int) -> bool:
     if not ok and find_text(b, ("実行確認",)) is None:
         return False
     for n in range(CONFIRM_TAPS):
-        r.tap(find_text(b, ("実行する",), region=BOTTOM_RIGHT) or EXEC_CONFIRM_TAP)
+        btn = find_text(b, ("実行する",), region=BOTTOM_RIGHT)
+        if n and btn is None:
+            # 补点只在「実行する」按钮还读得到时做：只剩标题时可能是第一下已被接受、框正在关，再点有定制两次的风险（CodeRabbit #335）
+            logger.warning("特別指導：确认框还在但读不到「実行する」，不补点，交给后面的步骤判断")
+            break
+        r.tap(btn or EXEC_CONFIRM_TAP)
         gone, img, b = _wait(r, lambda b, im: find_text(b, ("実行確認",)) is None or has_toast(b), CONFIRM_GONE_S)
         if gone:
             return True
