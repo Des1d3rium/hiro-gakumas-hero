@@ -154,3 +154,14 @@ def test_gap_between_entries_restarts_no_button_timer(monkeypatch):
     _spin(clock, st, ctx, 50)  # 距第一次已 > 90 s，距第二段起点 50 s：不抛
     with pytest.raises(UnhandledPage):
         _spin(clock, st, ctx, 20)  # 第二段自己超过 60 s：停
+
+
+def test_slow_rounds_still_hit_the_cap(monkeypatch):
+    """一轮很慢（每轮 8 秒：Wait 重读 3 次各跑 OCR）也是同一段演出：不因间隔重置，60 秒照停。"""
+    clock = [1000.0]
+    monkeypatch.setattr(hif, "active_clock", lambda: clock[0])
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 1000)
+    _no_buttons(monkeypatch, st)
+    st.on_action_select(ctx)
+    with pytest.raises(UnhandledPage):
+        _spin(clock, st, ctx, HifCore.NO_ACTION_PAGE_MAX_S + 8, step=8.0)

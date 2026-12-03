@@ -287,7 +287,7 @@ class HifCore:
     # 判成选行动页、画面上却一个行动按钮都没有时，最多回主循环重判这么久（秒）才停机
     NO_ACTION_PAGE_MAX_S = 60.0
     # 两次进入之间隔了这么久（秒）说明中间走过别的页（演出已结束），计时重新开始
-    NO_ACTION_GAP_S = 5.0
+    NO_ACTION_GAP_S = 30.0  # 两次进入隔这么久才算中间走了别的页、重新计时。一轮要先 Wait 重读 3 次（各跑一次 OCR，Windows 整屏约 2 s），5 s 太短会让同一段演出每轮都重置、60 s 上限失效
     _no_action_since: float | None = None
     _no_action_last: float | None = None
 
