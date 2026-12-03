@@ -744,8 +744,8 @@ def jobs_dir(home: Path) -> Path:
     return d
 
 
-TASKKILL_TIMEOUT_S = 10.0
-CENTER_TIMEOUT_S = 5.0  # 任务结束时把 DMM 窗口挪回中间最多等这么久（窗口无响应时 SetWindowPos 会卡住）  # Windows 上一次 taskkill 最多等这么久
+TASKKILL_TIMEOUT_S = 10.0  # Windows 上一次 taskkill 最多等这么久
+CENTER_TIMEOUT_S = 5.0  # 任务结束时把 DMM 窗口挪回中间最多等这么久（窗口无响应时 SetWindowPos 会卡住）
 
 
 def _signal_tree(proc: subprocess.Popen, *, kill: bool) -> None:
