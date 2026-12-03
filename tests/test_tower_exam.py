@@ -61,3 +61,46 @@ def test_hand_close_art_scores_checked_by_name():
 
     hand, _ = read_hand(_img("exam-status-12turn-mac15.jpg"))
     assert hand[2]["name"] == "トークタイム+" and hand[2]["source"] == "name" and hand[2]["art_name"] == "準備運動"
+
+
+def test_nia_strip_with_divider_after_first():
+    """N180（12-03 Windows 第 16 张 N.I.A MASTER 2 次试镜，要第 1 才过）：6 人名次条的分隔线在 1st 后面（偶像之路在 3rd / 4th 之间），
+    按偶像之路版式算列，自己那列（3rd）的白框对不上 → 退到 H.I.F 读法，分数一直读成 5,040（实际 14,106），引擎局面跟着错。
+    分隔线位置按白框 + 分数从高到低能读通的那种版式定。"""
+    from hiro.vision import hif, tower
+
+    path = Path(__file__).parent / "fixtures" / "nia" / "exam-rank3-divider-after-1st-win-20261203.jpg"
+    if not path.exists():
+        pytest.skip(f"需要实机截图 {path}")
+    import cv2
+
+    img = cv2.imread(str(path))
+    t = tower.read_tower_ranking(img)
+    assert t is not None and t["my_rank"] == 3 and t["my_score"] == 14106
+    assert t["scores"][0] == 26776 and t["scores"][3:] == [8978, 7716, 7609]
+    r = hif.read_ranking(img)
+    assert r["my_rank_index"] == 3 and r["my_score"] == 14106
+
+
+def test_layout_divider_position():
+    from hiro.vision.tower import layout
+
+    cols = layout(3, cut=1)
+    assert cols[1][1] - cols[0][2] == 2 + 13  # 1st / 2nd 之间的分隔
+    assert cols[2][1] - cols[1][2] == 2 and cols[-1][2] == 710
+    assert layout(4) == layout(4, cut=3)  # 缺省同偶像之路
+
+
+def test_nia_cyan_column_with_divider_after_first():
+    """同一场的 T3 帧：自己第 6、那列是青色底，原来按偶像之路的位置读，中间三格读成 1201 / 164 / 130（实际 2012 / 1642 / 1307），
+    还是从高到低、看不出错。现在按缝里的白色分隔线定位置。"""
+    from hiro.vision import tower
+
+    path = Path(__file__).parent / "fixtures" / "nia" / "exam-rank6-cyan-divider-after-1st-win-20261203.jpg"
+    if not path.exists():
+        pytest.skip(f"需要实机截图 {path}")
+    import cv2
+
+    t = tower.read_tower_ranking(cv2.imread(str(path)))
+    assert t is not None and t["my_rank"] == 6 and t["my_score"] == 0
+    assert t["scores"][:3] == [4381, 2012, 1642] and t["scores"][4] == 1125
