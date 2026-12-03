@@ -749,20 +749,37 @@ class TowerPlay:
         return {k: track(k, v if k in ("TOWER_RESULT", "TOWER_RANKING") else reopen(v)) for k, v in hs.items()}
 
 
-# 开局时就在这些页上照常接着走（首页、偶像之路自己的页、日切换后的「アイドルへの道再開」框）；别的页先回首页（N193）
-START_PAGES = frozenset(
-    {"home", "TOWER_CONTEST", "TOWER_LIST", "TOWER_LAYERS", "TOWER_LAYER_INFO", "TOWER_FORMATION", "TOWER_MEMORY_SELECT",
-     "TOWER_EXAM", "EXAM", "TOWER_RANKING", "TOWER_RESULT", "TOWER_RETRY_CONFIRM", "TOWER_RESUME"}
-)  # fmt: skip
+# 画面上有这些字就是偶像之路自己的页（tower_page / contest_page 用的词），判页没认出来也不回首页
+TOWER_WORDS = ("コンテスト", "への道", "ヘの道", "ステージ別", "審査基準", "編成中", "編成して", "同じ編成", "残りターン", "再挑戦", "一覧に戻る", "応援/トラブル")  # fmt: skip
+START_RECHECK_S = 1.0  # 开局第一帧判成 unknown：隔这么久再看一帧，还是 unknown 才当成停在别的页
+
+
+def _has_tower_words(f) -> bool:
+    return any(
+        w in (getattr(t, "text", "") or "").replace(" ", "")
+        for t in (getattr(f, "texts", None) or [])
+        for w in TOWER_WORDS
+    )
+
+
+def _foreign_page(f):
+    """这一帧是不是「停在别的页」：判页是 unknown（LOADING / commu / DIALOG / 首页 / 偶像之路各页都不算，照常交给 rt.run），
+    并且画面文字也看不出偶像之路的特征。返回判页结果，不是就返回 None。"""
+    hit = tower_classify(f.img)
+    return hit if hit.name == "unknown" and not _has_tower_words(f) else None
 
 
 def ensure_start_page(rt) -> None:
     """开局准备（N193，12-03 Windows：游戏停在「メモリー一覧」，偶像之路判页认不出、没有处理器，181 秒停机）：
-    第一帧是首页或偶像之路自己的页就照常（打到一半的考试 / 结果页不能离开）；别的页先回首页（同初 / H.I.F 开局准备）；
+    只有判页是 unknown、画面文字也看不出偶像之路的特征、隔一会儿再看一帧还是这样，才回首页（同初 / H.I.F 开局准备）；
+    别的情况（首页、偶像之路各页、LOADING、commu 入口剧情、弹窗、考试 / 结果页打到一半）一律不动，照常交给 rt.run。
     回不了首页就停下（ResumeBlocked），写明停在哪页、画面上有哪些字。"""
     f = rt.drive(lambda f: f, 10.0, "偶像之路开局：看当前画面")
-    hit = tower_classify(f.img)
-    if hit.name in START_PAGES:
+    if _foreign_page(f) is None:
+        return
+    rt.sleep(START_RECHECK_S)  # 过渡帧（加载 / 转场）可能一时认不出：再看一帧确认
+    f = rt.drive(lambda f: f, 10.0, "偶像之路开局：再看当前画面")
+    if (hit := _foreign_page(f)) is None:
         return
     logger.info("偶像之路开局：当前页 %s 不是首页 / 偶像之路的页，先回首页", hit.name)
     try:
