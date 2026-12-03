@@ -149,3 +149,35 @@ def test_real_retry_confirm_frame_has_known_cost():
     if not p.exists():
         pytest.skip("需要实机截图")
     assert retry_cost(screen_texts(cv2.imread(str(p)))) == "free"
+
+
+def test_nia_result_page_free_hint_does_not_confirm_unknown_dialog(monkeypatch):
+    """结果页有「無料」，但确认框读不出花费：仍不点「決定」（结果页的提示不替确认框作证，CodeRabbit #351）。"""
+    from types import SimpleNamespace as NS
+
+    frame = [("再挑戦しますか？", (360, 500)), ("キャンセル", (200, 900)), ("決定", (520, 900))]
+    c, btn, _notes, clicks = _confirm_core(monkeypatch, [frame])
+    result_page = [NS(text="本日あと1回無料")]
+    assert c._click_retry("nia-mid2", btn, result_page, require_cost=True) is None
+    assert (520, 900) not in clicks and (200, 900) in clicks
+
+
+def test_nia_ticket_name_without_counts_is_confirmed(monkeypatch):
+    """确认框读到「再挑戦チケット…」但漏读所持张数：认成用券、照常确认（CodeRabbit #351）。"""
+    frame = [
+        ("再挑戦チケットを消費して、試験に再挑戦しますか?", (360, 500)),
+        ("キャンセル", (200, 900)),
+        ("決定", (520, 900)),
+    ]
+    c, btn, _notes, clicks = _confirm_core(monkeypatch, [frame, []])
+    assert c._click_retry("nia-mid2", btn, [], require_cost=True) == "ticket"
+    assert (520, 900) in clicks
+
+
+def test_jewel_dialog_with_ticket_words_is_cancelled(monkeypatch):
+    """确认框同时有チケット和ジュエル：ジュエル优先，取消。"""
+    frame = [("再挑戦チケットが不足しています ジュエルを消費して再挑戦しますか？", (360, 500)), ("キャンセル", (200, 900)),
+             ("決定", (520, 900))]  # fmt: skip
+    c, btn, _notes, clicks = _confirm_core(monkeypatch, [frame])
+    assert c._click_retry("nia-mid2", btn, [], require_cost=True) is None
+    assert (520, 900) not in clicks

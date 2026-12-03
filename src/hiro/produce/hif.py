@@ -2857,6 +2857,7 @@ class HifCore:
         # 确认框可能晚弹（第二十局 04:06 日期切换后：6 秒窗口过了才弹，没点「決定」就当成已再挑戦，主循环 UNKNOWN 60 秒）
         end = time.monotonic() + self.RETRY_CONFIRM_WAIT
         kind = "free" if free_hint else None
+        dialog_kind = None  # 确认框上读到的花费（require_cost 只认它；结果页的「無料」不算，CodeRabbit #351）
         clicks, last, tickets = 0, -1e9, None
         while time.monotonic() < end:
             sleep(0.8)
@@ -2880,8 +2881,11 @@ class HifCore:
                 kind, tickets = cost, retry_tickets(boxes)
             elif "無料" in words:
                 kind = "free"
-            elif "券" in words:
+            elif "券" in words or re.search(r"チ[ケヶ]ット", words):
+                # 所持张数没读到、只读到「再挑戦チケット」：是用券（免费那次框里也有这句，但有「無料」，上一支先认）
                 kind = "ticket"
+            if cost is not None or "無料" in words or kind == "ticket":
+                dialog_kind = kind
             if free_only and kind == "ticket":
                 cancel = next((t for t in boxes if "キャンセル" in t.text), None)
                 if cancel is not None:
@@ -2898,7 +2902,7 @@ class HifCore:
                 if clicks:
                     break  # 点过确认、确认框已经关了
                 continue
-            if require_cost and kind is None:
+            if require_cost and dialog_kind is None:
                 continue  # 还没读出花什么：不点确认，接着读（到时限还读不出就取消）
             # 第二十五局 R2：确认框淡入时点了「決定」没响应，以前点一下就当完成，确认框挂 46s。还在就隔一会儿再点（最多 3 次）
             if clicks >= self.RETRY_CONFIRM_TAPS or time.monotonic() - last < 1.5:
@@ -2907,7 +2911,7 @@ class HifCore:
             clicks, last = clicks + 1, time.monotonic()
             if clicks > 1:
                 logger.info("%s 再挑戦确认框点了「%s」还在，再点一次（第 %d 次）", label, hit.text.strip(), clicks)
-        if require_cost and kind is None:
+        if require_cost and dialog_kind is None and not clicks:
             cancel = next((t for t in screen_texts(device.screenshot()) if "キャンセル" in t.text), None)
             if cancel is not None:
                 device.click(*cancel.rect.center)
