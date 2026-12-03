@@ -26,6 +26,7 @@ from typing import ClassVar
 import hiro
 from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
+from hiro.state.modes import DEFAULT_FAMILY
 
 REPO = Path(hiro.__file__).resolve().parents[2]  # 仓库根（tools/ 下的脚本从这里找）
 LIVE = ("running", "paused", "takeover")
@@ -451,7 +452,7 @@ def _produce_summary(name: str, default_level: str):
 
 
 def _write_formation_argv(p: dict, d: Path) -> list[str]:
-    argv = [_PY, str(REPO / "tools" / "write_formation.py"), "--mode", p.get("scenario") or "hif"]
+    argv = [_PY, str(REPO / "tools" / "write_formation.py"), "--mode", p.get("scenario") or DEFAULT_FAMILY]
     if p.get("what"):
         argv += ["--what", p["what"]]
     if p.get("dry_run"):
@@ -462,7 +463,7 @@ def _write_formation_argv(p: dict, d: Path) -> list[str]:
 
 
 def _write_formation_summary(p: dict) -> str:
-    mode = {"hif": "H.I.F", "hajime": "初", "nia": "N.I.A"}.get(p.get("scenario") or "hif", p.get("scenario"))
+    mode = {"hif": "H.I.F", "hajime": "初", "nia": "N.I.A"}.get(p.get("scenario") or DEFAULT_FAMILY, p.get("scenario"))
     if p.get("dry_run"):
         return f"对比 {mode} 编成差异"
     name = p.get("name") or ""
@@ -663,11 +664,13 @@ KINDS: dict[str, Kind] = {
             "-m",
             "hiro.produce.formation_survey",
             "--mode",
-            p.get("scenario") or "hif",
+            p.get("scenario") or DEFAULT_FAMILY,
             "--out",
             str(d / "out.json"),
         ],
-        lambda p: f"读取 {({'hif': 'H.I.F', 'hajime': '初', 'nia': 'N.I.A'}).get(p.get('scenario') or 'hif')} 编成位",
+        lambda p: (
+            f"读取 {({'hif': 'H.I.F', 'hajime': '初', 'nia': 'N.I.A'}).get(p.get('scenario') or DEFAULT_FAMILY)} 编成位"
+        ),
         output="formations",
         pausable=False,
     ),

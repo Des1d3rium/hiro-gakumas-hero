@@ -380,8 +380,9 @@ type produceOpt struct {
 	art, attr  string
 	icon       *ui.SVG
 	run        func(h plugin.Host)
-	goStart    bool // 选别的偶像：去开局页
-	unknown    bool // 接着打但读不到最近几局，不知道模式：不能开始
+	goStart    bool   // 选别的偶像：去开局页
+	unknown    bool   // 接着打但不知道游戏里是哪种培育（读不到最近几局 / 没有培育记录）：不能开始
+	why        string // unknown 时底部写的原因
 }
 
 func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
@@ -391,9 +392,14 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 	}
 	kind := recentProduceKind(s.recent)
 	sub := "按「" + modeName(kind) + "」接着打；游戏里要先停在培育中"
+	why := ""
 	switch {
 	case s.recentFail && !s.recentOK:
 		sub = "读不到最近几局，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
+		why = "读不到最近几局，不知道接哪种培育；去开局页选模式"
+	case kind == "": // #360 CodeRabbit：没有培育记录就不知道游戏里是哪种，不按缺省模式猜
+		sub = "最近没有培育记录，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
+		why = "最近没有培育记录，不知道接哪种培育；去开局页选模式"
 	case s.recentFail:
 		sub = "按「" + modeName(kind) + "」接着打（这次没读到最近几局，按上次读到的）；游戏里要停在培育中"
 	}
@@ -401,7 +407,8 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 		key:     "resume",
 		title:   "接着游戏里正在进行的培育",
 		sub:     sub,
-		unknown: s.recentFail && !s.recentOK,
+		unknown: why != "",
+		why:     why,
 		icon:    kit.IcPlay,
 		run: func(h plugin.Host) {
 			argv := append([]string{"run", "start", kind, "--command", "resume"}, s.search.args(examGroups(kind, 0, true))...)
@@ -442,7 +449,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	case loading:
 		foot, disabled = "正在读最近几局…", true
 	case pick.unknown:
-		foot, disabled = "读不到最近几局，不知道接哪种培育；去开局页选模式", true
+		foot, disabled = pick.why, true
 	case live:
 		foot, disabled = "有任务在跑，跑完再开始", true
 	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
@@ -517,9 +524,10 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 	}
 }
 
-// recentProduceKind 是「接着打」接的模式：最近一局培育任务（H.I.F / 初 / N.I.A）的模式；没有时按 H.I.F。
+// recentProduceKind 是「接着打」接的模式：最近一局培育任务（H.I.F / 初 / N.I.A）的模式；
+// 没有培育记录时返回 ""：不知道游戏里是哪种培育，不猜（原来猜 H.I.F，#360 CodeRabbit）。
 func recentProduceKind(recent []plugin.Job) string {
-	best, at := "hif", 0.0
+	best, at := "", 0.0
 	for _, j := range recent {
 		switch j.Kind {
 		case "hif", "hajime", "nia":

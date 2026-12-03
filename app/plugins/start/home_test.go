@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
@@ -505,4 +506,14 @@ func countTexts(tt *ui.Tester, s string) int {
 		}
 	}
 	return n
+}
+
+// #360 CodeRabbit：没有培育记录时不猜模式（返回空，界面拦下让人去开局页选）
+func TestRecentProduceKindEmptyWithoutProduce(t *testing.T) {
+	if got := recentProduceKind(nil); got != "" {
+		t.Errorf("没有最近几局不能猜模式：%q", got)
+	}
+	if got := recentProduceKind([]plugin.Job{{Kind: "tower", StartedAt: 5}}); got != "" {
+		t.Errorf("只有偶像之路也不能猜：%q", got)
+	}
 }
