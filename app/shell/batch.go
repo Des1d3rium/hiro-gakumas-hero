@@ -273,6 +273,7 @@ func (a *App) startQueued(t *Thread, m *Message, card plugin.Card, item map[stri
 					a.onJobStarted(c)
 					if jid, _ := c["jobId"].(string); jid != "" {
 						card["queueJob"] = jid
+						a.noteAutoFix(card, jid)
 					}
 				}
 			}
