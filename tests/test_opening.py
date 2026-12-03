@@ -700,3 +700,41 @@ def test_idol_switch_matches_by_body_when_title_misread():
     other = NS(has_dialog=True, dialog={"title": "スキップ確認", "body": "コミュをスキップしますか?"})
     assert not opening._is_idol_switch(other)
     assert not opening._is_idol_switch(NS(has_dialog=False, dialog=None))
+
+
+def _switch_dialog(texts=()):
+    f = frame({}, texts)
+    f.__dict__.update(
+        has_dialog=True,
+        dialog={"kind": "other", "title": "プロデュースアイドル変更", "danger": False, "y": 590, "body": ""},
+    )
+    return f
+
+
+def test_step1_idol_switch_waits_for_buttons_while_sliding_in(monkeypatch):
+    """N210（12-04 00:05 Windows 第 24 张【Fluorite】有村麻央 H.I.F 选拔）：点次へ 1.5 秒后认出「プロデュースアイドル変更」时框还在滑入、
+    底部按钮还没出来，当场判「没找到切り替えない」停机（屏幕上按钮之后完整出现）。认出弹框后等一会儿按钮再判。"""
+    from hiro.vision.ocr import Box as OBox
+
+    _step1(monkeypatch, None)
+    s1 = frame({"Produce.TextStepIndicator1": (93, 49), "Produce.Step1.ButtonNext": (353, 1093)})
+    s1.selected = True
+    sliding = _switch_dialog()  # 标题认出了，按钮还没有
+    full = _switch_dialog(
+        [Text("×切り替えない", OBox(130, 1140, 330, 1180)), Text("✓切り替える", OBox(400, 1140, 620, 1180))]
+    )
+    s2 = frame({"Produce.TextStepIndicator2": (1, 1)})
+    rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [sliding, sliding, full] if len(taps) == 1 else [s2])
+    opening.step1(rt, "i_card-amao-3-000")
+    assert rt.raw_device.taps == [(353, 1093), (230, 1160)]
+
+
+def test_step1_idol_switch_without_buttons_still_stops(monkeypatch):
+    """按钮一直不出来（不是滑入，是真认不出）：等过 IDOL_SWITCH_WAIT_S 照旧停，不乱点。"""
+    _step1(monkeypatch, None)
+    s1 = frame({"Produce.TextStepIndicator1": (93, 49), "Produce.Step1.ButtonNext": (353, 1093)})
+    s1.selected = True
+    rt, t = rig(monkeypatch, [s1], on_tap=lambda taps: [_switch_dialog()])
+    with pytest.raises(ResumeBlocked, match="切り替えない"):
+        opening.step1(rt, "i_card-amao-3-000")
+    assert rt.raw_device.taps == [(353, 1093)] and t["now"] < opening.STEP_TIMEOUT
