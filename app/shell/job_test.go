@@ -839,3 +839,13 @@ func TestCollectAllRetryRedoesOnlyFailedSteps(t *testing.T) {
 		t.Errorf("保留现场停下的：从那一步起都没做：%v", got)
 	}
 }
+
+// #371 CodeRabbit：任务中途崩掉（没有最后的汇总）时，不能只重做认出来的失败步，没开始的后面几步也要做。
+func TestCollectAllRetryWithoutSummaryKeepsSuffix(t *testing.T) {
+	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
+		{Type: "log", Text: "一键全收集：第 2 步（偶像卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
+		{Type: "log", Text: "一键全收集：第 3/5 步 支援卡"}}
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "idols,supports,formations,memories" {
+		t.Errorf("没有汇总：失败的第 2 步 + 第 3 步起都要做：%v", got)
+	}
+}

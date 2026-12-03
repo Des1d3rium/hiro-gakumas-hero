@@ -120,6 +120,9 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
             "sets": rows, "skipped": skipped}  # fmt: skip
 
 
+KEEP_SCENE_EXIT = 5  # 同 hiro.memory_scan / hiro.collect_all：要保留现场
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="编成位现状（只读：翻编成号、读图，不点格子）")
     ap.add_argument("--mode", required=True, choices=["hajime", "nia", "hif", "open"])  # open：所有已开放的模式
@@ -128,16 +131,22 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
 
     from hiro.produce import formation_menu
+    from hiro.runtime.guard import DangerBlocked
     from hiro.tool_device import open_tool_device
     from hiro.vision.support_screens import read_support_formation
 
     dev = formation_menu.tool_device(open_tool_device())
-    if args.mode == "open":
-        from hiro.state import unlocks
+    try:
+        if args.mode == "open":
+            from hiro.state import unlocks
 
-        out = survey_modes(dev, formation_menu.MODES, unlocks.load(), read_formation=read_support_formation)
-    else:
-        out = survey(dev, args.mode, read_formation=read_support_formation)
+            out = survey_modes(dev, formation_menu.MODES, unlocks.load(), read_formation=read_support_formation)
+        else:
+            out = survey(dev, args.mode, read_formation=read_support_formation)
+    except DangerBlocked as e:
+        # 危险点击拦截：保留现场给人看（退出码 5，一键全收集据此整体停下，#371 CodeRabbit）
+        print(f"停下：{e}（画面留着，请到游戏里看一下）", flush=True)
+        return KEEP_SCENE_EXIT
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     import os

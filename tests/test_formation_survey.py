@@ -138,3 +138,20 @@ def test_survey_modes_menu_unreachable_collapses_to_one_skip():
     assert out["skipped"] == [
         {"mode": "all", "reason": "menu", "hint": "游戏不在首页，也没能自己退回首页：请先回到首页再试"}
     ]
+
+
+def test_main_danger_blocked_exits_keep_scene(tmp_path, monkeypatch):
+    """#371 CodeRabbit：读编成位时危险点击拦截（DangerBlocked）要按「保留现场」退出（5），一键全收集据此整体停下。"""
+    import sys
+
+    from hiro.runtime.guard import DangerBlocked
+
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+
+    def boom(*a, **kw):
+        raise DangerBlocked("点在「決定」上")
+
+    monkeypatch.setattr(m, "survey_modes", boom)
+    assert m.main() == 5

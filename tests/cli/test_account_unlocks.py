@@ -90,3 +90,15 @@ def test_read_unlocks_safe_reraises_stop_signal_without_going_home(monkeypatch):
     with pytest.raises(ResumeBlocked):
         account_scan.read_unlocks_safe(object(), go_home=lambda: homes.append(1))
     assert homes == []
+
+
+def test_import_account_without_producer_id_does_not_write_unlocks(hiro_home):
+    """#371 CodeRabbit：没有 producer_id（没切账号）时，开放档案不写进当前账号。"""
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    import_inventory("account", {"plv": 65, "producer_id": "QWER5678"}, source="t")
+    import_inventory(
+        "account", {"plv": 38, "unlocks": {"modes": {"hif": {"state": "locked", "hint": "x"}}}}, source="t"
+    )
+    assert unlocks.state_of(open_store().unlocks(), "modes.hif") == "unknown"

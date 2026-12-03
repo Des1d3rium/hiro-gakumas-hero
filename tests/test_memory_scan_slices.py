@@ -337,9 +337,28 @@ def test_import_records_locked_slices_as_complete_empty(tmp_path, monkeypatch):
     from hiro.cli.cmd_info import import_inventory
     from hiro.cli.store import open_store
 
+    open_store().save_unlocks({"modes": {"hif": {"state": "locked", "hint": "x"}}})  # 扫描时按档案跳过：档案里是锁着的
     inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"}]}
     got = import_inventory("memories", inv, source="t")
     assert got["skipped"] == ["sense:hif"]
     cov = open_store().slice_coverage()
     assert cov["sense:hif"]["complete"] and cov["sense:hif"]["mode"] == "full"
     assert cov["sense:hif"]["context"].get("locked_skip") is True  # 模式解锁时据此清掉
+
+
+def test_locked_skip_import_rechecks_archive_and_keeps_entries(tmp_path, monkeypatch):
+    """#371 CodeRabbit：锁住跳过的片入库前复查——档案里那个模式已开放就不写空片；已有条目的片不被空片覆盖。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    st = open_store()
+    st.save_unlocks({"modes": {"hif": {"state": "open", "hint": None}, "nia": {"state": "locked", "hint": "x"}}})
+    entry = {"card": {"card_id": "c-1", "upgrade": 0}, "stats": {}}
+    st.save_slice("common:nia", [entry], mode="full", complete=True, context={}, scanned_at="2026-12-01 00:00:00")
+    inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"},
+                                                    {"key": "common:nia", "reason": "locked", "hint": "x"}]}  # fmt: skip
+    import_inventory("memories", inv, source="t")
+    cov = open_store().slice_coverage()
+    assert "sense:hif" not in cov  # 档案里 H.I.F 已开放：不写空片
+    assert cov["common:nia"]["count"] == 1  # 已有条目：不覆盖

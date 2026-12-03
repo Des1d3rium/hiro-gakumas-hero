@@ -518,9 +518,13 @@ var reCollectFailed = regexp.MustCompile(`一键全收集：第 (\d+) 步（[^�
 func resumeCollectAll(params map[string]any, events []plugin.JobEvent) map[string]any {
 	at := 0
 	redo := map[int]bool{} // 按步隔离后：只重做失败的几步；保留现场停下的那步起都没做
+	summary := false       // 跑到了最后的汇总（「一键全收集：完成 N 步…」）：没有就是中途崩了，后面没开始的步骤也要做
 	for _, e := range events {
 		if m := reCollectStep.FindStringSubmatch(e.Text); m != nil {
 			at, _ = strconv.Atoi(m[1])
+		}
+		if strings.HasPrefix(e.Text, "一键全收集：完成 ") {
+			summary = true
 		}
 		if m := reCollectFailed.FindStringSubmatch(e.Text); m != nil {
 			n, _ := strconv.Atoi(m[1])
@@ -543,9 +547,11 @@ func resumeCollectAll(params map[string]any, events []plugin.JobEvent) map[strin
 	}
 	var left []string
 	for i, k := range collectAllSteps {
-		pick := i+1 >= at // 旧格式（出错就停）：从停下的那步接着做
-		if len(redo) > 0 {
+		pick := i+1 >= at // 旧格式（出错就停）/ 中途崩了：从停下的那步接着做
+		if len(redo) > 0 && summary {
 			pick = redo[i+1]
+		} else if len(redo) > 0 {
+			pick = pick || redo[i+1] // 中途崩了：之前失败的几步也带上（#371 CodeRabbit）
 		}
 		if pick && (len(want) == 0 || want[k]) {
 			left = append(left, k)
