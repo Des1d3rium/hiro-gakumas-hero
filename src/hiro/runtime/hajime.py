@@ -435,6 +435,8 @@ def hajime_core(scenario_mode: str):
             kind = self._click_retry(label, btn, texts)
             if kind is None:
                 return False
+            # 初不核对考试有没有重开：点了「決定」就记账（同原来；_click_retry 只记「点了決定」）
+            self._retry_used(label)
             self.s.note(f"{label} 第 {res['rank']} 名没进前 {need}，使用再挑戦（{kind}）")
             self.exam_restarted = True
             self.exam_count -= 1
