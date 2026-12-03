@@ -803,11 +803,27 @@ def open_picker(
     target = use_set(where["mode"]) if use_set else None
     if target is not None and tuple(target) != (where["mode"], where["set"]):
         t_mode, t_set = target
-        if t_mode != where["mode"]:  # 当前模式没有空编成：切到有空编成的模式（扫完 back_to 切回）
-            menu.ensure_mode(t_mode)
-            menu.ensure_tab(kind)
-        menu.ensure_set(t_set)
-        where.update(used=t_set, used_mode=t_mode)
+        try:
+            if t_mode != where["mode"]:  # 当前模式没有空编成：切到有空编成的模式（扫完 back_to 切回）
+                menu.ensure_mode(t_mode)
+                menu.ensure_tab(kind)
+            menu.ensure_set(t_set)
+            where.update(used=t_set, used_mode=t_mode)
+        except FormationWriteError as e:
+            # 低等级账号设计 5.1：挑的空编成切不过去（模式没解锁 / 原因认不出）：不切了，从现在这个编成进（属性带偏移，ctx 会标出来）
+            if isinstance(e, ModeLocked):
+                from hiro.state import unlocks
+
+                unlocks.record(e.feature, unlocks.LOCKED, e.hint)
+            logger.info(
+                "编成菜单：空编成 %s %s 号切不过去（%s），从当前编成进", MODE_NAMES.get(t_mode, t_mode), t_set, e
+            )
+            now = menu.ensure_tab(kind)
+            if (now.get("mode"), now.get("number")) != (
+                where["mode"],
+                where["set"],
+            ):  # 切了一半：记下来，扫完 back_to 切回
+                where.update(used=now.get("number"), used_mode=now.get("mode"))
     if kind == "memory":
         # 现场看 4 格是不是都空（终审 I4：快照可能过期）：都空时顶栏读到的才是回忆本身的属性
         # 只在调用方要进空编成（给了 use_set）时看：别的调用方用不上，也不该多截一张图

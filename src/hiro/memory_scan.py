@@ -38,12 +38,29 @@ def scan_context(where: dict, rows: list[dict]) -> dict:
     return ctx
 
 
-def pick_empty_set(rows: list[dict], mode: str | None) -> tuple[str, int] | None:
+def split_locked(keys: list[str], arch: dict) -> tuple[list[str], list[dict]]:
+    """按片扫描前把档案里没解锁的模式的片拿出来（低等级账号设计 5.1）：这些片不扫，记 skipped（不当空片、也不算没扫完）。"""
+    from hiro.state import unlocks
+
+    scan, skipped = [], []
+    for key in keys:
+        feat = f"modes.{key.rpartition(':')[2]}"
+        if unlocks.state_of(arch, feat) == unlocks.LOCKED:
+            skipped.append({"key": key, "reason": "locked", "hint": unlocks.hint_of(arch, feat)})
+        else:
+            scan.append(key)
+    return scan, skipped
+
+
+def pick_empty_set(rows: list[dict], mode: str | None, arch: dict | None = None) -> tuple[str, int] | None:
     """编成快照里全空的回忆编成 → (模式, 编成号)，取号最大的；当前模式有就用当前模式的，没有就用别的模式的
     （11-26 实机：「初」没有全空的回忆编成；回忆列表各模式一样，切过去扫、扫完切回）。都没有返回 None（设计 5.3）。"""
     from hiro.produce.formation_menu import MODES
+    from hiro.state import unlocks
 
     def empty(m):
+        if unlocks.state_of(arch or {}, f"modes.{m}") == unlocks.LOCKED:  # 没解锁的模式切不过去（低等级账号设计 5.1）
+            return None
         sets = [r["set"] for r in rows if r.get("mode") == m and r.get("kind") == "memory" and r.get("filled") == 0]
         return max(sets) if sets else None
 
@@ -292,12 +309,15 @@ def main():
             from hiro.produce.memory_picker import picker_open
 
             rows = _formation_rows()
+            from hiro.state import unlocks
+
+            arch = unlocks.load()
             where = formation_menu.open_picker(
                 formation_menu.tool_device(d),
                 "memory",
                 ready=lambda img: picker_open(picker.ocr(img)),
                 # 按片扫才切到空编成（读回忆本身的属性）；整表扫照旧从当前编成进（#116 审查重要 5：不改缺省行为）
-                use_set=(lambda mode: pick_empty_set(rows, mode)) if args.slices else None,
+                use_set=(lambda mode: pick_empty_set(rows, mode, arch)) if args.slices else None,
             )
         ctx = None
         if where is not None:
@@ -311,10 +331,14 @@ def main():
             from hiro.state.memory_slices import SLICES
 
             keys = list(SLICES) if args.slices == "all" else [k.strip() for k in args.slices.split(",") if k.strip()]
+            keys, skipped = split_locked(keys, arch)
+            for s in skipped:
+                print(f"跳过回忆片 {s['key']}：模式未解锁" + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)
             now_empty = bool(ctx and ctx.get("empty"))  # 这次是不是从空编成进的：和库里不一样就全读（签名对不上）
             known_for = (lambda key: _known_for(key, now_empty)) if args.incremental else (lambda key: None)
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
                               on_slice=slices_progress_writer(Path(args.out), ctx))  # fmt: skip
+            inv["skipped"] = skipped
             keep_scene = bool(inv.get("formation_may_have_changed"))
             left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
             filter_error = inv.get("filter_error")

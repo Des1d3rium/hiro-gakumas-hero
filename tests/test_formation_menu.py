@@ -805,3 +805,19 @@ def test_read_unlocks_dialog_never_opens_is_all_unknown(game):
     dev.click = lambda x, y: g.clicks.append((x, y))
     got = fm.Menu(dev).read_unlocks()
     assert {v["state"] for v in got.values()} == {"unknown"}
+
+
+def test_open_picker_locked_empty_set_mode_falls_back_to_current(game, monkeypatch):
+    """低等级账号设计 5.1：挑的空编成在没解锁的模式里（切过去撞锁）：回写档案，不切模式，从当前编成进选择页。"""
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s)))
+    g, dev = game
+    g.mode, g.tab, g.number = "hajime", "memory", 10
+    g.locked = {"hif"}
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: [{"empty": False}] * 4)
+    got = fm.open_picker(dev, "memory", ready=lambda img: img["where"] == "picker", use_set=lambda mode: ("hif", 19))
+    assert (g.mode, g.number, g.where) == ("hajime", 10, "picker")
+    assert got["used"] is None and got["used_mode"] is None and got["empty"] is False
+    assert rec == [("modes.hif", "locked")]

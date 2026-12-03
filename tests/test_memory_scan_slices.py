@@ -303,3 +303,38 @@ def test_left_picker_before_writing_ignores_stale_slice_file(fakes, tmp_path, mo
     monkeypatch.setattr(memory_picker, "scan", leaving_scan)
     out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None)
     assert out["slices"][0]["entries"] == [] and out["left_picker"]
+
+
+# ---- 低等级账号（设计 2026-12-03 low-level-account-fallback 5.1）
+
+
+def test_split_locked_skips_slices_of_locked_modes():
+    from hiro import memory_scan
+
+    arch = {"modes": {"hif": {"state": "locked", "hint": "親愛度Lv27で解放"}}}
+    keys = ["sense:hajime", "sense:hif", "logic:nia", "logic:hif"]
+    scan, skipped = memory_scan.split_locked(keys, arch)
+    assert scan == ["sense:hajime", "logic:nia"]
+    assert skipped == [{"key": "sense:hif", "reason": "locked", "hint": "親愛度Lv27で解放"},
+                       {"key": "logic:hif", "reason": "locked", "hint": "親愛度Lv27で解放"}]  # fmt: skip
+
+
+def test_pick_empty_set_ignores_locked_modes():
+    from hiro import memory_scan
+
+    rows = [
+        {"mode": "hif", "kind": "memory", "set": 19, "filled": 0},
+        {"mode": "nia", "kind": "memory", "set": 3, "filled": 2},
+    ]
+    arch = {"modes": {"hif": {"state": "locked", "hint": "x"}}}
+    assert memory_scan.pick_empty_set(rows, "hajime") == ("hif", 19)  # 不看档案：H.I.F 19 号是空的
+    assert memory_scan.pick_empty_set(rows, "hajime", arch) is None  # H.I.F 锁着：不挑它，从当前编成进
+
+
+def test_import_ignores_skipped_slices(tmp_path, monkeypatch):
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "home"))
+    from hiro.cli.cmd_info import import_inventory
+
+    inv = {"slices": [], "pending": [], "skipped": [{"key": "sense:hif", "reason": "locked", "hint": "x"}]}
+    got = import_inventory("memories", inv, source="t")
+    assert got["slices"] == 0 and got["skipped"] == ["sense:hif"]

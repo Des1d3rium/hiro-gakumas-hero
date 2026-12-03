@@ -160,6 +160,7 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
             "count": read,
             "added": added,
             "pending": inv.get("pending") or [],
+            "skipped": [x["key"] for x in inv.get("skipped") or []],  # 模式没解锁、没扫的片（低等级账号设计 5.1）
         }
     st = open_store()
     if kind == "idols":
