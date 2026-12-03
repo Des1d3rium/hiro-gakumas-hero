@@ -306,7 +306,10 @@ BUBBLE_WORDS = (
     "を除去しまし",
     "獲得しました",
     "コピーしまし",  # N171：P 道具复制完「○○を1枚コピーしました」（12-03 Windows，原来交 LLM 兜底才点过去）
+    "チェンジしまし",  # N220：技能卡被换掉「目線の基本をテレビ出演にチェンジしました」（12-04 Mac，画面有「チェンジ」禁点词，连点也不点）
 )
+# N220：换卡气泡页中间是新卡和「戻す」按钮，左上 (12,12) 没在实机上验过；实机点气泡本身进到「スキルカードチェンジ時」加成展示页
+CHANGE_BUBBLE_TAP = (360, 1030)
 
 
 def _connecting(img) -> bool:
@@ -359,7 +362,7 @@ def _nia_bubble(rt, frame) -> bool:
     if page == "TRANSITION" and not any(w in text for w in BUBBLE_WORDS):
         return False
     logger.info("N.I.A 采样：底部气泡「%s」（%s），点一下", text or page, page)
-    rt.device.tap(*BUBBLE_TAP)
+    rt.device.tap(*(CHANGE_BUBBLE_TAP if "チェンジしまし" in text else BUBBLE_TAP))
     return True
 
 
