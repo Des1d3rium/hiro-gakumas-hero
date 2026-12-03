@@ -169,6 +169,33 @@ class Store:
         ]
         return self._meta(row), rows
 
+    # ------------------------------------------------------------ 开放档案（低等级账号设计 4.1）
+    def _unlocks_key(self) -> str:
+        return f"unlocks:{self.current_account() or ''}"
+
+    def unlocks(self) -> dict:
+        """当前账号的开放档案（hiro.state.unlocks）；没有时是空档案。"""
+        from hiro.state import unlocks as u
+
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (self._unlocks_key(),)).fetchone()
+        try:
+            return json.loads(row[0]) if row else u.empty()
+        except ValueError:
+            return u.empty()
+
+    def save_unlocks(self, partial: dict) -> dict:
+        """按 hiro.state.unlocks.merge 合并进当前账号的档案，记读取时间；返回合并后的档案。"""
+        from hiro.state import unlocks as u
+
+        arch = u.merge(self.unlocks(), partial)
+        arch["checked_at"] = now()
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (self._unlocks_key(), json.dumps(arch, ensure_ascii=False)),
+            )
+        return arch
+
     # ------------------------------------------------------------ 回忆分片（设计 5.1 / D16 / D18）
     def _acc(self) -> str:
         return self.current_account() or ""
