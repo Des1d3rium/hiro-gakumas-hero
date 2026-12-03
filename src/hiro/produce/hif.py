@@ -1434,6 +1434,11 @@ class HifCore:
 
         if self._drink_full_skip():
             return
+        if getattr(self, "_skip_incoming_drink", False) and _confirm_on_top(device.screenshot()):
+            # N192（12-03 Mac 十王星南 初 MASTER）：刚决定不拿、点过「受け取らない」，「報酬スキップ」确认框盖上来，背景又判成选饮料页：
+            # 交给确认处理，不重新决策（原来重新提交找不到「受け取らない」抛异常）。同 on_pdrink_max 的处理
+            logger.info("选饮料：刚决定不拿，「報酬スキップ」确认已经盖在上面，交给确认处理")
+            return self.on_pdrink_max_confirm(ctx)
         t0 = time.monotonic()
         can_skip = drink_select_can_skip(device.screenshot())
         obs = self.s.observe(scene="SELECT_DRINK")
@@ -1450,16 +1455,21 @@ class HifCore:
                 "missing_fields", f"SELECT_DRINK 重读 {self.SELECT_RETRIES} 次候选仍为空（或页面防抖未结束）"
             )
         n = len(DRINK_SELECT_BOXES)
+        overflow_before = getattr(self.deciders, "overflow_skip", None)
         d = self.deciders.decide("SELECT_DRINK", self.s.state, can_skip=can_skip, n_options=n)
         self._note_fallback("SELECT_DRINK", d)
+        skip_before = getattr(self, "_skip_incoming_drink", False)
         if d.action.kind is ActionKind.ACTIVATE_EFFECT:
             i = min(int(d.action.args["pick_indexes"][0]), n - 1)
             drink, act = i, Action.activate_effect(i)
+            self._skip_incoming_drink = False  # 决定拿：之前留下的「不拿」放行作废，随后的确认框不自动确认
         elif can_skip:
             drink, act = None, d.action
             self._skip_incoming_drink = True  # 决策不拿：随后的「報酬スキップ」确认是这一步的结果（main8 实机误停）
         else:  # 不能跳过、决策也没选：不默认拿第 1 瓶（用户规则 3c），停下
             self._stop("SELECT_DRINK", f"不能跳过，但决策没选饮料（{d.action}，来源 {d.source}）", obs=obs, decision=d)
+
+        skip_missed = [False]  # 不拿但没找到「受け取らない」、什么都没点（N192 复审）
 
         def commit():
             if drink is not None:
@@ -1468,11 +1478,21 @@ class HifCore:
                 if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2)):
                     self._confirm_acquire()  # 万一按钮还在（没关掉）再补点
                     return
-            drink_select_commit(drink)
+            done = drink_select_commit(drink)
+            if drink is None and done is False:
+                skip_missed[0] = True
+                return
             if drink is not None:
                 self._confirm_acquire()
 
         result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        if skip_missed[0]:
+            # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框。
+            # 这次没提交「不拿」，不给之后的確認框放行：恢复成决策前的值（CodeRabbit #338）
+            self._skip_incoming_drink = skip_before
+            if hasattr(self.deciders, "overflow_skip"):
+                self.deciders.overflow_skip = overflow_before  # 决策器那边这次写的「确认跳过」也撤回
+            result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
@@ -1931,6 +1951,13 @@ class HifCore:
             return
         self._confirm_unknown = 0
         act = d.action
+        if not act.args.get("confirm"):
+            # 决策器没记到但选饮料 / 饮料替换这一步决定了不拿（_skip_incoming_drink）：实际点的是「決定」，记录也写成确认
+            # （N192：trace 里写着「取消返回」，画面其实确认了）
+            act = Action(ActionKind.DIALOG, {"kind": "reward_skip", "confirm": True})
+            d = replace(
+                d, action=act, reason=f"这一步决定不拿新饮料（_skip_incoming_drink）：确认跳过；决策器原话：{d.reason}"
+            )
         img = device.screenshot()  # 确认框标题连判两帧再点「確定」（同 KAA ProduceInterrupt._check_pdrink_max_confirm）
         if _confirm_on_top(img) and _confirm_on_top(img := device.screenshot()) and not _tap_reward_skip_confirm(img):
             logger.warning("「報酬スキップ」确认：没找到「決定」按钮（模板和 OCR 都没认出），这次没点")

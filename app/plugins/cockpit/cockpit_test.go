@@ -434,9 +434,17 @@ func TestStopNeedsSecondClick(t *testing.T) {
 	if stops() != 0 || !tt.HasText("再点一次停止") {
 		t.Fatalf("第一下不停：%d %q", stops(), tt.Texts())
 	}
-	h.At = h.At.Add(6 * time.Second) // 过了时间作废
+	if !tt.HasText("5 秒内再点一次才会停止") { // N194：待确认时写明剩几秒
+		t.Fatalf("待确认要有倒计时提示：%q", tt.Texts())
+	}
+	h.At = h.At.Add(2500 * time.Millisecond)
 	tt.Frame()
-	if tt.HasText("再点一次停止") {
+	if !tt.HasText("3 秒内再点一次才会停止") {
+		t.Fatalf("倒计时要跟着走：%q", tt.Texts())
+	}
+	h.At = h.At.Add(3500 * time.Millisecond) // 过了时间作废（共 6 秒）
+	tt.Frame()
+	if tt.HasText("再点一次停止") || tt.HasText("秒内再点一次才会停止") {
 		t.Fatal("过了 5 秒要复原")
 	}
 	click("停止")
