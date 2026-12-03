@@ -272,21 +272,28 @@ def scan_slices(
                 break
             bad = _plan_mismatch(key, inv["entries"], plan_of or _card_plan)
             if inv.get("picker_closed"):
-                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了、编成没被改。这一片留待补扫（流派核对照做）；
-                # reopen() 能确认编成没变并重新点开选择页就接着扫下一片，否则停下（不在别的页面上点排序 / 恢复 / キャンセル）。
-                # 先把「停在原地」设好再写进度、试重开：这两步出异常时收尾也不会去盲点（#380 CodeRabbit）
-                picker.left_picker = True
+                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了。这一片留待补扫（流派核对照做）；
+                # reopen() 能确认编成没被改并重新点开选择页就接着扫下一片。确认不了（或出异常）就按「编成可能被改」停下、
+                # 保留现场给人核对（退出码 5，补扫外层不会接着开局）。标记先打上再写进度 / 试重开（#380 CodeRabbit）
+                picker.formation_may_have_changed = True
                 rec["aborted"] = inv["aborted"]
                 if bad:
                     rec["rejected"] = bad
                 done.append(rec)
                 if on_slice:
                     on_slice(rec)
-                if not bad and reopen is not None and reopen():
-                    picker.left_picker = False
+                ok = False
+                if not bad and reopen is not None:
+                    try:
+                        ok = bool(reopen())
+                    except Exception as e:  # noqa: BLE001  重开出错和确认不了一样：停下交给人
+                        logging.getLogger(__name__).warning("回忆片 %s：重开选择页出错：%s", key, e)
+                if ok:
+                    picker.formation_may_have_changed = False
                     logging.getLogger(__name__).info("回忆片 %s：选择页被关了，已重新打开，接着扫下一片", key)
                     continue
-                left = inv["aborted"]
+                closed = True
+                rec["formation_may_have_changed"] = True
                 break
             if bad:  # 终审 C2：筛选点错了，读到的不是这一片：不入库、停下
                 rec["rejected"] = bad

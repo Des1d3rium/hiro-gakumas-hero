@@ -397,7 +397,9 @@ def test_picker_closed_and_cannot_reopen_stops_without_touching_filter(fakes, tm
                                   reopen=lambda: False)  # fmt: skip
     assert "apply logic:nia" not in fakes.log  # 不在选择页了：不去点排序按钮（原来报「ソート・フィルタ弹窗没出来」）
     assert "restore アイドル" not in fakes.log and "cancel" not in fakes.log  # 也不在别的页面上盲点恢复 / キャンセル
-    assert out["left_picker"] and out["pending"] == ["logic:hajime", "logic:nia"]
+    # 没能确认编成没被改：按「编成可能被改」交给人核对（退出码 5），不说成「进了详情页、编成没变」（#380 CodeRabbit）
+    assert out["formation_may_have_changed"] and out["left_picker"] is None
+    assert out["pending"] == ["logic:hajime", "logic:nia"]
 
 
 class _Dev:
@@ -493,6 +495,19 @@ def test_reopen_raising_keeps_scene(fakes, tmp_path, monkeypatch):
     def boom():
         raise RuntimeError("截图失败")
 
-    with pytest.raises(RuntimeError):
-        memory_scan.scan_slices(fakes, ["logic:hajime", "logic:nia"], tmp_path, known_for=lambda k: None, reopen=boom)
+    out = memory_scan.scan_slices(fakes, ["logic:hajime", "logic:nia"], tmp_path, known_for=lambda k: None, reopen=boom)
     assert "restore アイドル" not in fakes.log and "cancel" not in fakes.log
+    assert out["formation_may_have_changed"]  # 重开出异常也按「编成可能被改」停下，补扫外层不会接着开局
+
+
+def test_progress_write_raising_marks_formation_unverified(fakes, tmp_path, monkeypatch):
+    """#380 CodeRabbit：写进度出异常时，picker 上已经打了「编成可能被改」，外层据此保留现场（退出码 5）。"""
+    _abort_first(monkeypatch, fakes)
+
+    def bad_progress(rec):
+        raise OSError("磁盘满")
+
+    with pytest.raises(OSError):
+        memory_scan.scan_slices(fakes, ["logic:hajime"], tmp_path, known_for=lambda k: None, reopen=lambda: True,
+                                on_slice=bad_progress)  # fmt: skip
+    assert fakes.formation_may_have_changed is True and "cancel" not in fakes.log
