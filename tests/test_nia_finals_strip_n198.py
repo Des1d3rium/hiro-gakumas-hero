@@ -34,8 +34,43 @@ def test_nia_six_strip_is_not_finals(rel, rank, score):
 @pytest.mark.parametrize("rel", [
     "finals/exam-r1-t8.jpg", "finals/exam-r2-t12.jpg", "finals/exam-r2seg-00143.jpg", "finals/hud-score-main9-00198.jpg",
     "finals/score-overhang-gkms4-196.jpg", "finals/badge-6digit-main8-00155.jpg",
+    # 亮色舞台（黄绿灯光）的本战帧：按黄绿比例判时会被误当成 6 人条（PR #351 审查）
+    "dmm/maindmm1m-20261110-205150-r3-00074.jpg", "drink_timing/g25-r1-play-anim.jpg",
 ])  # fmt: skip
 def test_finals_frames_still_finals(rel):
     from hiro.vision import hif
 
     assert hif.is_finals_strip(_img(rel))
+
+
+DS = Path.home() / "github" / "hiro-ocr-dataset"
+
+
+@pytest.mark.parametrize("rel", [
+    "hard/dmm-maindmmt1-20261112-103317-00154.jpg", "hard/dmm-mainverify2-20261117-110813-00368.jpg",
+    "hard/mac-hif-mac-p15-main-00939.jpg",
+])  # fmt: skip
+def test_bright_stage_finals_from_ocr_dataset(rel):
+    """OCR 测试集里亮色舞台的 H.I.F 本战帧仍是本战条（没有这个数据集就跳过）。"""
+    from hiro.vision import hif
+
+    import cv2
+
+    p = DS / rel
+    if not p.exists():
+        pytest.skip(f"需要 hiro-ocr-dataset/{rel}")
+    img = cv2.imread(str(p))
+    if img.shape[:2] != (1280, 720):
+        img = cv2.resize(img, (720, 1280))
+    assert hif.is_finals_strip(img)
+
+
+def test_full_dark_right_is_not_six_strip():
+    """右边整片发黑（暂停 / 转场）是一整段深色，不算 6 人条的竖条。"""
+    from hiro.vision import hif
+
+    import numpy as np
+
+    img = np.full((1280, 720, 3), 200, np.uint8)
+    img[:, 480:] = 10
+    assert not hif.six_strip_right(img)

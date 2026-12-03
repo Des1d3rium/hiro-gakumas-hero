@@ -485,7 +485,7 @@ def nia_core(scenario_mode: str):
                 if btn is None:
                     return False
             # 用户 12-03 下午改定（N199）：免费用完也用再挑戦チケット（同 H.I.F）；要花ジュエル的照旧在 _click_retry 里取消
-            kind = self._click_retry(label, btn, texts)
+            kind = self._click_retry(label, btn, texts, require_cost=True)  # 读不出花免费还是券就不点确认
             if kind is None or not self._retry_took_effect(label):
                 return False
             logger.info("%s 不合格（%s Pt），使用再挑戦（%s）", label, res.get("score"), kind)

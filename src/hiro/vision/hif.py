@@ -377,20 +377,35 @@ FINALS_NPC_W = 69  # NPC 卡宽；玩家卡约 122
 
 
 SIX_STRIP_RIGHT = (
-    500,
-    15,
+    495,
+    20,
     712,
-    165,
-)  # 6 人名次条 4th–6th 那几列（偶像之路 / N.I.A / 初 LEGEND）；本战 3 人条卡片止于 x≈483
-SIX_STRIP_GREEN_MIN = 0.01  # 那片里 NPC 卡黄绿底的比例：6 人条 0.026–0.093，本战帧 0–0.001（12-03 私有样例 46 帧）
+    130,
+)  # 6 人名次条 4th–6th 那几张 NPC 卡（偶像之路 / N.I.A / 初 LEGEND）；本战 3 人条卡片止于 x≈483
+SIX_STRIP_BAR_V = 70  # NPC 卡右边的竖条是近黑色（HSV 的 V 低于这个）
+SIX_STRIP_BAR_FILL = 0.85  # 一列里这么多像素是深色，才算竖条的一列（从上到下贯通）
+SIX_STRIP_BAR_W = (4, 40)  # 一条竖条的宽度范围（实机 NPC 卡竖条约 20 列）；整片发黑（暂停 / 转场）是一整段，不算
+SIX_STRIP_BARS_MIN = 2  # 至少这么多条独立的竖条才算 6 人条
 
 
 def six_strip_right(img: MatLike) -> bool:
-    """顶部右侧有 6 人名次条的 NPC 卡（黄绿底）：是偶像之路 / N.I.A / 初 LEGEND 的 6 人条，不是本战 3 人条。"""
+    """顶部右侧有 6 人名次条的 NPC 卡：每张 NPC 卡右边一条从上到下贯通的深色竖条，三张卡就是三条独立的竖条。
+    PR #351 审查：原来按区域里黄绿色的比例判，H.I.F 本战的亮色舞台灯光（黄绿占比 0.1–0.25）也会触发，
+    把真本战条判成 6 人条（5 张实机帧场景从 HIF_EXAM 变成 TOWER_EXAM）；改看结构，舞台灯光没有贯通的深色竖条。
+    tests/fixtures + hiro-ocr-dataset 里亮橙色徽章的 68 帧：N.I.A 6 人条 2 帧各 3 条，其余 66 帧（含亮舞台本战）0 条。"""
     x1, y1, x2, y2 = SIX_STRIP_RIGHT
-    h = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    g = (h[..., 0] >= 28) & (h[..., 0] <= 48) & (h[..., 1] >= 80) & (h[..., 2] >= 150)
-    return bool(g.size) and float(g.mean()) >= SIX_STRIP_GREEN_MIN
+    v = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)[..., 2]
+    dark = (v < SIX_STRIP_BAR_V).mean(axis=0) >= SIX_STRIP_BAR_FILL
+    bars, run = 0, 0
+    lo, hi = SIX_STRIP_BAR_W
+    for col in [*dark.tolist(), False]:
+        if col:
+            run += 1
+            continue
+        if lo <= run <= hi:
+            bars += 1
+        run = 0
+    return bars >= SIX_STRIP_BARS_MIN
 
 
 def is_finals_strip(img: MatLike) -> bool:

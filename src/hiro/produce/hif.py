@@ -2765,9 +2765,19 @@ class HifCore:
         再挑戦 —— 那就是再挑戦没点上，不替用户结束培育，返回停下的原因；真没得挑（あと0回 / 到上限 / 关了）才放行。"""
         from hiro.vision.ocr import screen_texts
 
-        left = screen_retries_left(screen_texts(img))
-        if not left or not self.retry_allowed() or self._retries_so_far(label) >= self.retry_cap():
+        if not self.retry_allowed() or self._retries_so_far(label) >= self.retry_cap():
             return None
+        left = screen_retries_left(screen_texts(img))
+        if left is None:  # 读不出剩余次数：再截一张读一次（框淡入 / 转场中间帧）
+            left = screen_retries_left(screen_texts(device.screenshot()))
+        if left == 0:
+            return None
+        if left is None:
+            # 读不出次数就不替用户结束（CodeRabbit #351：原来 left=None 会放行，局直接失败）
+            return (
+                f"{label} 不合格，读不出画面上还剩几次再挑戦；「プロデュース終了」会让这局失败，不替你选。"
+                "要再挑戦就点「再挑戦」后让我继续，确定要结束就自己点「プロデュース終了」"
+            )
         return (
             f"{label} 不合格，画面还能再挑戦（あと {left} 回），但程序没有点上再挑戦；"
             "「プロデュース終了」会让这局失败，不替你选。要再挑戦就点「再挑戦」后让我继续"
@@ -2810,10 +2820,14 @@ class HifCore:
                         pass
         return n
 
-    def _click_retry(self, label: str, btn, texts, *, free_only: bool = False) -> str | None:
+    def _click_retry(
+        self, label: str, btn, texts, *, free_only: bool = False, require_cost: bool = False
+    ) -> str | None:
         """点「再挑戦」并处理确认框（用户 2026-11-01 授权：免费 / 再挑戦券随便用，消耗ジュエル的绝不点）。
         返回 "free" / "ticket"，没有确认或要花ジュエル（已点キャンセル）时返回 None。
-        free_only：只许免费（N.I.A，用户 12-03 只授权免费再挑戦）——确认框读出要用再挑戦チケット就点キャンセル、返回 None。"""
+        free_only：只许免费——确认框读出要用再挑戦チケット就点キャンセル、返回 None。
+        require_cost：确认框上必须读到免费 / 券（花什么）才点确认；一直读不出就点キャンセル、返回 None（N.I.A，CodeRabbit #351：
+        读不出花费时照点确认，ジュエル字样也没读出来的话就可能花钻）。"""
         left = screen_retries_left(texts)
         # 画面上「あと N回」是游戏自己的剩余次数，比数 trace 记录可靠：Windows 第七局通信エラー（ERR_AM_IDTOKEN_FAIL）期间
         # 记了 3 条没真正开始的「免费再挑戦」，按记录数会以为 3 次用完
@@ -2884,6 +2898,8 @@ class HifCore:
                 if clicks:
                     break  # 点过确认、确认框已经关了
                 continue
+            if require_cost and kind is None:
+                continue  # 还没读出花什么：不点确认，接着读（到时限还读不出就取消）
             # 第二十五局 R2：确认框淡入时点了「決定」没响应，以前点一下就当完成，确认框挂 46s。还在就隔一会儿再点（最多 3 次）
             if clicks >= self.RETRY_CONFIRM_TAPS or time.monotonic() - last < 1.5:
                 continue
@@ -2891,6 +2907,14 @@ class HifCore:
             clicks, last = clicks + 1, time.monotonic()
             if clicks > 1:
                 logger.info("%s 再挑戦确认框点了「%s」还在，再点一次（第 %d 次）", label, hit.text.strip(), clicks)
+        if require_cost and kind is None:
+            cancel = next((t for t in screen_texts(device.screenshot()) if "キャンセル" in t.text), None)
+            if cancel is not None:
+                device.click(*cancel.rect.center)
+            if self.s is not None:
+                self.s.note(f"{label} 再挑戦确认框读不出要用免费还是券：已取消、没再挑戦（不确定时不点，防花ジュエル）")
+            logger.warning("%s 再挑戦确认框读不出花费，已取消", label)
+            return None
         kind = kind or "free"
         type(self).retries_used[kind] = type(self).retries_used.get(kind, 0) + 1
         # 记账（协调 2026-11-04）：这一次用的是免费还是券、券还剩几张，写进日志和 trace（复盘报告读 note）

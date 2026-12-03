@@ -73,3 +73,79 @@ def test_end_produce_allowed_when_no_retry(monkeypatch, text, used, allowed):
     c, texts = _core(text, used=used, allowed=allowed)
     monkeypatch.setattr("hiro.vision.ocr.screen_texts", lambda img: texts)
     assert c._end_produce_blocked("nia-mid1", None) is None
+
+
+def test_end_produce_blocked_when_left_unreadable(monkeypatch):
+    """读不出「あと N回」（两次截图都读不出）：不替用户点「プロデュース終了」（CodeRabbit #351）。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.hif as hif
+
+    c, _ = _core("リザルト")
+    monkeypatch.setattr("hiro.vision.ocr.screen_texts", lambda img: [NS(text="リザルト")])
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None))
+    why = c._end_produce_blocked("nia-mid1", None)
+    assert why and "读不出" in why
+
+
+def _confirm_core(monkeypatch, frames):
+    """_click_retry 的替身环境：frames 依次是每次截图读到的文字（(text, (x, y)) 列表），用完重复最后一帧。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.hif as hif
+
+    c = hif.HifCore.__new__(hif.HifCore)
+    c.retry_cap = lambda: 3
+    c._retries_so_far = lambda label: 0
+    c.RETRY_CONFIRM_WAIT = 0.3
+    notes, clicks = [], []
+    c.s = NS(note=notes.append)
+    q = list(frames)
+
+    from collections import namedtuple
+
+    pt = namedtuple("pt", "x y")
+
+    def box(t, x, y):
+        return NS(text=t, rect=NS(center=pt(x, y)))
+
+    def texts(img):
+        cur = q.pop(0) if len(q) > 1 else q[0]
+        return [box(t, x, y) for t, (x, y) in cur]
+
+    monkeypatch.setattr(hif, "screen_texts", texts)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None, click=lambda x, y: clicks.append((x, y))))
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    btn = box("再挑戦", 360, 1000)
+    return c, btn, notes, clicks
+
+
+def test_nia_confirm_without_known_cost_is_cancelled(monkeypatch):
+    """N.I.A（require_cost）：确认框读不出用免费还是券（也没读出ジュエル）：不点「決定」，点キャンセル、不算再挑戦。"""
+    frame = [("再挑戦しますか？", (360, 500)), ("キャンセル", (200, 900)), ("決定", (520, 900))]
+    c, btn, notes, clicks = _confirm_core(monkeypatch, [frame])
+    assert c._click_retry("nia-mid2", btn, [], require_cost=True) is None
+    assert (520, 900) not in clicks and (200, 900) in clicks
+    assert any("读不出" in n for n in notes)
+
+
+def test_nia_confirm_with_ticket_cost_is_confirmed(monkeypatch):
+    """读到要用券：照常点「決定」，记成 ticket。"""
+    frame = [("再挑戦チケットを使用して再挑戦しますか？", (360, 500)), ("所持", (200, 640)), ("209", (420, 640)), ("208", (560, 640)),
+             ("キャンセル", (200, 900)), ("決定", (520, 900))]  # fmt: skip
+    c, btn, _notes, clicks = _confirm_core(monkeypatch, [frame, []])
+    assert c._click_retry("nia-mid2", btn, [], require_cost=True) == "ticket"
+    assert (520, 900) in clicks
+
+
+def test_real_retry_confirm_frame_has_known_cost():
+    """实机再挑戦确认框（免费那次：所持 267 → 267）真跑 OCR 能读出花费，require_cost 不会把正常的再挑戦拦下。"""
+    from hiro.produce.hif import retry_cost
+    from hiro.vision.ocr import screen_texts
+
+    import cv2
+
+    p = FIX / "pages" / "dialog-retry-confirm-main20.jpg"
+    if not p.exists():
+        pytest.skip("需要实机截图")
+    assert retry_cost(screen_texts(cv2.imread(str(p)))) == "free"
