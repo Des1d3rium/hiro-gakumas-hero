@@ -1434,6 +1434,11 @@ class HifCore:
 
         if self._drink_full_skip():
             return
+        if getattr(self, "_skip_incoming_drink", False) and _confirm_on_top(device.screenshot()):
+            # N192（12-03 Mac 十王星南 初 MASTER）：刚决定不拿、点过「受け取らない」，「報酬スキップ」确认框盖上来，背景又判成选饮料页：
+            # 交给确认处理，不重新决策（原来重新提交找不到「受け取らない」抛异常）。同 on_pdrink_max 的处理
+            logger.info("选饮料：刚决定不拿，「報酬スキップ」确认已经盖在上面，交给确认处理")
+            return self.on_pdrink_max_confirm(ctx)
         t0 = time.monotonic()
         can_skip = drink_select_can_skip(device.screenshot())
         obs = self.s.observe(scene="SELECT_DRINK")
@@ -1931,6 +1936,13 @@ class HifCore:
             return
         self._confirm_unknown = 0
         act = d.action
+        if not act.args.get("confirm"):
+            # 决策器没记到但选饮料 / 饮料替换这一步决定了不拿（_skip_incoming_drink）：实际点的是「決定」，记录也写成确认
+            # （N192：trace 里写着「取消返回」，画面其实确认了）
+            act = Action(ActionKind.DIALOG, {"kind": "reward_skip", "confirm": True})
+            d = replace(
+                d, action=act, reason=f"这一步决定不拿新饮料（_skip_incoming_drink）：确认跳过；决策器原话：{d.reason}"
+            )
         img = device.screenshot()  # 确认框标题连判两帧再点「確定」（同 KAA ProduceInterrupt._check_pdrink_max_confirm）
         if _confirm_on_top(img) and _confirm_on_top(img := device.screenshot()) and not _tap_reward_skip_confirm(img):
             logger.warning("「報酬スキップ」确认：没找到「決定」按钮（模板和 OCR 都没认出），这次没点")
