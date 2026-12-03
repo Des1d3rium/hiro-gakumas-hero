@@ -75,4 +75,4 @@ def test_date_change_during_start_is_recovered(monkeypatch):
             _acted=None, _partial_since=None, exam_draws=None, _nav_reset=lambda: calls.append("reset"))  # fmt: skip
     rt = NS(run=lambda until: calls.append("run"))
     tower_play.play_segment(rt, None, tp, start=start)
-    assert calls[:2] == ["start", "recover"] and calls[-1] == "run"
+    assert calls == ["reset", "start", "recover", "reset", "start", "run"]  # 每次开局准备前都先对游戏日（reset）
