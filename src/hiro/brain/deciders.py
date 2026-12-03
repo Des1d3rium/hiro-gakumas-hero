@@ -768,7 +768,8 @@ class ProduceDeciders:
     def _template_rule(self, ps: ProduceState, rows: list[dict], legal: list[int], res) -> tuple[int, str] | None:
         """日程模板（hiro.state.schedule_templates）里 exec=rule 的条目：优先级列表里第一个今天可选、合法（legal：体力够、休息没被拦）的动作。
         内置模板（もりし）的写法和原来一样：差し入れ / 外出 / 相談 / 特別指導 只有一个对得上的选项才直接定。
-        对得上的选项不止一个（如只写了 training）：exec 是 auto 时交回下面的规则 / LLM；明写 rule 时按兜底规则在这几项里挑。
+        对得上的选项不止一个：内置模板交回下面的规则 / LLM（和原来一样）；玩家的模板（rule，含 auto 下写明属性的课程）按兜底规则
+        在这几项里挑（如写了 training:Da、页面上普通 Da 课和 SP Da 课都合法：在这两项里挑，不改选别的属性，CodeRabbit #353）。
         都不合法时不选，交回内置规则 / LLM（玩家的模板的 warning 和改用内置模板在 _action_select_decide 里做，见 _template_miss）。"""
         from hiro.state.context import main_attr
         from hiro.state.schedule_templates import pick
@@ -779,7 +780,7 @@ class ProduceDeciders:
         spec, hits, skipped = pick(res, rows, legal, main)
         if spec is None:
             return None
-        if len(hits) > 1 and res.auto:
+        if len(hits) > 1 and res.auto and res.builtin:
             return None
         i = hits[0] if len(hits) == 1 else self._action_select_fallback(ps, rows, hits, spec.option, None)[0]
         if res.builtin:
@@ -873,6 +874,13 @@ class ProduceDeciders:
                                      stamina=33 if stamina is None else stamina, **kw)  # fmt: skip
             # 优先级列表：第一个在页面上的动作；是课程 / 授業（要看属性、体力）就不按模板
             first = next((s for s in (res.specs if res else ()) if any(o["option"] == s.option for o in opts)), None)
+            if first is None and res is not None and not res.builtin and res.specs:
+                # 玩家的模板写了动作、页面上一个都没有：改用内置模板（同完整状态路径的 _template_miss；显式 null 没有动作，不走这里）
+                res = _schedule_safe(produce["mode"], produce["step"], builtin_only=True,
+                                     stamina=33 if stamina is None else stamina, **kw)  # fmt: skip
+                first = next(
+                    (s for s in (res.specs if res else ()) if any(o["option"] == s.option for o in opts)), None
+                )
             want = first.option if first else None
             hit = next((o for o in opts if o["option"] == want and want not in ("training", "class")), None)
             if hit is not None:

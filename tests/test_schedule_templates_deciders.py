@@ -450,3 +450,23 @@ def test_fallback_priority_not_beaten_by_later_template_action(use):
     # 第一个动作不合法时才轮到下一个
     d = _decide(_hif(2, [{"option": "training", "attr": "Da", "hp_cost": 6, "sp": False}, {"option": "rest"}]))
     assert _args(d)[:2] == ("training", "Da")
+
+
+@pytest.mark.master
+def test_hif_user_attr_lesson_with_sp_and_normal_keeps_attr(use):
+    """玩家写 training:Vi（auto），页面上普通 Vi 课和 SP Vi 课都合法：在这两项里挑，不交回规则改选主属性 Da（CodeRabbit #353）。"""
+    opts = LESSONS + [{"option": "training", "attr": "Vi", "hp_cost": 8, "sp": True}]
+    use({"modes": {"hif.qualify": {"steps": {"2": "training:Vi"}}}})
+    d = _decide(_hif(2, opts))
+    assert _args(d)[:2] == ("training", "Vi") and d.reason.startswith("日程模板")
+
+
+def test_without_state_player_actions_all_missing_falls_back_to_builtin(use):
+    """状态不全、玩家模板写的动作页面上一个都没有：改用内置模板（第 1 天 差し入れ），同完整状态路径；显式 null 仍屏蔽内置。"""
+    opts = [{"option": "shop"}, {"option": "gift"}, {"option": "rest"}]
+    produce = {"mode": "produce-007", "step": 1, "stamina": 30}
+    use({"modes": {"hif.qualify": {"steps": {"1": ["outing", "special_guidance"]}}}})
+    d = _nostate(produce, opts)
+    assert d.action.args["option"] == "gift" and "按日程模板" in d.reason
+    use({"modes": {"hif.qualify": {"steps": {"1": None}}}})
+    assert "按日程模板" not in _nostate(produce, opts).reason  # 显式 null：内置这一步也不用
