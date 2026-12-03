@@ -374,8 +374,8 @@ def _abort_first(monkeypatch, fakes):
         key = pk.log[-1].split()[-1]
         pk.log.append(f"scan {key}")
         if key == "logic:hajime":
-            return {"entries": [{"card": {"card_id": key}}], "complete": False, "new": 1, "stopped": None,
-                    "aborted": "第 3 页后列表滑不动，而且画面不是回忆选择页了"}  # fmt: skip
+            return {"entries": [{"card": {"card_id": f"{key}-{i}"}} for i in range(3)], "complete": False, "new": 1,
+                    "stopped": None, "aborted": "第 3 页后列表滑不动，而且画面不是回忆选择页了", "picker_closed": True}  # fmt: skip
         return {"entries": [{"card": {"card_id": key}}], "complete": True, "new": 1, "stopped": None}
 
     monkeypatch.setattr(memory_picker, "scan", fake_scan)
@@ -424,6 +424,21 @@ def _menu(monkeypatch, number=18, mode="hajime", empty=True):
     monkeypatch.setattr(fm, "read_memory_icons", lambda img: [{"empty": empty}] * 4)
 
 
+def test_reopen_rechecks_formation_before_second_tap(monkeypatch):
+    """#380 CodeRabbit：第一下没打开、要补点前重新核对编成页；画面变了（编成号不对）就不补点。"""
+    from hiro.produce import formation_menu as fm
+
+    where = {"mode": "hajime", "set": 3, "used": 18, "used_mode": "hajime", "empty": True}
+    numbers = iter([18, 17, 17, 17, 17])
+    monkeypatch.setattr(
+        fm, "read_menu", lambda img, texts: {"mode": "hajime", "tab": "memory", "number": next(numbers)}
+    )
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: [{"empty": True}] * 4)
+    dev = _Dev()
+    assert memory_scan.make_reopen(dev, where, ready=lambda img: False)() is False
+    assert dev.clicks == [fm.MEMORY_TILES[0]]  # 只点了第一下
+
+
 def test_reopen_picker_only_when_same_empty_set(monkeypatch):
     from hiro.produce import formation_menu as fm
 
@@ -443,3 +458,41 @@ def test_reopen_picker_refuses_when_unsure(monkeypatch, kw, where_empty):
     _menu(monkeypatch, **kw)
     dev = _Dev()
     assert memory_scan.make_reopen(dev, where, ready=lambda img: True)() is False and dev.clicks == []
+
+
+def test_misaligned_abort_with_picker_open_just_moves_on(fakes, tmp_path, monkeypatch):
+    """#380 CodeRabbit：「回滑后仍对不上」的 aborted 选择页还开着：照原来接着扫下一片，不去重开、不停。"""
+    from hiro.produce import memory_picker
+
+    def fake_scan(pk, out, *, known=None, deadline=None, close=True, **kw):
+        key = pk.log[-1].split()[-1]
+        pk.log.append(f"scan {key}")
+        if key == "logic:hajime":
+            return {"entries": [], "complete": False, "new": 0, "stopped": None, "aborted": "第 2 页和上一页对不上"}
+        return {"entries": [], "complete": True, "new": 0, "stopped": None}
+
+    monkeypatch.setattr(memory_picker, "scan", fake_scan)
+    reopened = []
+    out = memory_scan.scan_slices(fakes, ["logic:hajime", "logic:nia"], tmp_path, known_for=lambda k: None,
+                                  reopen=lambda: reopened.append(1) or True)  # fmt: skip
+    assert reopened == [] and "scan logic:nia" in fakes.log and out["left_picker"] is None
+
+
+def test_closed_slice_still_gets_plan_check(fakes, tmp_path, monkeypatch):
+    """#380 CodeRabbit：被关的那片也要过流派核对，读错片的行标 rejected、不入库。"""
+    _abort_first(monkeypatch, fakes)
+    out = memory_scan.scan_slices(fakes, ["logic:hajime", "logic:nia"], tmp_path, known_for=lambda k: None,
+                                  reopen=lambda: True, plan_of=lambda e: "sense")  # fmt: skip
+    assert out["slices"][0].get("rejected")
+
+
+def test_reopen_raising_keeps_scene(fakes, tmp_path, monkeypatch):
+    """#380 CodeRabbit：重开时出异常，收尾不能再去点恢复 / キャンセル（先把「停在原地」设好）。"""
+    _abort_first(monkeypatch, fakes)
+
+    def boom():
+        raise RuntimeError("截图失败")
+
+    with pytest.raises(RuntimeError):
+        memory_scan.scan_slices(fakes, ["logic:hajime", "logic:nia"], tmp_path, known_for=lambda k: None, reopen=boom)
+    assert "restore アイドル" not in fakes.log and "cancel" not in fakes.log

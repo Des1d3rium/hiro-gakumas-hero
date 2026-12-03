@@ -58,17 +58,22 @@ def make_reopen(dev, where: dict, *, ready):
     dev 是 formation_writer.Device；ready(截图) 判断选择页开了没有（同 open_picker）。"""
     from hiro.produce import formation_menu as fm
 
-    def reopen() -> bool:
-        if not where.get("empty"):
-            return False  # 编成里本来就有东西：看不出有没有被改，不重开
+    def same_empty_set() -> bool:
         img = dev.shoot()
         m = fm.read_menu(img, fm._texts(img, dev.ocr))
         want = (where.get("used_mode") or where.get("mode"), where.get("used") or where.get("set"))
         if m is None or m.get("tab") != "memory" or (m.get("mode"), m.get("number")) != want:
             return False
-        if not all(t.get("empty") for t in fm.read_memory_icons(img)):
-            return False  # 空编成里多了回忆：可能被「決定」写进去了，停下给人看
+        return all(t.get("empty") for t in fm.read_memory_icons(img))  # 空编成里多了回忆：可能被「決定」写进去了
+
+    def reopen() -> bool:
+        if not where.get("empty"):
+            return False  # 编成里本来就有东西：看不出有没有被改，不重开
+        if not same_empty_set():
+            return False
         for attempt in range(fm.PICKER_TRIES):
+            if attempt == fm.PICKER_TRIES // 2 and not same_empty_set():
+                return False  # 补点前再核对一次：画面变了就不补点（#380 CodeRabbit）
             if attempt in (0, fm.PICKER_TRIES // 2):
                 dev.click(*fm.MEMORY_TILES[0])
             dev.sleep(1.5)
@@ -265,20 +270,24 @@ def scan_slices(
                 if on_slice:
                     on_slice(rec)
                 break
-            if inv.get("aborted"):
-                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了、编成没被改。这一片留待补扫；
-                # reopen() 能确认编成没变并重新点开选择页就接着扫下一片，否则停下（不在别的页面上点排序 / 恢复 / キャンセル）
+            bad = _plan_mismatch(key, inv["entries"], plan_of or _card_plan)
+            if inv.get("picker_closed"):
+                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了、编成没被改。这一片留待补扫（流派核对照做）；
+                # reopen() 能确认编成没变并重新点开选择页就接着扫下一片，否则停下（不在别的页面上点排序 / 恢复 / キャンセル）。
+                # 先把「停在原地」设好再写进度、试重开：这两步出异常时收尾也不会去盲点（#380 CodeRabbit）
+                picker.left_picker = True
                 rec["aborted"] = inv["aborted"]
+                if bad:
+                    rec["rejected"] = bad
                 done.append(rec)
                 if on_slice:
                     on_slice(rec)
-                if reopen is not None and reopen():
+                if not bad and reopen is not None and reopen():
+                    picker.left_picker = False
                     logging.getLogger(__name__).info("回忆片 %s：选择页被关了，已重新打开，接着扫下一片", key)
                     continue
                 left = inv["aborted"]
-                picker.left_picker = True
                 break
-            bad = _plan_mismatch(key, inv["entries"], plan_of or _card_plan)
             if bad:  # 终审 C2：筛选点错了，读到的不是这一片：不入库、停下
                 rec["rejected"] = bad
                 logging.getLogger(__name__).warning("回忆片 %s：%s，不入库、停止扫描", key, bad)

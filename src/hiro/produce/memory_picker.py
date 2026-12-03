@@ -630,6 +630,7 @@ def _at_end(picker: "Picker", inv: dict, img: np.ndarray, pages: int) -> None:
         inv["complete"] = True
     else:
         inv["aborted"] = f"第 {pages} 页后列表滑不动，而且画面不是回忆选择页了（被别的画面挡住？），停止扫描"
+        inv["picker_closed"] = True  # 和「回滑后仍对不上」区分：只有这种是选择页不在了（N218，#380 CodeRabbit）
         logger.warning("回忆扫描：%s", inv["aborted"])
 
 
