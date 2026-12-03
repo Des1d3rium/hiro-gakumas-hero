@@ -243,8 +243,8 @@ open /tmp/hiro-view/demo-run.html
 - H.I.F 打法整理自社区攻略（seesaawiki、wikiwiki 等），出处见 `docs/hif-playbook.md` 和 `hiro/brain/hif_rules.py`。
 - 《学園アイドルマスター》及相关名称、图像的权利属于其权利人。请遵守游戏的用户协议，不要把相关技术用于破坏公平性或损害他人利益的用途。
 
-[hero-gif]: https://github.com/user-attachments/assets/REPLACE_HERO_PRODUCE_COCKPIT_GIF
-[ai-gif]: https://github.com/user-attachments/assets/REPLACE_DEMO_AI_ASSISTANT_GIF
-[daily-plan-gif]: https://github.com/user-attachments/assets/REPLACE_DEMO_DAILY_AND_PLAN_GIF
-[overview-img]: https://github.com/user-attachments/assets/REPLACE_SHOWCASE_OVERVIEW_PNG
-[how-it-works-img]: https://github.com/user-attachments/assets/REPLACE_HOW_IT_WORKS_PNG
+[hero-gif]: https://github.com/user-attachments/assets/294f89fa-0637-4f4a-98c7-075bfa70a44e
+[ai-gif]: https://github.com/user-attachments/assets/d8f2fb8b-f9fd-4fe0-93e2-a2a696752ff9
+[daily-plan-gif]: https://github.com/user-attachments/assets/45b53e2f-0b10-4b5c-a8f0-b75b35d54cf7
+[overview-img]: https://github.com/user-attachments/assets/0e3cd2e8-0a59-43e2-a2ad-5c853b61a45a
+[how-it-works-img]: https://github.com/user-attachments/assets/abdef989-61e2-41e0-aec2-602d8c3b5970
