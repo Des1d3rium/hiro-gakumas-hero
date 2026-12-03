@@ -467,11 +467,25 @@ def step2(
     def next_step(f):
         if nav.find(f, "Produce.TextStepIndicator3") is not None:
             return True
+        if nav.find(f, "Produce.TextRentAvailable") is not None:
+            # N207：第 2 步点次へ后页面换得慢（Windows 9 秒），过了 STEP1_RETAP_S 又点一下，落在第 3 步的次へ上，
+            # 弹出回忆的「レンタル可能」。这个框只有第 3 步点次へ才会出 → 已经到第 3 步：点キャンセル关掉，回忆核对交给 step3
+            if (b := _dialog_cancel(f)) is not None:
+                logger.info("第 2 步：次へ 多点了一下，第 3 步弹了「レンタル可能」，点キャンセル %s", b)
+                rt.device.tap(*b)
+                return True
+            return None
         if (m := _next_enabled(f, "Produce.Step2.ButtonNext")) is not None:
             _tap_next_once(rt, f, "Produce.TextStepIndicator2", m, 2)
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ")
+
+
+def _dialog_cancel(f) -> tuple[int, int] | None:
+    """确认框底部「キャンセル」的位置（OCR 字，同第 3 步「メモリー編成確認」的取法）。"""
+    b = next((t for t in f.texts if "キャンセル" in t.text and t.rect.center.y > 1080), None)
+    return None if b is None else (int(b.rect.center.x), int(b.rect.center.y))
 
 
 # ---------------------------------------------------------------- 第 3 步：回忆编成（同 KAA prepare.step3 + kaa_patches._snap_step3）
