@@ -32,9 +32,9 @@ from hiro.contracts import Action, Candidate, Decision, Preview
 logger = logging.getLogger(__name__)
 uiobs_log = logging.getLogger("hiro.bench_bridge.uiobs")  # 每步一行 JSON，量大：不想要时把这个 logger 调到 WARNING
 
-UINET_COMMIT = "1201b841828d9874b604f7d48f7b00ddf3b71d95"  # yuzeis/GKMSUINet Ver1.1-Hingebungsvoll（MIT）
+UINET_COMMIT = "1fc50378753bd35fb239bebb77cb315c019915ff"  # yuzeis/GKMSUINet Ver2.1-Kummertranen（MIT）
 UINET_MODEL_URL = f"https://raw.githubusercontent.com/yuzeis/GKMSUINet/{UINET_COMMIT}/model/gkms_uinet.onnx"
-UINET_MODEL_SHA256 = "a8addb1a221100dd251b7846cc3ba3898ec3698c9d3b9b35768d5965472ebd5a"
+UINET_MODEL_SHA256 = "5895807a112ca6eec82bbe2dd252a27b140add528e1f33db841eef7c92057824"
 UINET_TABLES = (
     "ProduceCard",
     "ProduceCardCustomize",
@@ -341,6 +341,16 @@ def load_algo(spec: str | None = None, *, download: bool = True):
         raise ValueError(str(e)) from None
     if getattr(algo, "sees_seed", False) or getattr(algo, "privileged", False):
         raise ValueError(f"{spec} 要看种子 / 真实局面，实战不能用")
+    policy = getattr(algo, "policy", None)
+    if (
+        name == "uinet"
+        and policy is not None
+        and "t_rel" in (getattr(policy, "inputs", None) or ())
+        and getattr(policy, "version", 1) < 2
+    ):
+        raise RuntimeError(
+            '已装的 gkms-uinet 是旧版，读不了 UINet Ver2.1 模型；重跑 setup 或执行 uv pip install -e ".[bench]" 升级'
+        )
     return algo
 
 
