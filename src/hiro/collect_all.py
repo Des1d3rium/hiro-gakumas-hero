@@ -33,12 +33,19 @@ def run(job_dir: Path, only: list[str] | None, *, runner=None, importer=None) ->
         from hiro.cli.cmd_info import import_inventory as importer
     runner = runner or (lambda argv, env=None: subprocess.run(argv, env=env, check=False))
     steps = [s for s in STEPS if not only or s[0] in only]
-    done, failed, skipped, first = 0, [], [], 0
+    done, failed, skipped, first, menu_gone = 0, [], [], 0, False
     for i, (kind, job_kind, label) in enumerate(STEPS, 1):
         if (kind, job_kind, label) not in steps:
             continue
-        rc = _one(job_dir, i, kind, job_kind, label, runner, importer)
+        if kind == "memories" and menu_gone:  # 编成菜单进不去：回忆选择页也进不去（设计 8.1-6）
+            skipped.append("回忆：跳过（编成菜单进不去）")
+            continue
+        flag = job_dir / f"{i}-{kind}" / "danger"
+        rc = _one(job_dir, i, kind, job_kind, label, runner, importer, flag)
         skipped += _skipped(kind, job_dir / f"{i}-{kind}" / "out.json")
+        menu_gone = menu_gone or (kind == "formations" and any("编成菜单进不去" in s for s in skipped))
+        if flag.is_file():  # 被危险拦截（#371 CodeRabbit）：不管退出码是几，都当保留现场
+            rc = KEEP_SCENE_EXIT
         if rc == 0:
             done += 1
             continue
@@ -87,7 +94,9 @@ def _skipped(kind: str, out: Path) -> list[str]:
     return []
 
 
-def _one(job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer) -> int:
+def _one(
+    job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer, flag: Path | None = None
+) -> int:
     """做一步：跑扫描任务、入库（回忆按片扫描失败时改整表扫描）。返回这一步的退出码。"""
     from hiro.cli.jobs import KINDS
 
@@ -97,7 +106,8 @@ def _one(job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, im
     print(f"一键全收集：第 {i}/{len(STEPS)} 步 {label}", flush=True)
     # 编成读所有已开放的模式（低等级账号设计：没开放的跳过，不再只读缺省的那一个）
     params = {"full": True} if kind == "memories" else {"scenario": "open"} if kind == "formations" else {}
-    r = runner(k.argv(params, d), env={**os.environ, **k.env})
+    danger = {"HIRO_DANGER_FLAG": str(flag)} if flag is not None else {}  # 子任务被危险拦截时在这里留记号
+    r = runner(k.argv(params, d), env={**os.environ, **k.env, **danger})
     out = d / "out.json"
     if k.output and out.is_file():
         try:

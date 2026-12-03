@@ -272,3 +272,45 @@ def test_account_step_failure_skips_later_steps(tmp_path, capsys):
     assert collect_all.run(tmp_path, None, runner=runner, importer=importer) != 0
     assert len(calls) == 1 and imported == []
     assert "没认出账号" in capsys.readouterr().out
+
+
+def test_danger_flag_stops_batch_like_keep_scene(tmp_path, capsys):
+    """#371 CodeRabbit：子任务被危险拦截（留了 HIRO_DANGER_FLAG 记号），不管退出码是几，都整体停下、保留现场。"""
+    from pathlib import Path
+
+    calls = []
+
+    def runner(argv, env=None):
+        calls.append(argv)
+        if len(calls) == 2:
+            Path(env["HIRO_DANGER_FLAG"]).write_text("拦下「購入」", encoding="utf-8")
+            return R(1)
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({}, f)
+        return R(0)
+
+    assert collect_all.run(tmp_path, None, runner=runner, importer=lambda k, inv, source: {"count": 1}) == 5
+    assert len(calls) == 2 and "保留现场" in capsys.readouterr().out
+
+
+def test_menu_unreachable_skips_memories_too(tmp_path, capsys):
+    """设计 8.1-6 / #371 CodeRabbit：编成菜单进不去，编成和回忆都跳过，任务仍算成功。"""
+    calls = []
+
+    def runner(argv, env=None):
+        calls.append(argv)
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"modes": [], "sets": [], "skipped": [{"mode": "all", "reason": "menu", "hint": "x"}]}, f)
+        return R(0)
+
+    assert (
+        collect_all.run(
+            tmp_path, ["formations", "memories"], runner=runner, importer=lambda k, inv, source: {"count": 0}
+        )
+        == 0
+    )
+    assert len(calls) == 1  # 回忆没跑
+    out = capsys.readouterr().out
+    assert "编成：跳过（编成菜单进不去）" in out and "回忆：跳过（编成菜单进不去）" in out

@@ -155,3 +155,23 @@ def test_main_danger_blocked_exits_keep_scene(tmp_path, monkeypatch):
 
     monkeypatch.setattr(m, "survey_modes", boom)
     assert m.main() == 5
+
+
+def test_main_prints_menu_unreachable_skip(tmp_path, monkeypatch, capsys):
+    """#371 CodeRabbit：编成菜单进不去（mode=all）时 main 打印跳过，不因查模式名抛 KeyError。"""
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    out = {
+        "mode": "open",
+        "modes": [],
+        "sets": [],
+        "complete": False,
+        "skipped": [{"mode": "all", "reason": "menu", "hint": "游戏不在首页"}],
+    }
+    monkeypatch.setattr(m, "survey_modes", lambda *a, **kw: out)
+    assert m.main() == 0
+    assert "编成菜单进不去" in capsys.readouterr().out

@@ -161,6 +161,9 @@ def main() -> int:
     except OSError as e:
         logging.getLogger(__name__).warning("编成登记没写成：%s", e)
     for s in out.get("skipped") or []:
+        if s["reason"] == "menu":  # 编成菜单整个进不去（mode=all，#371 CodeRabbit）
+            print(f"跳过编成：编成菜单进不去（{s.get('hint')}）", flush=True)
+            continue
         print(f"跳过 {formation_menu.MODE_NAMES[s['mode']]} 编成：{'未解锁' if s['reason'] == 'locked' else '读不了'}"
               + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)  # fmt: skip
     empty = [r["set"] for r in out["sets"] if r["filled"] == 0]

@@ -83,3 +83,13 @@ def test_unlocking_a_mode_clears_its_locked_skip_slices(store):
     store.save_unlocks({"modes": {"hif": {"state": "open", "hint": None}}})
     cov = store.slice_coverage()
     assert "common:hif" not in cov and "common:nia" in cov
+
+
+def test_danger_blocked_leaves_flag_for_batch(tmp_path, monkeypatch):
+    """#371 CodeRabbit：任何子任务被危险拦截，都在 HIRO_DANGER_FLAG 留记号，一键全收集据此整体停下、保留现场。"""
+    from hiro.runtime.guard import DangerBlocked
+
+    flag = tmp_path / "danger"
+    monkeypatch.setenv("HIRO_DANGER_FLAG", str(flag))
+    DangerBlocked("要点的「購入」含「購入」：拦下 (1, 2)")
+    assert flag.is_file() and "購入" in flag.read_text(encoding="utf-8")
