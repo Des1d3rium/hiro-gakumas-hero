@@ -4,6 +4,14 @@
             {
                 "code": "reportMissingImports",
                 "range": {
+                    "startColumn": 11,
+                    "endColumn": 22,
+                    "lineCount": 1
+                }
+            },
+            {
+                "code": "reportMissingImports",
+                "range": {
                     "startColumn": 9,
                     "endColumn": 29,
                     "lineCount": 1
