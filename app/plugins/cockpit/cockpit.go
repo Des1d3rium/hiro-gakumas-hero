@@ -557,7 +557,25 @@ func (s *state) controls(c *ui.Context, h plugin.Host, v *plugin.JobView, id str
 				s.stopArm[id] = h.Now()
 			}
 		}
+		// N194（12-03）：待确认的 5 秒里写明还剩几秒、要再点一次才会停；过了时间按钮复原、这行消失（之前只有按钮字变了，
+		// 慢一点点第二下就过期，看起来像点了没反应）
+		if left, ok := s.stopLeft(h, id); ok && !compact {
+			ui.Text(c, fmt.Sprintf("%d 秒内再点一次才会停止", left)).FontSize(kit.FNote).TextColor(kit.BadInk).Shrink(0)
+		}
 	})
+}
+
+// stopLeft：「停止」点过第一下、还在等第二下时，剩几秒（向上取整，至少 1）。
+func (s *state) stopLeft(h plugin.Host, id string) (int, bool) {
+	if !s.stopArmed(h, id) {
+		return 0, false
+	}
+	left := stopConfirmWindow - h.Now().Sub(s.stopArm[id])
+	n := int((left + time.Second - 1) / time.Second)
+	if n < 1 {
+		n = 1
+	}
+	return n, true
 }
 
 // stopConfirmWindow 是点了第一下「停止」后，第二下在多久之内算数；

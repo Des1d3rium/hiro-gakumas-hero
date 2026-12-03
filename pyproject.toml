@@ -45,7 +45,7 @@ rapidocr = [
 # onnxruntime 不另外指定版本：play 组钉在 ~=1.14，UINet 原模型由 hiro.bench_bridge 转成 1.14 能读的写法（setup 时做）
 bench = [
     "gkbench @ https://github.com/matto49/gakumas-bench/archive/bcec19047068b51498459e812ca8577a5d16ddb8.tar.gz",
-    "gkms-uinet @ https://github.com/yuzeis/GKMSUINet/archive/1201b841828d9874b604f7d48f7b00ddf3b71d95.tar.gz",
+    "gkms-uinet @ https://github.com/yuzeis/GKMSUINet/archive/1fc50378753bd35fb239bebb77cb315c019915ff.tar.gz",
     "onnxruntime",
 ]
 

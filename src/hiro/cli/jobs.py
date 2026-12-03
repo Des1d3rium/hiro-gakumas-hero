@@ -21,6 +21,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 import hiro
 from hiro.cli import reason_text
@@ -917,9 +918,7 @@ class Job:
         over = strategy.parse_overrides(self.params.get("plugins"), self.params.get("sources"))
         cfg = strategy.from_dict(strategy.merge(base, over))
         texts = list(cfg.warnings)
-        want = [("observation_source", i) for i in cfg.sources]
-        want += [("exam_advisor", i) for i in sorted({v for v in cfg.exam.values() if v != plugins.BUILTIN})]
-        want += [("produce_advisor", i) for i in sorted(set(cfg.produce.values()))]
+        want = cfg.referenced_plugins()
         for kind, pid in want:
             if plugins.get_by_id(kind, pid) is None:
                 why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
@@ -1159,6 +1158,7 @@ class Job:
         """写结束事件和最终状态（拿着 _end_lock 调）。"""
         self._ended = True
         if self.state == "stopping":
+            self.emit("log", f"进程已退出（退出码 {code}）", control="stop")  # N194
             self.emit("stopped", "已停止")
             self.state = "stopped"
         elif code == 0:
@@ -1194,6 +1194,13 @@ class Job:
         self.emit("running", "继续自动打")
         self._save()
 
+    _CONTROL_WORDS: ClassVar[dict[str, str]] = {"pause": "暂停", "takeover": "接手", "resume": "继续", "stop": "停止"}
+
+    def note_control(self, action: str, *, rejected: str = "") -> None:
+        """服务收到界面 / 命令行的控制请求时记一条事件（N194：「停止」点了没停下，事后分不清是没送到还是送到了没停）。"""
+        word = self._CONTROL_WORDS.get(action, action)
+        self.emit("log", f"收到{word}请求" + (f"，没执行：{rejected}" if rejected else ""), control=action)
+
     def request_stop(self) -> bool:
         """标成停止中（同步，给接口立刻回状态用）；任务已经结束返回 False。真正发信号、等退出在 stop() 里。"""
         with self._end_lock:
@@ -1209,10 +1216,14 @@ class Job:
         self.flag.unlink(missing_ok=True)
         # 结束整个进程组 / 进程树：一键全收集、开局前补扫多套了一层进程，只结束直接子进程时下一层还会接着点游戏（终审 I1）
         _signal_tree(proc, kill=False)
+        self.emit("log", f"已发结束信号（进程 {proc.pid}）", control="stop")
         try:
             proc.wait(STOP_GRACE)
         except subprocess.TimeoutExpired:
             _signal_tree(proc, kill=True)
+            # 只说发了信号：Windows 上 taskkill 失败时只结束直接子进程，结束没结束以「进程已退出」那条为准（CodeRabbit #345）
+            self.emit("log", f"{STOP_GRACE:.0f} 秒没退出，已发强制结束信号", control="stop")
+        # 「进程已退出」由 _finish 在写「已停止」之前记，跟事件流的客户端一定看得到（CodeRabbit #345）
 
 
 def _collect_all_summary(only: str | None) -> str:
