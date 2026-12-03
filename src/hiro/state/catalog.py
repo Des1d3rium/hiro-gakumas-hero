@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sqlite3
 import threading
 
 
 class CatalogUnavailable(RuntimeError):
     pass
+
+
+logger = logging.getLogger(__name__)
 
 
 def _decode(row: sqlite3.Row) -> dict:
@@ -76,7 +80,19 @@ class Catalog:
     def one(self, table: str, key: str, variant: int | None = None) -> dict:
         rows = self.by_id(table, key)
         if variant is not None and rows and "upgradeCount" in rows[0]:
-            rows = [r for r in rows if r.get("upgradeCount") == variant]
+            exact = [r for r in rows if r.get("upgradeCount") == variant]
+            if not exact:
+                # 要的强化档主数据里没有（N187：Legend 卡只有 +0，牌组一览把它读成 +1）：退回不超过它的最高档，
+                # 都比它高就取最低档；查不到不再让整个决策器走兜底
+                below = [r for r in rows if (r.get("upgradeCount") or 0) <= variant]
+                pick = (
+                    max(below, key=lambda r: r.get("upgradeCount") or 0)
+                    if below
+                    else min(rows, key=lambda r: r.get("upgradeCount") or 0)
+                )
+                logger.debug("%s:%s 没有强化档 %s，退回 %s", table, key, variant, pick.get("upgradeCount"))
+                exact = [pick]
+            rows = exact
         if len(rows) != 1:
             raise KeyError(f"{table}:{key} 找到 {len(rows)} 行")
         return rows[0]
