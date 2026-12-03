@@ -511,3 +511,11 @@ def test_progress_write_raising_marks_formation_unverified(fakes, tmp_path, monk
         memory_scan.scan_slices(fakes, ["logic:hajime"], tmp_path, known_for=lambda k: None, reopen=lambda: True,
                                 on_slice=bad_progress)  # fmt: skip
     assert fakes.formation_may_have_changed is True and "cancel" not in fakes.log
+
+
+def test_reopen_refuses_unknown_mode(monkeypatch):
+    """#380 CodeRabbit：进来时 / 现在都没认出模式（None）不能算同一个编成——编成号各模式重复，认不出就不重开。"""
+    where = {"mode": None, "set": 18, "used": None, "used_mode": None, "empty": True}
+    _menu(monkeypatch, mode=None)
+    dev = _Dev()
+    assert memory_scan.make_reopen(dev, where, ready=lambda img: True)() is False and dev.clicks == []

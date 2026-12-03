@@ -62,8 +62,8 @@ def make_reopen(dev, where: dict, *, ready):
         img = dev.shoot()
         m = fm.read_menu(img, fm._texts(img, dev.ocr))
         want = (where.get("used_mode") or where.get("mode"), where.get("used") or where.get("set"))
-        if m is None or m.get("tab") != "memory" or (m.get("mode"), m.get("number")) != want:
-            return False
+        if m is None or m.get("tab") != "memory" or None in want or (m.get("mode"), m.get("number")) != want:
+            return False  # 模式没认出（None）也不算同一个：编成号各模式重复（#380 CodeRabbit）
         return all(t.get("empty") for t in fm.read_memory_icons(img))  # 空编成里多了回忆：可能被「決定」写进去了
 
     def reopen() -> bool:
