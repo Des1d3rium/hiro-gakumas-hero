@@ -336,7 +336,12 @@ def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
             return True
         if _is_idol_switch(f):
             if (b := _idol_switch_keep(f)) is None:
+                # N210（12-04 Windows 第 24 张）：认出弹框时框还在滑入、底部按钮还没出来，当场判就停了。等 IDOL_SWITCH_WAIT_S 再判
+                first = switch.setdefault("since", rt.clock())
+                if rt.clock() - first < IDOL_SWITCH_WAIT_S:
+                    return None
                 raise ResumeBlocked("第 1 步弹「プロデュースアイドル変更」，没找到「切り替えない」按钮，不开局")
+            switch.clear()
             logger.info("第 1 步：弹「プロデュースアイドル変更」，点「切り替えない」保留选中的偶像卡")
             dim.clear()  # 弹窗前后的灰不连起来算
             rt.device.tap(*b.rect.center)
@@ -361,12 +366,14 @@ def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
         return None
 
     dim: dict = {}
+    switch: dict = {}  # 「プロデュースアイドル変更」第一次认出（按钮还没出来）的时刻
     rt.drive(next_step, STEP_TIMEOUT, "第 1 步点次へ")
 
 
 # 第 1 步点「次へ」后可能弹：「新しく切り替え可能なプロデュースアイドルを入手しています。切り替えますか？」
 # （拿到同一偶像的另一版卡后第一次培育她时，Mac 11-24 18:27 藤田ことね）。开局方案是按选中的这张卡出的，一律点「切り替えない」。
 IDOL_SWITCH_TITLE = "プロデュースアイドル変更"
+IDOL_SWITCH_WAIT_S = 4.0  # 认出这个弹框后，底部按钮（滑入动画）最多等这么久再判「没找到切り替えない」
 IDOL_SWITCH_ASK = "切り替えますか"  # 正文「新しく切り替え可能な…切り替えますか？」
 
 
