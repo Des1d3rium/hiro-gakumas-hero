@@ -506,3 +506,15 @@ def cli_report_loop(seg: Path) -> dict[str, Any]:
     from hiro.loop.report import report
 
     return report(seg)
+
+
+def test_child_env_drops_model_keys(monkeypatch):
+    """引擎子进程拿不到模型 API key 一类的密钥（引擎用不到，stderr 会进日志）。"""
+    from hiro.search import gakumas_engine as ge
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("HIRO_GAKUMAS_ENGINE", "1")
+    env = ge._child_env()
+    assert "OPENAI_API_KEY" not in env and "GITHUB_TOKEN" not in env
+    assert env["HIRO_GAKUMAS_ENGINE"] == "1" and "PATH" in env

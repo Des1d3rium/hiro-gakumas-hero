@@ -170,6 +170,14 @@ def find_binary() -> Path | None:
     return None
 
 
+_SECRET_ENV_MARKERS = ("API_KEY", "SECRET", "TOKEN", "PASSWORD")
+
+
+def _child_env() -> dict[str, str]:
+    """给引擎子进程的环境：去掉模型 API key 一类的密钥。引擎用不到，它的 stderr 又会进日志（#283 审查）。"""
+    return {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_ENV_MARKERS)}
+
+
 def _cleanup_old_packs(root: Path, keep_name: str) -> None:
     if not root.is_dir():
         return
@@ -220,6 +228,7 @@ def ensure_master_pack(exe: Path) -> Path:
                 text=True,
                 timeout=BUILD_TIMEOUT_S,
                 check=False,
+                env=_child_env(),
             )
             if r.returncode != 0 or not part.is_file():
                 err = (r.stderr or r.stdout).strip()[-300:]
@@ -287,6 +296,7 @@ class GakumasEngineClient:
             errors="replace",
             bufsize=1,
             creationflags=creationflags,
+            env=_child_env(),
         )
         assert self._proc.stdout is not None and self._proc.stderr is not None
         threading.Thread(target=self._pump_stdout, args=(self._proc.stdout,), daemon=True).start()

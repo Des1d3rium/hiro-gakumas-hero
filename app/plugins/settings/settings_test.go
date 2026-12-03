@@ -1197,6 +1197,15 @@ func TestExamEngineToggles(t *testing.T) {
 	if !f.s.ExamEngineSeedlock {
 		t.Fatalf("关引擎不改子开关存着的值（Python 端自己忽略）：%+v", f.s)
 	}
+	// 再打开引擎：子开关恢复成原来存着的勾（CodeRabbit #283：原来会用旧的 on=false 算出未勾、把种子还原存成 false）
+	if err := tt.Click(examEngineLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !f.s.ExamEngineGakumas || !f.s.ExamEngineSeedlock {
+		t.Fatalf("重新打开引擎不该清掉种子还原：%+v", f.s)
+	}
 }
 
 // 审查日程探测照旧用 exam_schedule_probe（缺省关），不被引擎开关带动。
