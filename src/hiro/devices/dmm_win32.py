@@ -40,6 +40,9 @@ CURSOR_SAMPLE_S = 0.05
 # 把游戏切到前台后才恢复）。所以截图 / 点击前先查，等不到就报清楚的错停下（N181）
 HUNG_WAIT_S = 60.0
 HUNG_POLL_S = 2.0
+# 游戏是前台活动窗口时，PostMessage 发的点击 / 滑动会被游戏当成长按（进回忆 / 支援卡详情页；12-03 Windows：之前 11 局 0 次，
+# 把游戏切到前台后扫描 13 次、写编成直接失败）。发输入前先把焦点交给任务栏；交不出去就记警告（N185）。
+FOREGROUND_WARN_EVERY_S = 300.0
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,29 @@ class Win32:
 
     def is_minimized(self, hwnd: int) -> bool:
         return bool(self.user32.IsIconic(hwnd))
+
+    def is_foreground(self, hwnd: int) -> bool:
+        return int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
+
+    def release_foreground(self, hwnd: int) -> bool:
+        """把前台活动窗口从游戏交给任务栏（不最小化、不挪游戏）。后台进程直接 SetForegroundWindow 常被系统拒绝，
+        拒绝时挂到游戏的输入线程上再试一次。返回游戏是否已经不是前台窗口。"""
+        u = self.user32
+        tray = u.FindWindowW("Shell_TrayWnd", None)
+        if not tray:
+            return not self.is_foreground(hwnd)
+        u.SetForegroundWindow(tray)
+        if not self.is_foreground(hwnd):
+            return True
+        kernel32 = getattr(self._ct, "WinDLL")("kernel32")  # noqa: B009  同 __init__：按名字取
+        mine = kernel32.GetCurrentThreadId()
+        theirs = u.GetWindowThreadProcessId(hwnd, None)
+        if theirs and theirs != mine and u.AttachThreadInput(mine, theirs, True):
+            try:
+                u.SetForegroundWindow(tray)
+            finally:
+                u.AttachThreadInput(mine, theirs, False)
+        return not self.is_foreground(hwnd)
 
     def is_hung(self, hwnd: int) -> bool:
         """窗口无响应（任务管理器里的「応答なし / 未响应」）。只看窗口线程多久没处理消息，不给它发消息，所以自己不会卡住，
@@ -210,6 +236,7 @@ class DmmWin32Device:
         self._hwnd: int | None = None
         self._sleep = sleep
         self.screen = LogicalScreen()
+        self._fg_warned_at: float | None = None
 
     @property
     def orientation(self) -> str:
@@ -274,6 +301,25 @@ class DmmWin32Device:
             f"游戏窗口 {HUNG_WAIT_S:.0f} 秒无响应（Windows 判「応答なし」）：截图和点击都会卡住。"
             "点一下任务栏里的游戏把它切到前台，通常就能恢复"
         )
+
+    def _leave_foreground(self, hwnd: int) -> None:
+        """游戏是前台活动窗口就先把焦点交出去（N185）；交不出去记警告（每 FOREGROUND_WARN_EVERY_S 秒最多一条），照常点。
+        接口没有 is_foreground（测试替身）就不查。"""
+        a = self.api()
+        is_fg = getattr(a, "is_foreground", None)
+        if is_fg is None or not is_fg(hwnd):
+            return
+        release = getattr(a, "release_foreground", None)
+        if release is not None and release(hwnd):
+            logger.info("游戏是前台活动窗口，已把焦点交给任务栏再点")
+            return
+        now = time.monotonic()
+        if self._fg_warned_at is None or now - self._fg_warned_at >= FOREGROUND_WARN_EVERY_S:
+            self._fg_warned_at = now
+            logger.warning(
+                "游戏是前台活动窗口，焦点交不出去：这时 DMM 的点击 / 滑动容易被当成长按（误进详情页）。"
+                "请点一下别的窗口，让游戏留在后台"
+            )
 
     # -- 截图
     def _grab(self) -> np.ndarray:
@@ -375,6 +421,7 @@ class DmmWin32Device:
         for _ in (0, 1):
             hwnd = self._window()
             self._wait_responsive(hwnd)  # 挪窗口（SetWindowPos）会等游戏窗口线程：无响应时先等它，不在这里卡死
+            self._leave_foreground(hwnd)
             try:
                 fn(hwnd)
                 return

@@ -241,3 +241,57 @@ def test_fake_without_is_hung_is_not_checked():
     api = FakeWin32()
     assert not hasattr(api, "is_hung")
     device(api).connect()
+
+
+class ForegroundWin32(FakeWin32):
+    """游戏是前台活动窗口；release_foreground 能否把焦点交出去由 can_release 决定。"""
+
+    def __init__(self, can_release=True):
+        super().__init__()
+        self.foreground = True
+        self.can_release = can_release
+        self.releases = 0
+
+    def is_foreground(self, hwnd):
+        return self.foreground
+
+    def release_foreground(self, hwnd):
+        self.releases += 1
+        if self.can_release:
+            self.foreground = False
+        return not self.foreground
+
+
+def test_foreground_game_hands_focus_away_before_tapping():
+    """N185（12-03 Windows）：游戏是前台活动窗口时 PostMessage 点击 / 滑动被当成长按（进回忆 / 支援卡详情页，写编成失败）。
+    发输入前先把焦点交出去，交出去了照常点。"""
+    api = ForegroundWin32()
+    dev = device(api)
+    dev.connect()
+    api.posted = []
+    dev.tap(360, 640)
+    assert api.releases == 1 and not api.foreground
+    assert [m for m, _, _ in api.posted] == [WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP]
+
+
+def test_foreground_game_that_cannot_be_released_warns_once(caplog):
+    """交不出去（系统不让后台进程改前台窗口）：照点，但记警告说清楚原因；连续点不重复刷屏。"""
+    api = ForegroundWin32(can_release=False)
+    dev = device(api)
+    dev.connect()
+    with caplog.at_level("WARNING"):
+        dev.tap(360, 640)
+        dev.swipe(100, 900, 100, 300, duration=0.05)
+        dev.tap(360, 640)
+    warns = [r for r in caplog.records if "前台活动窗口" in r.getMessage()]
+    assert len(warns) == 1 and "长按" in warns[0].getMessage()
+    assert api.releases == 3  # 每次输入前都试一次
+
+
+def test_background_game_is_not_touched():
+    api = ForegroundWin32()
+    api.foreground = False
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)
+    assert api.releases == 0
