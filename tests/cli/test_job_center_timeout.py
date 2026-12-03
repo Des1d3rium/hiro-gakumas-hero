@@ -22,3 +22,22 @@ def test_blocked_window_centering_does_not_keep_job_running(tmp_path, monkeypatc
         time.sleep(0.05)
     hold.set()
     assert j.state == "done"
+
+
+def test_no_second_centering_while_first_is_stuck(monkeypatch):
+    hold = threading.Event()
+    calls = []
+
+    def blocked():
+        calls.append(1)
+        hold.wait(30)
+
+    monkeypatch.setattr(jobs, "center_dmm_window", blocked)
+    monkeypatch.setattr(jobs, "CENTER_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(jobs, "_CENTERING", None)
+    try:
+        jobs._center_dmm_once()
+        jobs._center_dmm_once()  # 第一次还卡着：不再开
+        assert calls == [1]
+    finally:
+        hold.set()

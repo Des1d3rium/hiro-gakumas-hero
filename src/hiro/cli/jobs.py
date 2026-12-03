@@ -54,6 +54,21 @@ _EXC_SUFFIX = re.compile(r"(?:Error|Exception|Gone|Unavailable|Blocked|Page)$")
 _RECOVERED = re.compile(r"改用 RapidOCR|改到子进程里跑")
 
 
+_CENTERING: threading.Thread | None = None  # 还没返回的挪窗口线程（窗口无响应时会一直卡着）
+
+
+def _center_dmm_once() -> None:
+    """任务结束时在后台线程挪 DMM 窗口、最多等 CENTER_TIMEOUT_S 秒（CodeRabbit #337）。上一次的还卡着就不再开新的：
+    免得卡住的线程越积越多，也免得它晚些时候突然把下一局摆好的窗口挪走。"""
+    global _CENTERING
+    if _CENTERING is not None and _CENTERING.is_alive():
+        _say("上一次任务结束时挪游戏窗口还没返回（游戏窗口无响应？），这次不挪")
+        return
+    _CENTERING = threading.Thread(target=center_dmm_window, name="center-dmm", daemon=True)
+    _CENTERING.start()
+    _CENTERING.join(CENTER_TIMEOUT_S)
+
+
 def center_dmm_window() -> None:
     """任务结束后把 DMM 游戏窗口放回屏幕正中（11-25 用户：后台点击会把窗口挪到最后一次点击的位置，
     标题栏有时跑到屏幕外，手动都拖不回来）。只在 Windows + DMM 版；没有窗口 / 没权限就算了。
@@ -1118,9 +1133,7 @@ class Job:
                 self._awake = None
                 awake.release()
         # 游戏窗口卡成「応答なし」时把窗口挪回中间（SetWindowPos）也会跟着卡：放线程里、最多等几秒，不让任务停在「运行中」（CodeRabbit #337）
-        t = threading.Thread(target=center_dmm_window, name="center-dmm", daemon=True)
-        t.start()
-        t.join(CENTER_TIMEOUT_S)
+        _center_dmm_once()
         try:
             self._read_steps()  # 最后几步
             with self._tail_lock:  # 最后一帧（出错现场）：不等节流，补读后直接发（#221 评审）
