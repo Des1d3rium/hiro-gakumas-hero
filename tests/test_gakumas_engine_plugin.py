@@ -518,3 +518,19 @@ def test_child_env_drops_model_keys(monkeypatch):
     env = ge._child_env()
     assert "OPENAI_API_KEY" not in env and "GITHUB_TOKEN" not in env
     assert env["HIRO_GAKUMAS_ENGINE"] == "1" and "PATH" in env
+
+
+def test_gakumas_engine_honors_strategy_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """strategy.json 的 options.gakumas_engine 能按模式 / 偶像覆盖 budget_ms、threads 和 mode。"""
+    client = FakeClient(reply={"ok": True, "action": ["play", 1], "elapsed_ms": 9.0, "rollouts": 900, "locked": False})
+    adv = _make_advisor(monkeypatch, tmp_path, client)
+    ctx = {
+        **_full_schedule_ctx(),
+        "options": {"budget_ms": 1450, "threads": 6, "mode": "auto"},
+    }
+    adv.on_round_start(1, ctx)
+    legal = [Action.play_card(0), Action.play_card(1), Action.skip()]
+    adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
+    assert client.begins[0]["budget_ms"] == 1450
+    assert client.begins[0]["threads"] == 6
+    assert client.begins[0]["mode"] == "seedlock-fast"

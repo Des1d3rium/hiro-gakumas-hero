@@ -866,7 +866,7 @@ def _first_reason(out: str) -> str:
         Arg("--fix", "check-settings：快进 / 跳过演出那几项不对的顺手改好（会改游戏设置）", type="bool"),
         Arg(
             "--plugins",
-            "这一局换用的插件（覆盖 HIRO_HOME/strategy.json）：决策点=插件 id，逗号分隔，如 produce.ACTION_SELECT=uinet,exam=gnrpa；查已装插件用 hiro plugins list",
+            "这一局换用的插件（覆盖 HIRO_HOME/strategy.json）：决策点=插件 id，逗号分隔，如 produce.ACTION_SELECT=uinet,produce.hif.SELECT_CARD=p1,exam.hif=gakumas_engine,options.gakumas_engine.budget_ms=1500,idols.shro.exam=gnrpa；查已装插件用 hiro plugins list",
         ),
         Arg("--sources", "这一局用的数据来源插件 id，逗号分隔（覆盖 strategy.json 的 sources）"),
         Arg(
