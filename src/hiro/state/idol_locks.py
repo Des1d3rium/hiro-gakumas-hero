@@ -7,12 +7,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
+import os
 import time
 from pathlib import Path
 
 TTL_DAYS = 3
 FILE = "idol-locks.json"
+FUTURE_SLACK_S = 60  # 时间戳比现在晚多少秒以内算时钟误差；再晚按坏记录处理
 
 
 def path(home: Path | None = None) -> Path:
@@ -28,6 +32,11 @@ def card_key(idol: str) -> str:
     return idol.replace("i_card-skin-", "i_card-", 1)
 
 
+def key(idol: str, scope: str) -> str:
+    """文件里的键：card_key(idol)|scope。"""
+    return f"{card_key(idol)}|{scope}"
+
+
 def _load(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -36,24 +45,54 @@ def _load(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _write_atomic(p: Path, data: dict) -> None:
+    """同目录临时文件 + os.replace（同 master_update._write_json_atomic；那边要拉进模拟器，这里只要几行所以不引）。
+    临时文件名带 pid，开局命令和别的进程同时写也不会写到同一个临时文件。写不成功不留临时文件、不动原文件。"""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def record(idol: str, scope: str, *, home: Path | None = None, now: float | None = None) -> None:
     p = path(home)
     data = _load(p)
-    data[f"{card_key(idol)}|{scope}"] = {"at": time.time() if now is None else now}
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    except OSError:
-        pass  # 记不下来不影响停机本身
+    data[key(idol, scope)] = {"at": time.time() if now is None else now}
+    with contextlib.suppress(OSError):  # 记不下来不影响停机本身
+        _write_atomic(p, data)
+
+
+def clear(idol: str, scope: str, *, home: Path | None = None) -> None:
+    """删掉这条记录（第 1 步认到第 2 步：卡其实能选，记录作废）。没有这条就不写文件。"""
+    p = path(home)
+    data = _load(p)
+    if data.pop(key(idol, scope), None) is None:
+        return
+    with contextlib.suppress(OSError):
+        _write_atomic(p, data)
 
 
 def locked(idol: str, scope: str, *, home: Path | None = None, now: float | None = None) -> float | None:
-    """TTL_DAYS 天内记过锁着：返回记下的时刻；否则 None。"""
-    row = _load(path(home)).get(f"{card_key(idol)}|{scope}")
-    if not isinstance(row, dict) or not isinstance(row.get("at"), (int, float)):
+    """TTL_DAYS 天内记过锁着：返回记下的时刻；过期、时间戳是未来（超过 60 秒）、不是有限数字都按没有记录。"""
+    row = _load(path(home)).get(key(idol, scope))
+    if not isinstance(row, dict):
         return None
-    t = float(row["at"])
-    return t if (time.time() if now is None else now) - t < TTL_DAYS * 86400 else None
+    raw = row.get("at")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        t = float(raw)
+    except (OverflowError, ValueError):
+        return None
+    if not math.isfinite(t):
+        return None
+    cur = time.time() if now is None else now
+    age = cur - t  # 负数：记录时间在未来
+    return t if -FUTURE_SLACK_S <= age < TTL_DAYS * 86400 else None
 
 
 def scope_for(mode: str, difficulty: str | None) -> str | None:

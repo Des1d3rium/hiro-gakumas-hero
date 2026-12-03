@@ -329,6 +329,10 @@ def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
             nav.find(f, "Produce.TextStepIndicator2") is not None
             or nav.find(f, "Produce.TextStepIndicator4Or2") is not None
         ):
+            if scope:  # N197：能进第 2 步说明卡没锁（玩家解锁了），旧记录作废
+                from hiro.state import idol_locks
+
+                idol_locks.clear(skin_id, scope)
             return True
         if _is_idol_switch(f):
             if (b := _idol_switch_keep(f)) is None:

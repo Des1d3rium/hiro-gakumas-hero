@@ -155,6 +155,9 @@ def _stop(why: str, code: int) -> int:
     return code
 
 
+IGNORE_ENV = "HIRO_IGNORE_IDOL_LOCKS"
+
+
 def _flag(argv: list[str], name: str) -> str | None:
     """开局命令里 --name 的值（--name v 或 --name=v）；没有 None。"""
     for i, a in enumerate(argv):
@@ -171,6 +174,8 @@ def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> s
 
     from hiro.state import idol_locks
 
+    if os.environ.get(IGNORE_ENV) == "1":
+        return None
     idol = _flag(inner, "--idol")
     scope = idol_locks.scope_for(mode, _flag(inner, "--difficulty"))
     if not idol or not scope:
@@ -178,10 +183,14 @@ def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> s
     at = idol_locks.locked(idol, scope, home=home)
     if at is None:
         return None
-    when = time.strftime("%m-%d %H:%M", time.localtime(at))
+    try:
+        when = time.strftime("%m-%d %H:%M", time.localtime(at))
+    except (OverflowError, OSError, ValueError):
+        when = "时间不明"
     return (
-        f"{idol} 在这个模式（{scope}）里是锁着的（{when} 开局第 1 步「次へ」是灰的），{idol_locks.TTL_DAYS} 天内不再试；"
-        f"请换一张偶像卡。已经解锁的话删掉 {idol_locks.path(home)} 里这一条再开"
+        f"{idol} 在这个模式（{scope}）里是锁着的（记录键 {idol_locks.key(idol, scope)}，{when} 开局第 1 步「次へ」是灰的），"
+        f"{idol_locks.TTL_DAYS} 天内不再试；请换一张偶像卡。玩家已经解锁的话有两种办法：设环境变量 {IGNORE_ENV}=1 重新开一次"
+        f"（只跳过这道检查，真锁着的话第 1 步还会停并重新记下），或者删掉 {idol_locks.path(home)} 里「{idol_locks.key(idol, scope)}」这一条"
     )
 
 
