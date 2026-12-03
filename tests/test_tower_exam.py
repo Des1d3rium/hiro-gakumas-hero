@@ -22,16 +22,31 @@ def _img(name):
     ("exam-rank4-mac15.jpg", 4, [None, 67840, 42137, 34368, 23709, 23545]),
     ("exam-rank5-mac15.jpg", 5, [34849, 26793, 11491, 9557, 5015, 4815]),
     ("exam-rank1-start-mac15.jpg", 1, [0, 0, 0, 0, 0, 0]),
+    # N183（12-03 Mac 第 40 张花海咲季 23 层）：自己那列是红底，只能靠白框；舞台蓝光让 3rd 那列青色比例到 0.15–0.18，
+    # 原来青色先判 → 认成第 3，分数读成 2nd / 3rd 两个数拼起来（582,675,553 / 652,181,277），考试分数从此卡住
+    ("exam-rank6-red-mac-20261203.jpg", 6, [86194, 58267, 55536, 21108, 10492, 0]),
+    ("exam-rank6-red-stagecyan-mac-20261203.jpg", 6, [113725, 112414, 69389, 34050, 22755, 0]),
 ])  # fmt: skip
 def test_read_tower_ranking(name, rank, scores):
     from hiro.vision import hif, tower
 
     img = _img(name)
-    assert tower.is_tower_exam(img) and not hif.is_hif_exam(img)
+    if "red" not in name:  # 判页只认青色底（初 LEGEND 不能被判成偶像之路）；红底那列走 HIF_EXAM，只验读分
+        assert tower.is_tower_exam(img) and not hif.is_hif_exam(img)
     t = tower.read_tower_ranking(img)
     assert t["my_rank"] == rank and t["scores"] == scores and t["my_score"] == scores[rank - 1]
     r = hif.read_ranking(img)  # read_hif_exam 走的入口：分数取名次条，不取中间的加分动画
     assert r["my_rank_index"] == rank and r["my_score"] == scores[rank - 1]
+
+
+def test_stage_cyan_does_not_beat_white_frame():
+    """N183：另一帧（第 2 场景光）同样只看白框认成第 6，不读出 9 位数。"""
+    from hiro.vision import hif, tower
+
+    img = _img("exam-rank6-red-stagecyan2-mac-20261203.jpg")
+    t = tower.read_tower_ranking(img)
+    assert t["my_rank"] == 6 and t["my_score"] == 0
+    assert hif.read_ranking(img)["my_score"] == 0
 
 
 def test_layout_is_right_aligned_with_divider():
