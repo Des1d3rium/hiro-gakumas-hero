@@ -92,20 +92,27 @@ def run(rt) -> dict:
 def read_unlocks_safe(dev, *, go_home) -> dict:
     """首页 → 编成菜单 → 看切替框里哪些模式开放 → 回首页（低等级账号设计 4.1）。读不出来返回 {}，不让读首页数值失败。
     dev 是设备（screenshot / tap / swipe）；go_home() 回首页（出错也回）。"""
+    from hiro.loop.errors import ResumeBlocked
     from hiro.produce import formation_menu as fm
 
     try:
         menu = fm.Menu(fm.tool_device(dev) if hasattr(dev, "screenshot") else dev)
         menu.open()
         return {"modes": menu.read_unlocks()}
+    except ResumeBlocked:
+        go_home = None  # 危险弹窗等停机信号（#371 CodeRabbit）：不吞、不回首页，画面留给人看
+        raise
     except Exception as e:  # noqa: BLE001  开放情况只是提示：读不到就全当不知道，运行中再兜底
         logger.warning("没读出开放情况（%s），先全当不知道", e)
         return {}
     finally:
-        try:
-            go_home()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("读完开放情况回首页失败：%s", e)
+        if go_home is not None:
+            try:
+                go_home()
+            except ResumeBlocked:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.warning("读完开放情况回首页失败：%s", e)
 
 
 def main(argv: list[str] | None = None) -> int:

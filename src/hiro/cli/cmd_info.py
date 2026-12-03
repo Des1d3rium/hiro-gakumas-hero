@@ -157,9 +157,8 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
         for x in inv.get("skipped") or []:
             # 模式没解锁的片（低等级账号设计 5.1）：这个模式还玩不了，不会有它的回忆，记成全读、0 份，
             # 覆盖率、出方案、开局补扫才不会一直当它「没扫过」（终审 Important 2）
-            st.save_slice(
-                x["key"], [], mode="full", complete=True, context=inv.get("context"), scanned_at=inv.get("scanned_at")
-            )
+            ctx = {**(inv.get("context") or {}), "locked_skip": True}  # 模式解锁时据此清掉（#371 CodeRabbit）
+            st.save_slice(x["key"], [], mode="full", complete=True, context=ctx, scanned_at=inv.get("scanned_at"))
         return {
             "kind": kind,
             "slices": sum(not x.get("rejected") for x in inv["slices"]),

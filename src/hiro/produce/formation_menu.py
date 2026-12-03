@@ -490,6 +490,12 @@ class Menu:
         self.dev.snap(img, "switch-dialog-missing")  # 原来不存帧：报错说的 calib 目录是空的
         raise FormationWriteError(f"点了プロデュース切替 {tapped} 次，没看到切替框")
 
+    def close_leftover_dialog(self) -> None:
+        """切模式出错后切替框可能还开着（认不出 / 等超时，#371 CodeRabbit）：底部看得到「決定」就点「キャンセル」关掉（只点キャンセル）。"""
+        texts = _texts(self.dev.shoot(), self.dev.ocr)
+        if _find(texts, "決定", y_min=1100) is not None:
+            self._cancel_switch(texts)
+
     def _cancel_switch(self, texts) -> None:
         """切替框点「キャンセル」退回菜单（不点決定）。"""
         cancel = _find(texts, "キャンセル", y_min=1100)
@@ -818,6 +824,7 @@ def open_picker(
             logger.info(
                 "编成菜单：空编成 %s %s 号切不过去（%s），从当前编成进", MODE_NAMES.get(t_mode, t_mode), t_set, e
             )
+            menu.close_leftover_dialog()
             now = menu.ensure_tab(kind)
             if (now.get("mode"), now.get("number")) != (
                 where["mode"],

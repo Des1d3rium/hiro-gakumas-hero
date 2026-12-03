@@ -821,3 +821,18 @@ def test_open_picker_locked_empty_set_mode_falls_back_to_current(game, monkeypat
     assert (g.mode, g.number, g.where) == ("hajime", 10, "picker")
     assert got["used"] is None and got["used_mode"] is None and got["empty"] is False
     assert rec == [("modes.hif", "locked")]
+
+
+def test_open_picker_closes_leftover_switch_dialog_before_falling_back(game, monkeypatch):
+    """#371 CodeRabbit：切空编成时切替框开着却等不到（_open_switch 超时）：先点キャンセル关掉，再从当前编成进。"""
+    g, dev = game
+    g.mode, g.tab, g.number = "hajime", "memory", 10
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: [{"empty": False}] * 4)
+
+    def stuck(self, m):
+        self.dev.click(*m["buttons"]["switch"])  # 框其实出来了，但没认出来
+        raise FormationWriteError("点了プロデュース切替 3 次，没看到切替框")
+
+    monkeypatch.setattr(fm.Menu, "_open_switch", stuck)
+    got = fm.open_picker(dev, "memory", ready=lambda img: img["where"] == "picker", use_set=lambda mode: ("nia", 3))
+    assert (g.mode, g.number, g.where) == ("hajime", 10, "picker") and got["used"] is None

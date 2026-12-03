@@ -71,3 +71,22 @@ def test_main_reads_unlocks_through_guarded_device(tmp_path, monkeypatch):
     monkeypatch.setattr(account_scan, "read_unlocks_safe", lambda dev, go_home: seen.append(dev) or {})
     assert account_scan.main(["--out", str(tmp_path / "o.json")]) == 0
     assert seen == [guarded] and raw is not guarded
+
+
+def test_read_unlocks_safe_reraises_stop_signal_without_going_home(monkeypatch):
+    """#371 CodeRabbit：危险弹窗等停机信号（ResumeBlocked）不能吞掉，也不回首页，画面留给人看。"""
+    from hiro.daily import account_scan
+    from hiro.loop.errors import ResumeBlocked
+    from hiro.produce import formation_menu as fm
+
+    import pytest
+
+    class Stop:
+        def __init__(self, dev):
+            raise ResumeBlocked("危险弹窗")
+
+    monkeypatch.setattr(fm, "Menu", Stop)
+    homes = []
+    with pytest.raises(ResumeBlocked):
+        account_scan.read_unlocks_safe(object(), go_home=lambda: homes.append(1))
+    assert homes == []

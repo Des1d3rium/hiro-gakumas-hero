@@ -70,3 +70,16 @@ def test_load_never_raises(monkeypatch):
     monkeypatch.setattr(unlocks, "_open_store", boom)
     assert unlocks.load() == {"modes": {}, "features": {}}
     unlocks.record("modes.hif", "locked", "x")  # 回写失败只记日志
+
+
+def test_unlocking_a_mode_clears_its_locked_skip_slices(store):
+    """#371 CodeRabbit：模式解锁后，之前因锁住跳过（记成全读 0 份）的回忆片要重新算「没扫过」。"""
+    store.switch_account("AAA")
+    store.save_unlocks({"modes": {"hif": {"state": "locked", "hint": "x"}}})
+    store.save_slice(
+        "common:hif", [], mode="full", complete=True, context={"locked_skip": True}, scanned_at="2026-12-04 00:00:00"
+    )
+    store.save_slice("common:nia", [], mode="full", complete=True, context={}, scanned_at="2026-12-04 00:00:00")
+    store.save_unlocks({"modes": {"hif": {"state": "open", "hint": None}}})
+    cov = store.slice_coverage()
+    assert "common:hif" not in cov and "common:nia" in cov

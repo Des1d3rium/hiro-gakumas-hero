@@ -342,3 +342,4 @@ def test_import_records_locked_slices_as_complete_empty(tmp_path, monkeypatch):
     assert got["skipped"] == ["sense:hif"]
     cov = open_store().slice_coverage()
     assert cov["sense:hif"]["complete"] and cov["sense:hif"]["mode"] == "full"
+    assert cov["sense:hif"]["context"].get("locked_skip") is True  # 模式解锁时据此清掉

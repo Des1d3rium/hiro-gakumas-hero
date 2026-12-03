@@ -44,6 +44,13 @@ def run(job_dir: Path, only: list[str] | None, *, runner=None, importer=None) ->
             continue
         failed.append(label)
         first = first or rc
+        if kind == "account":
+            # 没认出账号：后面的库存会记到上一个账号名下（#371 CodeRabbit），后面各步跳过、不入库
+            left = [lb for k2, _j, lb in steps if k2 != "account"]
+            if left:
+                skipped.append(f"没认出账号，{'、'.join(left)}没做（免得记到别的账号）")
+            print(f"一键全收集：第 {i} 步（{label}）没认出账号，后面的步骤不做，免得记到别的账号", flush=True)
+            break
         if rc == KEEP_SCENE_EXIT:
             print(f"一键全收集：第 {i} 步（{label}）要保留现场，后面的步骤不做了", flush=True)
             break

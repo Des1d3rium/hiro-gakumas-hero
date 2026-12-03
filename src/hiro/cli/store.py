@@ -187,9 +187,22 @@ class Store:
         """按 hiro.state.unlocks.merge 合并进当前账号的档案，记读取时间；返回合并后的档案。"""
         from hiro.state import unlocks as u
 
-        arch = u.merge(self.unlocks(), partial)
+        old = self.unlocks()
+        arch = u.merge(old, partial)
         arch["checked_at"] = now()
+        opened = [
+            m
+            for m in arch["modes"]
+            if u.state_of(old, f"modes.{m}") == u.LOCKED and u.state_of(arch, f"modes.{m}") == u.OPEN
+        ]
         with self.db:
+            for m in opened:  # 模式刚解锁：之前因锁住跳过（记成全读 0 份）的片重新算没扫过（#371 CodeRabbit）
+                for sl, ctx in self.db.execute(
+                    "SELECT slice, context FROM slice_coverage WHERE account=? AND slice LIKE ?",
+                    (self._acc(), f"%:{m}"),
+                ).fetchall():
+                    if json.loads(ctx or "{}").get("locked_skip"):
+                        self.db.execute("DELETE FROM slice_coverage WHERE account=? AND slice=?", (self._acc(), sl))
             self.db.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                 (self._unlocks_key(), json.dumps(arch, ensure_ascii=False)),

@@ -264,3 +264,11 @@ def test_formation_step_with_nothing_read_does_not_overwrite_snapshot(tmp_path, 
                            importer=lambda kind, inv, source: imported.append(kind) or {"count": 0}) == 0  # fmt: skip
     assert imported == []
     assert "编成：跳过（编成菜单进不去）" in capsys.readouterr().out
+
+
+def test_account_step_failure_skips_later_steps(tmp_path, capsys):
+    """#371 CodeRabbit：首页数值（认账号）失败，后面的库存不能写进上一个账号：后面各步跳过、不入库。"""
+    calls, imported, runner, importer = _fake(fail_at=1)
+    assert collect_all.run(tmp_path, None, runner=runner, importer=importer) != 0
+    assert len(calls) == 1 and imported == []
+    assert "没认出账号" in capsys.readouterr().out
