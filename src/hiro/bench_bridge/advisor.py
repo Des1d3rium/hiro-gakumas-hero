@@ -482,6 +482,16 @@ def stage_round(family: str, stage: str | None) -> str | None:
     return None
 
 
+START_FAILURES: list[str] = []  # 这个进程里出牌搜索开局失败的场次（N196：任务结束时再列一遍）
+
+
+def announce_start_failure(label: str, algo: str, why: str) -> None:
+    """出牌搜索开局失败、这一场退回 uinet：打一行显眼的提示（进任务日志、驾驶舱看得到），记下来任务结束时再列（N196）。"""
+    line = f"{label}：{algo} 开局失败，这一场出牌改用 uinet（{why}）"
+    START_FAILURES.append(line)
+    print(f"⚠ {line}", flush=True)
+
+
 class _Waiting(Exception):
     """实机拼编成还在等（倍率没读到）：这一步用 H.I.F 的算法，不算搜索开局失败。"""
 
@@ -1244,6 +1254,8 @@ class BenchAdvisor:
                 ):  # 开局失败 / 搜索自己判定这一场的模型不可信：整场 uinet
                     what = "开局失败" if not self.began else "不可信"
                     self.round_algo, self.round_note = self.algo, f"{self.round_name} {what}（{why}）"
+                    if not self.began:
+                        announce_start_failure(self.label or "考试", self.round_name, why)
                     self.round_name = algo_spec().split(":")[0]
                 else:
                     step_note = f"{self.round_name} 这一步搜不了（{why}）"
