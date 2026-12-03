@@ -389,6 +389,10 @@ def nia_core(scenario_mode: str):
             n = self.exam_count
             self.exam_count += 1
             type(self).exams_done = self.exam_count
+            if (again := getattr(self, "_retry_label", None)) is not None:
+                # 再挑戦同一场：沿用这一场的完整标签（含 #audition-N，下游按档位取试镜基准；CodeRabbit #327）
+                self._retry_label = None
+                return again
             if self.nia_stage is None and self.next_exam_file is not None and self.next_exam_file.exists():
                 import json
 
@@ -407,6 +411,86 @@ def nia_core(scenario_mode: str):
                 label = f"{label}#audition-{self.nia_audition_number}"
                 self.nia_audition_number = None
             return label
+
+        def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
+            """试镜结算：H.I.F 版式的结算页交回 HifCore；N.I.A 的「合格 / 不合格」名次页（同初，1st / 2nd + Pt）按 hajime.exam_rank 读，
+            记 HIF_EXAM_RESULT（my_score / rank / passed）。N176 / N175（12-03 Mac 倉本千奈 N.I.A PRO）：原来只认 H.I.F 版式，
+            这页等 10 s 就走——结算分没进 trace（报告写成考试最后一步的分），再挑戦也没走到。
+            不合格时有免费再挑戦就用（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。只用免费次数，不碰再挑戦券 / ジュエル。"""
+            import hiro.produce.hif as hifmod
+            import hiro.vision.hajime as hv
+            from hiro.vision.hif import is_hif_result
+
+            deadline = time.monotonic() + timeout
+            while True:
+                img = hifmod.device.screenshot()
+                if is_hif_result(img):
+                    return super()._retry_if_failed(label, timeout=timeout)
+                res = hv.exam_rank(img)
+                if res is not None or time.monotonic() >= deadline:
+                    break
+                hifmod.sleep(0.5)
+            if res is None:
+                return False
+            sess, rec = self.s, self.rec
+            assert sess is not None and rec is not None  # 跑局时都在（HifCore.__init__）
+            passed = not res.get("failed") and res.get("rank") == 1
+            rec.log("exam_result", image=img, exam=label, result={**res, "passed": passed})
+            sess.observe(scene="HIF_EXAM_RESULT", img=img, fields={"my_score": res.get("score"), "rank": res.get("rank"),
+                                                                      "passed": passed, "retry": res.get("retry")})  # fmt: skip
+            logger.info(
+                "%s 结算：第 %s 名（%s Pt），%s",
+                label,
+                res.get("rank"),
+                res.get("score"),
+                "合格" if passed else "不合格",
+            )
+            if passed:
+                return False
+            retry = res.get("retry") or {}
+            if not (retry.get("free") and retry.get("left")):
+                return False
+            # 用户 12-03：N.I.A 不合格有免费再挑戦就用（同 H.I.F 11-01 的授权）；HIRO_NIA_RETRY=0 关
+            if os.environ.get("HIRO_NIA_RETRY", "1").strip().lower() in ("0", "false", "off"):
+                sess.note(f"{label} 不合格（{res.get('score')} Pt），有免费再挑戦，HIRO_NIA_RETRY=0，不用")
+                return False
+            from hiro.produce.ops import button_text
+            from hiro.vision.ocr import screen_texts
+
+            texts = screen_texts(img)
+            btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
+            if btn is None:
+                return False
+            from hiro.runtime import retry_handoff
+
+            handoff_on = retry_handoff.enabled()
+            if self._handoff_retry(label):
+                # HIRO_RETRY_HANDOFF=1：再挑戦交给人（同 H.I.F）；交回时还在考试里 = 人点了再挑戦，同一场重开
+                if self._handoff_in_exam:
+                    self._retry_label = label  # 场次已由 _handoff_retry 减回、标了 exam_restarted
+                return self._handoff_in_exam
+            if handoff_on:
+                # 交给人后超时交回程序：画面可能早就变了（人打过一次、又是新结果），按交回时的画面重新确认还是免费再挑戦（CodeRabbit #327）
+                img = hifmod.device.screenshot()
+                now = hv.exam_rank(img)
+                again = (now or {}).get("retry") or {}
+                if now is None or not now.get("failed") or not (again.get("free") and again.get("left")):
+                    return False
+                texts = screen_texts(img)
+                btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
+                if btn is None:
+                    return False
+            kind = self._click_retry(label, btn, texts, free_only=True)  # 用户 12-03 只授权免费次数，不用再挑戦券
+            if kind is None or not self._retry_took_effect(label):
+                return False
+            logger.info("%s 不合格（%s Pt），使用再挑戦（%s）", label, res.get("score"), kind)
+            sess.note(f"{label} 不合格（{res.get('score')} Pt），使用再挑戦（{kind}）")
+            self.exam_restarted = True
+            self._retry_label = label  # 重进同一场时沿用这个标签（_battle_label）
+            self.exam_count -= 1
+            type(self).exams_done = self.exam_count
+            rec.log("exam_retry", exam=label, retry_kind=kind)
+            return True
 
     NiaSampleCore.__name__ = NiaSampleCore.__qualname__ = "NiaSampleCore"
     return NiaSampleCore
