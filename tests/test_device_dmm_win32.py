@@ -394,23 +394,44 @@ def test_fake_without_cover_api_is_not_checked():
     device(api).connect()
 
 
-def test_game_left_topmost_is_demoted_on_next_input():
-    """上次取消置顶没做成、游戏一直置顶：下一次点之前先取消（CodeRabbit #336）。"""
+def test_only_our_own_stranded_topmost_is_demoted():
+    """只补自己留下的置顶：我们提过 Z 序、取消没做成时下一次补上；用户自己设的置顶（我们没提过）不动（CodeRabbit #336）。"""
     api = CoveredWin32()
-    api.covered = False
-    api.topmost, api.demotes = True, 0
+    api.topmost, api.demotes, api.demote_works = False, 0, False
 
-    def is_topmost(hwnd):
-        return api.topmost
+    def raise_no_activate(hwnd):
+        api.raises += 1
+        api.covered = False
+        api.topmost = not api.demote_works  # 取消置顶没做成：留着置顶
 
     def demote(hwnd):
         api.demotes += 1
         api.topmost = False
 
-    api.is_topmost, api.demote = is_topmost, demote
+    api.raise_no_activate, api.is_topmost, api.demote = raise_no_activate, (lambda h: api.topmost), demote
+    dev = device(api)
+    dev.connect()
+    dev.tap(360, 640)  # 提了 Z 序，置顶没取消掉
+    assert api.raises == 1 and api.topmost
+    dev.tap(360, 640)  # 下一次先补上
+    assert api.demotes == 1 and not api.topmost
+
+    user = CoveredWin32()
+    user.covered, user.topmost = False, True  # 用户自己设的置顶，我们没提过
+    user.is_topmost, user.demote = (lambda h: user.topmost), (lambda h: setattr(user, "topmost", False))
+    d2 = device(user)
+    d2.connect()
+    d2.tap(360, 640)
+    assert user.topmost  # 不动
+
+
+def test_realigns_after_raise():
+    """提 Z 序时等了一下：按下前重新对齐一次（光标可能动了），点击照常落在目标上。"""
+    api = CoveredWin32()
+    moves = []
+    orig = api.move_window
+    api.move_window = lambda h, x, y, w, hh: (moves.append((x, y)), orig(h, x, y, w, hh))
     dev = device(api)
     dev.connect()
     dev.tap(360, 640)
-    assert api.demotes == 1 and not api.topmost
-    dev.tap(360, 640)
-    assert api.demotes == 1
+    assert len(moves) >= 2  # 对齐两次

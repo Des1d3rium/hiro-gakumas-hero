@@ -274,6 +274,9 @@ class DmmWin32Device:
         self.screen = LogicalScreen()
         self._fg_warned_at: float | None = None
         self._cover_warned_at: float | None = None
+        self._promoted = (
+            False  # 我们设过置顶、还没确认取消（只补自己留下的置顶，不动用户 / 别的程序设的，CodeRabbit #336）
+        )
 
     @property
     def orientation(self) -> str:
@@ -339,30 +342,38 @@ class DmmWin32Device:
             "点一下任务栏里的游戏把它切到前台，通常就能恢复"
         )
 
-    def _uncover(self, hwnd: int) -> None:
+    def _uncover(self, hwnd: int) -> bool:
         """游戏被初星助手窗口盖住就把游戏在 Z 序上提到上面（不激活）；提不上去记警告（每 COVER_WARN_EVERY_S 秒最多一条），照常点。
-        不替用户改助手窗口大小、不动光标（N189）。接口没有 covering_helper（测试替身）就不查。"""
+        不替用户改助手窗口大小、不动光标（N189）。接口没有 covering_helper（测试替身）就不查。
+        返回这次有没有动过 Z 序 / 等过：动过的话调用方要重新对齐光标下的点（等的那一下光标可能挪了，CodeRabbit #336）。"""
         a = self.api()
         topmost, demote = getattr(a, "is_topmost", None), getattr(a, "demote", None)
-        if topmost is not None and demote is not None and topmost(hwnd):
-            demote(hwnd)  # 上次取消置顶没做成，游戏一直置顶：补上（CodeRabbit #336）
-            logger.info("游戏窗口还带着置顶，已取消")
+        if self._promoted and topmost is not None and demote is not None:
+            if topmost(hwnd):
+                demote(hwnd)  # 上次我们设的置顶没取消掉：补上（只补自己留下的）
+                logger.info("游戏窗口还带着我们设的置顶，已取消")
+            else:
+                self._promoted = False
         covering = getattr(a, "covering_helper", None)
         if covering is None or covering(hwnd) is None:
-            return
+            return False
         raise_ = getattr(a, "raise_no_activate", None)
         if raise_ is not None:
+            self._promoted = True
             raise_(hwnd)
             self._sleep(0.05)  # Z 序改动是异步投递的：等一下再核对
+            if topmost is not None and not topmost(hwnd):
+                self._promoted = False
             if covering(hwnd) is None:
                 logger.info("初星助手窗口盖住了游戏，已把游戏提到上面（没有激活游戏）")
-                return
+                return True
         now = time.monotonic()
         if self._cover_warned_at is None or now - self._cover_warned_at >= COVER_WARN_EVERY_S:
             self._cover_warned_at = now
             logger.warning(
                 "初星助手窗口盖住了游戏：游戏被盖住时可能卡成「未响应」。请把初星助手缩小或挪开，别盖住游戏窗口（程序不会替你改窗口大小）"
             )
+        return raise_ is not None
 
     def _leave_foreground(self, hwnd: int) -> None:
         """游戏是前台活动窗口就先把焦点交出去（N185）；交不出去记警告（每 FOREGROUND_WARN_EVERY_S 秒最多一条），照常点。
@@ -502,7 +513,8 @@ class DmmWin32Device:
             a.post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
             self._wait_cursor_idle()
             self._align(hwnd, nx, ny)
-            self._uncover(hwnd)  # 挪完位置再看有没有被助手盖住（盖不盖取决于挪到哪）
+            if self._uncover(hwnd):  # 挪完位置再看有没有被助手盖住（盖不盖取决于挪到哪）
+                self._align(hwnd, nx, ny)  # 提 Z 序时等了一下：光标可能动了，按下前重新对齐
             a.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, _lparam(nx, ny))
             a.post(hwnd, WM_LBUTTONUP, 0, _lparam(nx, ny))
 
@@ -518,7 +530,8 @@ class DmmWin32Device:
             a.post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
             self._wait_cursor_idle()
             self._align(hwnd, a1, b1)
-            self._uncover(hwnd)
+            if self._uncover(hwnd):
+                self._align(hwnd, a1, b1)
             a.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, _lparam(a1, b1))
             steps = max(2, int(duration * SWIPE_FPS))
             for i in range(1, steps + 1):
