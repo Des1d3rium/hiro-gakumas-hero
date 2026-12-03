@@ -181,3 +181,11 @@ def test_jewel_dialog_with_ticket_words_is_cancelled(monkeypatch):
     c, btn, _notes, clicks = _confirm_core(monkeypatch, [frame])
     assert c._click_retry("nia-mid2", btn, [], require_cost=True) is None
     assert (520, 900) not in clicks
+
+
+def test_nia_known_cost_but_no_confirm_button_is_not_success(monkeypatch):
+    """读到要用券，但时限内没找到「決定」：不算再挑戦成功，取消（CodeRabbit #351）。"""
+    frame = [("再挑戦チケットを消費して、試験に再挑戦しますか?", (360, 500)), ("キャンセル", (200, 900))]
+    c, btn, notes, clicks = _confirm_core(monkeypatch, [frame])
+    assert c._click_retry("nia-mid2", btn, [], require_cost=True) is None
+    assert (200, 900) in clicks and any("没找到确认键" in n for n in notes)

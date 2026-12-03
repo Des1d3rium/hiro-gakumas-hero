@@ -2911,13 +2911,16 @@ class HifCore:
             clicks, last = clicks + 1, time.monotonic()
             if clicks > 1:
                 logger.info("%s 再挑戦确认框点了「%s」还在，再点一次（第 %d 次）", label, hit.text.strip(), clicks)
-        if require_cost and dialog_kind is None and not clicks:
+        if require_cost and not clicks:
+            # 一次「決定」都没点到（读不出花费，或读到了但没找到确认键）：不算再挑戦，取消（CodeRabbit #351：原来读到花费就返回
+            # 成功，调用方只看结果页「再挑戦」按钮消失就记成已再挑戦）
             cancel = next((t for t in screen_texts(device.screenshot()) if "キャンセル" in t.text), None)
             if cancel is not None:
                 device.click(*cancel.rect.center)
+            why = "读不出要用免费还是券" if dialog_kind is None else "没找到确认键"
             if self.s is not None:
-                self.s.note(f"{label} 再挑戦确认框读不出要用免费还是券：已取消、没再挑戦（不确定时不点，防花ジュエル）")
-            logger.warning("%s 再挑戦确认框读不出花费，已取消", label)
+                self.s.note(f"{label} 再挑戦确认框{why}：已取消、没再挑戦（不确定时不点，防花ジュエル）")
+            logger.warning("%s 再挑戦确认框%s，已取消", label, why)
             return None
         kind = kind or "free"
         type(self).retries_used[kind] = type(self).retries_used.get(kind, 0) + 1
