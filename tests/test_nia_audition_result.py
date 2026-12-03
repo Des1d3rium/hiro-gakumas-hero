@@ -2,7 +2,7 @@
 +「本日あと1回無料 再挑戦」/「次へ」）。N.I.A 用 HifCore 的 _retry_if_failed，只认 H.I.F 版式的结算页（is_hif_result），这页认不出、
 等 10 s 直接走：结算分没进 trace（报告写成考试最后一步的 19,058），再挑戦那一步也没走到。
 认不出 H.I.F 版式时按初的名次页（hajime.exam_rank）读：记 HIF_EXAM_RESULT（my_score / rank / passed）。
-免费再挑戦：开关 HIRO_NIA_RETRY（缺省关，等用户定），开了才点。实机帧真跑 OCR。"""
+免费再挑戦：用户 12-03 定为有就用（HIRO_NIA_RETRY=0 关）。实机帧真跑 OCR。"""
 
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -31,8 +31,8 @@ def _core(monkeypatch):
     return core, obs, logs, notes
 
 
-def test_records_settled_score_and_does_not_retry_by_default(monkeypatch):
-    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
+def test_records_settled_score_and_no_retry_when_switched_off(monkeypatch):
+    monkeypatch.setenv("HIRO_NIA_RETRY", "0")
     core, obs, logs, notes = _core(monkeypatch)
     clicked = []
     core._click_retry = lambda *a, **k: clicked.append(a) or "free"
@@ -44,8 +44,9 @@ def test_records_settled_score_and_does_not_retry_by_default(monkeypatch):
     assert any("免费再挑戦" in n for n in notes)  # 记一句有免费再挑戦但没用
 
 
-def test_retry_when_switch_on(monkeypatch):
-    monkeypatch.setenv("HIRO_NIA_RETRY", "1")
+def test_retry_by_default(monkeypatch):
+    """用户 12-03：N.I.A 不合格有免费再挑戦就用（缺省开）。"""
+    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
     core, _obs, _logs, _notes = _core(monkeypatch)
     core._click_retry = lambda label, btn, texts: "free"
     core._retry_took_effect = lambda label: True

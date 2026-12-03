@@ -412,7 +412,7 @@ def nia_core(scenario_mode: str):
             """试镜结算：H.I.F 版式的结算页交回 HifCore；N.I.A 的「合格 / 不合格」名次页（同初，1st / 2nd + Pt）按 hajime.exam_rank 读，
             记 HIF_EXAM_RESULT（my_score / rank / passed）。N176 / N175（12-03 Mac 倉本千奈 N.I.A PRO）：原来只认 H.I.F 版式，
             这页等 10 s 就走——结算分没进 trace（报告写成考试最后一步的分），再挑戦也没走到。
-            不合格时的免费再挑戦：HIRO_NIA_RETRY=1 才点（缺省关，等用户定）；没开就记一句。"""
+            不合格时有免费再挑戦就用（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。只用免费次数，不碰再挑戦券 / ジュエル。"""
             import hiro.produce.hif as hifmod
             import hiro.vision.hajime as hv
             from hiro.vision.hif import is_hif_result
@@ -446,8 +446,9 @@ def nia_core(scenario_mode: str):
             retry = res.get("retry") or {}
             if not (retry.get("free") and retry.get("left")):
                 return False
-            if os.environ.get("HIRO_NIA_RETRY", "").strip() not in ("1", "true", "on"):
-                sess.note(f"{label} 不合格（{res.get('score')} Pt），有免费再挑戦，开关 HIRO_NIA_RETRY 没开，不用")
+            # 用户 12-03：N.I.A 不合格有免费再挑戦就用（同 H.I.F 11-01 的授权）；HIRO_NIA_RETRY=0 关
+            if os.environ.get("HIRO_NIA_RETRY", "1").strip().lower() in ("0", "false", "off"):
+                sess.note(f"{label} 不合格（{res.get('score')} Pt），有免费再挑戦，HIRO_NIA_RETRY=0，不用")
                 return False
             from hiro.produce.ops import button_text
             from hiro.vision.ocr import screen_texts
