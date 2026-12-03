@@ -18,16 +18,17 @@ import (
 
 // regSlot 是编成登记里的一个号。
 type regSlot struct {
-	Set       int      `json:"set"`
-	State     string   `json:"state"` // program / renamed / user / empty / unknown
-	Name      *string  `json:"name"`
-	GameName  *string  `json:"game_name"`
-	IdolName  string   `json:"idol_name"`
-	MainAttr  string   `json:"main_attr"`
-	Cards     []string `json:"cards"`
-	Filled    *int     `json:"filled"`
-	WrittenAt string   `json:"written_at"`
-	SeenAt    string   `json:"seen_at"`
+	Set        int      `json:"set"`
+	State      string   `json:"state"` // program / renamed / user / empty / unknown
+	Name       *string  `json:"name"`
+	GameName   *string  `json:"game_name"`
+	IdolName   string   `json:"idol_name"`
+	IdolCardID string   `json:"idol_card_id"`
+	MainAttr   string   `json:"main_attr"`
+	Cards      []string `json:"cards"`
+	Filled     *int     `json:"filled"`
+	WrittenAt  string   `json:"written_at"`
+	SeenAt     string   `json:"seen_at"`
 }
 
 type regSlots struct {

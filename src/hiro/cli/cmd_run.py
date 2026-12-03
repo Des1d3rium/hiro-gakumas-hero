@@ -86,7 +86,9 @@ def _precheck(a: dict) -> None:
             what = [
                 w.strip() for w in (a.get("what") or "support,memory").split(",") if w.strip() in ("support", "memory")
             ]
-            _check_plan_sets(plan, what, ((plan.get("idol") or {}).get("idol_card_id") or ""))
+            _check_plan_sets(
+                plan, what, ((plan.get("idol") or {}).get("idol_card_id") or ""), kind=a.get("scenario") or "hif"
+            )
         if a.get("name") and str(a["name"]).lower() != "off":
             from hiro.brain.formation_names import check_name
 
@@ -399,8 +401,8 @@ def _prepare_in_job(a: dict, home: Path, plan: dict, kind: str, todo: list[str],
                     raise CliError(
                         "formations_full",
                         f"{_MODE_NAME.get(kind, kind)}的{label[w]}编成位都满了，没有空着的可以放这套编成方案",
-                        f"选一个可以覆盖的编成位：hiro plan formation --idol {(plan.get('idol') or {}).get('idol_card_id') or '<偶像卡编号>'} "
-                        f"--mode {kind} --support-set <号> --memory-set <号>；或者开局时用 --support-set / --memory-set 直接开游戏里已经编好的",
+                        f"选一个可以覆盖的编成位（不重新选卡）：hiro plan set-slots --mode {kind} --support-set <号> --memory-set <号>；"
+                        "或者开局时用 --support-set / --memory-set 直接开游戏里已经编好的",
                     )
                 picked[w] = blanks[0]
             for w, n in picked.items():
@@ -606,7 +608,7 @@ def _check_plan_sets(plan: dict, what, idol: str = "", kind: str = "", lead: str
     raise CliError(
         "plan_no_set",
         f"{lead}编成方案还没定{names}存进游戏里的哪个编成位，开局时不知道选哪一套",
-        f"重新出方案时带上编成号：hiro plan formation --idol {idol or '<偶像卡编号>'}{f' --mode {kind}' if kind else ''} --support-set <号> --memory-set <号>"
+        f"给方案定编成号（不重新选卡）：hiro plan set-slots --mode {kind or '<模式>'} --support-set <号> --memory-set <号>"
         "（哪些编成位空着用 hiro info formations 看，没读过就先 hiro run start scan-formations）；"
         "或者开局时直接加 --support-set / --memory-set",
     )

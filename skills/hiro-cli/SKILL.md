@@ -71,6 +71,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hiro plan formation --idol <偶像卡编号> [--mode hajime\|nia\|hif] [--support-set N] [--memory-set N] [--main-attr Vo\|Da\|Vi] [--fixed-main] [--sp-main N] [--sp-sub N]` | 按社区规则，用最新的支援卡 / 回忆库存出编成方案：支援卡 5 张 + 租借 1 张、回忆 4 份，每张带理由。给了 `--mode` 且这个模式有排行榜统计时，支援卡按推荐率排、再保证 SP 卡数量（主属性至少 `--sp-main` 张，缺省 2；副属性 `--sp-sub`，缺省 1；全属性 SP 两边都算），并列出「缺的卡」。返回 `report`（给人看的全文）。报 `no_inventory` 时先扫描 |
 | `hiro plan show` | 看现在的方案 |
 | `hiro plan slots --mode hif` | 编成登记：这个模式每个登记过的编成号放的是谁的什么卡、游戏里叫什么、是不是程序写的 |
+| `hiro plan set-slots --mode hif [--support-set N] [--memory-set N]` | 只改当前方案写进第几号编成（1–20），不重新选卡；改了的那样记成「还没写进游戏」。方案不是这个模式的报 `wrong_mode`，没有方案报 `no_plan`。初星助手编成页「写入游戏」前用它 |
 
 方案只存在本机；要写进游戏用下面的 `write-formation` 任务（先 `--dry-run` 看差在哪几格）。开局时程序按方案核对编成，对不上就停。
 
