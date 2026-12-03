@@ -1,6 +1,8 @@
 """DMM 版（Windows）设备：自己调 Win32（不依赖 MaaFramework / KAA）。截图 PrintWindow（缺省，同 KAA）或 GDI，
 点击 / 滑动用「挪窗口让目标点落在光标下 + PostMessage」（同 KAA 的 SendMessageImpl）。系统调用由假的 Win32 接口代替。"""
 
+import time
+
 from hiro.devices.base import DeviceGone, DeviceUnavailable
 from hiro.devices.dmm_win32 import WM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, DmmWin32Device
 
@@ -470,3 +472,72 @@ def test_failed_raise_cools_down_instead_of_retrying_every_click(monkeypatch):
     now[0] += dmm_win32.COVER_WARN_EVERY_S + 1
     dev.tap(360, 640)
     assert api.raises == 2
+
+
+class BlockingWin32(FakeWin32):
+    """capture 卡在游戏窗口线程上（PrintWindow 发 WM_PRINT 等不到回应），直到 release 被 set。"""
+
+    def __init__(self):
+        super().__init__()
+        import threading
+
+        self.block = False
+        self.release = threading.Event()
+        self.started = threading.Event()  # 卡住的那次截图已经开始（测试据此放行，不靠固定延时，CodeRabbit #337）
+
+    def capture(self, hwnd, method):
+        self.captures.append(method)
+        if self.block:
+            self.started.set()
+            self.release.wait(5)
+        return self.image
+
+
+def _fast(monkeypatch):
+    from hiro.devices import dmm_win32
+
+    monkeypatch.setattr(dmm_win32, "CAPTURE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dmm_win32, "HUNG_WAIT_S", 0.3)
+    monkeypatch.setattr(dmm_win32, "HUNG_POLL_S", 0.05)
+
+
+def test_capture_stuck_then_recovers(monkeypatch, caplog):
+    """N190（12-03 Windows 第 20 张）：游戏窗口在一次 PrintWindow 进行中变「応答なし」，调用前的 IsHungAppWindow 检查（N181）兜不住，
+    任务无声卡住。截图放到守护线程里、join 超时就按无响应等；卡住的那次返回后重截一张新的照常继续。"""
+    import threading
+
+    _fast(monkeypatch)
+    api = BlockingWin32()
+    dev = device(api)
+    dev.connect()
+    api.block, api.captures = True, []
+
+    def release_after_timeout():  # 截图真的开始、并且等过了截图超时之后才放行
+        api.started.wait(5)
+        time.sleep(dmm_win32.CAPTURE_TIMEOUT_S * 2)
+        api.release.set()
+
+    from hiro.devices import dmm_win32
+
+    threading.Thread(target=release_after_timeout, daemon=True).start()
+    with caplog.at_level("WARNING"):
+        assert dev.screenshot().shape == (1280, 720, 3)
+    assert "截图" in caplog.text and "无响应" in caplog.text
+    assert len(api.captures) >= 2  # 卡住的那次 + 恢复后重截
+
+
+def test_capture_stuck_forever_raises_and_does_not_pile_up_threads(monkeypatch):
+    _fast(monkeypatch)
+    api = BlockingWin32()
+    dev = device(api)
+    dev.connect()
+    api.block, api.captures = True, []
+    try:
+        with pytest.raises(DeviceUnavailable, match=r"游戏窗口 \d+ 秒无响应"):
+            dev.screenshot()
+        assert len(api.captures) == 1
+        with pytest.raises(DeviceUnavailable, match=r"游戏窗口 \d+ 秒无响应"):
+            dev.screenshot()  # 上一次还卡着：先等它，不再开新的截图线程
+        assert len(api.captures) == 1
+    finally:
+        api.release.set()

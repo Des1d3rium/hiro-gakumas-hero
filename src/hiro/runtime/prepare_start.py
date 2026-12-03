@@ -155,6 +155,58 @@ def _stop(why: str, code: int) -> int:
     return code
 
 
+IGNORE_ENV = "HIRO_IGNORE_IDOL_LOCKS"
+
+
+def _flag(argv: list[str], name: str) -> str | None:
+    """开局命令里 --name 的值（--name v 或 --name=v）；没有 None。"""
+    for i, a in enumerate(argv):
+        if a == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
+    """N197：这张偶像卡最近在这个模式里认出锁着（opening.step1 记的）就返回停下的原因，写编成之前就停。"""
+    import time
+
+    from hiro.state import idol_locks
+
+    if os.environ.get(IGNORE_ENV) == "1":
+        return None
+    idol = _flag(inner, "--idol")
+    scope = idol_locks.scope_for(mode, _flag(inner, "--difficulty"))
+    if not idol or not scope:
+        return None
+    at = idol_locks.locked(idol, scope, home=home)
+    if at is None:
+        return None
+    try:
+        when = time.strftime("%m-%d %H:%M", time.localtime(at))
+    except (OverflowError, OSError, ValueError):
+        when = "时间不明"
+    # 诊断信息（记录键、环境变量名、文件路径）只写日志；停下的原因是玩家看的，不放这些
+    acct = idol_locks.current_account(home)
+    logger.warning(
+        "偶像卡锁定记录：%s 在 %s 里锁着，记录键 %s，%s 开局第 1 步「次へ」是灰的，%d 天内不再试；记录文件 %s",
+        idol, scope, idol_locks.key(idol, scope, acct or "?"), when, idol_locks.TTL_DAYS, idol_locks.path(home),
+    )  # fmt: skip
+    logger.info(
+        "玩家已经解锁的话：设环境变量 %s=1 重新开一次（只跳过这道检查，真锁着的话第 1 步还会停并重新记下），"
+        "或者删掉记录文件里上面那个键",
+        IGNORE_ENV,
+    )
+    from hiro.cli import catalog
+
+    name = catalog.idol_name(idol)  # 资料库没下载 / 查不到时原样返回编号
+    return (
+        f"「{name}」在 {idol_locks.scope_label(scope)} 里锁着（上次开局时第 1 步「次へ」是灰的，{when}），"
+        f"{idol_locks.TTL_DAYS} 天内不再试，请换一张偶像卡。已经解锁的话，在下次开局前删掉锁定记录（详见日志）"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args:
@@ -177,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     if not inner:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
+    if why := locked_reason(opts.mode, inner):
+        return _stop(why, 7)
 
     from hiro.brain import formation_plan as fp
 
