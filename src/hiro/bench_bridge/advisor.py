@@ -960,13 +960,17 @@ class BenchAdvisor:
         return [m.get(t) for t in tt]
 
     def _fix_obs(self, obs: dict) -> None:
-        """初 / N.I.A 的 UIObs：回合属性按审查日程（读到的回合）；倍率按 _exam_permils（画面真值那几项 + 按比例推，不再把当前回合那一项
-        填给其余两项，初 PRO 第一局 T2 起读成 [6440, 6440, 6440]、真值 Vo 644% / Da 680% / Vi 428%）。uinet 和搜索看到的都是它。"""
+        """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
+        （画面真值那几项 + 按比例推，不再把当前回合那一项填给其余两项）。"""
         ex = obs.get("exam") or {}
         known = self._turn_types()
         if known and ex.get("types"):
             ex["types"] = [known[i] if i < len(known) and known[i] else t for i, t in enumerate(ex["types"])]
-        if ex.get("types") and not self.exam.get("lesson"):
+        if (
+            str(self.label or "").lower().startswith(("hajime", "nia"))
+            and ex.get("types")
+            and not self.exam.get("lesson")
+        ):
             pm, _ = self._exam_permils(quiet=True)
             if pm:
                 ex["permil"] = [int(pm[a]) for a in ("Vo", "Da", "Vi")]

@@ -101,6 +101,27 @@ func TestPanelShowsEndedJobScores(t *testing.T) {
 	}
 }
 
+// 12-03：用了种子还原（或别的隐藏信息）的对局，成绩旁明确标出来、战绩单独统计；没用过就没有这行。
+func TestPanelMarksSeedRestoreRun(t *testing.T) {
+	for _, tc := range []struct{ note string }{{"用了种子还原，战绩单独统计"}, {""}} {
+		h, p := liveHost(), New()
+		score := 4820.0
+		v := h.Job("j7")
+		v.State = "done"
+		v.Job.State = "done"
+		v.Events = append(v.Events, plugin.JobEvent{Seq: 9, Type: "report", Exams: []plugin.ExamScore{{Label: "最终试验", Score: &score}},
+			UsesHidden: tc.note != "", HiddenNote: tc.note})
+		h.Live = ""
+		tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "job:j7") }), 520, 900)
+		if got := tt.HasText("用了种子还原，战绩单独统计"); got != (tc.note != "") {
+			t.Errorf("note=%q：标注显示=%v，面板文字 %q", tc.note, got, tt.Texts())
+		}
+		if !tt.HasText("4,820") {
+			t.Errorf("成绩没了：%q", tt.Texts())
+		}
+	}
+}
+
 // 面板窄时竖着排：画面在上，按钮在画面下面。
 func TestPanelIsVertical(t *testing.T) {
 	h, p := liveHost(), New()

@@ -14,6 +14,9 @@ dependencies = ["numpy", "opencv-python-headless", "tzdata; sys_platform == 'win
 [project.scripts]
 hiro = "hiro.cli.main:main"
 
+[project.entry-points."hiro_gakumas.plugins"]
+"exam_advisor.gakumas_engine" = "hiro.search.gakumas_engine:GakumasEngineAdvisor"
+
 [project.optional-dependencies]
 # 开发：测试、代码检查、格式化、类型检查、提交前钩子（版本钉住，CI 和本机一致）
 dev = ["pytest", "pytest-cov", "ruff==0.17.6", "basedpyright==1.40.2", "pre-commit"]

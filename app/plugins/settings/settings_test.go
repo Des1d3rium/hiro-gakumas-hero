@@ -1138,3 +1138,88 @@ func TestReinstallAskCollapses(t *testing.T) {
 		t.Error("切走分页再回来，提示要收起")
 	}
 }
+
+// 12-03 用户定：独立考试引擎（gakumas-engine）是可选的实验功能、默认关；种子还原是它下面另一个子开关、也默认关，
+// 文案写明会反推随机种子、用了的对局单独标记。
+func TestExamEngineToggles(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
+	tt.Frame()
+	if f.s.ExamEngineGakumas || f.s.ExamEngineSeedlock {
+		t.Fatalf("缺省应都关：%+v", f.s)
+	}
+	for _, s := range []string{examEngineLabel, examEngineSeedlockLabel} {
+		if !tt.HasText(s) {
+			t.Fatalf("设置里没有 %q：%q", s, tt.Texts())
+		}
+	}
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"实验功能", "默认关闭", "反推随机种子", "单独标记"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("文案里没写 %q", want)
+		}
+	}
+	// 引擎关着：子开关置灰，点不动、不保存
+	_ = tt.Click(examEngineSeedlockLabel)
+	tt.Frame()
+	if f.s.ExamEngineSeedlock || f.s.ExamEngineGakumas {
+		t.Fatalf("引擎关着时子开关点不动、不保存：%+v", f.s)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "先打开上一项") {
+		t.Errorf("子开关置灰时没写原因：%q", tt.Texts())
+	}
+	if err := tt.Click(examEngineLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !f.s.ExamEngineGakumas {
+		t.Fatalf("勾上应保存：%+v", f.s)
+	}
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), "先打开上一项") {
+		t.Errorf("引擎开着时不该再写置灰原因")
+	}
+	if err := tt.Click(examEngineSeedlockLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !f.s.ExamEngineSeedlock || !f.s.ExamEngineGakumas {
+		t.Fatalf("引擎开着时子开关能勾：%+v", f.s)
+	}
+	if err := tt.Click(examEngineLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.ExamEngineGakumas {
+		t.Fatalf("取消勾选应保存：%+v", f.s)
+	}
+	if !f.s.ExamEngineSeedlock {
+		t.Fatalf("关引擎不改子开关存着的值（Python 端自己忽略）：%+v", f.s)
+	}
+	// 再打开引擎：子开关恢复成原来存着的勾（CodeRabbit #283：原来会用旧的 on=false 算出未勾、把种子还原存成 false）
+	if err := tt.Click(examEngineLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !f.s.ExamEngineGakumas || !f.s.ExamEngineSeedlock {
+		t.Fatalf("重新打开引擎不该清掉种子还原：%+v", f.s)
+	}
+}
+
+// 审查日程探测照旧用 exam_schedule_probe（缺省关），不被引擎开关带动。
+func TestExamEngineDoesNotTouchScheduleProbe(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
+	tt.Frame()
+	if err := tt.Click(examEngineLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.ExamScheduleProbe {
+		t.Fatalf("勾引擎不应带开日程探测：%+v", f.s)
+	}
+}

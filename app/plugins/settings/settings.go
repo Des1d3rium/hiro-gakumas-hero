@@ -54,6 +54,10 @@ type Settings struct {
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	// ExamEngineGakumas：使用独立考试引擎（gakumas-engine，可选的实验功能，12-03 用户定缺省关；hiro.cli.play_prefs 变成 HIRO_GAKUMAS_ENGINE）。
+	// ExamEngineSeedlock：它的子开关「种子还原」（反推随机种子、提前知道抽牌，缺省关；用了的对局单独标记、不算进正常战绩；只在上一项开着时生效）。
+	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
+	ExamEngineSeedlock bool `json:"exam_engine_seedlock,omitempty"`
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
@@ -759,6 +763,38 @@ func (s *S) permNote(c *ui.Context) {
 		}
 	}
 	kit.Note(c, "当前档位：「"+name+"」。可在侧栏底部或 AI 助手输入框左下角随时切换。")
+}
+
+const (
+	examEngineLabel         = "使用独立考试引擎（实验功能）"
+	examEngineSeedlockLabel = "种子还原（会提前知道抽牌）"
+)
+
+// examEngineSection：独立考试出牌引擎（gakumas-engine）的两个开关。12-03 用户定：默认关、作为可选项；
+// 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
+func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
+	kit.Section(c, "考试出牌（实验）")
+	on := st.ExamEngineGakumas
+	// 子开关只在引擎开着时生效（Python 端也忽略）：引擎关着时置灰、显示成未勾，存着的值保持不动。
+	// 只有玩家真点了子开关（显示值变了）才改存着的值；开关引擎都不隐式改它。
+	shown := st.ExamEngineSeedlock && on
+	seed := shown
+	ui.Row(c).Key("exam-engine").Children(func() { ui.Checkbox(c, &on, examEngineLabel) })
+	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；首次开启需联网下载约 4 MB 引擎（在「运行环境」里重装一次），没装好时自动用内置出牌。")
+	ui.Row(c).Key("exam-engine-seedlock").Children(func() {
+		ui.Checkbox(c, &seed, examEngineSeedlockLabel).Disabled(!on)
+	})
+	if on {
+		kit.Note(c, "默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	} else {
+		kit.Note(c, "先打开上一项才能用（现在是灰的）。默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	}
+	if seed == shown {
+		seed = st.ExamEngineSeedlock // 没点子开关：存着的值不动
+	}
+	if on != st.ExamEngineGakumas || seed != st.ExamEngineSeedlock {
+		st.ExamEngineGakumas, st.ExamEngineSeedlock, *changed = on, seed, true
+	}
 }
 
 const formationReservedLabel = "开局用固定编成位 18–20"
@@ -1482,6 +1518,8 @@ func (s *S) produceSection(c *ui.Context) {
 	if guides != st.HifGuides || probe != st.ExamScheduleProbe {
 		st.HifGuides, st.ExamScheduleProbe, changed = guides, probe, true
 	}
+
+	s.examEngineSection(c, &st, &changed)
 
 	kit.Section(c, "编成位")
 	reserved := !st.FormationAnySlot

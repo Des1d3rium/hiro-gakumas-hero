@@ -159,7 +159,7 @@ class Manager:
 
     def _exited_report(self, job: Job) -> None:
         if job.kind.name in PRODUCE_KINDS:  # 对局结束：成绩摘要 + 本局模型用量（在结束事件之前）
-            line, exams, hidden = "", [], False
+            line, exams, hidden, note = "", [], False, ""
             try:
                 from hiro.cli import report
 
@@ -168,9 +168,12 @@ class Manager:
                 if segs:
                     exams = report.exam_scores(base, report.traces_dir())
                     line = report.score_line(exams) or ""
-                    hidden = report.uses_hidden(report.traces_dir(), base)  # 插件给过隐藏信息：战绩单独统计
-                    if line and hidden:
-                        line += "（用了隐藏信息，战绩单独统计）"
+                    hidden = report.uses_hidden(
+                        report.traces_dir(), base
+                    )  # 插件给过隐藏信息（含种子还原）：战绩单独统计
+                    note = report.hidden_note(report.traces_dir(), base) if hidden else ""
+                    if line and note:
+                        line += f"（{note}）"
                     if farm := report.farm_line(report.traces_dir(), base):  # 刷回忆：这局刷出了什么回忆
                         line = f"{line}；{farm}" if line else farm
             except Exception as e:  # noqa: BLE001 成绩摘要出错不影响任务
@@ -183,7 +186,7 @@ class Manager:
             except Exception as e:  # noqa: BLE001 用量没算出来不影响任务
                 job.emit("log", f"本局模型用量没算出来：{e}")
             if line or usage is not None:  # 没有成绩也发（带用量），设计稿 §3
-                job.emit("report", line, exams=exams, usage=usage, uses_hidden=hidden)
+                job.emit("report", line, exams=exams, usage=usage, uses_hidden=hidden, hidden_note=note)
         if job.kind.output:
             try:
                 from hiro.cli.scan_ingest import ingest
