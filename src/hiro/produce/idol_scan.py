@@ -108,27 +108,53 @@ class ListLost(RuntimeError):
     """扫描中画面离开了偶像一览（N203）：不再按网格坐标盲点。partial 是已经读到的结果（同 scan 的返回）。"""
 
     def __init__(self, partial: dict):
-        super().__init__(f"偶像卡扫描中画面离开了偶像一览（已读到 {len(partial['idols'])} 张），不再盲点，停下")
+        super().__init__(f"偶像卡扫描中画面离开了偶像一览（已读到 {len(partial['idols'])} 张），不再盲点")
         self.partial = partial
+
+
+LIST_ORANGE = (250, 1070, 470, 1135)  # 一览底部「決定」橙色大按钮
+LIST_ORANGE_MIN = 0.9  # 12-04 全量 1221 帧：一览 0.936–0.937，其余最高 0.896
+LIST_PANEL = (20, 200, 700, 500)  # 一览上半屏的白色信息面板（选中卡的属性 / 技能卡 / P道具）
+LIST_PANEL_MIN = 0.7  # 一览 0.82–0.85；橙色 ≥ 0.85 的其余帧最高 0.28
+
+
+def on_idol_list(img) -> bool:
+    """画面是偶像一览（N212）：底部「決定」橙色大按钮 + 上半屏白色信息面板，零 OCR。「決定」字样太通用（确认框 / 支援卡或回忆
+    选择页都有），详情页又读得出卡头，所以按像素认这一页；弹窗压暗时两样都过不了线，也算离开。"""
+    if img is None or not hasattr(img, "shape"):
+        return False
+    import cv2  # pyright: ignore[reportMissingImports]
+
+    if img.shape[:2] != (1280, 720):
+        img = cv2.resize(img, (720, 1280))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    x1, y1, x2, y2 = LIST_ORANGE
+    b = hsv[y1:y2, x1:x2]
+    orange = float(((b[..., 0] >= 5) & (b[..., 0] <= 22) & (b[..., 1] >= 150) & (b[..., 2] >= 200)).mean())
+    if orange < LIST_ORANGE_MIN:
+        return False
+    x1, y1, x2, y2 = LIST_PANEL
+    t = hsv[y1:y2, x1:x2]
+    return float(((t[..., 1] < 40) & (t[..., 2] >= 225)).mean()) >= LIST_PANEL_MIN
 
 
 def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS, on_list=None) -> dict:
     """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。
-    on_list(img) -> bool：点了读不到卡时核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
-    继续盲点点开了活动页、差点点进培育）。不给时照旧不核。"""
+    on_list(img) -> bool：每次点击前核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
+    继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
     for _ in range(max_screens):
         new = 0
         for y in ROW_Y:
             for x in COL_X:
+                if on_list is not None and not on_list(shoot()):
+                    raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
+                                    "idols": list(seen.values())})  # fmt: skip
                 tap(x, y)
                 sleep(0.8)
                 head = read_header(ocr(shoot()))
                 if head is None:
-                    if on_list is not None and not on_list(shoot()):
-                        raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
-                                        "idols": list(seen.values())})  # fmt: skip
                     continue
                 if card_key(head) not in seen:
                     seen[card_key(head)] = head
@@ -313,9 +339,14 @@ def main() -> int:
         return 3
 
     def on_list(img) -> bool:
-        return page_seen(img, ocr, LIST_MARKS, LIST_CROP, lambda im: ocr_crop(im, scale=3)) or has(
-            LIST_MARKS, LIST_CROP, tries=2
-        )
+        # 一闪而过的过场 / 点完卡头刷新中：像素判据不过时隔一会儿再看两眼，都不过才算离开
+        for i in range(3):
+            if on_idol_list(img):
+                return True
+            if i < 2:
+                _sleep(0.6)
+                img = d.screenshot()
+        return False
 
     try:
         inv = attach_ids(

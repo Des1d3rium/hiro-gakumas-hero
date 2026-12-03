@@ -197,18 +197,19 @@ def test_scan_stops_when_list_cannot_move():
 
 def test_scan_stops_when_list_lost():
     """N203（12-03 Mac 账号 3 一键全收集）：读完第 1 张后画面回到首页，scan 继续按网格坐标盲点，点开了活动页、又差点点进培育。
-    点了读不到卡时核一次还在不在一览；不在就停（ListLost），不再盲点，已读到的卡带在异常里。"""
+    N212 起每次点击前核还在不在一览；不在就停（ListLost），不再盲点，已读到的卡带在异常里。"""
     import pytest
 
     taps = []
+    states = iter([True, False])  # 第 1 下前还在一览，第 2 下前已经离开
 
     def tap(x, y):
         taps.append((x, y))
 
-    ocr = lambda img: head("A卡", "有村麻央") if len(taps) == 1 else []  # noqa: E731  第 1 下读到卡，之后都读不到
+    ocr = lambda img: head("A卡", "有村麻央") if len(taps) == 1 else []  # noqa: E731
     with pytest.raises(m.ListLost) as e:
-        m.scan(lambda: None, tap, lambda *a: None, ocr, sleep=lambda s: None, on_list=lambda img: False)
-    assert len(taps) == 2  # 第 2 下读不到 → 核一览 → 不在 → 停
+        m.scan(lambda: None, tap, lambda *a: None, ocr, sleep=lambda s: None, on_list=lambda img: next(states))
+    assert len(taps) == 1  # 离开一览后第一下就不点
     assert [c["title"] for c in e.value.partial["idols"]] == ["A卡"]
 
 
