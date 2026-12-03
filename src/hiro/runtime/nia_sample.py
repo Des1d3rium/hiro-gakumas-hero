@@ -480,7 +480,7 @@ def nia_core(scenario_mode: str):
                 btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
                 if btn is None:
                     return False
-            kind = self._click_retry(label, btn, texts)
+            kind = self._click_retry(label, btn, texts, free_only=True)  # 用户 12-03 只授权免费次数，不用再挑戦券
             if kind is None or not self._retry_took_effect(label):
                 return False
             logger.info("%s 不合格（%s Pt），使用再挑戦（%s）", label, res.get("score"), kind)

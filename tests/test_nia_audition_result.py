@@ -48,7 +48,7 @@ def test_retry_by_default(monkeypatch):
     """用户 12-03：N.I.A 不合格有免费再挑戦就用（缺省开）。"""
     monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
     core, _obs, _logs, _notes = _core(monkeypatch)
-    core._click_retry = lambda label, btn, texts: "free"
+    core._click_retry = lambda label, btn, texts, **kw: "free"
     core._retry_took_effect = lambda label: True
     assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True
     assert core.exam_restarted and core.exam_count == 2
@@ -58,7 +58,7 @@ def test_retry_keeps_audition_label_for_the_rerun(monkeypatch):
     """再挑戦同一场：重进考试时标签照旧带 #audition-N（下游按档位取试镜基准），不能变成不带档位的 nia-final（CodeRabbit #327）。"""
     monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
     core, _obs, _logs, _notes = _core(monkeypatch)
-    core._click_retry = lambda label, btn, texts: "free"
+    core._click_retry = lambda label, btn, texts, **kw: "free"
     core._retry_took_effect = lambda label: True
     core.nia_stage, core.nia_audition_number, core.next_exam_file = None, None, None
     assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True

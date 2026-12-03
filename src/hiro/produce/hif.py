@@ -2765,9 +2765,10 @@ class HifCore:
                         pass
         return n
 
-    def _click_retry(self, label: str, btn, texts) -> str | None:
+    def _click_retry(self, label: str, btn, texts, *, free_only: bool = False) -> str | None:
         """点「再挑戦」并处理确认框（用户 2026-11-01 授权：免费 / 再挑戦券随便用，消耗ジュエル的绝不点）。
-        返回 "free" / "ticket"，没有确认或要花ジュエル（已点キャンセル）时返回 None。"""
+        返回 "free" / "ticket"，没有确认或要花ジュエル（已点キャンセル）时返回 None。
+        free_only：只许免费（N.I.A，用户 12-03 只授权免费再挑戦）——确认框读出要用再挑戦チケット就点キャンセル、返回 None。"""
         left = screen_retries_left(texts)
         # 画面上「あと N回」是游戏自己的剩余次数，比数 trace 记录可靠：Windows 第七局通信エラー（ERR_AM_IDTOKEN_FAIL）期间
         # 记了 3 条没真正开始的「免费再挑戦」，按记录数会以为 3 次用完
@@ -2822,6 +2823,13 @@ class HifCore:
                 kind = "free"
             elif "券" in words:
                 kind = "ticket"
+            if free_only and kind == "ticket":
+                cancel = next((t for t in boxes if "キャンセル" in t.text), None)
+                if cancel is not None:
+                    device.click(*cancel.rect.center)
+                self.s.note(f"{label} 再挑戦要用再挑戦チケット：已取消（只用免费次数）")
+                logger.warning("%s 再挑戦要用再挑戦チケット，只用免费次数，已取消", label)
+                return None
             hit = next(
                 (t for t in boxes if any(button_text(t.text, w) for w in self.RETRY_CONFIRM) and t.rect.center.y > 600),
                 None,
