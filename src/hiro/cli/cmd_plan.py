@@ -28,6 +28,8 @@ def _plain_note(note: str) -> str:
 
 def summarize(plan: dict) -> dict:
     """方案 → 界面编成卡和 agent 用的摘要。"""
+    from hiro.brain.formation import RANKED_MIN_SHARE
+
     info, sup, mem = plan.get("idol") or {}, plan.get("support") or {}, plan.get("memory") or {}
     rental = sup.get("rental")
     from hiro.state.modes import family
@@ -95,9 +97,20 @@ def summarize(plan: dict) -> dict:
                     "timing": c.get("timing"),
                     "slot": c.get("slot"),
                     "role": c.get("role"),
+                    "share": c.get("share"),
+                    "share_eff": c.get("share_eff"),  # 没强化打折后按多少算（选卡用的）
+                    # 使用率够不够格（< RANKED_MIN_SHARE 的按流派表补位，界面要写明，不然像「排行里有、没人用」）
+                    "ranked": c.get("share") is not None and c["share"] >= RANKED_MIN_SHARE,
+                    "why": (c.get("why") or [])[:4],
                 }
                 for c in mem.get("chosen") or []
             ],
+            # 按使用率排时：排行出处、缺的回忆（formation.missing_memories）、库存可疑 / 没扫完（「库存没有」可能不准）
+            "method": mem.get("method") or "value",
+            "share_source": mem.get("share_source"),
+            "missing": mem.get("missing") or [],
+            "unsure": mem.get("unsure") or 0,
+            "scan_incomplete": bool(mem.get("scan_incomplete")),
         },
         "notes": [_plain_note(n) for n in plan.get("notes") or []],
     }

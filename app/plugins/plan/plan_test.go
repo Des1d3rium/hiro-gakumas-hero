@@ -232,6 +232,104 @@ func TestRatePlanShowsShareSPAndMissing(t *testing.T) {
 	}
 }
 
+// 12-01 用户：回忆也按排行榜使用率排、告诉玩家还差哪些回忆（同支援卡的「缺的卡」）。
+const memRateJSON = `{"created":"2026-12-01 20:00","idol":{"id":"i_card-kcna-3-019","name":"倉本千奈"},"main_attr":"Vi",
+ "support":{"set":2,"own":[]},
+ "memory":{"set":4,"method":"rate","share_source":"排行榜前 100（这张偶像卡）","unsure":20,"scan_incomplete":false,
+  "chosen":[{"card_id":"p_card-03-act-1_042","name":"積み重ね","upgrade":1,"timing":"start","share":0.87,"share_eff":0.87,"ranked":true,"why":[]},
+            {"card_id":"p_card-03-act-1_050","name":"仕切り直し","upgrade":0,"timing":"start","share":0.65,"share_eff":0.4685,"ranked":true,"why":[]},
+            {"card_id":"p_card-03-men-1_009","name":"補位","upgrade":1,"timing":"start","share":0.004,"share_eff":0.004,"ranked":false,"why":[]},
+            {"card_id":"p_card-03-act-2_082","name":"トレンドリーダー","upgrade":1,"timing":"mid","share":null,"why":[]}],
+  "missing":[{"card_id":"p_card-03-act-3_189","name":"羽ばたけ！","share":0.95,"have":null,"why":["库存没有这张卡的回忆"],
+              "in_plan":false,"fills_empty":false,"instead":"トレンドリーダー","instead_id":"p_card-03-act-2_082"},
+             {"card_id":"p_card-03-act-1_050","name":"仕切り直し","share":0.65,"have":{"count":1,"upgrade":0,"timing":"mid"},
+              "why":["你的没强化（前排 93% 带强化过的）","你的是中间试验后才入手（开局牌组里没有）"],"in_plan":true},
+             {"card_id":"p_card-03-men-3_060","name":"本領発揮","share":0.25,"have":null,"why":["库存没有这张卡的回忆"],
+              "in_plan":false,"alone_instead":"トレンドリーダー","alone_instead_id":"p_card-03-act-2_082"},
+             {"card_id":"p_card-03-men-1_001","name":"低い","share":0.06,"have":null,"why":["库存没有这张卡的回忆"],"in_plan":false},
+             {"card_id":"p_card-03-men-1_002","name":"空き","share":0.5,"have":null,"why":["库存没有这张卡的回忆"],"in_plan":false,"fills_empty":true}]},
+ "notes":[]}`
+
+func TestMemoryRatePlanShowsShareAndMissing(t *testing.T) {
+	common.Shared.Reset() // 卡名缓存是全局的：别的测试查过同一编号会拿到那边的中文名
+	h := plugintest.New(map[string]string{"plan show": memRateJSON,
+		"catalog lookup": `{"items":{"p_card-03-act-2_082":{"name":"潮流引领者"},"p_card-03-act-3_189":{"name":"展翅吧！"}}}`,
+		"catalog sprite": `{"path":""}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	has := func(sub string) bool {
+		for _, x := range tt.Texts() {
+			if strings.Contains(x, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, s := range []string{"使用率 87%", "排行榜里没有", "使用率 65%（没强化，按 47% 算）", "使用率 0.4%（太低，按流派表补位）", "使用率来自排行榜前 100（这张偶像卡）", "缺的回忆", "展翅吧！", "使用率 95%",
+		"现在顶替它的：潮流引领者", "你的没强化（前排 93% 带强化过的）", "已在方案里，换成更好的一份", "只拿到它时顶替：潮流引领者",
+		"拿到也排不进", "拿到就放进空位", "20 条扫描可疑"} {
+		if !has(s) {
+			t.Errorf("编成页没有 %q：%q", s, tt.Texts())
+		}
+	}
+}
+
+// 缺的回忆全是「有、但不够好」时，库存可疑 / 没扫完不用提醒（提醒只针对标「没有」的卡）。
+func TestMemDoubtOnlyForMissingInInventory(t *testing.T) {
+	var p Summary
+	p.Memory.Unsure, p.Memory.ScanIncomplete = 3, true
+	p.Memory.Missing = []memMiss{{ID: "a", Have: &struct {
+		Count int `json:"count"`
+	}{Count: 1}}}
+	if d := memDoubt(&p); d != "" {
+		t.Errorf("都有的时候不该提醒：%q", d)
+	}
+	p.Memory.Missing = append(p.Memory.Missing, memMiss{ID: "b"})
+	if d := memDoubt(&p); !strings.Contains(d, "重扫回忆库存") || !strings.Contains(d, "3 条") {
+		t.Errorf("有标「没有」的卡时要提醒两条原因：%q", d)
+	}
+}
+
+// 旧的按估值方案（没有 method）：回忆行不写使用率，也没有「缺的回忆」。
+func TestValueMemoryPlanHasNoShare(t *testing.T) {
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, host(), "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("回忆") {
+		t.Fatalf("编成页没画出来：%q", tt.Texts())
+	}
+	for _, x := range tt.Texts() {
+		if strings.Contains(x, "使用率") || strings.Contains(x, "排行榜里没有") || strings.Contains(x, "缺的回忆") {
+			t.Errorf("按估值的方案不该有 %q", x)
+		}
+	}
+}
+
+// 一张能用的回忆都没有（方案出错）时，缺的回忆照样列：这时最需要知道缺什么。
+func TestMemoryMissingShownWithoutPlan(t *testing.T) {
+	common.Shared.Reset() // 卡名缓存是全局的：别的测试查过同一编号会拿到那边的中文名
+	js := `{"idol":{"id":"i_card-kcna-3-019"},"support":{"own":[]},"memory":{"error":"库存里没有能用的回忆","method":"rate","chosen":[],
+	 "missing":[{"card_id":"p_card-03-act-3_189","name":"羽ばたけ！","share":0.95,"have":null,"why":["库存没有这张卡的回忆"],"fills_empty":true}],
+	 "scan_incomplete":true},"notes":[]}`
+	h := plugintest.New(map[string]string{"plan show": js, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	for _, s := range []string{"库存里没有能用的回忆", "缺的回忆", "羽ばたけ！", "重扫回忆库存"} {
+		found := false
+		for _, x := range tt.Texts() {
+			found = found || strings.Contains(x, s)
+		}
+		if !found {
+			t.Errorf("编成页没有 %q：%q", s, tt.Texts())
+		}
+	}
+}
+
 // 「重新生成」带上模式（按这个模式的排行榜选）和 SP 卡数量。
 func TestReplanPassesModeAndSP(t *testing.T) {
 	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`,
@@ -434,5 +532,16 @@ func TestSummaryTextUnreadable(t *testing.T) {
 	h.Resp["plan show"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_plan", Message: "尚未生成编成方案"}}
 	if got := summaryText(context.Background(), h); got != "还没有编成方案。" {
 		t.Errorf("没方案：%q", got)
+	}
+}
+
+// CodeRabbit #306：空位被更高的缺卡占了时，单独拿到这张也能放进空位，不写「排不进」
+func TestMemDestAloneFillsEmpty(t *testing.T) {
+	zh := func(id, ja string) string { return ja }
+	if got := memDest(memMiss{AloneFills: true}, zh); got != "只拿到它时放进空位（上面几张也拿到的话排不进）" {
+		t.Errorf("AloneFills：%q", got)
+	}
+	if got := memDest(memMiss{}, zh); got != "比方案里的卡使用率都低，拿到也排不进" {
+		t.Errorf("都不是：%q", got)
 	}
 }

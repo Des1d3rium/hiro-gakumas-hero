@@ -70,13 +70,97 @@ type Summary struct {
 		Set    *int   `json:"set"`
 		Error  string `json:"error"`
 		Chosen []struct {
-			CardID  string `json:"card_id"`
-			Name    string `json:"name"`
-			Upgrade int    `json:"upgrade"`
-			Timing  string `json:"timing"`
+			CardID  string   `json:"card_id"`
+			Name    string   `json:"name"`
+			Upgrade int      `json:"upgrade"`
+			Timing  string   `json:"timing"`
+			Share   *float64 `json:"share"`
+			// 没强化打折后按多少算；Ranked = 使用率够格（不够的按流派表补位）
+			ShareEff *float64 `json:"share_eff"`
+			Ranked   bool     `json:"ranked"`
+			Why      []string `json:"why"` // 按使用率排时第一条是排行榜理由（使用率 / 没强化打折 / 中间入手）
 		} `json:"chosen"`
+		// 按排行榜使用率排（method = "rate"，12-01 用户：回忆也像支援卡一样排、说还差哪些）；"value" = 旧的按估值选
+		Method      string    `json:"method"`
+		ShareSource string    `json:"share_source"`
+		Missing     []memMiss `json:"missing"`
+		// 库存可疑 / 卡名读不出的记录数、库存扫描没读完：「库存没有」的卡可能其实有
+		Unsure         int  `json:"unsure"`
+		ScanIncomplete bool `json:"scan_incomplete"`
 	} `json:"memory"`
 	Notes []string `json:"notes"`
+}
+
+// memMiss 是一张缺的回忆（formation.missing_memories）：使用率前排、库存没有或你的那份不够好（没强化 / 中间试验后才入手）。
+type memMiss struct {
+	ID    string  `json:"card_id"`
+	Name  string  `json:"name"`
+	Share float64 `json:"share"`
+	Have  *struct {
+		Count int `json:"count"`
+	} `json:"have"` // nil = 库存没有
+	Why []string `json:"why"`
+	// 拿到它时放哪：已在方案里（换成更好的一份）/ 放进空位 / 顶替 Instead / 只拿到它一张时顶替 AloneInstead / 都不是 = 排不进
+	InPlan         bool   `json:"in_plan"`
+	FillsEmpty     bool   `json:"fills_empty"`
+	Instead        string `json:"instead"`
+	InsteadID      string `json:"instead_id"`
+	AloneFills     bool   `json:"alone_fills_empty"` // 空位被更高的缺卡占了，只拿到它一张时放进空位
+	AloneInstead   string `json:"alone_instead"`
+	AloneInsteadID string `json:"alone_instead_id"`
+}
+
+// memDest 是缺的回忆拿到后放哪（同 formation_plan._missing_dest），顶替的卡用中文名。
+func memDest(m memMiss, zh func(id, ja string) string) string {
+	switch {
+	case m.InPlan:
+		return "已在方案里，换成更好的一份"
+	case m.FillsEmpty:
+		return "拿到就放进空位"
+	case m.Instead != "":
+		return "现在顶替它的：" + zh(m.InsteadID, m.Instead)
+	case m.AloneFills:
+		return "只拿到它时放进空位（上面几张也拿到的话排不进）"
+	case m.AloneInstead != "":
+		return "只拿到它时顶替：" + zh(m.AloneInsteadID, m.AloneInstead) + "（上面几张也拿到的话排不进）"
+	}
+	return "比方案里的卡使用率都低，拿到也排不进"
+}
+
+// memShare 是编成页回忆行的使用率：排行外 / 太低按流派表补位 / 没强化打折后按多少算都写明
+// （方案按打折后的权重排，只写原始使用率会看到「65% 排在 50% 后面」）。
+func memShare(share, eff *float64, ranked bool) string {
+	switch {
+	case share == nil:
+		return "排行榜里没有"
+	case !ranked:
+		return fmt.Sprintf("使用率 %.1f%%（太低，按流派表补位）", *share*100)
+	case eff != nil && *eff < *share-0.005:
+		return fmt.Sprintf("使用率 %.0f%%（没强化，按 %.0f%% 算）", *share*100, *eff*100)
+	}
+	return fmt.Sprintf("使用率 %.0f%%", *share*100)
+}
+
+// memDoubt 是「库存没有」可能不准的原因（库存没扫完 / 有可疑记录）；没有「库存没有」的卡时不说。
+func memDoubt(p *Summary) string {
+	none := false
+	for _, m := range p.Memory.Missing {
+		none = none || m.Have == nil
+	}
+	if !none {
+		return ""
+	}
+	var why []string
+	if p.Memory.ScanIncomplete {
+		why = append(why, "回忆库存扫描没读完 / 有漏行（重扫回忆库存）")
+	}
+	if p.Memory.Unsure > 0 {
+		why = append(why, fmt.Sprintf("有 %d 条扫描可疑 / 卡名读不出的记录（可疑的重扫可能读对；卡名读不出的要人在游戏里看一眼）", p.Memory.Unsure))
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return "标「没有」的卡可能其实有：" + strings.Join(why, "；") + "。"
 }
 
 func decode(s string, v any) error { return json.Unmarshal([]byte(s), v) }
@@ -223,6 +307,9 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	}
 	for _, m := range p.Support.Missing {
 		ids = append(ids, m.ID, m.InsteadID)
+	}
+	for _, m := range p.Memory.Missing {
+		ids = append(ids, m.ID, m.InsteadID, m.AloneInsteadID)
 	}
 	ids = append(ids, p.Idol.ID)
 	names := common.Shared.Lookup(h, ids...)
@@ -373,8 +460,38 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			if m.Upgrade > 0 {
 				name += strings.Repeat("+", m.Upgrade)
 			}
-			ui.Text(c, name).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
+			ui.Text(c, name).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
+			if p.Memory.Method == "rate" {
+				ui.Text(c, memShare(m.Share, m.ShareEff, m.Ranked)).FontSize(kit.FTag).TextColor(kit.Ink2)
+			}
 		})
+	}
+	if p.Memory.Method == "rate" && p.Memory.ShareSource != "" {
+		kit.Note(c, "使用率来自"+p.Memory.ShareSource+"：按使用率排，没强化（前排多半强化过）/ 中间试验后才入手的往后放。")
+	}
+	if len(p.Memory.Missing) > 0 { // 方案出错（一张能用的都没有）时也列：这时最需要知道缺什么
+		kit.Section(c, "缺的回忆")
+		kit.Note(c, "使用率高、你没有或你的那份不够好（没强化 / 中间试验后才入手）的回忆。")
+		if d := memDoubt(p); d != "" {
+			ui.Text(c, d).FontSize(kit.FNote).TextColor(kit.WarnInk).Wrap()
+		}
+		for i, m := range p.Memory.Missing {
+			ui.Row(c).Key(fmt.Sprintf("memmiss-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
+				if e := names[m.ID]; e != nil && e.Asset != "" {
+					kit.Thumb(c, common.Shared.Sprite(h, e.Asset), 28, 28, 6)
+				}
+				ui.Text(c, zh(m.ID, m.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
+				ui.Text(c, fmt.Sprintf("使用率 %.0f%%", m.Share*100)).FontSize(kit.FTag).TextColor(kit.Ink2)
+				if m.Have == nil {
+					pill(c, "没有", kit.BadT, kit.Bad)
+				} else {
+					for _, w := range m.Why {
+						pill(c, w, kit.Surface2, kit.Ink2)
+					}
+				}
+				ui.Text(c, memDest(m, zh)).FontSize(kit.FTag).TextColor(kit.Ink3)
+			})
+		}
 	}
 	if !compact && len(p.Notes) > 0 {
 		kit.Section(c, "备注")
@@ -421,7 +538,7 @@ func compactTiles(c *ui.Context, h plugin.Host, p *Summary, names map[string]*co
 		plus := strings.Repeat("+", m.Upgrade)
 		name := zh(m.CardID, m.Name) + plus
 		t := kit.Tile{Tag: labels.Timing(m.Timing), Name: name,
-			Tip: common.Tip(names[m.CardID], common.Both(name, m.Name+plus), "用在："+labels.Timing(m.Timing))}
+			Tip: common.Tip(names[m.CardID], common.Both(name, m.Name+plus), "用在："+labels.Timing(m.Timing), strings.Join(m.Why, "；"))}
 		if e := names[m.CardID]; e != nil && e.Asset != "" {
 			t.Thumb = common.Shared.Sprite(h, e.Asset)
 		}
