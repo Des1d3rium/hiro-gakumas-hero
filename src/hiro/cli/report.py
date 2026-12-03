@@ -149,6 +149,7 @@ def summarize(base: str) -> dict:
                 by_source[dec.get("source") or "?"] += 1
                 llm += len(dec.get("llm") or [])
             recov += sum(1 for n in rec.get("notes") or [] if str(n).startswith("recover:"))
+    hidden = uses_hidden(traces, base)
     return {
         "job": base,
         "segments": [s.name for s in segs],
@@ -159,6 +160,8 @@ def summarize(base: str) -> dict:
         "recoveries": recov,
         "final_page": final_page,
         "exams": exam_scores(base, traces),
+        "uses_hidden": hidden,  # 用过种子还原 / 隐藏信息：战绩单独统计，agent 读到分数时要带上这个标记
+        "hidden_note": hidden_note(traces, base) if hidden else "",
     }
 
 

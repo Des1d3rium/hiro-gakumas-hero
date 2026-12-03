@@ -774,11 +774,22 @@ const (
 // 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
 func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
 	kit.Section(c, "考试出牌（实验）")
-	on, seed := st.ExamEngineGakumas, st.ExamEngineSeedlock
+	on := st.ExamEngineGakumas
+	// 子开关只在引擎开着时生效（Python 端也忽略）：引擎关着时置灰、显示成未勾，存着的值保持不动，不保存。
+	seed := st.ExamEngineSeedlock && on
 	ui.Row(c).Key("exam-engine").Children(func() { ui.Checkbox(c, &on, examEngineLabel) })
 	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；首次开启需联网下载约 4 MB 引擎（在「运行环境」里重装一次），没装好时自动用内置出牌。")
-	ui.Row(c).Key("exam-engine-seedlock").Children(func() { ui.Checkbox(c, &seed, examEngineSeedlockLabel) })
-	kit.Note(c, "需先开启上一项，默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	ui.Row(c).Key("exam-engine-seedlock").Children(func() {
+		ui.Checkbox(c, &seed, examEngineSeedlockLabel).Disabled(!on)
+	})
+	if on {
+		kit.Note(c, "默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	} else {
+		kit.Note(c, "先打开上一项才能用（现在是灰的）。默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
+	}
+	if !on {
+		seed = st.ExamEngineSeedlock // 引擎关着：子开关的值不动
+	}
 	if on != st.ExamEngineGakumas || seed != st.ExamEngineSeedlock {
 		st.ExamEngineGakumas, st.ExamEngineSeedlock, *changed = on, seed, true
 	}

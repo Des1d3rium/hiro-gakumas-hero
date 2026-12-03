@@ -1625,6 +1625,7 @@ def run_exam(
                     )
                     memory.block(d.action)
                     contract.warnings.append(f"{what} 在画面上定位不到，本回合不再选它")
+                    _not_executed(advisor, d.action, f"{what} 在画面上定位不到")  # 这步没执行：出招插件撤回已记的动作
                     if session is not None:
                         session.recover("page_misjudged", f"局面与画面对不上：{d.action}（{what}），本回合禁用该动作")
                         session.record(obs, decision=contract)

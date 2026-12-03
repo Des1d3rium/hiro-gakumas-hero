@@ -1,6 +1,6 @@
 # 独立考试引擎插件（huochai67/gakumas-engine + tools/gakumas-engine/serve.patch）的跨平台预编译包：
 # 固定上游提交或补丁变化时自动构建 4 个平台的独立二进制，发到 Release「gakumas-engine-<哈希>」（--latest=false），
-# 附 manifest.json（平台键 → 文件名 + sha256）。scripts/setup.sh / setup.ps1 自动下载校验并安装到 .deps/gakumas-engine/。
+# 附 manifest.json（平台键 → 文件名 + sha256）。scripts/setup.sh / setup.ps1 默认不下载，设置里打开「使用独立考试引擎」（或 HIRO_GAKUMAS_ENGINE=1 / HIRO_SETUP_GAKUMAS_ENGINE=1）后才下载、校验并安装到 .deps/gakumas-engine/。
 name: gakumas-engine
 on:
   push:
@@ -129,4 +129,4 @@ jobs:
           # --latest=false：引擎二进制只给安装脚本按标签下载，不占仓库的「Latest」（那是初星助手桌面包的位置）
           gh release create "$TAG" dist/gakumas-engine-* dist/manifest.json --target "$GITHUB_SHA" --latest=false \
             --title "gakumas-engine 考试出牌插件预编译包 $TAG" \
-            --notes "基于 MIT 开源项目 huochai67/gakumas-engine (${COMMIT:0:12}) + tools/gakumas-engine/serve.patch 构建的独立跨平台二进制。scripts/setup.sh / setup.ps1 自动下载并按 manifest.json 校验 SHA256 后安装到 .deps/gakumas-engine/。"
+            --notes "基于 MIT 开源项目 huochai67/gakumas-engine (${COMMIT:0:12}) + tools/gakumas-engine/serve.patch 构建的独立跨平台二进制。scripts/setup.sh / setup.ps1 默认不下载，设置里打开「使用独立考试引擎」（或 HIRO_GAKUMAS_ENGINE=1 / HIRO_SETUP_GAKUMAS_ENGINE=1）后才下载，并按 manifest.json 校验 SHA256 后安装到 .deps/gakumas-engine/。"

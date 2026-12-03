@@ -99,3 +99,19 @@ def test_finished_job_with_seed_restore_is_marked_in_report_event(hiro_home, mon
     ev = next(e for e in job.events() if e["type"] == "report")
     assert "用了种子还原，战绩单独统计" in ev["text"]
     assert ev["uses_hidden"] is True and ev["hidden_note"] == "用了种子还原，战绩单独统计"
+
+
+def test_report_marks_seed_restore_runs(run_cli, hiro_home, monkeypatch):
+    """hiro run report 的成绩带「用了种子还原」标记，agent / CLI 读到分数时能看到战绩要单独统计。"""
+    from hiro.cli import report
+
+    monkeypatch.setattr(report, "exam_scores", lambda base, traces: [{"label": "final", "score": 1}])
+    d = _trace(hiro_home, "J3", [step(1, "HIF_EXAM", "bench")])
+    _code, env = run_cli("run", "report", "--job", "J3")
+    assert env["data"]["uses_hidden"] is False and env["data"]["hidden_note"] == ""
+    (d / "plugins.json").write_text(
+        json.dumps({"uses_hidden": True, "hidden_fields": {"gakumas_engine@0.2.0": ["seed"]}}), encoding="utf-8"
+    )
+    _code, env = run_cli("run", "report", "--job", "J3")
+    assert env["data"]["uses_hidden"] is True
+    assert env["data"]["hidden_note"] == "用了种子还原，战绩单独统计"
