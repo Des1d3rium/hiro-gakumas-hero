@@ -727,7 +727,8 @@ def play_segment(rt, session, tp, *, start=None) -> None:
     # （CodeRabbit #343：原来在外壳外面调，日切换框直接抛出去、不走恢复）
     def begin():  # 开局准备前也先对一次游戏日：日切换后在次数上限内重来时，昨天的次数不带进今天（CodeRabbit #343）
         resume()
-        start()
+        if start is not None:
+            start()
 
     play.segment_with_date_changes(
         rt, session, new=begin if start else None, resume=resume, play_until=lambda: rt.run(until=lambda: tp.finished)
