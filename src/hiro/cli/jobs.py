@@ -21,6 +21,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 import hiro
 from hiro.cli import reason_text
@@ -1177,6 +1178,13 @@ class Job:
         self.emit("running", "继续自动打")
         self._save()
 
+    _CONTROL_WORDS: ClassVar[dict[str, str]] = {"pause": "暂停", "takeover": "接手", "resume": "继续", "stop": "停止"}
+
+    def note_control(self, action: str, *, rejected: str = "") -> None:
+        """服务收到界面 / 命令行的控制请求时记一条事件（N194：「停止」点了没停下，事后分不清是没送到还是送到了没停）。"""
+        word = self._CONTROL_WORDS.get(action, action)
+        self.emit("log", f"收到{word}请求" + (f"，没执行：{rejected}" if rejected else ""), control=action)
+
     def request_stop(self) -> bool:
         """标成停止中（同步，给接口立刻回状态用）；任务已经结束返回 False。真正发信号、等退出在 stop() 里。"""
         with self._end_lock:
@@ -1192,10 +1200,18 @@ class Job:
         self.flag.unlink(missing_ok=True)
         # 结束整个进程组 / 进程树：一键全收集、开局前补扫多套了一层进程，只结束直接子进程时下一层还会接着点游戏（终审 I1）
         _signal_tree(proc, kill=False)
+        self.emit("log", f"已发结束信号（进程 {proc.pid}）", control="stop")
         try:
             proc.wait(STOP_GRACE)
         except subprocess.TimeoutExpired:
             _signal_tree(proc, kill=True)
+            self.emit("log", f"{STOP_GRACE:.0f} 秒没退出，已强制结束", control="stop")
+            try:
+                proc.wait(STOP_GRACE)
+            except subprocess.TimeoutExpired:
+                self.emit("log", "强制结束后进程仍没退出（看任务管理器里有没有残留的 python）", control="stop")
+                return
+        self.emit("log", f"进程已退出（退出码 {proc.returncode}）", control="stop")
 
 
 def _collect_all_summary(only: str | None) -> str:

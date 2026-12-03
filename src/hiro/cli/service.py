@@ -221,11 +221,13 @@ class Manager:
                 return _err("no_job", "现在没有在跑的任务", hint)
             return _err("no_job", "现在没有在跑的任务", "hiro run status 看状态")
         if action in ("pause", "takeover") and not job.kind.pausable:
+            job.note_control(action, rejected="这个任务不能暂停或接手，只能停止")
             return _err(
                 "not_pausable",
                 f"「{job.kind.summary(job.params)}」不能暂停或接手，只能停止",
                 "要自己操作就先 hiro run stop（不会放弃培育）",
             )
+        job.note_control(action)  # N194：收到就记，事后能分清请求有没有送到
         if action == "pause":
             job.pause("用户暂停", "paused")
         elif action == "takeover":
