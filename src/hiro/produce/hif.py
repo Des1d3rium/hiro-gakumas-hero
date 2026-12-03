@@ -2827,7 +2827,8 @@ class HifCore:
                 cancel = next((t for t in boxes if "キャンセル" in t.text), None)
                 if cancel is not None:
                     device.click(*cancel.rect.center)
-                self.s.note(f"{label} 再挑戦要用再挑戦チケット：已取消（只用免费次数）")
+                if self.s is not None:
+                    self.s.note(f"{label} 再挑戦要用再挑戦チケット：已取消（只用免费次数）")
                 logger.warning("%s 再挑戦要用再挑戦チケット，只用免费次数，已取消", label)
                 return None
             hit = next(
