@@ -104,8 +104,18 @@ def card_key(c: dict) -> tuple[str, str]:
     return c["title"], c["character"]
 
 
-def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS) -> dict:
-    """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。"""
+class ListLost(RuntimeError):
+    """扫描中画面离开了偶像一览（N203）：不再按网格坐标盲点。partial 是已经读到的结果（同 scan 的返回）。"""
+
+    def __init__(self, partial: dict):
+        super().__init__(f"偶像卡扫描中画面离开了偶像一览（已读到 {len(partial['idols'])} 张），不再盲点，停下")
+        self.partial = partial
+
+
+def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS, on_list=None) -> dict:
+    """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。
+    on_list(img) -> bool：点了读不到卡时核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
+    继续盲点点开了活动页、差点点进培育）。不给时照旧不核。"""
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
     for _ in range(max_screens):
@@ -116,6 +126,9 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                 sleep(0.8)
                 head = read_header(ocr(shoot()))
                 if head is None:
+                    if on_list is not None and not on_list(shoot()):
+                        raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
+                                        "idols": list(seen.values())})  # fmt: skip
                     continue
                 if card_key(head) not in seen:
                     seen[card_key(head)] = head
@@ -298,7 +311,21 @@ def main() -> int:
     if not has(LIST_MARKS, LIST_CROP):
         print("停下：没打开偶像一览（找不到「決定」）", flush=True)
         return 3
-    inv = attach_ids(scan(d.screenshot, d.tap, lambda x1, y1, x2, y2: d.swipe(x1, y1, x2, y2, duration=0.6), ocr))
+
+    def on_list(img) -> bool:
+        return page_seen(img, ocr, LIST_MARKS, LIST_CROP, lambda im: ocr_crop(im, scale=3)) or has(
+            LIST_MARKS, LIST_CROP, tries=2
+        )
+
+    try:
+        inv = attach_ids(
+            scan(
+                d.screenshot, d.tap, lambda x1, y1, x2, y2: d.swipe(x1, y1, x2, y2, duration=0.6), ocr, on_list=on_list
+            )
+        )
+    except ListLost as e:
+        print(f"停下：{e}；回到首页后再扫一次", flush=True)
+        return 3
     d.tap(*HOME)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")

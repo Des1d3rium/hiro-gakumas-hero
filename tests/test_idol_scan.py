@@ -193,3 +193,28 @@ def test_scan_stops_when_list_cannot_move():
     out = m.scan(lambda: np.zeros((1280, 720, 3), np.uint8), lambda x, y: None, lambda *a: swipes.append(a),
                  lambda img: head("A卡", "有村麻央"), sleep=lambda s: None)  # fmt: skip
     assert out["complete"] is True and len(swipes) == 1 + m.SWIPE_RETRIES  # 滑了又滑都不动：到底
+
+
+def test_scan_stops_when_list_lost():
+    """N203（12-03 Mac 账号 3 一键全收集）：读完第 1 张后画面回到首页，scan 继续按网格坐标盲点，点开了活动页、又差点点进培育。
+    点了读不到卡时核一次还在不在一览；不在就停（ListLost），不再盲点，已读到的卡带在异常里。"""
+    import pytest
+
+    taps = []
+
+    def tap(x, y):
+        taps.append((x, y))
+
+    ocr = lambda img: head("A卡", "有村麻央") if len(taps) == 1 else []  # noqa: E731  第 1 下读到卡，之后都读不到
+    with pytest.raises(m.ListLost) as e:
+        m.scan(lambda: None, tap, lambda *a: None, ocr, sleep=lambda s: None, on_list=lambda img: False)
+    assert len(taps) == 2  # 第 2 下读不到 → 核一览 → 不在 → 停
+    assert [c["title"] for c in e.value.partial["idols"]] == ["A卡"]
+
+
+def test_scan_keeps_going_when_still_on_list():
+    taps = []
+    ocr = lambda img: head("A卡", "有村麻央") if len(taps) == 1 else []  # noqa: E731
+    out = m.scan(lambda: None, lambda x, y: taps.append((x, y)), lambda *a: None, ocr, sleep=lambda s: None,
+                 on_list=lambda img: True)  # fmt: skip
+    assert [c["title"] for c in out["idols"]] == ["A卡"]
