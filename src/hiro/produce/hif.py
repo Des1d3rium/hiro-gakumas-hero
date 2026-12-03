@@ -24,6 +24,7 @@ from hiro.brain.llm import from_spec
 from hiro.brain.state import profile_for
 from hiro.contracts import Action, ActionKind, Candidate, Decision, ExecutionResult  # noqa: F401
 from hiro.devices.active import Loop, device, sleep
+from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import ResumeBlocked
 from hiro.loop.session import Session
@@ -38,6 +39,16 @@ from hiro.vision.ui_templates import box, tap, tpl
 logger = logging.getLogger(__name__)
 
 ACTION_REQUIRED = ("stamina", "produce_point", "params", "options")
+# 选行动页的关键读数：没有行动按钮、这几项又有缺的，多半不是真的选行动页（考试后演出 / 弹出，N201）
+ACTION_KEY_FIELDS = ("stamina", "produce_point", "params")
+
+
+def _missing_key_fields(obs) -> list[str]:
+    """选行动页这帧缺了哪些关键读数（N201）。"""
+    fields = (getattr(obs, "fields", None) or {}) if obs is not None else {}
+    return [k for k in ACTION_KEY_FIELDS if fields.get(k) is None]
+
+
 TAP_RETRIES = 2
 EXAM_END_LOOP_TIMEOUT = 90.0  # 考试结束后点「次へ」/ 结果页的总时长上限
 
@@ -273,6 +284,40 @@ class HifCore:
         return None
 
     ACTION_WAIT_RETRIES = 3
+    # 判成选行动页、画面上却一个行动按钮都没有时，最多回主循环重判这么久（秒）才停机
+    NO_ACTION_PAGE_MAX_S = 60.0
+    # 两次进入之间隔了这么久（秒）说明中间走过别的页（演出已结束），计时重新开始
+    NO_ACTION_GAP_S = 30.0  # 两次进入隔这么久才算中间走了别的页、重新计时。一轮要先 Wait 重读 3 次（各跑一次 OCR，Windows 整屏约 2 s），5 s 太短会让同一段演出每轮都重置、60 s 上限失效
+    _no_action_since: float | None = None
+    _no_action_last: float | None = None
+
+    def _no_action_page_wait(self) -> bool:
+        """N201：判成选行动页，但画面上一个行动按钮都没有、关键读数也缺（12-03 Windows 第 23 张：中间考试后「試験クリア」演出、支援效果弹出，
+        審査基準 + 右下 P手帳 都在，被判成选行动页；重读 3 次仍 Wait 就停机了，游戏过一会儿自己走到了 Pアイテム 选择框）。
+        这不是真的选行动页：记 page_misjudged、回主循环重判，返回 True。从第一次遇到算起超过 NO_ACTION_PAGE_MAX_S 返回 False（照旧停机）。
+        计时在读到真的决策、或主循环处理了别的页面时清零（reset_no_action_wait，hiro.produce.handlers），一段演出一段算。
+        有按钮却决策 Wait 的（第十九局读数被拦那种）、没按钮但读数齐全的（按钮没认出来，要补逻辑）不走这里，照旧停。"""
+        now = active_clock()  # 录屏暂停期间不走：暂停再恢复不会把暂停的时长算进 60 秒（#352 review）
+        if self._no_action_since is None or (
+            self._no_action_last is not None and now - self._no_action_last > self.NO_ACTION_GAP_S
+        ):
+            self._no_action_since = now
+        self._no_action_last = now
+        waited = now - self._no_action_since
+        if waited > self.NO_ACTION_PAGE_MAX_S:
+            return False
+        if self.s is not None:
+            self.s.recover(
+                "page_misjudged",
+                f"判成选行动页但画面上没有行动按钮（已等 {waited:.0f} 秒），多半是演出 / 弹出，回主循环重判",
+            )
+        sleep(1.0)
+        return True
+
+    def reset_no_action_wait(self) -> None:
+        """离开「没有行动按钮的选行动页」：计时清零（主循环处理别的页面时调）。"""
+        self._no_action_since = None
+        self._no_action_last = None
 
     def _with_page_buttons(self, buttons: list) -> list:
         """模板认出的行动按钮 + 选行动页读数里有位置、但模板没认出的选项（N.I.A「自主レッスン」等，11-17 N.I.A 采样：
@@ -323,12 +368,17 @@ class HifCore:
                 # 重读不会好（同一进程每次都读空），重开进程续跑可恢复：报成单独的原因，不当「没有可选的行动」
                 self._stop("ACTION_SELECT", f"文字识别失效（{bad}），选项读不出；重开进程续跑", obs=obs, decision=d,
                            exc=OcrUnavailable)  # fmt: skip
+            if not buttons and _missing_key_fields(obs) and self._no_action_page_wait():
+                from hiro.runtime.loop import STAY
+
+                return STAY  # 没做事：不算「有操作」，主循环的空闲看门狗照常计时（#352 review）
             self._stop(
                 "ACTION_SELECT",
                 f"选行动重读 {self.ACTION_WAIT_RETRIES} 次决策仍是 Wait（{d.reason}），不交给 KAA 盲选",
                 obs=obs,
                 decision=d,
             )
+        self._no_action_since = None  # 读到了真的决策：「没有行动按钮」的计时清零
         if d.action.kind is ActionKind.PRODUCE_NEXT and d.action.args.get("option") == "special_guidance":
             # 特別指導：KAA 没有这个行动，由我们的执行器进出（hiro.produce.special_guidance）
             self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
