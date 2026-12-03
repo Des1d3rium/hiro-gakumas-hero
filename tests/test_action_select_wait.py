@@ -47,3 +47,53 @@ def test_wait_persists_stops_not_kaa(monkeypatch):
     with pytest.raises(UnhandledPage):
         st.on_action_select(ctx)
     assert committed == [] and len(calls) == 1 + HifCore.ACTION_WAIT_RETRIES
+
+
+def _no_buttons(monkeypatch, st):
+    monkeypatch.setattr("hiro.vision.action_buttons.available_actions", lambda img: [])
+    recovers = []
+    st.s.recover = lambda *a: recovers.append(a)
+    return recovers
+
+
+def test_no_buttons_returns_to_loop_not_stop(monkeypatch):
+    """12-03 Windows 第 23 张：中间考试后「試験クリア」演出被判成选行动页（審査基準 + P手帳），没有一个行动按钮，
+    重读 3 次仍 Wait 就停机了；游戏过一会儿自己走到了 Pアイテム 选择框。画面上没有行动按钮时回主循环重判，不停机。"""
+    st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 10)
+    recovers = _no_buttons(monkeypatch, st)
+    st.on_action_select(ctx)  # 不抛 UnhandledPage
+    assert committed == [] and recovers and recovers[-1][0] == "page_misjudged"
+
+
+def test_no_buttons_too_long_still_stops(monkeypatch):
+    """一直认成「没有行动按钮的选行动页」超过 NO_ACTION_PAGE_MAX_S：照旧停机，不无限转圈。"""
+    clock = [1000.0]
+    monkeypatch.setattr(hif.time, "monotonic", lambda: clock[0])
+    st, ctx, _calls, _committed = _st(monkeypatch, [WAIT] * 20)
+    _no_buttons(monkeypatch, st)
+    st.on_action_select(ctx)
+    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S + 1
+    with pytest.raises(UnhandledPage):
+        st.on_action_select(ctx)
+
+
+def test_real_action_resets_no_button_timer(monkeypatch):
+    """中途真的选成了一次行动：计时清零，之后再遇到演出不会因为旧的计时直接停。"""
+    clock = [1000.0]
+    monkeypatch.setattr(hif.time, "monotonic", lambda: clock[0])
+    real = Decision(Action.produce_next("class", attr="Da"), "Da 授業", "rule", 0.9)
+    st, ctx, _calls, committed = _st(monkeypatch, [WAIT] * 4 + [real] + [WAIT] * 4)
+    from hiro.vision.action_buttons import ActionButton
+    from hiro.vision.ocr import Box
+
+    btn = ActionButton("class", "Da", None, Box(0, 0, 2, 4), "InProduce.ButtonIconStudyDanceHif")
+    shown = [[]]
+    monkeypatch.setattr("hiro.vision.action_buttons.available_actions", lambda img: shown[0])
+    st.on_action_select(ctx)  # 没按钮：回主循环，开始计时
+    shown[0] = [btn]
+    clock[0] += 30
+    st.on_action_select(ctx)  # 真选了 Da 授業
+    assert committed == ["class/Da"]
+    shown[0] = []
+    clock[0] += HifCore.NO_ACTION_PAGE_MAX_S - 10  # 距第一次已超过上限，但中间选过行动
+    st.on_action_select(ctx)  # 不抛
