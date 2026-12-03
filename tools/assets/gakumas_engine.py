@@ -213,11 +213,17 @@ def _safe_extract_tar(archive: Path, out: Path) -> None:
         tf.extractall(out, members=members)  # noqa: S202  已逐条校验路径与链接
 
 
+def _child_env() -> dict[str, str]:
+    """自检子进程的环境：去掉 API key 一类的密钥（同 hiro.search.gakumas_engine._child_env；这里是独立脚本，不 import hiro）。"""
+    marks = ("API_KEY", "SECRET", "TOKEN", "PASSWORD")
+    return {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in marks)}
+
+
 def _verify_binary(exe: Path) -> tuple[bool, str]:
     if not exe.is_file():
         return False, f"找不到二进制：{exe}"
     try:
-        r = subprocess.run([str(exe), "serve", "--help"], capture_output=True, text=True, timeout=15)
+        r = subprocess.run([str(exe), "serve", "--help"], capture_output=True, text=True, timeout=15, env=_child_env())
     except (OSError, subprocess.SubprocessError) as e:
         return False, f"运行 {exe} 失败：{e}"
     if r.returncode != 0:
@@ -283,6 +289,8 @@ def install(
     want_sha = str(entry.get("sha256") or "")
     if not fname or len(want_sha) != 64:
         return False, f"预编译包 {want_tag} 清单格式无效"
+    if archive_platform_key(fname) != plat:  # 文件名只认 gakumas-engine-<本机平台>.(zip|tar.gz)，不带路径
+        return False, f"预编译包 {want_tag} 清单里的文件名不对：{fname!r}"
 
     try:
         blob = _fetch(f"{base_url}/{want_tag}/{fname}", timeout=DOWNLOAD_TIMEOUT)

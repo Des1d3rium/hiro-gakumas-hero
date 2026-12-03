@@ -103,6 +103,39 @@ def test_install_from_file_release_and_idempotency(tmp_path: Path, monkeypatch: 
     assert not ok3 and "SHA256" in msg3
 
 
+def test_rejects_manifest_file_with_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """清单里的文件名带路径（../）：下载前就拒绝，不往临时目录外写（#283 CodeRabbit）。"""
+    import json
+
+    mod = _load_mod()
+    spec_dir = tmp_path / "spec"
+    spec_dir.mkdir()
+    (spec_dir / "serve.patch").write_text("patch-v1\n", encoding="utf-8")
+    tag = mod.release_tag(spec_dir)
+    plat = mod.platform_key()
+    rel_dir = tmp_path / "release" / tag
+    rel_dir.mkdir(parents=True)
+    good = f"gakumas-engine-{plat}.tar.gz"
+    (rel_dir / good).write_bytes(b"x")
+    manifest = mod.write_manifest(rel_dir, spec_dir=spec_dir)
+    manifest["assets"][plat]["file"] = f"../{good}"
+    (rel_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    fetched = []
+    real = mod._fetch
+    monkeypatch.setattr(mod, "_fetch", lambda url, timeout=30: fetched.append(url) or real(url, timeout))
+    monkeypatch.delenv("HIRO_GAKUMAS_ENGINE_BIN", raising=False)
+    ok, msg = mod.install(deps=tmp_path / "deps", base=(tmp_path / "release").as_uri(), key=plat, spec_dir=spec_dir)
+    assert not ok and "文件名不对" in msg
+    assert all(not u.endswith(good) for u in fetched)
+
+
+def test_self_check_env_drops_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_mod()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    env = mod._child_env()
+    assert "OPENAI_API_KEY" not in env and "PATH" in env
+
+
 def test_rejects_zip_path_traversal(tmp_path: Path) -> None:
     mod = _load_mod()
     bad_zip = tmp_path / "bad.zip"
