@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from hiro.produce.memory_picker import SWIPE_DURATION, SWIPE_HOLD, Picker, explore, scan
+from hiro.produce.memory_picker import SWIPE_DURATION, SWIPE_HOLD, Picker, explore, picker_open, scan
 from hiro.tool_device import open_tool_device
 
 FORMATION_CHANGED_EXIT = (
@@ -50,6 +50,33 @@ def split_locked(keys: list[str], arch: dict) -> tuple[list[str], list[dict]]:
         else:
             scan.append(key)
     return scan, skipped
+
+
+def make_reopen(dev, where: dict, *, ready):
+    """N218：扫描中途选择页被关了，能确认编成没被改时重新点开（返回 True），确认不了返回 False、一下都不点。
+    确认的条件：是从全空的编成进来的（where.empty），现在停在同一个模式、同一个编成号的「メモリー編成」页，4 格仍然全空。
+    dev 是 formation_writer.Device；ready(截图) 判断选择页开了没有（同 open_picker）。"""
+    from hiro.produce import formation_menu as fm
+
+    def reopen() -> bool:
+        if not where.get("empty"):
+            return False  # 编成里本来就有东西：看不出有没有被改，不重开
+        img = dev.shoot()
+        m = fm.read_menu(img, fm._texts(img, dev.ocr))
+        want = (where.get("used_mode") or where.get("mode"), where.get("used") or where.get("set"))
+        if m is None or m.get("tab") != "memory" or (m.get("mode"), m.get("number")) != want:
+            return False
+        if not all(t.get("empty") for t in fm.read_memory_icons(img)):
+            return False  # 空编成里多了回忆：可能被「決定」写进去了，停下给人看
+        for attempt in range(fm.PICKER_TRIES):
+            if attempt in (0, fm.PICKER_TRIES // 2):
+                dev.click(*fm.MEMORY_TILES[0])
+            dev.sleep(1.5)
+            if ready(dev.shoot()):
+                return True
+        return False
+
+    return reopen
 
 
 def pick_empty_set(rows: list[dict], mode: str | None, arch: dict | None = None) -> tuple[str, int] | None:
@@ -159,7 +186,15 @@ def _plan_mismatch(key: str, entries: list[dict], plan_of) -> str | None:
 
 
 def scan_slices(
-    picker, keys: list[str], out_dir: Path, *, known_for, budget_s: float | None = None, plan_of=None, on_slice=None
+    picker,
+    keys: list[str],
+    out_dir: Path,
+    *,
+    known_for,
+    budget_s: float | None = None,
+    plan_of=None,
+    on_slice=None,
+    reopen=None,
 ) -> dict:
     """在回忆选择页里逐片扫（设计 5.4）：记下原来的排序 → 每片设筛选（入手排序）→ 扫（不退出选择页）→ 最后恢复排序、重置筛选、
     点キャンセル。known_for(片) 给 KnownSet 时这一片增量补扫，给 None 时全读。budget_s 到了就停，没扫的片记在 pending。"""
@@ -229,6 +264,19 @@ def scan_slices(
                 done.append(rec)
                 if on_slice:
                     on_slice(rec)
+                break
+            if inv.get("aborted"):
+                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了、编成没被改。这一片留待补扫；
+                # reopen() 能确认编成没变并重新点开选择页就接着扫下一片，否则停下（不在别的页面上点排序 / 恢复 / キャンセル）
+                rec["aborted"] = inv["aborted"]
+                done.append(rec)
+                if on_slice:
+                    on_slice(rec)
+                if reopen is not None and reopen():
+                    logging.getLogger(__name__).info("回忆片 %s：选择页被关了，已重新打开，接着扫下一片", key)
+                    continue
+                left = inv["aborted"]
+                picker.left_picker = True
                 break
             bad = _plan_mismatch(key, inv["entries"], plan_of or _card_plan)
             if bad:  # 终审 C2：筛选点错了，读到的不是这一片：不入库、停下
@@ -309,7 +357,6 @@ def main():
     try:
         if args.from_home:
             from hiro.produce import formation_menu
-            from hiro.produce.memory_picker import picker_open
 
             rows = _formation_rows()
             where = formation_menu.open_picker(
@@ -336,8 +383,13 @@ def main():
                 print(f"跳过回忆片 {s['key']}：模式未解锁" + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)
             now_empty = bool(ctx and ctx.get("empty"))  # 这次是不是从空编成进的：和库里不一样就全读（签名对不上）
             known_for = (lambda key: _known_for(key, now_empty)) if args.incremental else (lambda key: None)
+            reopen = None
+            if where is not None:  # 从首页进来的才知道是哪个编成，才能确认没被改（N218）
+                from hiro.produce import formation_menu as fm_reopen
+
+                reopen = make_reopen(fm_reopen.tool_device(d), where, ready=lambda img: picker_open(picker.ocr(img)))
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
-                              on_slice=slices_progress_writer(Path(args.out), ctx))  # fmt: skip
+                              on_slice=slices_progress_writer(Path(args.out), ctx), reopen=reopen)  # fmt: skip
             inv["skipped"] = skipped
             keep_scene = bool(inv.get("formation_may_have_changed"))
             left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
