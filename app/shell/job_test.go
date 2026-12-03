@@ -656,6 +656,9 @@ func TestPreStartFailureOffersRetry(t *testing.T) {
 		if strings.Contains(events, "都满了") {
 			code = "4"
 		}
+		if strings.Contains(events, "锁着") {
+			code = "7"
+		}
 		call.resp["run status"] = ok(`{"current":null,"recent":[{"id":"j7","kind":"hajime","state":"failed","summary":"开一局初","started_at":1,"params":` + params + `,"exit_code":` + code + `,"reason":"认不出排序方向"}]}`)
 		call.resp["run events"] = ok(`{"state":"` + evState + `","events":` + events + `}`)
 		for i := 0; i < 3; i++ {
@@ -713,6 +716,9 @@ func TestPreStartFailureOffersRetry(t *testing.T) {
 	}
 	if c, _ := retryAfter(prep, `[{"seq":1,"type":"log","text":"停下：「初」的支援卡编成 1–20 号都满了"}]`); c != nil {
 		t.Errorf("编成位都满了（退出码 4）重试也没用，不该给：%v", c)
+	}
+	if c, text := retryAfter(prep, `[{"seq":1,"type":"log","text":"停下：i_card-x 在这个模式里是锁着的"}]`); c != nil || strings.Contains(text, "尚未开局") {
+		t.Errorf("偶像卡锁着（退出码 7）重试会再被拦，不该给重试卡也不该写「游戏尚未开局」：%v %q", c, text)
 	}
 	if c, _ := retryAfter(prep, `[]`); c != nil {
 		t.Errorf("一条事件都没读到时按开了局算，不该给重试：%v", c)

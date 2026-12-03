@@ -143,7 +143,7 @@ def new_produce(rt, difficulty: str, **prep) -> None:
         raise ResumeBlocked("没进到剧本选择页")
     opening.select_scenario(rt, "Produce.LogoNia")
     choose_difficulty(rt, difficulty)
-    opening.prepare(rt, "qualify", **prep)
+    opening.prepare(rt, "qualify", scope=f"nia:{difficulty}", **prep)
     opening.start(rt)
 
 
