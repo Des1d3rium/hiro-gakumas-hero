@@ -322,7 +322,12 @@ func formationRow(c *ui.Context, it map[string]any) {
 		state, color = "空", kit.Good
 	}
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
-		ui.Text(c, kind+" "+str(it, "set")+" 号").FontSize(kit.FSmall).TextColor(kit.Ink)
+		name := kind + " " + str(it, "set") + " 号"
+		// 一键全收集读所有已开放的模式（低等级账号设计）：写上是哪个模式，三份同号的编成位才分得清
+		if m := map[string]string{"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}[str(it, "mode")]; m != "" {
+			name = m + " " + name
+		}
+		ui.Text(c, name).FontSize(kit.FSmall).TextColor(kit.Ink)
 		ui.Spacer(c)
 		ui.Text(c, state).FontSize(kit.FNote).FontWeight(600).TextColor(kit.InkOf(color))
 	})
