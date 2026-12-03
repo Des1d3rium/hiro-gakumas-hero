@@ -640,6 +640,16 @@ class TowerPlay:
         logger.info("偶像之路：挑战中的关卡再開（点「再開する」）")
         return DONE
 
+    def on_exam_page(self, rt, f, hit):
+        """KAA 模板判成 EXAM 的页：偶像之路流程里是考试页（N184：自己那列红底，全局判页只认青色认不出）就照常打，
+        否则和没有处理器时一样交给推进。"""
+        from hiro.vision.tower import is_tower_exam_in_run
+
+        if is_tower_exam_in_run(f.img):
+            logger.info("偶像之路：考试页（自己那列不是青色底，按白框认出）")
+            return self.on_exam(rt, f, hit)
+        return DONE if rt.advance(rt, f, hit) else STAY
+
     def handlers(self) -> dict:
         def reopen(fn):
             def h(rt, f, hit):
@@ -649,7 +659,7 @@ class TowerPlay:
             return h
 
         hs = {"home": self.on_home, "TOWER_CONTEST": self.on_contest, "TOWER_LIST": self.on_list, "TOWER_LAYERS": self.on_layers, "TOWER_LAYER_INFO": self.on_layer_info,
-                "TOWER_FORMATION": self.on_formation, "TOWER_MEMORY_SELECT": self.on_memory_select, "TOWER_EXAM": self.on_exam,
+                "TOWER_FORMATION": self.on_formation, "TOWER_MEMORY_SELECT": self.on_memory_select, "TOWER_EXAM": self.on_exam, "EXAM": self.on_exam_page,
                 "TOWER_RANKING": self.on_ranking, "TOWER_RESULT": self.on_result, "TOWER_RETRY_CONFIRM": self.on_retry_confirm,
                 "TOWER_RESUME": self.on_resume}  # fmt: skip
 

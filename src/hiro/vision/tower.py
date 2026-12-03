@@ -72,19 +72,20 @@ def _frame_rank(hsv: np.ndarray, cut: int) -> tuple[int | None, float]:
 
 
 def my_rank(img: np.ndarray, white_frame: bool = False) -> tuple[int | None, float]:
-    """自己的名次（1–6）和那一列的判据分。先看青色底（偶像之路：自己那列是青色）；white_frame 时不够青再看白框
-    （11-28 初 LEGEND：自己那列的底色随偶像变——麻央是粉色，只有白框；原来认不出名次、分数读成 4.96 亿，考试搜索一步没跑）。"""
+    """自己的名次（1–6）和那一列的判据分。判页（white_frame=False）只看青色底（偶像之路：自己那列是青色）；
+    读分（white_frame=True）先看白框、白框不明显再看青色（11-28 初 LEGEND：自己那列的底色随偶像变——麻央是粉色，只有白框；
+    原来认不出名次、分数读成 4.96 亿，考试搜索一步没跑）。"""
     hsv = cv2.cvtColor(img[:170], cv2.COLOR_BGR2HSV)
     best = max((_cyan(hsv, *layout(r)[r - 1][1:]), r) for r in range(1, ROWS + 1))
-    if best[0] >= ME_CYAN_MIN:
-        return best[1], best[0]
     if not white_frame:  # 判页（is_tower_exam）只认青色：初 LEGEND 的考试页不能被判成偶像之路考试
-        return None, best[0]
+        return (best[1], best[0]) if best[0] >= ME_CYAN_MIN else (None, best[0])
+    # 读分：先认白框（N183：自己那列每种底色都有白框，对的位置 0.92–0.94、别的列 ≤ 0.49；青色只有 0.18–0.20，
+    # 舞台蓝光能让别的列也到 0.15–0.18，青色先判会认错列、把两个 NPC 的分数拼成 9 位数），白框不明显时才看青色
     for cut in CUTS:
         me, score = _frame_rank(hsv, cut)
         if me is not None:
             return me, score
-    return None, best[0]
+    return (best[1], best[0]) if best[0] >= ME_CYAN_MIN else (None, best[0])
 
 
 DIVIDER_WHITE = (
@@ -122,8 +123,10 @@ def read_tower_ranking(img: np.ndarray) -> dict | None:
     pick: tuple[int, int] | None = None
     fallback: tuple[int, int] | None = None
     for cut in CUTS:
-        cyan = max((_cyan(hsv, *layout(r, cut)[r - 1][1:]), r) for r in range(1, ROWS + 1))
-        me = cyan[1] if cyan[0] >= ME_CYAN_MIN else _frame_rank(hsv, cut)[0]
+        me = _frame_rank(hsv, cut)[0]  # 白框先（N183，见 my_rank）
+        if me is None:
+            cyan = max((_cyan(hsv, *layout(r, cut)[r - 1][1:]), r) for r in range(1, ROWS + 1))
+            me = cyan[1] if cyan[0] >= ME_CYAN_MIN else None
         if me is None:
             continue
         if fallback is None:
@@ -144,8 +147,9 @@ def read_tower_ranking(img: np.ndarray) -> dict | None:
 TURNS_MIN = 0.45  # 「残りターン」模板：偶像之路考试帧 0.58–0.9（Mac 实机 65 帧），非考试画面最高 0.21
 
 
-def is_tower_exam(img: np.ndarray) -> bool:
-    """偶像之路考试页：左上「残りターン」+ 没有突破线、不是本战 3 人名次条 + 6 人名次条里认得出自己那一列。"""
+def is_tower_exam(img: np.ndarray, white_frame: bool = False) -> bool:
+    """偶像之路考试页：左上「残りターン」+ 没有突破线、不是本战 3 人名次条 + 6 人名次条里认得出自己那一列。
+    全局判页只认青色底（初 LEGEND 考试页也有 6 人名次条和白框，不能判成偶像之路）；white_frame 见 is_tower_exam_in_run。"""
     from hiro.vision import hif
 
     if hif._match(img, "hif_exam_remaining_turns", (0, 0, 160, 45))[0] < TURNS_MIN:
@@ -155,7 +159,13 @@ def is_tower_exam(img: np.ndarray) -> bool:
         or hif._match_white(img, "hif_exam_breakthrough", hif.TOP_STRIP)[0] >= hif.BREAKTHROUGH_MIN
     ):
         return False
-    return my_rank(img)[0] is not None
+    return my_rank(img, white_frame=white_frame)[0] is not None
+
+
+def is_tower_exam_in_run(img: np.ndarray) -> bool:
+    """已经在偶像之路流程里（不会是初 LEGEND）时的考试页判据：自己那列青色底或白框都算。
+    N184（12-03 Mac 花海咲季 25 层）：自己那列是红底，只认青色时整场认不出、62 秒没操作停机。"""
+    return is_tower_exam(img, white_frame=True)
 
 
 # ---------------------------------------------------------------- 偶像之路的非考试页面（Mac 实机采样 11-14，（作者本机，未发布）
