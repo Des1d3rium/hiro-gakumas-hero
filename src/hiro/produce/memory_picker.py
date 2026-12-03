@@ -45,6 +45,9 @@ ROW_FG_MIN = 0.10  # 一条横线「不是背景」的占比 ≥ 这个算有内
 CELL_EMPTY_SAT = 15  # 格子平均饱和度低于这个算空格（空格约 0；浅色卡面整格只有 41–50，以前用的 40 太贴近）
 DETAIL_ROI = (40, 170, 640, 340)
 DETAIL_OCR_BOTTOM = 560  # 详情栏 + 页码「1/2」（y≈535）的下沿；翻页 / 读详情只 OCR 这以上  # 详情栏 (x, y, w, h)：换选中回忆 / 换页时这里变
+PICKER_BAR_TOP = 980  # 底栏「編成詳細 / 排序 / キャンセル / 決定」所在区域上沿（只 OCR 这 300px 比整屏快约 4 倍）
+OPEN_BAR_DIFF = 2.0  # 底栏与刚 OCR 确认过「还在选择页」的帧平均像素差低于此值时复用结果（同页格间 / 翻详情页）
+OPEN_BAR_STD_MIN = 5.0  # 纯色 / 黑帧（含离线测试零矩阵）不缓存，始终走 OCR
 STATS_ROI = (100, 30, 600, 90)
 PAGE_PREV, PAGE_NEXT = (230, 530), (485, 530)
 CANCEL_TAP = (211, 1162)
@@ -315,6 +318,9 @@ class Picker:
         self.shoot, self.click, self.swipe, self.ocr, self.clock, self.sleep = shoot, click, swipe, ocr, clock, sleep
         self.calib_dir, self._n = calib_dir, 0
         self.formation_may_have_changed = False  # 扫描中选择页关了（编成可能被改）：调用方收尾时保留现场
+        self._selected_img = None  # select_checked 刚截到的稳定帧：紧接着 read_selected 复用，省一次截图
+        self._open_bar = None  # 最近一次确认 picker_open 的底栏像素块（y >= PICKER_BAR_TOP）
+        self._open_bar_boxes: list | None = None
 
     def snap(self, img, tag: str) -> None:
         if self.calib_dir is None:
@@ -338,18 +344,54 @@ class Picker:
         """点一格；详情栏变了（或本来就是这格）后返回画面。"""
         return self.select_checked(cell)[1]
 
+    def _bar_ocr(self, img) -> list:
+        """只 OCR 底栏（キャンセル / 決定 / 編成詳細 都在 PICKER_BAR_TOP 以下）：比整屏 OCR 快约 4 倍。"""
+        if img is not None and getattr(img, "shape", None) and img.shape[0] > PICKER_BAR_TOP:
+            return self.ocr(img[PICKER_BAR_TOP:])
+        return self.ocr(img)
+
+    def _bar_matches_open(self, img) -> bool:
+        """这一帧的底栏和刚用 OCR 确认过「还在选择页」的底栏几乎完全一样（同页读下一格 / 翻详情页）。"""
+        prev = getattr(self, "_open_bar", None)
+        if prev is None or img is None or not getattr(img, "shape", None) or img.shape[0] <= PICKER_BAR_TOP:
+            return False
+        cur = img[PICKER_BAR_TOP:]
+        if cur.shape != prev.shape:
+            return False
+        return float(np.abs(cur.astype(np.int16) - prev.astype(np.int16)).mean()) < OPEN_BAR_DIFF
+
+    def _remember_open_bar(self, img, boxes) -> None:
+        if img is not None and getattr(img, "shape", None) and img.shape[0] > PICKER_BAR_TOP:
+            bar = img[PICKER_BAR_TOP:]
+            if float(bar.std()) >= OPEN_BAR_STD_MIN:
+                self._open_bar = bar.copy()
+                self._open_bar_boxes = boxes
+                return
+        self._open_bar = None
+        self._open_bar_boxes = None
+
     def ensure_open(self, boxes=None, img=None) -> list:
         """还在回忆选择页（キャンセル / 決定 / 編成詳細 都在）；不在了抛 PickerClosed。返回用过的 OCR 结果。"""
         if boxes is None:
-            boxes = self.ocr(img if img is not None else self.shoot())
-        if picker_open(boxes):
+            frame = img if img is not None else self.shoot()
+            if self._bar_matches_open(frame) and self._open_bar_boxes is not None:
+                return self._open_bar_boxes
+            boxes = self._bar_ocr(frame)
+            if picker_open(boxes):
+                self._remember_open_bar(frame, boxes)
+                return boxes
+        elif picker_open(boxes):
             return boxes
         # 单帧不在不算数：DMM 截图偶尔是黑帧 / 详情栏动画中间的帧（11-19 DMM：两次扫描都在页还开着时误判关闭停下）。
         # 隔一会儿重截核对，连续 CLOSED_CONFIRM 次都不在才算真关了
+        self._open_bar = None
+        self._open_bar_boxes = None
         for _ in range(CLOSED_CONFIRM):
             self.sleep(CLOSED_RECHECK_S)
-            boxes = self.ocr(self.shoot())
+            frame = self.shoot()
+            boxes = self._bar_ocr(frame)
             if picker_open(boxes):
+                self._remember_open_bar(frame, boxes)
                 return boxes
         raise PickerClosed("回忆选择页不见了（可能点成了「決定」，编成可能被改了）")
 
@@ -362,23 +404,28 @@ class Picker:
         if cell.get("rect") and cell_selected(before, cell):
             # 已经是选中格（从空格子打开选择页时第一格默认选中）：再点会被当成「決定」（11-19 账号 2 扫描一开始就关了选择页），只读不点
             logger.info("回忆选择页：第 %s 格已经选中，不点", cell.get("row", "?"))
+            self._selected_img = before
             return True, before
         self.click(*cell["center"])
         changed, img = self._wait_change(before, DETAIL_ROI)
         if not changed:
             self.sleep(0.8)
             changed, img = self._wait_change(before, DETAIL_ROI)
+        self._selected_img = img
         return changed, img
 
     def _detail_ocr(self, img) -> list:
         """只 OCR 画面上半部分（详情栏和页码「1/2」都在 DETAIL_OCR_BOTTOM 以上）：整屏 OCR 约 0.38 秒，读一格要好几次。
-        选择页还开着没有的核对在点格子时做（select_checked → ensure_open，整屏）。"""
+        选择页还开着没有的核对在点格子 / 翻页 / 读完时只看底栏（_bar_ocr + 同页像素复用）。"""
         return self.ocr(img[:DETAIL_OCR_BOTTOM])
 
-    def to_page(self, page: int) -> tuple[np.ndarray, list]:
-        """详情栏翻到第 page 页（1 / 2）。每次点翻页箭头前核对还在选择页、并且认出了页码（认不出页码就不盲点，等一下重读）。"""
-        img = self.shoot()
-        boxes = self._detail_ocr(img)
+    def to_page(self, page: int, *, img=None, boxes=None) -> tuple[np.ndarray, list]:
+        """详情栏翻到第 page 页（1 / 2）。每次点翻页箭头前核对还在选择页、并且认出了页码（认不出页码就不盲点，等一下重读）。
+        调用方刚截好画面 / 跑过详情栏 OCR 时可传入 img / boxes，省去重复截屏和 OCR。"""
+        if img is None:
+            img = self.shoot()
+        if boxes is None:
+            boxes = self._detail_ocr(img)
         for _ in range(3):
             cur = detail_page(boxes)
             if cur == page:
@@ -389,7 +436,7 @@ class Picker:
                 img = self.shoot()
                 boxes = self._detail_ocr(img)
                 continue
-            # 点翻页箭头前对同一帧核对选择页还开着（整屏 OCR）：选择页关了时编成页上的字可能被读成页码，不能在编成页上点（#116 第三轮）
+            # 点翻页箭头前对同一帧核对选择页还开着：选择页关了时编成页上的字可能被读成页码，不能在编成页上点（#116 第三轮）
             self.ensure_open(img=img)
             self.click(*(PAGE_NEXT if cur < page else PAGE_PREV))
             _, img = self._wait_change(img, DETAIL_ROI)
@@ -399,18 +446,31 @@ class Picker:
 
     def read_selected(self) -> dict:
         """读选中这一格的详情两页。从详情栏当前停的那页读起、读完不翻回去（11-26 实机：选另一格后详情栏停在原来那页），
-        每格只翻一次页。"""
+        每格只翻一次页。复用 select_checked 刚截的帧和第 1 页刚跑好的详情 OCR，省去重复截屏与重复 OCR。"""
         first = 2 if getattr(self, "_page", None) == 2 else 1
         entry: dict = {}
-        for page in (first, 3 - first):
-            _img, boxes = self.to_page(page)
-            if page == 1:
-                entry = {"stats": stats_with_fallback(_img, boxes, self.ocr), **read_card_page(boxes), **entry}
+        cur_img, cur_boxes = getattr(self, "_selected_img", None), None
+        self._selected_img = None
+        native_to_page = type(self).to_page is Picker.to_page
+        for idx, page in enumerate((first, 3 - first)):
+            if native_to_page and idx == 0 and cur_img is not None:
+                cur_img, cur_boxes = self.to_page(page, img=cur_img)
+            elif native_to_page and idx == 1 and cur_img is not None:
+                # 刚读完上一页、期间没做任何点击：复用同一帧和详情栏 OCR，避免对同一页跑两次 OCR
+                cur_img, cur_boxes = self.to_page(page, img=cur_img, boxes=cur_boxes)
             else:
-                entry["abilities"] = read_ability_page(boxes)
-        # 读完核对选择页还开着（整屏 OCR）：点格子被当成「決定」时选择页会关、编成可能被改；翻页只 OCR 上半部分看不到底部按钮，
+                cur_img, cur_boxes = self.to_page(page)
+            if page == 1:
+                entry = {
+                    "stats": stats_with_fallback(cur_img, cur_boxes, self.ocr),
+                    **read_card_page(cur_boxes),
+                    **entry,
+                }
+            else:
+                entry["abilities"] = read_ability_page(cur_boxes)
+        # 读完核对选择页还开着：点格子被当成「決定」时选择页会关、编成可能被改；翻页只 OCR 上半部分看不到底部按钮，
         # 这层核对不能省（#116 第二轮审查：一页最后一格 / 片尾 / 预算到时关了会发现不了）
-        self.ensure_open()
+        self.ensure_open(img=cur_img)
         return entry
 
     def scroll(
@@ -754,7 +814,6 @@ def scan(
                     new += 1
                     if on_entry:
                         on_entry(e)
-                    save()
                     if known is not None and streak >= stop_after_known:
                         inv["stopped"], inv["complete"], stop = "known", True, True
                     elif deadline is not None and picker.clock() >= deadline:
@@ -763,6 +822,7 @@ def scan(
                         break
                 if stop:
                     break
+            save()  # 按页落盘（退出时也会再写一次），避免上千格回忆每格重写整份 JSON
             if stop:
                 logger.info("回忆扫描：%s，读了 %d 格、新的 %d 格", "连续已知、补扫完" if inv["stopped"] == "known" else "到预算时间", new, inv["new"])  # fmt: skip
                 break
