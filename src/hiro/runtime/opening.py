@@ -296,6 +296,17 @@ def _selected_settled(rt, f, skin_id: str) -> bool:
     return False
 
 
+STEP1_LOCKED_S = 4.0  # 第 1 步「次へ」持续灰这么久：偶像卡在这个模式里锁着（过渡中短暂发灰不算）
+
+
+def step1_next_disabled(img) -> bool:
+    """第 1 步「次へ」是灰的：选中的偶像卡在这个模式里锁着（卡上有锁图标，H.I.F 等要满足出场条件）。认不出按钮按没灰处理。"""
+    from hiro.vision.ui_templates import primary_button_enabled, tpl
+
+    m = tpl("Produce.Step1.ButtonNext").find(img)
+    return m is not None and primary_button_enabled(img, m) is False
+
+
 def step1(rt, skin_id: str) -> None:
     """第 1 步：目标偶像没选上就去一览里选（最多 IDOL_TRIES 次），然后点「次へ」到第 2 步。"""
     f = rt.drive(
@@ -323,9 +334,19 @@ def step1(rt, skin_id: str) -> None:
             logger.info("第 1 步：弹「プロデュースアイドル変更」，点「切り替えない」保留选中的偶像卡")
             rt.device.tap(*b.rect.center)
             return None
+        if nav.find(f, "Produce.TextStepIndicator1") is not None and step1_next_disabled(f.img):
+            # N188（12-03 Mac【学園生活】秦谷美鈴 H.I.F 选拔）：卡锁着「次へ」是灰的，原来一直点到 20 秒超时、报「点次へ没完成」
+            since = dim.setdefault("since", rt.clock())
+            if rt.clock() - since >= STEP1_LOCKED_S:
+                raise ResumeBlocked(
+                    f"第 1 步「次へ」是灰的：{skin_id} 在这个模式里锁着（偶像卡上有锁图标，要满足出场条件才能选），换一张偶像卡"
+                )
+            return None
+        dim.pop("since", None)
         _tap_step1_next(rt, f)
         return None
 
+    dim: dict = {}
     rt.drive(next_step, STEP_TIMEOUT, "第 1 步点次へ")
 
 
