@@ -461,11 +461,25 @@ def nia_core(scenario_mode: str):
             btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
             if btn is None:
                 return False
+            from hiro.runtime import retry_handoff
+
+            handoff_on = retry_handoff.enabled()
             if self._handoff_retry(label):
                 # HIRO_RETRY_HANDOFF=1：再挑戦交给人（同 H.I.F）；交回时还在考试里 = 人点了再挑戦，同一场重开
                 if self._handoff_in_exam:
                     self._retry_label = label  # 场次已由 _handoff_retry 减回、标了 exam_restarted
                 return self._handoff_in_exam
+            if handoff_on:
+                # 交给人后超时交回程序：画面可能早就变了（人打过一次、又是新结果），按交回时的画面重新确认还是免费再挑戦（CodeRabbit #327）
+                img = hifmod.device.screenshot()
+                now = hv.exam_rank(img)
+                again = (now or {}).get("retry") or {}
+                if now is None or not now.get("failed") or not (again.get("free") and again.get("left")):
+                    return False
+                texts = screen_texts(img)
+                btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
+                if btn is None:
+                    return False
             kind = self._click_retry(label, btn, texts)
             if kind is None or not self._retry_took_effect(label):
                 return False

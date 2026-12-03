@@ -94,3 +94,19 @@ def test_retry_handoff_back_in_exam_keeps_label_and_count(monkeypatch):
     core._handoff_retry = handoff
     assert core._retry_if_failed("nia-final#audition-4", timeout=1) is True
     assert core.exam_count == 2 and core._battle_label(None) == "nia-final#audition-4" and core.exam_count == 3
+
+
+def test_after_handoff_timeout_rechecks_current_screen(monkeypatch):
+    """交给人、超时交回程序：按交回时的画面重新确认还是「免费再挑戦」再点，不用等之前的旧按钮 / 旧判断（CodeRabbit #327）。"""
+    import numpy as np
+
+    monkeypatch.delenv("HIRO_NIA_RETRY", raising=False)
+    core, _obs, _logs, _notes = _core(monkeypatch)
+    real = hifmod.device.screenshot()
+    shots = iter([real, np.zeros_like(real)])  # 交回时画面已经变了（不是结算页）
+    monkeypatch.setattr(hifmod, "device", NS(screenshot=lambda: next(shots, np.zeros_like(real))))
+    clicked = []
+    core._click_retry = lambda *a, **k: clicked.append(a) or "free"
+    core._handoff_retry = lambda label: False  # 开了交给人、超时交回程序
+    monkeypatch.setattr("hiro.runtime.retry_handoff.enabled", lambda: True)
+    assert core._retry_if_failed("nia-final#audition-4", timeout=1) is False and clicked == []
