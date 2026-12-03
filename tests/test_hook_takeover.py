@@ -332,3 +332,36 @@ def test_reward_skip_confirm_falls_back_to_ocr_button(monkeypatch):
     assert clicks == [(500, 1160)] and rects == [hif.REWARD_SKIP_CONFIRM_AREA]
     monkeypatch.setattr(hif, "find_text", lambda img, match, rect=None: None)
     assert hif._tap_reward_skip_confirm(object()) is False and len(clicks) == 1
+
+
+def test_retry_free_only_cancels_ticket_dialog(monkeypatch):
+    """free_only（N.I.A：用户只授权免费再挑戦）：确认框显示要用一张再挑戦チケット（260 → 259）就点キャンセル、不确认（CodeRabbit #327）。"""
+    import hiro.produce.hif as hif
+
+    def T(text, x=300, y=1160):
+        return Text(text, Box(x - 10, y - 10, x + 10, y + 10))
+
+    t = {"now": 0.0}
+    clicks = []
+    monkeypatch.setattr(
+        hif,
+        "device",
+        type("D", (), {"click": staticmethod(lambda *a: clicks.append(a)), "screenshot": staticmethod(lambda: None)}),
+    )
+    monkeypatch.setattr(hif, "sleep", lambda s: t.__setitem__("now", t["now"] + s))
+    monkeypatch.setattr(hif.time, "monotonic", lambda: t["now"])
+    dialog = [
+        T("再挑戦確認", 200, 400),
+        T("所持", 134, 995),
+        T("260", 323, 992),
+        T("→", 421, 990),
+        T("259", 509, 992),
+        T("キャンセル", 220, 1160),
+        T("決定", 500, 1160),
+    ]
+    monkeypatch.setattr(hif, "screen_texts", lambda *a, **k: dialog)
+    st = _strategy()
+    st._retries_so_far = lambda label: 0
+    st.s.note = lambda n: None
+    assert st._click_retry("r2", T("再挑戦", 300, 1000), [], free_only=True) is None
+    assert (500, 1160) not in clicks and (220, 1160) in clicks  # 没点決定，点了キャンセル
