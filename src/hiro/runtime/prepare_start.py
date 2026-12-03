@@ -239,6 +239,10 @@ def main(argv: list[str] | None = None) -> int:
     plan = fp.load(path)
     if not plan:
         return _stop(f"没有开局编成方案（{path}）", 2)
+    if "memory" in opts.what.split(",") and (merr := (plan.get("memory") or {}).get("error")):
+        # N216（12-04 Mac 账号 3）：方案没选出回忆（回忆库存没扫全 / 没有能用的），原来照样写 6 分钟支援卡，开局时才报
+        # 「开局没有定用哪一套编成」——原因说错、白写。写编成之前就停，原因写回忆
+        return _stop(f"开局编成方案没选出回忆（{merr}）：先在助手里重新扫一遍回忆（扫完整），再开局", 5)
     from hiro.cli.cmd_run import parse_overwrite
     from hiro.cli.home import hiro_home
 
