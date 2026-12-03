@@ -1455,6 +1455,7 @@ class HifCore:
                 "missing_fields", f"SELECT_DRINK 重读 {self.SELECT_RETRIES} 次候选仍为空（或页面防抖未结束）"
             )
         n = len(DRINK_SELECT_BOXES)
+        overflow_before = getattr(self.deciders, "overflow_skip", None)
         d = self.deciders.decide("SELECT_DRINK", self.s.state, can_skip=can_skip, n_options=n)
         self._note_fallback("SELECT_DRINK", d)
         skip_before = getattr(self, "_skip_incoming_drink", False)
@@ -1489,6 +1490,8 @@ class HifCore:
             # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框。
             # 这次没提交「不拿」，不给之后的確認框放行：恢复成决策前的值（CodeRabbit #338）
             self._skip_incoming_drink = skip_before
+            if hasattr(self.deciders, "overflow_skip"):
+                self.deciders.overflow_skip = overflow_before  # 决策器那边这次写的「确认跳过」也撤回
             result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 

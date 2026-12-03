@@ -78,7 +78,14 @@ def test_skip_commit_miss_is_recorded_not_executed(monkeypatch):
         record=lambda obs, decision=None, execution=None, **kw: records.append(execution),
         note=lambda *a: None, recover=lambda *a: None,
     )  # fmt: skip
-    strat.deciders = NS(decide=lambda *a, **kw: skip)
+    deciders = NS(overflow_skip=None)
+
+    def decide(*a, **kw):
+        deciders.overflow_skip = True  # 同 ProduceDeciders：SELECT_DRINK 决定不拿就写「确认跳过」
+        return skip
+
+    deciders.decide = decide
+    strat.deciders = deciders
     strat._note_fallback = lambda *a: None
     monkeypatch.setattr(strat, "_drink_full_skip", lambda: False, raising=False)
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None))
@@ -88,6 +95,7 @@ def test_skip_commit_miss_is_recorded_not_executed(monkeypatch):
     assert commits == [None]
     assert len(records) == 1 and records[0].ok is False and "受け取らない" in records[0].error
     assert strat._skip_incoming_drink is False  # 没提交「不拿」：不给之后的確認框放行
+    assert deciders.overflow_skip is None  # 决策器那边这次写的「确认跳过」也撤回
 
 
 def test_take_decision_retires_skip_permission(monkeypatch):
