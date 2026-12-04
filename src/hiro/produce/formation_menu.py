@@ -106,10 +106,51 @@ def _orange_ratio(img, b) -> float:
     )
 
 
+# 编成页底部一排 20 个小圆点，当前编成号那个是橙色（12-05 账号 3 实机帧量的：第 1 个中心 x≈81、第 20 个 x≈637）
+DOTS_Y, DOTS_X0, DOTS_STEP, DOTS_N = (1035, 1062), 81, (637 - 81) / 19, 20
+
+
+def _dot_number(img) -> int | None:
+    """按底部圆点里橙色那个的位置读编成号（N217：RapidOCR 稳定把「7/20」读成「1/20」，圆点不靠 OCR）。
+    认不出（没有橙点 / 橙点不在某个圆点上 / 圆点不够 20 个，比如被弹窗盖住）返回 None。"""
+    if img is None or not hasattr(img, "shape") or img.shape[0] < DOTS_Y[1]:
+        return None
+    band = img[DOTS_Y[0] : DOTS_Y[1], 60:670]
+    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+    orange = (hsv[..., 0] >= 5) & (hsv[..., 0] <= 25) & (hsv[..., 1] >= 120) & (hsv[..., 2] >= 180)
+    cols = [x + 60 for x in range(orange.shape[1]) if orange[:, x].any()]
+    if not cols or cols[-1] - cols[0] > 16:  # 没有橙点，或者橙色一大片（不是一个圆点）
+        return None
+    grey = (hsv[..., 1] >= 20) & (hsv[..., 2] >= 120) & ~orange
+    dots, last = 0, -9
+    for x in range(grey.shape[1]):
+        if grey[:, x].any():
+            if x - last > 2:
+                dots += 1
+            last = x
+    if dots < DOTS_N - 3:  # 其余圆点要基本都在（灰点 19 个，容读漏几个）
+        return None
+    pos = (sum(cols) / len(cols) - DOTS_X0) / DOTS_STEP
+    n = round(pos) + 1
+    return n if 1 <= n <= DOTS_N and abs(pos - round(pos)) < 0.3 else None
+
+
 def _set_number(img, texts) -> int | None:
     """左侧「N/20」的 N。整帧 OCR 有时只读出「/20」、把编号漏掉（11-20 Windows MuMu：编成 9 读成「/20」，翻号停在 8 → 9），
     这时把「/20」左边连同它裁下来再读一次（ocr_boxes 按 2 倍读；不先手动放大：screen_texts 自己还会再放大 1.5 倍，
-    RapidOCR 对放大倍数敏感，4 倍以上会多读出杂字，review #11）。"""
+    RapidOCR 对放大倍数敏感，4 倍以上会多读出杂字，review #11）。
+    N217（12-05）：先按底部圆点读（_dot_number），读不出再用 OCR；两边不一致时信圆点、记一条日志。"""
+    dot = _dot_number(img)
+    ocr = _ocr_set_number(img, texts)
+    if dot is not None:
+        if ocr is not None and ocr != dot:
+            logger.info("编成号：OCR 读「%s」，底部圆点是 %d，按圆点", ocr, dot)
+        return dot
+    return ocr
+
+
+def _ocr_set_number(img, texts) -> int | None:
+    """左侧「N/20」的 N（整帧 OCR；只读到「/20」时裁图重读）。"""
     for t, b in texts:
         if b[0] < 250 and 900 <= b[1] <= 1000 and (m := re.search(r"(\d+)/20$", t)):
             return int(m.group(1))
