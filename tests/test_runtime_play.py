@@ -76,6 +76,27 @@ def test_advance_only_bursts_on_safe_pages(monkeypatch):
     assert len(calls) == 2
 
 
+def test_no_blank_burst_right_after_day_countdown(monkeypatch):
+    """12-02 千奈 H.I.F（DMM）：「選抜試験3まで 5日」倒计时之后、选行动页淡入那一下认不出（HUD 还没出来），
+    过场连点 (12,12) 落进刚出现的左上「選抜試験3まで」框，打开日程表，181 秒停机（11-11 dmm2 同样起因）。
+    倒计时后会自己切到选行动页：刚看到倒计时的这几秒认不出的画面不连点（返回 True = 在等，不累计空闲、不叫 LLM 兜底）；
+    过了这段照常点。"""
+    import hiro.loop.advance as adv
+
+    rt = FakeRt()
+    calls = []
+    monkeypatch.setattr(adv, "burst", lambda texts, **kw: calls.append(texts) or 2)
+    monkeypatch.setattr(scenes, "commu_skip", lambda rt, f: False)
+    monkeypatch.setattr(scenes, "first_run_settings", lambda rt, f: False)
+    monkeypatch.setattr(scenes, "next_goal_talk", lambda rt, f: False)
+    play._quick_tap(rt, {"page": "TRANSITION", "fields": {"kind": "day_countdown"}}, 100.0)
+    f = frame([])
+    f.t = 104.0
+    assert play.advance(rt, f, NS(name="unknown")) is True and calls == [] and rt.taps == []
+    f.t = 100.0 + play.COUNTDOWN_QUIET_S + 1
+    assert play.advance(rt, f, NS(name="unknown")) is True and len(calls) == 1
+
+
 def test_run_hif_always_runs_new_runtime_without_kaa(monkeypatch, tmp_path):
     """run_hif 只剩新主循环（KAA 主循环 2026-11-24 删了）：HIRO_RUNTIME=kaa 也照样走 hiro.runtime.play，且不 import KAA。"""
     import sys

@@ -252,7 +252,11 @@ func (a *App) startQueued(t *Thread, m *Message, card plugin.Card, item map[stri
 				if len(queue) > 0 {
 					text += fmt.Sprintf("；已跳过后续 %d 项：%s", len(queue), queueNames(queue))
 				}
-				a.addTo(t, "agent", text, []plugin.Card{ConfirmCard(*ask)})
+				nc := ConfirmCard(*ask)
+				if card["analysisFix"] == true { // 分析给的修复退成手动确认：标记带过去（#383 复审 M3）
+					nc["analysisFix"] = true
+				}
+				a.addTo(t, "agent", text, []plugin.Card{nc})
 				a.save(t)
 				return
 			}
@@ -273,6 +277,7 @@ func (a *App) startQueued(t *Thread, m *Message, card plugin.Card, item map[stri
 					a.onJobStarted(c)
 					if jid, _ := c["jobId"].(string); jid != "" {
 						card["queueJob"] = jid
+						a.noteAutoFix(card, jid)
 					}
 				}
 			}

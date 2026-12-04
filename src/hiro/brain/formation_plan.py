@@ -234,7 +234,7 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
                     "支援卡技能数据缺失（只算到支援事件收益）：支援卡方案只按事件、属性、等级排，不可靠，建议手动挑"
                 )
     else:
-        sup["error"] = "没有支援卡库存（先跑 tools.support_inventory --list）"
+        sup["error"] = "没有支援卡库存：先到「资料库 → 扫描」点「扫描支援卡」（或一键全收集）"
     out["support"] = sup
     out["main_attr"] = sup.get("main_attr") or info["default_main"]
 
@@ -266,7 +266,7 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
         if not mem["chosen"]:
             mem["error"] = "回忆库存里没有能用的回忆"
     else:
-        mem["error"] = "没有回忆库存（先跑 tools.memory_inventory --live）"
+        mem["error"] = "没有回忆库存：先到「资料库 → 扫描」点「扫描回忆」（或一键全收集）"
         mem["cards"] = []
     out["memory"] = mem
     if mode:

@@ -84,18 +84,19 @@ type App struct {
 	panelSession   uint64
 	pageSessionKey string // 页面模式里上一次算 PanelSession 时显示的插件页（插件 + 路由）
 
-	jobs       map[string]*plugin.JobView
-	live       string          // 活着的任务编号
-	recent     []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
-	recentOK   bool            // 读到过一次 run status
-	homeSeen   map[string]bool // 首页上点过「知道了」的出错任务
-	polling    bool
-	hidden     atomic.Bool // 窗口隐藏（轮询降速）
-	busyJobs   atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
-	notified   map[string]bool
-	analysisOf map[string]*Thread // 任务编号 → 自动分析新建的「出错分析」对话（首页出错卡上的「看 AI 分析」用）
-	ended      map[string]bool    // 已调过 OnJobEnd 的局
-	started    map[string]bool    // 本会话里从确认卡开的局
+	jobs        map[string]*plugin.JobView
+	live        string          // 活着的任务编号
+	recent      []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
+	recentOK    bool            // 读到过一次 run status
+	homeSeen    map[string]bool // 首页上点过「知道了」的出错任务
+	polling     bool
+	hidden      atomic.Bool // 窗口隐藏（轮询降速）
+	busyJobs    atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
+	notified    map[string]bool
+	autoFixJobs map[string]bool    // 出错自动分析的修复卡按权限档自动开始的任务（它再出错时不再自动开始，防循环）
+	analysisOf  map[string]*Thread // 任务编号 → 自动分析新建的「出错分析」对话（首页出错卡上的「看 AI 分析」用）
+	ended       map[string]bool    // 已调过 OnJobEnd 的局
+	started     map[string]bool    // 本会话里从确认卡开的局
 
 	// 页面模式（11-26 用户定：缺省进页面，「问 AI」是侧栏一项，进去是原来的对话界面）
 	mode   string  // ModePages / ModeChat

@@ -108,6 +108,7 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 						jobID, _ = c["jobId"].(string)
 					}
 				}
+				a.noteAutoFix(card, jobID)
 				a.afterBatchResolved(card, action, jobID)
 			}
 			a.save(t)
@@ -288,4 +289,42 @@ func explainGroup(c *ui.Context, key string, g plugin.ExplainGroup) {
 		items[i] = kit.Tile{Thumb: it.Thumb, Tag: it.Tag, Name: it.Name, Note: it.Note, Tip: it.Tip}
 	}
 	kit.Tiles(c, key, g.Title, items)
+}
+
+// noteAutoFix：出错自动分析给的修复卡、按权限档自动开始的（含合并卡里排队开始的后几项），记下它开的任务；
+// 这个任务再出错时，那一轮分析的修复卡等玩家点（防无人值守地循环修复）。
+func (a *App) noteAutoFix(card plugin.Card, jobID string) {
+	if card["analysisFix"] != true || card["auto"] == nil || jobID == "" {
+		return
+	}
+	if a.autoFixJobs == nil {
+		a.autoFixJobs = map[string]bool{}
+	}
+	a.autoFixJobs[jobID] = true
+	// 也记在卡上（卡随对话存盘）：桌面程序重开后内存里的记录没了，靠它认出来（#383 复审 M1）
+	jobs, _ := card["autoFixJobs"].([]any)
+	card["autoFixJobs"] = append(jobs, jobID)
+}
+
+// isAutoFixJob：jobID 是不是出错自动分析的修复卡按权限档自动开始的任务（内存记录，或存盘的确认卡上记着）。
+func (a *App) isAutoFixJob(jobID string) bool {
+	if jobID == "" {
+		return false
+	}
+	if a.autoFixJobs[jobID] {
+		return true
+	}
+	for _, th := range a.threads {
+		for _, m := range th.Messages {
+			for _, c := range m.Cards {
+				jobs, _ := c["autoFixJobs"].([]any)
+				for _, j := range jobs {
+					if j == jobID {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
