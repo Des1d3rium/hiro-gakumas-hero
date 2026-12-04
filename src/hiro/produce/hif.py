@@ -2851,6 +2851,10 @@ class HifCore:
                 why = "再挑戦確認框还开着（決定没点上），这次不算"
             else:
                 self._retry_used(label)
+                if (
+                    self.s is not None
+                ):  # _retries_so_far 数「使用再挑戦」：看不出扣没扣时算进本场上限（CodeRabbit #382）
+                    self.s.note(f"{label} 使用再挑戦（未确认重开，按用了计入本场上限）")
                 why = "弹窗一直盖着，看不出考试有没有重开，这次按用了记"
             if self.s is not None:
                 self.s.note(f"{label} 点了再挑戦后{why}：交回主循环")

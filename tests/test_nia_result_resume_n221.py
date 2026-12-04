@@ -173,9 +173,12 @@ def test_exam_result_recorded_once(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- ② 日切换打断不算生效
 def _effect_env(monkeypatch, frames):
+    """_retry_took_effect 的替身环境：截图依次给 frames；时钟是假的，sleep 推进它（真跑 OCR 一帧要几秒，按真时钟 wait=3–5 s 会抖）。"""
     seq = list(frames)
+    clock = [0.0]
     monkeypatch.setattr(hifmod, "device", NS(screenshot=lambda: seq.pop(0) if len(seq) > 1 else seq[0]))
-    monkeypatch.setattr(hifmod, "sleep", lambda s: None)
+    monkeypatch.setattr(hifmod, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(hifmod, "time", NS(monotonic=lambda: clock[0], time=lambda: 1.8e9 + clock[0]))
 
 
 def test_date_change_over_result_is_not_effect(monkeypatch, tmp_path):
@@ -207,6 +210,7 @@ def test_unknown_dialog_cover_hands_back_and_counts(monkeypatch, tmp_path):
     core._retry_pending = (LABEL, "free", "免费")
     assert core._retry_took_effect(LABEL, wait=3) is False
     assert core._retry_interrupted and any("用了免费" in n for n in notes)
+    assert sum("使用再挑戦" in n and LABEL in n for n in notes) == 1  # 计入本场上限（_retries_so_far 数这句），只记一次
 
 
 def test_exam_restarted_frame_is_effect(monkeypatch, tmp_path):
