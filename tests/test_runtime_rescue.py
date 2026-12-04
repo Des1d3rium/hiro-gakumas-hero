@@ -76,8 +76,9 @@ def run(rt, clock, seconds, every=5):
         clock.now += every
 
 
-def test_unhandled_dialog_goes_to_llm_and_counts_as_acted():
-    r = FakeRescuer("tap_box")
+@pytest.mark.parametrize("action", ["tap_box", "tap_close"])  # tap_close：12-02 日程表 ✕（漏了它会照样按空闲停机）
+def test_unhandled_dialog_goes_to_llm_and_counts_as_acted(action):
+    r = FakeRescuer(action)
     rt, clock = make(r)
     run(rt, clock, 400)  # 远超 180 秒：兜底一直有动作，不停机
     assert r.begun and r.begun[0]["page"] == "DIALOG"
@@ -425,3 +426,22 @@ def test_reread_when_download_words_have_spaces():
 
     rt.screen.shot = shot
     assert rt._download_moving(PageHit("LOADING", "template"), f) is True
+
+
+def test_quiet_after_day_countdown_does_not_wake_llm(monkeypatch):
+    """12-02 千奈 H.I.F：倒计时那几秒本来就没有操作（倒计时页不点），接着选行动页淡入认不出。
+    静默期 advance 不连点、但算在等：空闲不累计，LLM 兜底不会在淡入时被叫起来点空白；过了静默期照常交 LLM。"""
+    import hiro.loop.advance as adv
+    from hiro.runtime import play, scenes
+
+    monkeypatch.setattr(adv, "burst", lambda texts, **kw: 0)  # 连点也点不到东西
+    for name in ("commu_skip", "first_run_settings", "next_goal_talk"):
+        monkeypatch.setattr(scenes, name, lambda rt, f: False)
+    r = FakeRescuer("tap_blank")
+    rt, clock = make(r, page="unknown")
+    rt.advance = play.advance
+    rt._acted_at, rt._countdown_at = clock.now - 20, clock.now  # 已经 20 秒没操作（超过兜底的 12 秒）
+    run(rt, clock, play.COUNTDOWN_QUIET_S - 1, every=1)
+    assert r.begun == [] and rt.raw_device.taps == []
+    run(rt, clock, 20, every=1)
+    assert r.begun  # 过了静默期还认不出：照常交 LLM

@@ -393,7 +393,7 @@ class Runtime:
             logger.warning("LLM 兜底出错：%r", e)
             return False
         a = (rec.get("action") or {}).get("action")
-        return a in ("tap_box", "tap_blank", "wait") and not rec.get("blocked") and not rec.get("skipped")
+        return a in ("tap_box", "tap_blank", "tap_close", "wait") and not rec.get("blocked") and not rec.get("skipped")
 
     def _download_moving(self, hit: PageHit, f: Frame) -> bool:
         """资源下载页（「データダウンロード中 16.46%」）百分比比上次要交 LLM 时涨了：在下载，不交 LLM，算有进展。
