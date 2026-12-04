@@ -328,3 +328,11 @@ def test_support_step2_title_ocr_bo_variant():
     ]
     page = read_support_formation(img, boxes)
     assert page is not None and page["view"] == "step2" and page["name"] == "サポートカード編成20"
+
+
+def test_missing_inventory_errors_speak_user_language():
+    """N218（12-04 rc.1）：缺库存的提示给用户看，不写开发者命令（tools.*），说去资料库扫描页点哪个按钮。"""
+    plan = fp.build(HIRO, support_inventory=None, memory_inventory=None)
+    for part, button in (("support", "扫描支援卡"), ("memory", "扫描回忆")):
+        msg = plan[part]["error"]
+        assert "tools." not in msg and "--" not in msg and button in msg and "资料库" in msg
