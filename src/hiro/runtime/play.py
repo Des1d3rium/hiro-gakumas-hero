@@ -38,6 +38,10 @@ END_MARKERS = ("メモリーにするフォト", "選抜試験突破者")
 # 点过 SKIP 这么久之内不再点；点之前对新截的帧再核一次底栏还在
 COMMU_RETAP_S = 2.0
 QUICK_WAIT_TAP_POS = {"day_countdown": "safe"}  # 倒计时下面就是选行动页，(12,12) 会点进左上框：改点安全空白
+# 刚看到「選抜試験Nまで N日」倒计时的这几秒，认不出的画面不连点 (12,12)：倒计时后游戏自己切到选行动页，
+# 淡入时 HUD 还没出来、认不出，连点会落进刚出现的左上「選抜試験Nまで」框打开日程表（11-11 dmm2、12-02 千奈 H.I.F 都是这样停机）。
+# 12-02 实拍：最后一帧倒计时到右上 HUD 出现约 5–7 秒
+COUNTDOWN_QUIET_S = 10.0
 
 
 def _produce_finished(frame) -> bool:
@@ -77,7 +81,7 @@ def _result_bubble(rt, frame) -> bool:
 
 
 def advance(rt, frame, hit) -> bool:
-    """没有处理器的页面：先认非弹窗场景，再按旧主循环的规则安全连点。返回是否点了。"""
+    """没有处理器的页面：先认非弹窗场景，再按旧主循环的规则安全连点。返回这一拍是否处理了（点了，或日初倒计时后的静默期在等）。"""
     if hit.name == "unknown" and _produce_finished(frame):
         from hiro.runtime import finish
 
@@ -113,6 +117,8 @@ def advance(rt, frame, hit) -> bool:
         return True
     if hit.name not in ADVANCE_PAGES:
         return False
+    if _after_countdown(rt, frame):
+        return True  # 算「在等」：不累计空闲，LLM 兜底不会在淡入时被叫起来点空白
     n = adv.burst([t.text for t in frame.texts], shoot=lambda: rt.screen.shot().img, click=rt.device.tap, sleep=rt.sleep,
                   in_live=lambda img: img is not None and img.shape[1] > img.shape[0], header=dialog_header)  # fmt: skip
     return n > 0
@@ -160,10 +166,23 @@ def _commu_tap_ok(rt) -> bool:
     return True
 
 
+def _after_countdown(rt, frame) -> bool:
+    """刚看到日初倒计时（COUNTDOWN_QUIET_S 内）：认不出的画面先不连点，等选行动页自己出来（这段算在等、不算没操作）。"""
+    at, t = getattr(rt, "_countdown_at", None), getattr(frame, "t", None)
+    if at is None or t is None or not 0 <= t - at < COUNTDOWN_QUIET_S:
+        return False
+    if getattr(rt, "_countdown_quiet_logged", None) != at:
+        rt._countdown_quiet_logged = at
+        logger.info("刚过日初倒计时 %.1f 秒：认不出的画面先不连点（左上框会打开日程表），等选行动页", t - at)
+    return True
+
+
 def _quick_tap(rt, q: dict, now: float) -> bool:
     """快速判页带 tap 的页直接点；不带 tap 的页同一种等太久点兜底位置。返回是否点了。"""
     from hiro.vision.quick import SAFE_BLANK_TAP
 
+    if (q.get("fields") or {}).get("kind") == "day_countdown":
+        rt._countdown_at = now
     if q.get("tap") is not None:
         rt._quick_wait = None
         skip = q["page"] == "commu" and not (q.get("fields") or {}).get(

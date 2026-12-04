@@ -52,11 +52,16 @@ func (a *App) analysisThread(name string) *Thread {
 	return t
 }
 
-func analysisPrompt(id, name, why string) string {
+// analysisPrompt：retry 为真时，出错的这个任务本身是上一次自动开始的修复，这一轮的修复卡等玩家点（#383 复审 M2）。
+func analysisPrompt(id, name, why string, retry bool) string {
 	if strings.TrimSpace(why) == "" {
 		why = "（没有写原因）"
 	}
-	return fmt.Sprintf("任务 %s（%s）刚刚出错停下了，出错原因：%s\n"+
+	note := ""
+	if retry {
+		note = "\n注意：这个任务是上一次自动开始的修复又出错了。这一轮给的修复卡不会自动开始、会等玩家点，回复里别说「会直接开始」，说明为什么要玩家确认。"
+	}
+	return note + fmt.Sprintf("任务 %s（%s）刚刚出错停下了，出错原因：%s\n"+
 		"请先用 job_frame 看出错时的游戏画面（玩家关了「出错分析附截图」时它会拒绝，就改看 job_show），再用 job_advise 查常见原因，必要时用 job_show、doctor 查清楚；"+
 		"用玩家听得懂的话说明原因，并给出修复步骤（要动游戏的修复会出确认卡，按玩家设的对话权限档决定直接开始还是等玩家点）。", id, name, why)
 }
@@ -65,7 +70,8 @@ func analysisPrompt(id, name, why string) string {
 func (a *App) analyze(th *Thread, hist []Turn, id, name, why string) {
 	ask, run, reg := a.d.Ask, a.d.Run, a.reg
 	snap := a.snapshotHost()
-	text := analysisPrompt(id, name, why)
+	retry := a.isAutoFixJob(id)
+	text := analysisPrompt(id, name, why, retry)
 	run.Go(func() func() {
 		extra := plugin.Gather(a.ctx, reg, snap, a.d.Now(), plugin.ContextTimeout)
 		var tools []string
@@ -92,17 +98,23 @@ func (a *App) analyze(th *Thread, hist []Turn, id, name, why string) {
 			}
 			a.clearPending(th)
 			cards := tidyCards(reply.Cards)
+			text, late := reply.Text, !retry && a.isAutoFixJob(id) // late：分析期间才到的回执，模型不知道卡要等玩家点（CodeRabbit #390）
+			manual := false
 			for _, c := range cards {
 				if c["type"] != "confirm" {
 					continue
 				}
 				// 12-04 用户：修复卡按对话权限档走（全自动就直接开始）。防循环：出错的这个任务本身就是自动开始的修复时，等玩家点
 				c["analysisFix"] = true
-				if a.autoFixJobs[id] {
+				if retry || late { // 贴卡时再查一次
 					c["manual"] = true
+					manual = true
 				}
 			}
-			m := a.addTo(th, "agent", reply.Text, cards)
+			if late && manual {
+				text = strings.TrimSpace(text) + "\n\n（出错的这个任务是上一次自动开始的修复，又没成功；为了不反复自动重试，这次的修复要你点确认。）"
+			}
+			m := a.addTo(th, "agent", text, cards)
 			m.Tools = tools
 			a.save(th)
 		}

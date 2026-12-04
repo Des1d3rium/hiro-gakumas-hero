@@ -160,6 +160,8 @@ def day_countdown(img) -> str | None:
 SCHEDULE_BAR_Y = (1078, 1168)
 SCHEDULE_CLOSE = (360, 1200)
 SCHEDULE_CLOSE_BOX = (335, 1180, 385, 1230)
+SCHEDULE_BAR_SAT = 0.6  # 标签栏一行里饱和像素至少这么多（实拍：H.I.F 橙红 0.70–1.0；tab 之间的白色小星点占不到 0.1）
+SCHEDULE_TAB_WORDS = ("スケジュール", "育成目標")
 ACQ_BAR_Y, ACQ_BAR_X, ACQ_BAR_ROWS = (840, 920), (160, 560), (16, 26)  # 获得演出名称栏：白色横条 20–21 行
 
 
@@ -491,7 +493,7 @@ def quick_page(img: MatLike) -> dict | None:
         # 「選抜試験Nまで N日」/「H.I.F本戦まで N日」日初倒计时：会自己切到选行动页，不点（以前认不出、连点 (12,12)，
         # 切过去后正好点进左上「選抜試験Nまで」框打开日程表，DMM dmm2 qualifydmm2-…-00229）；等久了由主循环点 SAFE_BLANK_TAP
         return done("TRANSITION", fields={"kind": "day_countdown", "text": cd})
-    if _schedule_overlay(hsv):
+    if _schedule_overlay(hsv) and _schedule_tabs(img):
         return done("TRANSITION", tap=SCHEDULE_CLOSE, fields={"kind": "schedule"})  # 日程表覆盖层：点底部 ✕ 关掉
     if _hit(  # noqa: SIM102
         gray, "quick_hud_label"
@@ -524,15 +526,32 @@ def bottom_bubble(
 
 
 def _schedule_overlay(hsv) -> bool:
-    """日程表覆盖层：标签栏那几十行每行青色占比 ≥ 0.3（渐变青→蓝，只数青的一段），且底部 ✕ 圆钮那块大半是白色。"""
+    """日程表覆盖层（颜色这一关）：标签栏那几十行每行大半是饱和色，且底部 ✕ 圆钮那块大半是白色。
+    栏的颜色随模式变：初是青→蓝渐变，H.I.F 是橙红（12-02 千奈 H.I.F：只认青色，橙红栏认不出，画面转了 181 秒停机），
+    所以不看色相，只看饱和；是不是标签栏由 _schedule_tabs 读字定。"""
     y1, y2 = SCHEDULE_BAR_Y
     bar = hsv[y1:y2:6, 20:700]
-    cyan = ((bar[..., 0] >= 85) & (bar[..., 0] <= 100) & (bar[..., 1] >= 120) & (bar[..., 2] >= 150)).mean(axis=1)
-    if (cyan >= 0.3).mean() < 0.9:
+    sat = ((bar[..., 1] >= 120) & (bar[..., 2] >= 150)).mean(axis=1)
+    if (sat >= SCHEDULE_BAR_SAT).mean() < 0.8:
         return False
     x1, cy1, x2, cy2 = SCHEDULE_CLOSE_BOX
     btn = hsv[cy1:cy2, x1:x2]
     return float(((btn[..., 2] >= 235) & (btn[..., 1] <= 25)).mean()) >= 0.5
+
+
+def _bar_texts(img: MatLike) -> str:
+    """日程表标签栏那条的 OCR 文字（去空格）。"""
+    from hiro.vision.ocr import ocr
+
+    y1, y2 = SCHEDULE_BAR_Y
+    return "".join(t for t, _ in ocr(img[y1:y2, 20:700])).replace(" ", "")
+
+
+def _schedule_tabs(img: MatLike) -> bool:
+    """标签栏读得出「スケジュール」或「育成目標」：颜色关只看饱和，彩色按钮条之类要靠这一步排除。"""
+    from hiro.vision.textnorm import contains_any
+
+    return contains_any(_bar_texts(img), SCHEDULE_TAB_WORDS)
 
 
 def split_card_names(text: str) -> list[dict] | None:
