@@ -2824,7 +2824,7 @@ class HifCore:
         self._retry_interrupted = False
         span = self.RETRY_EFFECT_WAIT if wait is None else wait
         deadline = time.monotonic() + span
-        gone, covered = 0, False
+        gone, covered, texts = 0, False, []
         while time.monotonic() < deadline:
             sleep(1.0)
             img = device.screenshot()
@@ -2842,8 +2842,22 @@ class HifCore:
             if gone >= 2:
                 self._retry_used(label)
                 return True
+        if covered:
+            # 弹窗一直盖着（不是日切换框）：不当成「决定不再挑戦」去点旧坐标上的「次へ」，交回主循环（同被打断，CodeRabbit #382）。
+            # 盖着的是再挑戦確認框本身（「決定」没点上）→ 没用、不记；别的弹窗 → 看不出游戏扣没扣，保守按用了记（不超过玩家设的上限）
+            self._retry_interrupted = True
+            if any("再挑戦確認" in str(t.text) for t in texts):
+                self._retry_pending = None
+                why = "再挑戦確認框还开着（決定没点上），这次不算"
+            else:
+                self._retry_used(label)
+                why = "弹窗一直盖着，看不出考试有没有重开，这次按用了记"
+            if self.s is not None:
+                self.s.note(f"{label} 点了再挑戦后{why}：交回主循环")
+            logger.warning("%s 点了再挑戦后%s：交回主循环", label, why)
+            return False
         self._retry_pending = None
-        what = "弹窗一直盖着，看不出考试有没有重开" if covered else "结算页还在"
+        what = "结算页还在"
         if self.s is not None:
             self.s.note(f"{label} 点了再挑戦但考试没重开（{what}），按没过线收尾")
         logger.warning("%s 点了再挑戦但 %.0f 秒后%s：再挑戦没生效，按没过线收尾", label, span, what)

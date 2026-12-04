@@ -4438,14 +4438,6 @@
             {
                 "code": "reportOptionalMemberAccess",
                 "range": {
-                    "startColumn": 15,
-                    "endColumn": 19,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
                     "startColumn": 19,
                     "endColumn": 26,
                     "lineCount": 1
@@ -7285,22 +7277,6 @@
             }
         ],
         "./src/hiro/vision/nia.py": [
-            {
-                "code": "reportOptionalOperand",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 79,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalOperand",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 78,
-                    "lineCount": 1
-                }
-            },
             {
                 "code": "reportCallIssue",
                 "range": {

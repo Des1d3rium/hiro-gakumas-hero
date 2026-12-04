@@ -153,7 +153,7 @@ def test_retry_still_possible_never_taps_next(tmp_path, monkeypatch):
     )
     pages = NiaPages(core)
     rt, taps = _rt()
-    outs = [pages.on_exam_result(rt, NS(img=None), hit) for _ in range(core.RESULT_RETRY_TRIES + 1)]
+    outs = [pages.on_exam_result(rt, NS(img=None), hit) for _ in range(core.RESULT_RETRY_TRIES)]  # 第 N 次没点上就停
     assert taps == []
     assert all(o is STAY for o in outs[:-1])
     assert isinstance(outs[-1], Outcome) and outs[-1].kind == "stop" and "再挑戦" in outs[-1].reason
@@ -191,8 +191,22 @@ def test_date_change_over_result_is_not_effect(monkeypatch, tmp_path):
 def test_dialog_cover_is_not_effect(monkeypatch, tmp_path):
     """别的弹窗（这里是再挑戦確認框本身还没关）盖住：按钮看不见也不算生效。"""
     _effect_env(monkeypatch, [_img(DIALOG)])
-    core, *_ = _core(tmp_path)
+    core, _obs, _logs, notes = _core(tmp_path)
+    core._retry_pending = (LABEL, "free", "免费，再挑戦チケット 243 → 243 张")
     assert core._retry_took_effect(LABEL, wait=3) is False
+    assert not any("用了" in n for n in notes)  # 確認框还开着 =「決定」没点上：这次不记「用了」
+
+
+def test_unknown_dialog_cover_hands_back_and_counts(monkeypatch, tmp_path):
+    """别的弹窗一直盖着、看不出考试有没有重开：交回主循环（不当成决定不再挑戦去点「次へ」），保守按用了记（CodeRabbit #382）。"""
+    import numpy as np
+
+    monkeypatch.setattr(hifmod, "_dialog_on", lambda img: True)
+    _effect_env(monkeypatch, [np.zeros((1280, 720, 3), np.uint8)])
+    core, _obs, _logs, notes = _core(tmp_path)
+    core._retry_pending = (LABEL, "free", "免费")
+    assert core._retry_took_effect(LABEL, wait=3) is False
+    assert core._retry_interrupted and any("用了免费" in n for n in notes)
 
 
 def test_exam_restarted_frame_is_effect(monkeypatch, tmp_path):

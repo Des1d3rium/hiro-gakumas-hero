@@ -625,7 +625,7 @@ def nia_core(scenario_mode: str):
                 return self._tap_result_next(rt, f)
             n = self._result_tries[1] + 1 if self._result_tries and self._result_tries[0] == key else 1
             self._result_tries = (key, n)
-            if n <= self.RESULT_RETRY_TRIES:
+            if n < self.RESULT_RETRY_TRIES:  # 第 RESULT_RETRY_TRIES 次没点上就停，不再多走一轮（CodeRabbit #382）
                 logger.warning("%s 还能再挑戦但这次没点上（第 %d 次），下一拍再试", label, n)
                 return STAY
             return stop(why)
