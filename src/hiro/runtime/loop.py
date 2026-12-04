@@ -52,6 +52,7 @@ ERROR_LIMIT = (
 LIVE_MAX_S = 600.0  # LIVE 演出（含黑屏切全屏）最多不受看门狗管这么久；一直黑 / 横着超过这个就照常停机
 INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
+STEP_GAP_S = 120.0  # 主循环两拍之间隔这么久（比截图等游戏窗口恢复的 60 秒还长）= 进程 / 系统被卡住了，空闲 / 冻结计时从恢复时重算（N225）
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -163,6 +164,7 @@ class Runtime:
         self._acted_at: float | None = None  # 最近一次有操作（处理器 DONE / advance 点了 / 中断处理）的时刻
         self._idle_warned = False  # 进入 LIVE 演出（横屏 / 黑屏 / 全屏）的时刻：这期间看门狗不按「没变化 / 认不出」停机
         self._err: tuple[str, int] | None = None  # 上一个接住的异常（签名, 连续次数）
+        self._step_end: float | None = None  # 上一拍主循环结束的时刻（N225：判两拍之间是不是被卡住了）
         if self.rescuer is None and self.rescue:
             self.rescuer = _make_rescuer(self)
 
@@ -277,8 +279,25 @@ class Runtime:
             self.absorb(e, "判页 / 处理器", self.screen.frame)
             self.sleep(TICK)
             return STAY
+        finally:
+            self._step_end = self.clock()
         self._err = None
         return out
+
+    def _resync_after_gap(self, t: float) -> None:
+        """N225（12-04 Windows：同一台机器克隆 MuMu 实例把系统拖住约 20 分钟）：任务进程本身被卡住，两拍之间什么都没跑，
+        恢复后第一拍空闲计时按时钟算成「1198s 没有任何操作」立刻停机。上一拍结束到这一拍截完图隔了 STEP_GAP_S 以上：
+        空闲 / 画面冻结 / 认不出的计时都从这一刻重新算（处理器在一拍里跑多久不算间隔：那是这一拍里面的事）。"""
+        last = self._step_end
+        if last is None or t - last < STEP_GAP_S:
+            return
+        logger.warning("主循环两拍之间隔了 %.0fs（进程 / 系统被卡住？），空闲和画面冻结的计时从现在重新算", t - last)
+        self._acted_at, self._idle_warned = t, False
+        self._base = None
+        if self._unknown_since is not None:
+            self._unknown_since = t
+        if self._loading_since is not None:
+            self._loading_since = t
 
     def _guarded(self, fn, f: Frame, where: str):
         """drive / wait_until 里调流程自己的 step / pred（开局、收尾的点击和判断）：普通异常接住（absorb），这一拍当没完成（None），
@@ -321,6 +340,7 @@ class Runtime:
 
     def _step(self) -> Outcome:
         f, done = self.tick()
+        self._resync_after_gap(f.t)
         if done is not None:
             self._mark_acted(f.t)
             return STAY

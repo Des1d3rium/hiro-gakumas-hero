@@ -364,6 +364,9 @@ def test_step_unknown_advances_then_watchdog_stops():
     advanced = []
     rt, clock = runtime([frame()], advance=lambda rt, f, hit: advanced.append(hit.name) or False)
     assert rt.step() is STAY and advanced == ["unknown"]
+    for now in range(10, 180, 10):  # 一拍一拍走（两拍间隔太久会被当成进程卡住、计时重来，N225）
+        clock.now = float(now)
+        rt.step()
     clock.now = 179.0
     rt.step()
     clock.now = 181.0
@@ -410,6 +413,9 @@ def test_known_page_stuck_stops_but_progress_does_not():
         handlers={"ACTION_SELECT": lambda rt, f, hit: STAY},
     )
     rt.step()
+    for now in range(10, 180, 10):  # 一拍一拍走（N225：两拍间隔太久算进程卡住）
+        clock.now = float(now)
+        rt.step()
     clock.now = 181.0
     with pytest.raises(ResumeBlocked, match="ACTION_SELECT 页面和画面"):
         rt.step()
@@ -854,3 +860,38 @@ def test_live_setting_dialog_on_real_frame():
     assert "ライブ設定" in interrupts.check(Frame(cv2.resize(cv2.imread(str(path)), (720, 1280)), 0.0), rt)
     ((x, y),) = rt.raw_device.taps
     assert abs(x - 518) < 30 and abs(y - 1160) < 15
+
+
+def test_idle_clock_restarts_after_process_freeze(caplog):
+    """N225（12-04 Windows 第 24 张）：同一台机器克隆 MuMu 实例把系统拖住约 20 分钟，任务进程连截图都做不了；
+    恢复后第一拍空闲计时按墙钟算成「1198s 没有任何操作」立刻停机。两拍之间隔得异常久（> STEP_GAP_S，进程 / 系统被卡住）时，
+    空闲 / 冻结计时从恢复那一刻重新算。"""
+    caplog.set_level("WARNING", logger="hiro.runtime.loop")
+    rt, clock = runtime([frame(fill=0), frame(fill=200)] * 50, classify=lambda img: PageHit("home", "template"),
+                        handlers={"home": lambda rt, f, hit: STAY}, idle_stop_s=60)  # fmt: skip
+    rt.step()
+    clock.now += 10
+    rt.step()
+    clock.now += 1200  # 整机卡住 20 分钟：两拍之间没跑
+    rt.step()  # 不停：从这一刻重新计时
+    assert any("重新" in r.getMessage() and "1200" in r.getMessage() for r in caplog.records)
+    for _ in range(5):
+        clock.now += 10
+        rt.step()  # 恢复后 50 秒：还没到 60 秒
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):
+        for _ in range(3):
+            clock.now += 10
+            rt.step()  # 恢复后真的一直没操作：照旧停
+
+
+def test_normal_gaps_do_not_restart_idle_clock():
+    """正常的拍间隔（含游戏窗口无响应时截图等的 60 秒）不重置空闲计时：一直没操作照旧到点停机。"""
+    from hiro.runtime import loop
+
+    rt, clock = runtime([frame(fill=0), frame(fill=200)] * 50, classify=lambda img: PageHit("home", "template"),
+                        handlers={"home": lambda rt, f, hit: STAY}, idle_stop_s=150)  # fmt: skip
+    rt.step()
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):
+        for _ in range(3):
+            clock.now += loop.STEP_GAP_S - 1
+            rt.step()
