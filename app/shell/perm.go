@@ -147,7 +147,7 @@ func (a *App) autoStart(m *Message, card plugin.Card) {
 	if from, _ := card["from"].(string); from != "" {
 		return
 	}
-	if card["manual"] == true { // 出错自动分析给的修复卡：一律等玩家点（终审 C1：不能无人值守地循环修复）
+	if card["manual"] == true { // 出错自动分析给的修复卡、且出错的就是上一次自动开始的修复：等玩家点（防无人值守地循环修复）
 		return
 	}
 	items := batchOf(card)

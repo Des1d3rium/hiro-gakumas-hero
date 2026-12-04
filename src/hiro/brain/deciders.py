@@ -4057,6 +4057,8 @@ class ProduceDeciders:
             target = _iv.value_hp_target(max_hp, target)
         if _iv.INTERVAL_RECOVER_FIRST and hp < _iv.recover_target(max_hp):
             target = max(target, _iv.recover_target(max_hp))  # ② 回到约 29（协调 11-18，缺省关）
+        # 执行侧（回体力一次按够格数、离开前的体力检查）用同一个目标，同模拟路径（12-02 千奈本战：决策 40、执行 21，同一动作 3 次停机）
+        self.interval_target_hp = target
         shelf = [dict(it, kind=kind) for kind in ("card", "drink") for it in items.get(kind + "s") or []]
         recover = items.get("recover") or {}
         upgrade = items.get("upgrade") or {}
@@ -4211,7 +4213,8 @@ class ProduceDeciders:
         return ps, unknown
 
     def _interval_without_shelf(self, state: GameState) -> Decision:
-        """货架没识别（识别-06：页头只读到 stamina / max_stamina / produce_point）：体力没满、P 点够就先回体力，回满或 P 点用完再结束。
+        """货架没识别（识别-06：页头只读到 stamina / max_stamina / produce_point）：体力没满、P 点够就先回体力，回满或 P 点用完再结束；
+        之前的决策已定过体力目标（刷新货架后这一帧货架还没出来）时只回到那个目标，到了就给 Wait 重新观测（不回满，免得吃掉方案留给饮料的 P）。
         社区 [もなみ][game8][seesaa]：R1 消耗的体力只能在轮间回复（第 4 局 380P 一分没花就结束，R2 只得 +62,069）。
         只用本页读到的体力与 P 点：ProduceState 里的是 R1 之前的旧值。最大体力读不到时用 ProduceState / 角色常量。"""
         from hiro.brain import hif_rules as cr
@@ -4223,10 +4226,19 @@ class ProduceDeciders:
         if hp is None or p is None or not max_hp:
             return Decision(Action(ActionKind.INTERVAL_END), f"轮间货架未识别，体力 / P 点也没读到（体力 {hp}，P {p}），直接结束", "rule", 0.2,
                             warnings=[skipped, "没有回复体力（社区：R1 消耗的体力只能在轮间回复）"], decider="interval")  # fmt: skip
-        if hp < max_hp and p >= cr.interval_recover_price(1):
-            need = cr.interval_recover_price(max_hp - hp)
+        # 之前的决策已定了体力目标（多半是刷新货架后这一帧货架还没出来）：只回到那个目标，到了就重新观测——回满会吃掉方案留给饮料的 P
+        known = getattr(self, "interval_target_hp", None)
+        goal = min(max_hp, known) if known else max_hp
+        if known and hp >= goal:
+            return Decision(Action.ui(ActionKind.WAIT, why="货架未识别"), f"货架未识别；体力 {hp}/{max_hp} 已到决策定的目标 {goal}，重新观测",
+                            "rule", 0.5, warnings=[skipped], decider="interval")  # fmt: skip
+        if hp < goal and p >= cr.interval_recover_price(1):
+            need = cr.interval_recover_price(goal - hp)
+            self.interval_target_hp = (
+                goal  # 执行侧同一目标，不然执行按刚过半血判「已到目标」→ 重复无效动作（12-02 千奈本战同类）
+            )
             return Decision(Action(ActionKind.INTERVAL_BUY, {"service": "recover"}),
-                            f"货架未识别，先回体力：{hp}/{max_hp}，回满要 {need}P、现有 {p}P（R1 消耗的体力只能在轮间回复，R2 开局不会自动回）",
+                            f"货架未识别，先回体力：{hp}/{max_hp}，回到 {goal} 要 {need}P、现有 {p}P（R1 消耗的体力只能在轮间回复，R2 开局不会自动回）",
                             "rule", 0.7, warnings=[skipped], decider="interval")  # fmt: skip
         why = "体力已满" if hp >= max_hp else f"P 点 {p} 不够回复（每 2 体力 10P）"
         return Decision(Action(ActionKind.INTERVAL_END), f"货架未识别；{why}（体力 {hp}/{max_hp}，P {p}），结束轮间", "rule", 0.6,

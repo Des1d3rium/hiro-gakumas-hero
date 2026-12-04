@@ -58,7 +58,7 @@ func analysisPrompt(id, name, why string) string {
 	}
 	return fmt.Sprintf("任务 %s（%s）刚刚出错停下了，出错原因：%s\n"+
 		"请先用 job_frame 看出错时的游戏画面（玩家关了「出错分析附截图」时它会拒绝，就改看 job_show），再用 job_advise 查常见原因，必要时用 job_show、doctor 查清楚；"+
-		"用玩家听得懂的话说明原因，并给出修复步骤（要动游戏的修复会出确认卡，等玩家点了才做）。", id, name, why)
+		"用玩家听得懂的话说明原因，并给出修复步骤（要动游戏的修复会出确认卡，按玩家设的对话权限档决定直接开始还是等玩家点）。", id, name, why)
 }
 
 // analyze 在后台问一轮 AI，回复贴进 th；AI 出错时退回固定建议。
@@ -93,8 +93,13 @@ func (a *App) analyze(th *Thread, hist []Turn, id, name, why string) {
 			a.clearPending(th)
 			cards := tidyCards(reply.Cards)
 			for _, c := range cards {
-				if c["type"] == "confirm" {
-					c["manual"] = true // 玩家没在场时发起的修复：不按权限档自动开始，等玩家点（终审 C1）
+				if c["type"] != "confirm" {
+					continue
+				}
+				// 12-04 用户：修复卡按对话权限档走（全自动就直接开始）。防循环：出错的这个任务本身就是自动开始的修复时，等玩家点
+				c["analysisFix"] = true
+				if a.autoFixJobs[id] {
+					c["manual"] = true
 				}
 			}
 			m := a.addTo(th, "agent", reply.Text, cards)

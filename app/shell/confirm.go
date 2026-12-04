@@ -108,6 +108,7 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 						jobID, _ = c["jobId"].(string)
 					}
 				}
+				a.noteAutoFix(card, jobID)
 				a.afterBatchResolved(card, action, jobID)
 			}
 			a.save(t)
@@ -288,4 +289,16 @@ func explainGroup(c *ui.Context, key string, g plugin.ExplainGroup) {
 		items[i] = kit.Tile{Thumb: it.Thumb, Tag: it.Tag, Name: it.Name, Note: it.Note, Tip: it.Tip}
 	}
 	kit.Tiles(c, key, g.Title, items)
+}
+
+// noteAutoFix：出错自动分析给的修复卡、按权限档自动开始的（含合并卡里排队开始的后几项），记下它开的任务；
+// 这个任务再出错时，那一轮分析的修复卡等玩家点（防无人值守地循环修复）。
+func (a *App) noteAutoFix(card plugin.Card, jobID string) {
+	if card["analysisFix"] != true || card["auto"] == nil || jobID == "" {
+		return
+	}
+	if a.autoFixJobs == nil {
+		a.autoFixJobs = map[string]bool{}
+	}
+	a.autoFixJobs[jobID] = true
 }

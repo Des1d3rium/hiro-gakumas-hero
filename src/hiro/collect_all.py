@@ -171,7 +171,18 @@ def _one(
               "请在游戏回忆选择页点击「ソート・フィルタ」→「フィルタをリセット」后重试", flush=True)  # fmt: skip
     if r.returncode != 0:
         return r.returncode or 1
+    if kind == "memories" and (left := _pending(out)):
+        # 退出码 0 但还有片没扫完（选择页中途被关、重开后接着扫，N218，#380 CodeRabbit）：不算完成，重试会补这几片
+        print(f"一键全收集：第 {i} 步（{label}）还有 {len(left)} 片没扫完：{'、'.join(left)}，重试会补", flush=True)
+        return 1
     return 0
+
+
+def _pending(out: Path) -> list[str]:
+    try:
+        return list(json.loads(out.read_text(encoding="utf-8")).get("pending") or [])
+    except (OSError, ValueError, AttributeError):
+        return []
 
 
 SLICE_FILTER_EXIT = 6  # 同 hiro.memory_scan.SLICE_FILTER_EXIT（这里不导入 memory_scan：它会拉起设备、视觉等模块）
