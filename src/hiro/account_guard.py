@@ -41,6 +41,22 @@ def _read_account() -> dict:
     return run(make_runtime(dev, popup=Popup())) or {}
 
 
+_CONFUSABLE = str.maketrans("OISB", "0158")  # 0/O、1/I、5/S、8/B 这类 OCR 常混的对，统一成数字再比
+
+
+def _similar(a: str, b: str) -> bool:
+    """两个プロデューサーID 像不像同一个：只差 1 个字符（替换 / 多一个 / 少一个），或差异只在易混淆对上（OCR 误读，不是换号）。"""
+    a, b = a.upper(), b.upper()
+    if a == b or a.translate(_CONFUSABLE) == b.translate(_CONFUSABLE):
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
 def _exec(argv: list[str]) -> int:
     from hiro.runtime.prepare_start import _exec as exec_
 
@@ -50,6 +66,19 @@ def _exec(argv: list[str]) -> int:
 def _stop(why: str, code: int) -> int:
     print(f"停下：{why}", file=sys.stderr, flush=True)
     return code
+
+
+def _try_read() -> dict:
+    """读账号；读不出来返回 {}（不拦开局）。ResumeBlocked 照常往外抛。"""
+    from hiro.loop.errors import ResumeBlocked
+
+    try:
+        return _read_account()
+    except ResumeBlocked:
+        raise
+    except Exception as e:  # noqa: BLE001  读不出来不拦开局
+        logger.warning("开局前没读出游戏账号（%s），照常开局", e)
+        return {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,14 +92,39 @@ def main(argv: list[str] | None = None) -> int:
 
     from hiro.cli.cmd_info import import_inventory
     from hiro.cli.store import open_store
+    from hiro.loop.errors import ResumeBlocked
 
     before = open_store().current_account()
     try:
-        got = _read_account()
-    except Exception as e:  # noqa: BLE001  读不出来不拦开局
-        logger.warning("开局前没读出游戏账号（%s），照常开局", e)
-        got = {}
+        got = _try_read()
+    except ResumeBlocked as e:  # 要人接手的停机：不能放行去开局
+        return _stop(str(e), 1)
     pid = got.get("producer_id")
+    if pid and before and pid != before:
+        # 换号前防 OCR 误读：和旧 ID 只差一个字 / 只差易混淆字符，当同一账号；否则再读一次，两次一致才算换号
+        if _similar(pid, before):
+            logger.warning(
+                "读到的プロデューサーID %s 和信息库的 %s 只差个别字符，当 OCR 误读、同一账号，不切库", pid, before
+            )
+            got["producer_id"] = pid = before
+        else:
+            try:
+                again = _try_read().get("producer_id")
+            except ResumeBlocked as e:
+                return _stop(str(e), 1)
+            if again and _similar(again, before):
+                logger.warning(
+                    "第二次读到 %s，和信息库的 %s 对得上，第一次的 %s 当 OCR 误读，不切库", again, before, pid
+                )
+                got["producer_id"] = pid = before
+            elif again != pid:
+                logger.warning(
+                    "两次读到的プロデューサーID 不一致（%s / %s），不确定是不是换了号，不切库，照常开局（信息库账号 %s）",
+                    pid,
+                    again or "没读出",
+                    before,
+                )
+                return _exec(inner)
     if not pid:
         logger.warning("开局前没读出プロデューサーID，照常开局（信息库账号 %s）", before or "未识别")
         return _exec(inner)

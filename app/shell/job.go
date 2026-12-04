@@ -329,13 +329,14 @@ func isRentalFailureReason(reason string) bool {
 }
 
 // retryHelps：开局前准备这几种停法照原样重试也没用，不提示重试（#194 review）——2 没有方案、4 编成位都满了（要玩家说覆盖哪一号）、
-// 5 回忆库存不新鲜（要先重扫）、7 偶像卡锁着（重试会再被拦）。写编成没成功（3 / 程序出错）这类重试可能就过了。
+// 5 回忆库存不新鲜（要先重扫）、7 偶像卡锁着（重试会再被拦）、
+// 8 账号变了（N218 account_guard 换号停下，重试会拿旧账号的方案开局）。写编成没成功（3 / 程序出错）这类重试可能就过了。
 func retryHelps(code *int) bool {
 	if code == nil {
 		return true
 	}
 	switch *code {
-	case 2, 4, 5, 7: // 7 偶像卡锁着，重试会再被拦
+	case 2, 4, 5, 7, 8: // 7 偶像卡锁着，重试会再被拦；8 账号变了（account_guard 换号停下），重试会拿旧账号的方案开局
 		return false
 	}
 	return true

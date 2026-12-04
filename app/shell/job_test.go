@@ -659,6 +659,9 @@ func TestPreStartFailureOffersRetry(t *testing.T) {
 		if strings.Contains(events, "锁着") {
 			code = "7"
 		}
+		if strings.Contains(events, "账号换成了") {
+			code = "8"
+		}
 		call.resp["run status"] = ok(`{"current":null,"recent":[{"id":"j7","kind":"hajime","state":"failed","summary":"开一局初","started_at":1,"params":` + params + `,"exit_code":` + code + `,"reason":"认不出排序方向"}]}`)
 		call.resp["run events"] = ok(`{"state":"` + evState + `","events":` + events + `}`)
 		for i := 0; i < 3; i++ {
@@ -719,6 +722,9 @@ func TestPreStartFailureOffersRetry(t *testing.T) {
 	}
 	if c, text := retryAfter(prep, `[{"seq":1,"type":"log","text":"停下：i_card-x 在这个模式里是锁着的"}]`); c != nil || strings.Contains(text, "尚未开局") {
 		t.Errorf("偶像卡锁着（退出码 7）重试会再被拦，不该给重试卡也不该写「游戏尚未开局」：%v %q", c, text)
+	}
+	if c, text := retryAfter(prep, `[{"seq":1,"type":"log","text":"停下：检测到游戏账号换成了 ZXCV9012（信息库原来是 QWER5678）"}]`); c != nil || strings.Contains(text, "尚未开局") {
+		t.Errorf("账号变了（退出码 8）重试会拿旧账号方案开局，不该给重试卡也不该写可点击重试：%v %q", c, text)
 	}
 	if c, _ := retryAfter(prep, `[]`); c != nil {
 		t.Errorf("一条事件都没读到时按开了局算，不该给重试：%v", c)

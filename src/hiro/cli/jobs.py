@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import hiro
+from hiro import account_guard
 from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
 from hiro.state.modes import DEFAULT_FAMILY
@@ -735,7 +736,9 @@ def _account_guard(kind: Kind) -> Kind:
         from hiro.account_guard import enabled
 
         orig = kind.argv(p, d)
-        if not enabled():
+        if (
+            not enabled() or p.get("command") == "resume"
+        ):  # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）
             return orig
         return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
 
@@ -786,6 +789,8 @@ def resume_chain(
         except (OSError, ValueError):
             continue
         if j.get("kind") != kind:
+            continue
+        if j.get("exit_code") == account_guard.EXIT_SWITCHED:  # 换号停下的任务，不是要续的局
             continue
         if account and j.get("account") and j["account"] != account:
             logger.info("续打：任务 %s 是账号 %s 的（现在是 %s），不接", j.get("id"), j["account"], account)

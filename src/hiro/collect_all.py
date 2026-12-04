@@ -97,7 +97,22 @@ def _skipped(kind: str, out: Path) -> list[str]:
 def _one(
     job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer, flag: Path | None = None
 ) -> int:
-    """做一步：跑扫描任务、入库（回忆按片扫描失败时改整表扫描）。返回这一步的退出码。"""
+    """做一步：跑扫描任务、入库（回忆按片扫描失败时改整表扫描）。返回这一步的退出码。
+    N218：一键全收集开始前账号已核过一次，子任务不再每步包 hiro.account_guard 重复读账号——argv 在调用时读开关，所以算 argv 之前先关，做完恢复。"""
+    old = os.environ.get("HIRO_ACCOUNT_CHECK")
+    os.environ["HIRO_ACCOUNT_CHECK"] = "0"
+    try:
+        return _one_step(job_dir, i, kind, job_kind, label, runner, importer, flag)
+    finally:
+        if old is None:
+            os.environ.pop("HIRO_ACCOUNT_CHECK", None)
+        else:
+            os.environ["HIRO_ACCOUNT_CHECK"] = old
+
+
+def _one_step(
+    job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer, flag: Path | None = None
+) -> int:
     from hiro.cli.jobs import KINDS
 
     k = KINDS[job_kind]
