@@ -1778,14 +1778,17 @@ class HifCore:
             return None
         labels = [c.get("text") or "" for c in choices]
         sel = next((c["index"] for c in live if c.get("selected")), None)
-        if sel is None:
+        # N222（12-04 Mac 账号 3「初」开局二选一，rc.1 没填 Key）：一项都没选中时原来当成「认不出选中项」不看，两项效果都未知 →
+        # 决策交 LLM，没 Key 就停。识别层确认都没选中（none_selected）时单击只是选中：按顺序点开看
+        none_sel = sel is None and bool(pf.get("none_selected"))
+        if sel is None and not none_sel:
             # 没读到效果的项标成未读：效果未知，解析层判不完整，决策不按代价直接选（CodeRabbit #198）
             for c in live:
                 if not c.get("effect"):
                     c["effect_unread"] = True
             self.s.note("EVENT_CHOICE：认不出哪项是选中态，不逐个看效果（单击选中项会直接确认）")
             return None
-        order = [c for c in live if c["index"] != sel] + [c for c in live if c["index"] == sel]
+        order = live if none_sel else [c for c in live if c["index"] != sel] + [c for c in live if c["index"] == sel]
 
         def gone(img, lab) -> bool:
             boxes = ops.ocr_boxes(img)
@@ -1804,7 +1807,7 @@ class HifCore:
             if self._is_selected(img, y):
                 pass  # 已经是选中态：不点（点了就确认），直接读它的说明
             else:
-                if self._selected_y(img) is None:
+                if self._selected_y(img) is None and not (none_sel and not clicked):
                     self.s.note("EVENT_CHOICE：看效果途中认不出选中项，不再点")
                     return "abort" if clicked else None
                 device.click(int(x), int(y))

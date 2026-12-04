@@ -3519,8 +3519,14 @@ class ProduceDeciders:
         why = "没有哪个选项全面更好" + (f"，{len(unparsed)} 个选项效果没解析出来" if unparsed else "")
         d = self._ask_choice("event_choice", rule, options, f"培育中的事件选项（{pf.get('kind') or '事件'}「{title or '标题未识别'}」）：选哪一项",
                              why, state, {"粗估分说明": "参数按成长率加权；体力低于一半时更值钱；只作参考"})  # fmt: skip
-        if d.source != "llm" and (unparsed or scores[best] == float("-inf")):
-            return stop(f"{head}有选项效果没解析出来 / 都付不起，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+        if d.source != "llm" and scores[best] == float("-inf"):
+            return stop(f"{head}每个选项都付不起，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+        if d.source != "llm" and unparsed:
+            # N222（用户 12-04 定）：没 Key / LLM 没答时，效果读不出或解析不了的事件不再停机——按规则粗估的默认项选（解析出来的在前），
+            # 记一笔。原来没填模型 Key 的新用户每局「初」开局二选一都停下等人（向导里 Key 是可选）
+            return Decision(rule.action, f"{rule.reason}；{len(unparsed)} 个选项效果没读出来 / 解析不了，没有 LLM 答案，按默认项选",
+                            "fallback", 0.3, rule.candidates, warnings=[*d.warnings, *rule.warnings,
+                            f"事件选项有 {len(unparsed)} 个效果没解析出来，没有 LLM：按默认项选（N222）"], decider="event_choice")  # fmt: skip
         return d
 
     def interval(self, state: GameState) -> Decision:

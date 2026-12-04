@@ -275,3 +275,69 @@ def test_commit_after_preview_selection_unknown_does_not_tap(monkeypatch):
     core._selected_y = lambda img: None
     core._event_page("EVENT_CHOICE", lambda i: None, 2)
     assert done == [False] and screen.taps == [] and not screen.confirmed
+
+
+def test_preview_when_none_selected_taps_in_order(monkeypatch):
+    """N222（12-04 Mac 账号 3「初」开局二选一，没填 Key）：一项都没选中时原来当成「认不出选中项」不看 → 两项效果未知 → 交 LLM → 没 Key 停。
+    识别层确认都没选中（none_selected）时，单击只是选中：按顺序点开看。"""
+    screen = _Screen(None)
+    shown = dict(SHOWN)
+    monkeypatch.setattr(hif, "device", screen)
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr(hif.ops, "ocr_boxes", lambda img: (
+        [] if img == "left" else ([_box(shown[img], 440, img - 100, 420)] if img in shown else [])
+        + [_box(OPTS[0], 220, 801), _box(OPTS[1], 220, 904)]))  # fmt: skip
+    import hiro.vision.classify as classify
+
+    monkeypatch.setattr(classify, "option_regions", lambda img: [] if img == "left" else [1, 2])
+    choices = _choices(None)
+    fake = NS(s=NS(state=NS(page_fields={"choices": choices, "none_selected": True}), note=[].append),
+              PREVIEW_WAIT_S=0, PREVIEW_RECHECK_S=0, SELECTED_DY=hif.HifCore.SELECTED_DY,
+              _selected_y=lambda img: None if img in ("left", None) else img, _same_event=hif.HifCore._same_event)  # fmt: skip
+    fake._is_selected = lambda img, y: hif.HifCore._is_selected(fake, img, y)
+    sel = hif.HifCore._preview_event_effects(fake, choices)
+    assert screen.taps == [801, 904] and not screen.confirmed and sel == 1
+    assert choices[0]["effect"] == SHOWN[801] and choices[1]["effect"] == SHOWN[904]
+
+
+def test_preview_none_selected_unconfirmed_still_skips(monkeypatch):
+    """识别层没确认「都没选中」（none_selected 不是 True）：照旧不点。"""
+    screen = _Screen(801)
+    choices = _choices(None)
+    notes = []
+    assert hif.HifCore._preview_event_effects(_fake(monkeypatch, screen, choices, notes), choices) is None
+    assert screen.taps == []
+
+
+def test_read_event_choice_page_none_selected_real_frame():
+    from pathlib import Path
+
+    from hiro.vision.event import read_event_choice_page
+
+    import cv2
+    import pytest
+
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    if not p.exists():
+        pytest.skip("需要实机截图")
+    r = read_event_choice_page(cv2.imread(str(p)))
+    assert r["selected"] is None and r["none_selected"] is True and len(r["choices"]) == 2
+
+
+def test_read_event_choice_page_not_none_selected_when_a_button_is_missing(monkeypatch):
+    """选中态的按钮 option_regions 常认不出：少一个按钮时不能当成「都没选中」。"""
+    from pathlib import Path
+
+    import hiro.vision.classify as classify
+    from hiro.vision.event import read_event_choice_page
+
+    import cv2
+    import pytest
+
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    if not p.exists():
+        pytest.skip("需要实机截图")
+    img = cv2.imread(str(p))
+    real = classify.option_regions(img)
+    monkeypatch.setattr(classify, "option_regions", lambda im: real[:1])
+    assert read_event_choice_page(img)["none_selected"] is False

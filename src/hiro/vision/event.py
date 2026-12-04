@@ -204,8 +204,12 @@ def read_event_choice_page(img: MatLike) -> dict:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     dialogue = (len(choices) >= 2 and all(b is not None and _plain_dialogue(hsv, b) for _, b in keep)
                 and not any(c["cost_hp"] or c["cost_p"] or c["trouble"] for c in choices))  # fmt: skip
+    # N222：一项都没选中（每项都认成了未选中态的按钮，且没有选中标记）：这时单击任一项只是选中、不会确认，可以逐个点开看效果。
+    # 选中态的按钮 option_regions 常认不出，所以要求每项都对上了按钮，免得把「认不出选中项」当成「都没选中」
+    none_selected = selected is None and len(keep) >= 2 and all(b is not None for _, b in keep)
     return {"choices": choices, "selected": selected, "effect": raw["effect"] if selected is not None else None,
-            "complete": bool(choices) and all(c["text"] for c in choices), "dialogue_only": dialogue}  # fmt: skip
+            "complete": bool(choices) and all(c["text"] for c in choices), "dialogue_only": dialogue,
+            "none_selected": none_selected}  # fmt: skip
 
 
 EFFECT_ABOVE = (

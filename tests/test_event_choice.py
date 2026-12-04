@@ -75,11 +75,22 @@ def test_tradeoff_without_llm_falls_back_by_score():
     assert d.source == "fallback" and d.action.kind is ActionKind.EVENT_SELECT
 
 
-def test_unparsed_without_llm_stops():
+def test_unparsed_without_llm_picks_default():
+    """N222（用户 12-04 定）：效果解析不了、没有 LLM 时不停机，按规则粗估的默认项选（解析出来的在前）并记一笔。"""
     d = ProduceDeciders(CAMPUS_HIRO, None).decide(
         "EVENT_CHOICE", _st({"text": "謎", "effect": "なにかが起こる"}, {"text": "B", "effect": "ダンス+10"})
     )
-    assert d.action.kind is ActionKind.WAIT and d.source == "fallback"
+    assert d.action.kind is ActionKind.EVENT_SELECT and d.source == "fallback"
+    assert d.action.args["select"] == 1 and any("N222" in w for w in d.warnings)
+
+
+def test_unread_effects_without_llm_picks_default():
+    """N222 原场景：两项效果都没读到（effect None），没有 LLM：选默认项，不停机。"""
+    d = ProduceDeciders(CAMPUS_HIRO, None).decide(
+        "EVENT_CHOICE",
+        _st({"text": "これをどうぞ", "effect": None}, {"text": "レッスンの種類を増やしましょう", "effect": None}),
+    )
+    assert d.action.kind is ActionKind.EVENT_SELECT
 
 
 def test_unparsed_with_llm_can_answer(monkeypatch):
