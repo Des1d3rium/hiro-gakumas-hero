@@ -197,6 +197,27 @@ def test_resume_hajime_briefing_on_real_frame(monkeypatch, tmp_path):
     assert finish.resume_produce(rt) == "already"
 
 
+def test_resume_briefing_with_hidden_tap_hint(monkeypatch):
+    """N231（12-06 Mac 账号 3 手毬）：考前说明页「タップして次へ」被手挡住，采样器认不出；有「審査基準」+「合格条件」就算已在培育内。"""
+    monkeypatch.setattr("hiro.vision.quick.quick_page", lambda img: None)
+    monkeypatch.setattr("hiro.vision.classify.classify_scene", lambda img: UNKNOWN)
+    rt, _ = rig(monkeypatch, [frame({}, [T("審査基準", 150, 715), T("合格条件", 450, 715), T("3位以上", 450, 760)])])
+    rt.classify = lambda img: UNKNOWN
+    assert finish.resume_produce(rt) == "already" and rt.raw_device.taps == []
+
+
+def test_resume_briefing_needs_both_titles(monkeypatch):
+    """只有「審査基準」（H.I.F HUD 等）不算：照旧按认不出处理。"""
+    monkeypatch.setattr("hiro.vision.quick.quick_page", lambda img: None)
+    monkeypatch.setattr("hiro.vision.classify.classify_scene", lambda img: UNKNOWN)
+    rt, _ = rig(monkeypatch, [frame({}, [T("審査基準", 150, 715)])])
+    rt.classify = lambda img: UNKNOWN
+    from hiro.loop.errors import ResumeBlocked
+
+    with pytest.raises(ResumeBlocked, match="续跑进培育"):
+        finish.resume_produce(rt, timeout=20)
+
+
 def test_resume_nia_page_on_real_frame(monkeypatch, tmp_path):
     """实机帧（营業话题，左上「営業」+ 三个话题）：采样的判页包装认出 NIA_SALES_EVENT，resume 直接开始。"""
     import os
