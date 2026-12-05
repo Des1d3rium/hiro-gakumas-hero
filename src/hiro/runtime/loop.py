@@ -300,15 +300,18 @@ class Runtime:
         if last is not None and self._tick_t0 - last >= STEP_GAP_S:
             self._resync(f, self.clock(), self._tick_t0 - last, "两拍之间")
 
-    def _resync_if_stalled(self, f: Frame, since: float, limit: float, what: str) -> None:
-        """拍内的一段（截图 + 中断层 / classify / stay 处理器）从 since 到现在隔了 limit 以上：卡在这一拍里，同样重算。"""
+    def _resync_if_stalled(self, f: Frame, since: float, limit: float, what: str) -> bool:
+        """拍内的一段（截图 + 中断层 / classify）从 since 到现在隔了 limit 以上：卡在这一拍里，同样重算，返回 True。
+        调用方随即结束这一拍：手上这帧是卡住之前截的，画面可能早变了，不拿它判页 / 交处理器（CodeRabbit #391）。"""
         now = self.clock()
-        if now - since >= limit:
-            self._resync(f, now, now - since, what)
+        if now - since < limit:
+            return False
+        self._resync(f, now, now - since, what)
+        return True
 
     def _resync(self, f: Frame, now: float, gap: float, what: str) -> None:
         logger.warning("主循环%s隔了 %.0fs（进程 / 系统被卡住？），空闲和画面冻结的计时从现在重新算", what, gap)
-        f.t = now  # 这一帧按恢复时刻算：后面用 f.t 记基准 / 空闲时才不会带上卡住的那段
+        # f.t 保留真实截图时刻（不把旧画面当成新截的）；拍内卡住时调用方直接结束这一拍，下一拍重新截图
         self._acted_at, self._idle_warned = now, False
         self._base = None
         if self._unknown_since is not None:
@@ -358,7 +361,8 @@ class Runtime:
     def _step(self) -> Outcome:
         f, done = self.tick()
         self._resync_after_gap(f)
-        self._resync_if_stalled(f, self._shot_t0, SHOT_STALL_S, "截图 / 中断层")
+        if self._resync_if_stalled(f, self._shot_t0, SHOT_STALL_S, "截图 / 中断层"):
+            return STAY  # 卡在截图 / 中断层里：这帧是旧的，下一拍重截
         if done is not None:
             self._mark_acted(f.t)
             return STAY
@@ -367,7 +371,8 @@ class Runtime:
             return STAY  # 刚切了全屏 / 退了全屏（窗口操作）：下一拍重截
         t_cls = self.clock()
         hit = self.classify(f.img)
-        self._resync_if_stalled(f, t_cls, STEP_GAP_S, "判页")
+        if self._resync_if_stalled(f, t_cls, STEP_GAP_S, "判页"):
+            return STAY  # 卡在判页里：不拿卡住前的画面交处理器，下一拍重截重判
         self._watch_progress(hit, f)
         if self.session is not None:
             # 判页给了字段就带上；没给不在这里做完整字段提取（贵），由处理器自己观测

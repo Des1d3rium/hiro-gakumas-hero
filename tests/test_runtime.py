@@ -937,6 +937,32 @@ def test_freeze_inside_classify_does_not_stop_next_beat():
         _stall_beats(rt, clock, beats=8)
 
 
+def test_freeze_inside_classify_skips_handler_that_beat():
+    """判页里卡住：这一拍不把卡住前截的画面交处理器（画面可能早变了），下一拍重截重判照常调处理器（CodeRabbit #391）。"""
+    stall = {"on": False}
+    calls = []
+
+    def classify(clock):
+        if stall["on"]:
+            stall["on"] = False
+            clock.now += 1200
+
+    def handler(clock):
+        calls.append(clock.now)
+        return None
+
+    rt, clock = _home_runtime(classify=classify, handler=handler)
+    rt.step()
+    n = len(calls)
+    stall["on"] = True
+    clock.now += 10
+    rt.step()  # classify 里卡了 20 分钟
+    assert len(calls) == n  # 这一拍没交处理器
+    clock.now += 10
+    rt.step()
+    assert len(calls) == n + 1  # 下一拍照常
+
+
 def test_long_stay_handler_does_not_reset_watchdog():
     """处理器里等很久再返回 stay（反复）：不重算计时，看门狗照常在 idle_stop_s 触发（处理器内的冻结不按「被卡住」处理）。"""
     import pytest
