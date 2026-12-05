@@ -345,3 +345,25 @@ def test_prepare_passes_scope_to_step1(monkeypatch):
     with contextlib.suppress(Exception):  # 后面的步骤不关心
         opening.prepare(None, "qualify", idol="i", scope="nia:pro")
     assert got == [("i", "nia:pro")]
+
+
+def test_difficulty_locked_stops_before_writing(monkeypatch):
+    """N235：开放档案记着 N.I.A MASTER 没解放：写编成之前就停，原因带解放条件原文；没记 / 开放 / 跳过开关都不挡。"""
+    from hiro.runtime import prepare_start as ps
+    from hiro.state import unlocks
+
+    arch = {
+        "modes": {},
+        "features": {"difficulty.nia.master": {"state": "locked", "hint": "N.I.A PROを1回クリアで解放"}},
+    }
+    monkeypatch.setattr(unlocks, "load", lambda: arch)
+    why = ps.difficulty_locked(
+        "nia", ["python", "-m", "hiro.runtime.nia_sample", "new", "--idol", "x", "--difficulty", "master"]
+    )
+    assert why and "N.I.A MASTER" in why and "N.I.A PROを1回クリアで解放" in why
+    assert ps.difficulty_locked("nia", ["--idol", "x", "--difficulty", "pro"]) is None  # 没记
+    arch["features"]["difficulty.nia.pro"] = {"state": "open", "hint": None}
+    assert ps.difficulty_locked("nia", ["--idol", "x", "--difficulty", "pro"]) is None  # 开放
+    assert ps.difficulty_locked("nia", ["--idol", "x"]) is None  # 没给难度
+    monkeypatch.setenv(ps.IGNORE_ENV, "1")
+    assert ps.difficulty_locked("nia", ["--idol", "x", "--difficulty", "master"]) is None

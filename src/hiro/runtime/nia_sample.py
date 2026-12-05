@@ -78,17 +78,27 @@ def _other_hajime_page(texts, words) -> bool:
 
 
 def choose_difficulty(
-    rt, difficulty: str, timeout: float = opening.MODE_TIMEOUT, *, words: tuple[str, ...] | None = None
+    rt,
+    difficulty: str,
+    timeout: float = opening.MODE_TIMEOUT,
+    *,
+    words: tuple[str, ...] | None = None,
+    mode: str = "nia",
 ) -> None:
     """剧本页点难度按钮（OCR 找「プロ / PRO」），直到进了第 1 步。AP 不足只喝 APドリンク（同 opening.choose_mode）。
     words：按钮字样（初的「レギュラー / REGULAR」由 hiro.runtime.hajime 传），不给按 DIFFICULTY_WORDS。"""
     from hiro.loop import ap_refill
+    from hiro.state import unlocks
 
     words = words or DIFFICULTY_WORDS[difficulty]
     state = {"refilled": False, "taps": 0, "hint": None, "switched": None, "switches": 0}
 
+    feature = f"features.difficulty.{mode}.{difficulty}"
+
     def step(f):
         if nav.find(f, "Produce.TextStepIndicator1") is not None:
+            if state["taps"]:
+                unlocks.record(feature, unlocks.OPEN)  # 点了这一档进了第 1 步：开放的（档案误记 locked 时改回来）
             return True
         if nav.find(f, "Produce.TextAPInsufficient") is not None:
             if state["refilled"]:
@@ -110,6 +120,8 @@ def choose_difficulty(
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 账号 3 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
+                # N235（12-06 Mac 账号 3 N.I.A MASTER）：记进账号开放档案，下次开局前（写编成之前）就停，不再白写 5 分钟编成
+                unlocks.record(feature, unlocks.LOCKED, hint)
                 raise ResumeBlocked(
                     f"难度「{btn.text}」点了 {state['taps']} 次还在剧本页，多半还没解放"
                     + (f"：{hint}" if hint else "（按钮上有锁时看剧本页的解放条件）")

@@ -345,3 +345,34 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
     now[0] = 193.0  # 连续认不出（advance 一直在被调用）超过 stop_s：照旧停
     with pytest.raises(ResumeBlocked, match="认不出"):
         adv(rt, f, UNKNOWN)
+
+
+def test_choose_difficulty_records_lock_and_open(monkeypatch):
+    """N235（12-06 Mac 账号 3 N.I.A MASTER）：撞到难度锁时记进账号开放档案（带原文），点进第 1 步时记开放。"""
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    page = frame({}, _texts(("プロ", 180, 876), ("マスター", 540, 876)))
+    toast = frame({}, _texts(("N.I.A PROを1回クリアで解放", 360, 627), ("プロ", 180, 876), ("マスター", 540, 876)))
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [toast if len(taps) == 1 else page])
+    with pytest.raises(ResumeBlocked, match="还没解放"):
+        ns.choose_difficulty(rt, "master")
+    assert rec == [("features.difficulty.nia.master", unlocks.LOCKED, "N.I.APROを1回クリアで解放")]  # 原文去空格
+
+    rec.clear()
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [frame({"Produce.TextStepIndicator1": (93, 49)})])
+    ns.choose_difficulty(rt, "pro")
+    assert rec == [("features.difficulty.nia.pro", unlocks.OPEN, None)]
+
+
+def test_hajime_difficulty_records_under_hajime(monkeypatch):
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    page = frame({}, _texts(("レギュラー", 228, 881), ("プロ", 494, 881)))
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [page])
+    with pytest.raises(ResumeBlocked):
+        ns.choose_difficulty(rt, "pro", mode="hajime")
+    assert rec and rec[0][:2] == ("features.difficulty.hajime.pro", unlocks.LOCKED)

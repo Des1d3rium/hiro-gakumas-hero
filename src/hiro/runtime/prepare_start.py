@@ -168,6 +168,30 @@ def _flag(argv: list[str], name: str) -> str | None:
     return None
 
 
+MODE_NAMES = {"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}
+LEVEL_NAMES = {"regular": "REGULAR", "pro": "PRO", "master": "MASTER", "legend": "LEGEND"}
+
+
+def difficulty_locked(mode: str, inner: list[str]) -> str | None:
+    """N235：账号开放档案里这个模式的这一档难度记着「没解放」（choose_difficulty 撞到锁时记的）就返回停下的原因，写编成之前就停。
+    档案没记 / 记的是开放 / 读不到都不挡（unknown 照常跑，撞到了再记）。HIRO_IGNORE_IDOL_LOCKS=1 一起跳过。"""
+    from hiro.state import unlocks
+
+    if os.environ.get(IGNORE_ENV) == "1":
+        return None
+    level = _flag(inner, "--difficulty")
+    if not level:
+        return None
+    feature = f"features.difficulty.{mode}.{level}"
+    arch = unlocks.load()
+    if unlocks.state_of(arch, feature) != unlocks.LOCKED:
+        return None
+    hint = unlocks.hint_of(arch, feature)
+    name = f"{MODE_NAMES.get(mode, mode)} {LEVEL_NAMES.get(level, level)}"
+    logger.warning("开放档案：%s 记着没解放（%s），写编成之前就停", feature, hint or "没有原文")
+    return f"{name} 在这个账号里还没解放" + (f"（{hint}）" if hint else "") + "：换一档难度，或先在游戏里解放它再开局"
+
+
 def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
     """N197：这张偶像卡最近在这个模式里认出锁着（opening.step1 记的）就返回停下的原因，写编成之前就停。"""
     import time
@@ -230,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
     if why := locked_reason(opts.mode, inner):
+        return _stop(why, 7)
+    if why := difficulty_locked(opts.mode, inner):
         return _stop(why, 7)
 
     from hiro.brain import formation_plan as fp

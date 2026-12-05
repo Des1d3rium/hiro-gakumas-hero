@@ -64,7 +64,7 @@ def new_produce(rt, difficulty: str, **prep) -> None:
     if opening.enter_produce(rt, new=True) != "new":
         raise ResumeBlocked("没进到剧本选择页")
     opening.select_scenario(rt, "Produce.LogoHajime")
-    nia_sample.choose_difficulty(rt, difficulty, words=DIFFICULTY_WORDS[difficulty])
+    nia_sample.choose_difficulty(rt, difficulty, words=DIFFICULTY_WORDS[difficulty], mode="hajime")
     opening.prepare(rt, "qualify", scope=f"hajime:{difficulty}", **prep)
     opening.start(rt)
 
