@@ -489,6 +489,7 @@ class Runtime:
         self._download_pct = pct
         if last is not None:  # 第一次读到还不知道在不在涨：不动通信エラー 的计数
             self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
+            self._comm_unknown = None  # 读不到按钮的通信エラー 计时也重新算（CodeRabbit #397）
         self._mark_acted(f.t)  # 下载在涨也算有操作：关了 LLM 兜底时空闲计时（idle_stop_s）不停机（CodeRabbit #293）
         logger.info("LOADING 页是资源下载页，%.2f%%，还在下：不按画面没变停机", pct)
         return True
@@ -554,9 +555,13 @@ class Runtime:
         elif (pct := download_percent(f)) is not None and pct != self._download_pct:
             # 资源下载页（「データダウンロード中 27.27%」）：百分比在动就是有进展，不按认不出计时（11-20 账号 2：网络不稳，
             # E209 每 10 秒一次、リトライ 后接着下，180 秒按认不出停机）。百分比不动照常计时
+            last = self._download_pct
             self._download_pct, self._unknown_since = pct, f.t
             self._base = None
             self._comm_retry = None  # 下载在涨：两次 E209 之间有进展，通信エラー 的连续リトライ 计数重新算
+            # 读不到按钮的通信エラー 计时只在真涨了才重算（读数抖动 / 变小不算，同 LOADING；CodeRabbit #397）
+            if last is not None and pct > last:
+                self._comm_unknown = None
             self._mark_acted(f.t)  # 同上：空闲计时也算进展（CodeRabbit #293）
             logger.info("资源下载中 %.2f%%", pct)
         elif self._unknown_since is None:

@@ -269,8 +269,9 @@ def test_loading_download_progress_resets_comm_retry_and_ignores_decrease():
 
     rt.screen.shot = shot
     rt._comm_retry = (3, 0.0)
+    rt._comm_unknown = (0.0, 0.0)
     run(rt, clock, 160)  # 10% → 20%：有进展
-    assert rt._comm_retry is None
+    assert rt._comm_retry is None and rt._comm_unknown is None
     with pytest.raises(ResumeBlocked):  # 之后掉到 5%：不算进展，照常停机
         run(rt, clock, 400)
 

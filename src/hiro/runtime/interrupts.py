@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 # 维护进行中 / 别处登录被踢：用户 11-14 定直接停机，不重试、不等待。宁窄勿宽：登录后的「メンテナンスのお知らせ」（预告）
 # 不能停，所以只认进行中的说法，或者标题就是「メンテナンス」的弹窗。还没有实机样本，碰到新说法再补（配实机帧当用例）。
 STOP_WORDS = ("メンテナンス中", "メンテナンスを実施", "他の端末でログイン", "別の端末でログイン")
+# 「通信エラー / 別の端末でログインされたか、アクセストークンの有効期限が切れたため、タイトルへ戻ります。」只有「タイトルへ」
+# （12-05 rc013 偶像之路：comm 认出框读不到リトライ / 閉じる，返回 unknown 当成已处理，stop_notice 轮不到，空转 10 多分钟）
+KICK_WORDS = ("他の端末でログイン", "別の端末でログイン", "アクセストークン")
 
 
 TAP_GAP_S = 1.5  # 同一个中断点了同一个框之后，这么久之内框还在就不再点（框淡出要时间：カスタマイズ確認 0.5 秒点了两次「決定」，h10 11-15）
@@ -62,6 +65,7 @@ def red_line(frame, rt) -> str | None:
 COMM_RETRY_MAX = 10  # 通信エラー 连着点リトライ 这么多次还在就停机报警（11-17 Mac：10 分钟点了 162 次，没上限）
 COMM_RETRY_MAX_S = 300.0  # 或者从第一次点起这么久还在
 COMM_RESET_S = 60.0  # 这么久没再见到通信エラー 才重新计数（两次之间是读取画面，不能每拍清零）
+COMM_UNKNOWN_MAX_S = 120.0  # 认出通信エラー、两种按钮都读不到，这么久还在就存帧停机（原来一直不点也不停）
 
 
 def _comm_frame(rt, f) -> str | None:
@@ -129,6 +133,23 @@ def comm(frame, rt) -> str | None:
             shot = _comm_frame(rt, f2)
             raise ResumeBlocked(f"通信エラー 点了 {n - 1} 次リトライ（{now - first:.0f}s）还在，停机（帧 {shot}）")
         rt._comm_retry = (first, now, n)
+    if e2["kind"] == "unknown":
+        kick = next((t.text for t in f2.texts if any(w in t.text.replace(" ", "") for w in KICK_WORDS)), None)
+        # 被别的设备挤下线 / 登录过期：不点「タイトルへ」，也不自己重新登录（会把另一台设备挤下线）
+        if kick is not None:
+            raise ResumeBlocked(
+                f"账号在别的设备登录了，或登录已过期，游戏要回标题：「{kick}」。已停下，没点「タイトルへ」、"
+                "也没重新登录；确认没有别的设备在用这个账号后，从首页重新开始"
+            )
+        now = rt.clock() if callable(getattr(rt, "clock", None)) else 0.0
+        st = getattr(rt, "_comm_unknown", None)  # (第一次, 最近一次)
+        if st is not None and now - st[1] > COMM_RESET_S:
+            st = None
+        first = st[0] if st else now
+        if now - first > COMM_UNKNOWN_MAX_S:
+            shot = _comm_frame(rt, f2)
+            raise ResumeBlocked(f"通信エラー 框 {now - first:.0f}s 没读到「リトライ」/「閉じる」，停机（帧 {shot}）")
+        rt._comm_unknown = (first, now)
     r = comm_error.handle(f2.boxes, rt.device.tap, sleep=rt.sleep)
     return f"通信エラー：{r}" if r else None
 
