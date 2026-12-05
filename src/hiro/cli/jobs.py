@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import hiro
+from hiro import account_guard
 from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
 from hiro.state.modes import DEFAULT_FAMILY
@@ -724,6 +725,30 @@ for _k in ("hif", "hajime", "nia"):
     KINDS[_k] = _refresh_before_start(KINDS[_k])
 
 
+def _account_guard(kind: Kind) -> Kind:
+    """开局前核一次游戏账号（N218，用户 12-04 定账号隔离要自动）：对局命令最外面包 hiro.account_guard——读プロデューサーID，
+    换了账号就把信息库切过去、本任务停下写明。开关 HIRO_ACCOUNT_CHECK（缺省开），在调用时读。"""
+    from dataclasses import replace
+
+    keep_going = kind.name.startswith("scan-")  # 扫描：换了账号就切过去接着扫，结果记在新账号名下
+
+    def argv(p: dict, d: Path) -> list[str]:
+        from hiro.account_guard import enabled
+
+        orig = kind.argv(p, d)
+        if (
+            not enabled() or p.get("command") == "resume"
+        ):  # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）
+            return orig
+        return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
+
+    return replace(kind, argv=argv)
+
+
+for _k in ("hif", "hajime", "nia", "tower", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
+    KINDS[_k] = _account_guard(KINDS[_k])
+
+
 RESUME_CHAIN = ("hif", "hajime", "nia")  # 续打时接上同一局上一段 trace 的任务种类
 RESUME_CHAIN_MAX_AGE_S = 2 * 86400  # 上一段停下超过两天就不接（中间多半在别处打完 / 放弃了）
 
@@ -764,6 +789,8 @@ def resume_chain(
         except (OSError, ValueError):
             continue
         if j.get("kind") != kind:
+            continue
+        if j.get("exit_code") == account_guard.EXIT_SWITCHED:  # 换号停下的任务，不是要续的局
             continue
         if account and j.get("account") and j["account"] != account:
             logger.info("续打：任务 %s 是账号 %s 的（现在是 %s），不接", j.get("id"), j["account"], account)

@@ -362,6 +362,8 @@ def _sim_test_defaults(request, monkeypatch):
     标了 sim_master 的用例要真跑模拟，没构建主数据（vendor/gakumas-player/scripts/fetch_master.py）时跳过。"""
     # 决策点补全的 LLM 路径缺省全开（用户 11-14）；别的用例给了 MockLLM 也只验原来的规则 / LLM 调用，这里统一关，要测的用例自己 setenv
     monkeypatch.setenv("HIRO_PRODUCE_LLM", "off")
+    # 开局前核账号（N218）缺省开：会在对局命令外面多包一层 hiro.account_guard。测命令形状的用例统一关，要测的用例自己 delenv / setenv
+    monkeypatch.setenv("HIRO_ACCOUNT_CHECK", "0")
     try:
         from hiro.brain import deciders, drinks
         from hiro.sim import interval as iv
