@@ -163,3 +163,11 @@ def test_cannot_afford_hp_not_picked_by_fallback():
         _st({"text": "無理", "effect": "ボーカル+200、体力-30"}, {"text": "休む", "effect": "ダンス+5、体力+3"}, hp=10),
     )
     assert d.action.args["select"] == 1
+
+
+def test_event_choice_successors_include_select_and_acquire():
+    """N222 12-06 实机：开局二选一选完直接到 ACQUIRE（选卡 / 饮料三选一也是正常去向），不算判页错。"""
+    from hiro.loop.transitions import successors
+
+    for page in ("EVENT_CHOICE", "INITIAL_CHOICE"):
+        assert {"ACQUIRE", "SELECT_CARD", "SELECT_DRINK", "ACTION_SELECT"} <= successors(page)
