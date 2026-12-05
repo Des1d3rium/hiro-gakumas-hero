@@ -52,6 +52,11 @@ ERROR_LIMIT = (
 LIVE_MAX_S = 600.0  # LIVE 演出（含黑屏切全屏）最多不受看门狗管这么久；一直黑 / 横着超过这个就照常停机
 INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
+# 进程 / 系统被卡住（N225）：空闲 / 冻结 / 认不出 / LOADING 计时从恢复时重算。两拍之间的间隔从 tick() 开头（截图前、暂停检查点前）
+# 量到上一拍结束，所以 DMM 截图重试里的慢截图（最坏约 140 s）、录屏暂停等待都不算被卡住；拍内的截图 + 中断层、classify 各自单独计时，
+# 不到下面的阈值不算。处理器不计：有的处理器本来就在里面等很久再返回 stay（反复这样时每次重算会让看门狗永远不触发），卡在处理器里的冻结不覆盖。
+STEP_GAP_S = 120.0  # 两拍之间隔这么久（比截图等游戏窗口恢复的 60 秒还长）= 被卡住；classify 同用这个阈值
+SHOT_STALL_S = 300.0  # 拍内截图 + 中断层这一段这么久才算被卡住（高于 DMM 慢截图最坏约 140 s）
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -163,6 +168,9 @@ class Runtime:
         self._acted_at: float | None = None  # 最近一次有操作（处理器 DONE / advance 点了 / 中断处理）的时刻
         self._idle_warned = False  # 进入 LIVE 演出（横屏 / 黑屏 / 全屏）的时刻：这期间看门狗不按「没变化 / 认不出」停机
         self._err: tuple[str, int] | None = None  # 上一个接住的异常（签名, 连续次数）
+        self._step_end: float | None = None  # 上一拍主循环结束的时刻（N225：判两拍之间是不是被卡住了）
+        self._tick_t0: float = 0.0  # 最近一次 tick() 开头（截图前、检查点前）的时刻
+        self._shot_t0: float = 0.0  # 最近一次 tick() 里过完检查点、开始截图的时刻
         if self.rescuer is None and self.rescue:
             self.rescuer = _make_rescuer(self)
 
@@ -173,7 +181,9 @@ class Runtime:
 
     def tick(self) -> tuple[Frame, str | None]:
         """一拍：检查点 → 截图 → 中断层。返回 (帧, 中断说明或 None)。"""
+        self._tick_t0 = self.clock()  # 这一拍开头（N225：量拍间隔用，不含检查点等待和截图）
         self.checkpoint()
+        self._shot_t0 = self.clock()
         f = self.screen.shot()
         try:
             done = _interrupts.check(f, self, self.interrupts)
@@ -277,8 +287,37 @@ class Runtime:
             self.absorb(e, "判页 / 处理器", self.screen.frame)
             self.sleep(TICK)
             return STAY
+        finally:
+            self._step_end = self.clock()
         self._err = None
         return out
+
+    def _resync_after_gap(self, f: Frame) -> None:
+        """N225（12-04 Windows：同一台机器克隆 MuMu 实例把系统拖住约 20 分钟）：任务进程本身被卡住，两拍之间什么都没跑，
+        恢复后第一拍空闲计时按时钟算成「1198s 没有任何操作」立刻停机。上一拍结束到这一拍 tick() 开头隔了 STEP_GAP_S 以上：
+        空闲 / 画面冻结 / 认不出的计时都从这一刻重新算。间隔量到 tick() 开头（截图前），慢截图和录屏暂停等待不算。"""
+        last = self._step_end
+        if last is not None and self._tick_t0 - last >= STEP_GAP_S:
+            self._resync(f, self.clock(), self._tick_t0 - last, "两拍之间")
+
+    def _resync_if_stalled(self, f: Frame, since: float, limit: float, what: str) -> bool:
+        """拍内的一段（截图 + 中断层 / classify）从 since 到现在隔了 limit 以上：卡在这一拍里，同样重算，返回 True。
+        调用方随即结束这一拍：手上这帧是卡住之前截的，画面可能早变了，不拿它判页 / 交处理器（CodeRabbit #391）。"""
+        now = self.clock()
+        if now - since < limit:
+            return False
+        self._resync(f, now, now - since, what)
+        return True
+
+    def _resync(self, f: Frame, now: float, gap: float, what: str) -> None:
+        logger.warning("主循环%s隔了 %.0fs（进程 / 系统被卡住？），空闲和画面冻结的计时从现在重新算", what, gap)
+        # f.t 保留真实截图时刻（不把旧画面当成新截的）；拍内卡住时调用方直接结束这一拍，下一拍重新截图
+        self._acted_at, self._idle_warned = now, False
+        self._base = None
+        if self._unknown_since is not None:
+            self._unknown_since = now
+        if self._loading_since is not None:
+            self._loading_since = now
 
     def _guarded(self, fn, f: Frame, where: str):
         """drive / wait_until 里调流程自己的 step / pred（开局、收尾的点击和判断）：普通异常接住（absorb），这一拍当没完成（None），
@@ -321,13 +360,19 @@ class Runtime:
 
     def _step(self) -> Outcome:
         f, done = self.tick()
+        self._resync_after_gap(f)
+        if self._resync_if_stalled(f, self._shot_t0, SHOT_STALL_S, "截图 / 中断层"):
+            return STAY  # 卡在截图 / 中断层里：这帧是旧的，下一拍重截
         if done is not None:
             self._mark_acted(f.t)
             return STAY
         if self.landscape is not None and self.landscape.tick(f.img):
             self._mark_acted(f.t)
             return STAY  # 刚切了全屏 / 退了全屏（窗口操作）：下一拍重截
+        t_cls = self.clock()
         hit = self.classify(f.img)
+        if self._resync_if_stalled(f, t_cls, STEP_GAP_S, "判页"):
+            return STAY  # 卡在判页里：不拿卡住前的画面交处理器，下一拍重截重判
         self._watch_progress(hit, f)
         if self.session is not None:
             # 判页给了字段就带上；没给不在这里做完整字段提取（贵），由处理器自己观测

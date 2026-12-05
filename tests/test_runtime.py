@@ -364,6 +364,9 @@ def test_step_unknown_advances_then_watchdog_stops():
     advanced = []
     rt, clock = runtime([frame()], advance=lambda rt, f, hit: advanced.append(hit.name) or False)
     assert rt.step() is STAY and advanced == ["unknown"]
+    for now in range(10, 180, 10):  # 一拍一拍走（两拍间隔太久会被当成进程卡住、计时重来，N225）
+        clock.now = float(now)
+        rt.step()
     clock.now = 179.0
     rt.step()
     clock.now = 181.0
@@ -410,6 +413,9 @@ def test_known_page_stuck_stops_but_progress_does_not():
         handlers={"ACTION_SELECT": lambda rt, f, hit: STAY},
     )
     rt.step()
+    for now in range(10, 180, 10):  # 一拍一拍走（N225：两拍间隔太久算进程卡住）
+        clock.now = float(now)
+        rt.step()
     clock.now = 181.0
     with pytest.raises(ResumeBlocked, match="ACTION_SELECT 页面和画面"):
         rt.step()
@@ -854,3 +860,182 @@ def test_live_setting_dialog_on_real_frame():
     assert "ライブ設定" in interrupts.check(Frame(cv2.resize(cv2.imread(str(path)), (720, 1280)), 0.0), rt)
     ((x, y),) = rt.raw_device.taps
     assert abs(x - 518) < 30 and abs(y - 1160) < 15
+
+
+def test_idle_clock_restarts_after_process_freeze(caplog):
+    """N225（12-04 Windows 第 24 张）：同一台机器克隆 MuMu 实例把系统拖住约 20 分钟，任务进程连截图都做不了；
+    恢复后第一拍空闲计时按墙钟算成「1198s 没有任何操作」立刻停机。两拍之间隔得异常久（> STEP_GAP_S，进程 / 系统被卡住）时，
+    空闲 / 冻结计时从恢复那一刻重新算。"""
+    caplog.set_level("WARNING", logger="hiro.runtime.loop")
+    rt, clock = runtime([frame(fill=0), frame(fill=200)] * 50, classify=lambda img: PageHit("home", "template"),
+                        handlers={"home": lambda rt, f, hit: STAY}, idle_stop_s=60)  # fmt: skip
+    rt.step()
+    clock.now += 10
+    rt.step()
+    clock.now += 1200  # 整机卡住 20 分钟：两拍之间没跑
+    rt.step()  # 不停：从这一刻重新计时
+    assert any("重新" in r.getMessage() and "1200" in r.getMessage() for r in caplog.records)
+    for _ in range(5):
+        clock.now += 10
+        rt.step()  # 恢复后 50 秒：还没到 60 秒
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):
+        for _ in range(3):
+            clock.now += 10
+            rt.step()  # 恢复后真的一直没操作：照旧停
+
+
+def test_normal_gaps_do_not_restart_idle_clock():
+    """正常的拍间隔（含游戏窗口无响应时截图等的 60 秒）不重置空闲计时：一直没操作照旧到点停机。"""
+    from hiro.runtime import loop
+
+    rt, clock = runtime([frame(fill=0), frame(fill=200)] * 50, classify=lambda img: PageHit("home", "template"),
+                        handlers={"home": lambda rt, f, hit: STAY}, idle_stop_s=150)  # fmt: skip
+    rt.step()
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):
+        for _ in range(3):
+            clock.now += loop.STEP_GAP_S - 1
+            rt.step()
+
+
+def _home_runtime(*, classify=None, handler=None, idle_stop_s=60):
+    """一直停在 home 页、处理器一直 stay 的 Runtime；classify / handler 可换（拿到 clock 好在里面推进时间）。"""
+    rt, clock = runtime(
+        [frame(fill=0), frame(fill=200)] * 50,
+        classify=lambda img: (classify(clock) if classify else None) or PageHit("home", "template"),
+        handlers={"home": lambda rt, f, hit: (handler(clock) if handler else None) or STAY},
+        idle_stop_s=idle_stop_s,
+    )
+    return rt, clock
+
+
+def _stall_beats(rt, clock, *, beats=3):
+    """卡住那拍之后正常走几拍（每拍 10 s）：不该停机。"""
+    for _ in range(beats):
+        clock.now += 10
+        rt.step()
+
+
+def test_freeze_inside_classify_does_not_stop_next_beat():
+    """N225 第二处：系统卡住发生在拍内（classify 里 1200 s），上一拍结束到下一拍开头没有间隔，原来下一拍按 f.t - _acted_at
+    算成 1200 s 没操作停机。拍内隔了 STEP_GAP_S 以上也要从恢复时重算。"""
+    stall = {"on": False}
+
+    def classify(clock):
+        if stall["on"]:
+            stall["on"] = False
+            clock.now += 1200
+
+    rt, clock = _home_runtime(classify=classify)
+    rt.step()
+    clock.now += 10
+    rt.step()
+    stall["on"] = True
+    clock.now += 10
+    rt.step()  # classify 里卡了 20 分钟
+    _stall_beats(rt, clock)  # 下一拍不停
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):  # 恢复后真的一直没操作：照旧停
+        _stall_beats(rt, clock, beats=8)
+
+
+def test_freeze_inside_classify_skips_handler_that_beat():
+    """判页里卡住：这一拍不把卡住前截的画面交处理器（画面可能早变了），下一拍重截重判照常调处理器（CodeRabbit #391）。"""
+    stall = {"on": False}
+    calls = []
+
+    def classify(clock):
+        if stall["on"]:
+            stall["on"] = False
+            clock.now += 1200
+
+    def handler(clock):
+        calls.append(clock.now)
+        return None
+
+    rt, clock = _home_runtime(classify=classify, handler=handler)
+    rt.step()
+    n = len(calls)
+    stall["on"] = True
+    clock.now += 10
+    rt.step()  # classify 里卡了 20 分钟
+    assert len(calls) == n  # 这一拍没交处理器
+    clock.now += 10
+    rt.step()
+    assert len(calls) == n + 1  # 下一拍照常
+
+
+def test_long_stay_handler_does_not_reset_watchdog():
+    """处理器里等很久再返回 stay（反复）：不重算计时，看门狗照常在 idle_stop_s 触发（处理器内的冻结不按「被卡住」处理）。"""
+    import pytest
+
+    def handler(clock):
+        clock.now += 130  # 每次在处理器里等 130 s（> STEP_GAP_S）再 stay
+        return None
+
+    rt, _clock = _home_runtime(handler=handler)
+    with pytest.raises(ResumeBlocked):
+        for _ in range(5):
+            rt.step()
+
+
+def test_freeze_inside_screenshot_does_not_stop_next_beat():
+    """卡在截图里（整机卡住时最容易卡在这）：tick 阶段单独计时。"""
+    rt, clock = _home_runtime()
+    real_shot = rt.screen.shot
+    stall = {"on": False}
+
+    def shot():
+        if stall["on"]:
+            stall["on"] = False
+            clock.now += 1200
+        return real_shot()
+
+    rt.screen.shot = shot
+    rt.step()
+    clock.now += 10
+    rt.step()
+    stall["on"] = True
+    clock.now += 10
+    rt.step()
+    _stall_beats(rt, clock)
+
+
+def test_slow_screenshot_is_not_a_freeze():
+    """DMM 截图重试里的慢截图（最坏约 140 s）不是进程被卡住：拍间隔从 tick 开头算，慢截图不重置空闲计时，一直没操作照旧到点停机。"""
+    rt, clock = _home_runtime(idle_stop_s=200)
+    real_shot = rt.screen.shot
+
+    def slow_shot():
+        clock.now += 140
+        return real_shot()
+
+    rt.step()
+    acted = rt._acted_at
+    rt.screen.shot = slow_shot
+    clock.now += 10
+    rt.step()
+    assert rt._acted_at == acted  # 没被当成卡住重置
+    with pytest.raises(ResumeBlocked, match="没有任何操作"):
+        _stall_beats(rt, clock)
+
+
+def test_resync_resets_watchdog_baselines():
+    """重算要把冻结基准、认不出计时、LOADING 计时、空闲计时都重置到恢复时刻。"""
+    rt, _ = _home_runtime()
+    rt.step()
+    assert rt._base is not None
+    rt._unknown_since, rt._loading_since = 5.0, 6.0
+    f = frame(t=1300.0)
+    rt._resync(f, 1300.0, 1200.0, "测试")
+    assert rt._base is None
+    assert rt._unknown_since == 1300.0 and rt._loading_since == 1300.0
+    assert rt._acted_at == 1300.0 and f.t == 1300.0
+
+
+def test_frozen_screen_with_quick_beats_still_trips_watchdog():
+    """画面冻住、每拍都很快返回：不能被当成刚恢复，看门狗照常触发。"""
+    rt, clock = runtime([frame(fill=0)], classify=lambda img: PageHit("home", "template"),
+                        handlers={"home": lambda rt, f, hit: STAY})  # fmt: skip
+    with pytest.raises(ResumeBlocked, match="没变化"):
+        for _ in range(40):
+            rt.step()
+            clock.now += 10
