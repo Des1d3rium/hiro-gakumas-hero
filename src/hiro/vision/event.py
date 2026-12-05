@@ -206,20 +206,50 @@ def read_event_choice_page(img: MatLike) -> dict:
                 and not any(c["cost_hp"] or c["cost_p"] or c["trouble"] for c in choices))  # fmt: skip
     # N222：一项都没选中（每项都认成了未选中态的按钮，且没有选中标记）：这时单击任一项只是选中、不会确认，可以逐个点开看效果。
     # 选中态的按钮 option_regions 常认不出，所以要求每项都对上了按钮，免得把「认不出选中项」当成「都没选中」
-    none_selected = selected is None and len(keep) >= 2 and all(b is not None for _, b in keep)
+    # 再按颜色核对每个按钮都是未选中态（白底）：选中态按钮是橙色，若被 option_regions 认成按钮、选中标记又没读到，
+    # 只看「每项都对上按钮」会误判成都没选中，预览先点到已选中项 = 直接确认（CodeRabbit #389）。12-06 实机：未选中 0.0、选中 0.69–0.75
+    none_selected = (selected is None and len(keep) >= 2 and all(b is not None for _, b in keep)
+                     and all(_button_orange(hsv, b) < SELECTED_ORANGE_MIN for _, b in keep))  # fmt: skip
     return {"choices": choices, "selected": selected, "effect": raw["effect"] if selected is not None else None,
             "complete": bool(choices) and all(c["text"] for c in choices), "dialogue_only": dialogue,
             "none_selected": none_selected}  # fmt: skip
 
 
+SELECTED_ORANGE_MIN = 0.3  # 按钮框里橙色像素占比到这么多算选中态（N222 12-06 实机：未选中 0.0，选中 0.69–0.75）
+
+
+def _button_orange(hsv, b) -> float:
+    """按钮框里橙色（选中态底色）像素占比。"""
+    x1, y1, x2, y2 = (max(0, int(v)) for v in (b.x1, b.y1, b.x2, b.y2))
+    r = hsv[y1:y2, x1:x2]
+    if r.size == 0:
+        return 0.0
+    h, s_, v = r[..., 0], r[..., 1], r[..., 2]
+    return float(((h >= 5) & (h <= 25) & (s_ >= 120) & (v >= 180)).mean())
+
+
 EFFECT_ABOVE = (
-    200,
+    260,
     45,
-)  # 选中一项后效果说明框出在这项正上方：中心在按钮中心上方 45–200 px（11-27 DMM 二选一实测约 100 px）
+)  # 选中一项后效果说明框出在这项正上方：中心在按钮中心上方 45–260 px（11-27 DMM 二选一实测约 100 px；
+# N222 12-06 Mac：二选一选中下面那项时说明框盖在上面那项上方，约 201 px，原来 200 的上限刚好漏掉）
+OPTION_ROW_DY = 30  # 说明框盖住别的选项按钮时，落在选项按钮那一行（中心 ±30 px）的字是按钮字，不算说明
 EFFECT_MIN_X = 150  # 说明框靠右；按钮左边露出来的字不算
 
 
-def effect_above(boxes, sel_y: int, option_texts: list[str]) -> str:
+LABEL_LIKE = 0.6  # 和选项字的相似度到这么多算按钮字（difflib ratio；「二れをどうぞ」vs「これをどうぞ」0.83）
+
+
+def _like_label(text: str, labels: list[str]) -> bool:
+    from difflib import SequenceMatcher
+
+    from hiro.vision.textnorm import fold
+
+    n = fold(text).replace(" ", "")
+    return any(lab and SequenceMatcher(None, n, lab).ratio() >= LABEL_LIKE for lab in labels)
+
+
+def effect_above(boxes, sel_y: int, option_texts: list[str], option_ys: list[int] | None = None) -> str:
     """选中某项后读它上方的效果说明（11-27：二选一事件的说明框不在 EFFECT_Y 那一条，原来读不到）。
     boxes 是整帧 OCR（文字, 置信度, (x1, y1, x2, y2)）；option_texts 是各选项按钮上的字（说明框盖住上一项按钮时，露出来的按钮字不算）。
     返回 NFKC 规范化后的说明（多行用换行连）；没读到返回 ""。"""
@@ -230,6 +260,10 @@ def effect_above(boxes, sel_y: int, option_texts: list[str]) -> str:
     for t, _, (x1, y1, x2, y2) in boxes:
         cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
         if not (sel_y - EFFECT_ABOVE[0] <= cy <= sel_y - EFFECT_ABOVE[1]) or cx < EFFECT_MIN_X:
+            continue
+        if option_ys and any(abs(cy - oy) <= OPTION_ROW_DY for oy in option_ys) and _like_label(t, labels):
+            # 别的选项按钮那一行、字也像某个选项（按钮字 OCR 读歪时精确比对排除不掉，12-06「これをどうぞ」读成「二れをどうぞ」）。
+            # 只按位置排除不行：DMM 二选一选中下面那项时，说明框正好盖在上面那项的那一行（11-27）
             continue
         n = fold(t).replace(" ", "")
         if len(n) < 2 or any(n in lab or (len(lab) >= 2 and lab in n) for lab in labels):

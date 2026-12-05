@@ -1611,9 +1611,12 @@ class HifCore:
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
-    def _event_page(self, page: str, commit_index, n_options: int | None = None):
+    def _event_page(self, page: str, commit_index, n_options: int | None = None, page_kind: str | None = None):
         t0 = time.monotonic()
         obs = self.s.observe(scene=page)
+        # 决策层据此决定没 LLM 时的兜底（N222 只管 INITIAL_CHOICE）
+        if page_kind is not None and self.s is not None and self.s.state.page_fields is not None:
+            self.s.state.page_fields["page_kind"] = page_kind
         btn_n = n_options
         choices = self.s.state.page_fields.get("choices") or []
         if n_options is not None and len(choices) > n_options:
@@ -1769,7 +1772,7 @@ class HifCore:
         点过以后中途对不上返回 "abort"（选中态可能已经变了，调用方不能再用原来的双击提交）。
         说明框没读到的项记 effect=None、effect_unread=True（效果未知，决策不当成没效果）。"""
         from hiro.vision.classify import option_regions
-        from hiro.vision.event import effect_above
+        from hiro.vision.event import effect_above, read_event_choice_page
 
         assert self.s is not None
         pf = self.s.state.page_fields or {}
@@ -1804,6 +1807,13 @@ class HifCore:
                 # 预览下一项之前核对事件身份：这页的选项字不全在了 = 页面走了（进了别的事件），不读、不按旧坐标点（CodeRabbit #198）
                 self.s.note("EVENT_CHOICE：看效果途中这页的选项字不全在了，当页面走了")
                 return "left"
+            if none_sel and not clicked and not read_event_choice_page(img).get("none_selected"):
+                # 第一次点之前用当前帧重核「都没选中」（d23553b #389 审查）：判页那帧之后选中态可能变了，变了就不点
+                self.s.note("EVENT_CHOICE：点之前重看，已经不是「都没选中」，不逐个看效果")
+                for o in live:
+                    if not o.get("effect"):
+                        o["effect_unread"] = True
+                return None
             if self._is_selected(img, y):
                 pass  # 已经是选中态：不点（点了就确认），直接读它的说明
             else:
@@ -1829,7 +1839,8 @@ class HifCore:
                     self.s.note(f"EVENT_CHOICE：点了第 {c['index'] + 1} 项后这页的选项字不全在了，当页面走了")
                     return "left"
             # 没读到说明时记 None（未知），不记 ""：选项决策把 effect == "" 当成「确认没有效果」，两项都没读到会直接选第一项（CodeRabbit #196）
-            c["effect"] = effect_above(boxes, int(y), labels) or None
+            ys = [int(o["center"][1]) for o in choices if o.get("center")]
+            c["effect"] = effect_above(boxes, int(y), labels, ys) or None
             c["effect_unread"] = c["effect"] is None
             c["selected"] = True
             for o in choices:
@@ -1884,7 +1895,8 @@ class HifCore:
         """新主循环：事件选项页（判页 INITIAL_CHOICE：「審査基準」+ 两个以上选项按钮、没有授業 / 外出等标题，随机事件、开局二选一等）。
         按 EVENT_CHOICE 决策（hiro.brain.event_choice：按整局培育选，算法 → LLM → 兜底，选不出就停）；点法同授業（选中再确认）。
         KAA 判到就双击第一项；原来新主循环没处理器，撞上就 3 分钟停机。"""
-        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
+        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
+                         page_kind="INITIAL_CHOICE")  # fmt: skip
 
     def on_outing_stamina_max(self, ctx=None):
         """「確認：体力が最大なので回復効果は発動しません。次に進みますか？」（キャンセル / 選択する）：所选那项已经按决策选了，

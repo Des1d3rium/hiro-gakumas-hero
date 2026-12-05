@@ -6,6 +6,8 @@ from types import SimpleNamespace as NS
 from hiro.produce import hif
 from hiro.vision import event
 
+import pytest
+
 
 def _box(t, cx, cy, w=200, h=24):
     return (t, 0.9, (cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2))
@@ -290,6 +292,11 @@ def test_preview_when_none_selected_taps_in_order(monkeypatch):
     import hiro.vision.classify as classify
 
     monkeypatch.setattr(classify, "option_regions", lambda img: [] if img == "left" else [1, 2])
+    import hiro.vision.event as event
+
+    monkeypatch.setattr(
+        event, "read_event_choice_page", lambda img: {"none_selected": img is None}
+    )  # 第一次点之前重核：还是都没选中
     choices = _choices(None)
     fake = NS(s=NS(state=NS(page_fields={"choices": choices, "none_selected": True}), note=[].append),
               PREVIEW_WAIT_S=0, PREVIEW_RECHECK_S=0, SELECTED_DY=hif.HifCore.SELECTED_DY,
@@ -341,3 +348,76 @@ def test_read_event_choice_page_not_none_selected_when_a_button_is_missing(monke
     real = classify.option_regions(img)
     monkeypatch.setattr(classify, "option_regions", lambda im: real[:1])
     assert read_event_choice_page(img)["none_selected"] is False
+
+
+def test_preview_none_selected_rechecks_before_first_tap(monkeypatch):
+    """d23553b #389：第一次点之前用当前帧重核「都没选中」，已经有选中项了就不点。"""
+    screen = _Screen(None)
+    monkeypatch.setattr(hif, "device", screen)
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr(hif.ops, "ocr_boxes", lambda img: [_box(OPTS[0], 220, 801), _box(OPTS[1], 220, 904)])
+    import hiro.vision.event as event
+
+    monkeypatch.setattr(event, "read_event_choice_page", lambda img: {"none_selected": False})
+    choices = _choices(None)
+    fake = NS(s=NS(state=NS(page_fields={"choices": choices, "none_selected": True}), note=[].append),
+              PREVIEW_WAIT_S=0, PREVIEW_RECHECK_S=0, SELECTED_DY=hif.HifCore.SELECTED_DY,
+              _selected_y=lambda img: None, _same_event=hif.HifCore._same_event)  # fmt: skip
+    fake._is_selected = lambda img, y: False
+    assert hif.HifCore._preview_event_effects(fake, choices) is None and screen.taps == []
+    assert all(c.get("effect_unread") for c in choices)
+
+
+def _n222_frames():
+    from pathlib import Path
+
+    import cv2
+
+    d = Path(__file__).parent / "fixtures" / "events"
+    names = ("n222-jsna-0-initial.png", "n222-jsna-1-after-tap-opt1.png", "n222-jsna-2-after-tap-opt2.png")
+    if not all((d / n).exists() for n in names):
+        pytest.skip("需要实机截图 events/n222-jsna-*")
+    return [cv2.imread(str(d / n)) for n in names]
+
+
+def test_preview_n222_real_frames_reads_both_effects(monkeypatch):
+    """N222 实机三帧（12-06 Mac 账号 3 十王星南 Star-mine 初 PRO 开局二选一：都没选中 / 点第 1 项 / 点第 2 项）：按顺序各点一下、
+    不确认，两项的说明都读到（第 2 项的说明框盖在第 1 项上方约 201 px；第 1 项按钮字不能被当成说明）。"""
+    from hiro.vision.event import read_event_choice_page
+
+    frames = _n222_frames()
+    page = read_event_choice_page(frames[0])
+    assert page["none_selected"] is True
+    ys = [c["center"][1] for c in page["choices"]]
+    cur, taps = [0], []
+
+    def click(x, y):
+        taps.append(y)
+        cur[0] = 1 + min(range(len(ys)), key=lambda k: abs(ys[k] - y))
+
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: frames[cur[0]], click=click))
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    choices = [dict(c) for c in page["choices"]]
+    fake = NS(s=NS(state=NS(page_fields={**page, "choices": choices}), note=[].append), PREVIEW_WAIT_S=0,
+              PREVIEW_RECHECK_S=0, SELECTED_DY=hif.HifCore.SELECTED_DY, _selected_y=hif.HifCore._selected_y,
+              _same_event=hif.HifCore._same_event)  # fmt: skip
+    fake._is_selected = lambda img, y: hif.HifCore._is_selected(fake, img, y)
+    assert hif.HifCore._preview_event_effects(fake, choices) == 1 and len(taps) == 2
+    assert "Pドリンク" in (choices[0]["effect"] or "") or "pドリンク" in (choices[0]["effect"] or "")
+    assert "スキルカード" in (choices[1]["effect"] or "")
+
+
+def test_none_selected_false_when_selected_button_is_orange(monkeypatch):
+    """CodeRabbit #389：选中态按钮被认成按钮、选中标记又没读到时，按颜色核对，不算「都没选中」。"""
+    import hiro.vision.event as event
+
+    frames = _n222_frames()
+    real = event.read_event_choices
+
+    def no_marker(img):
+        r = real(img)
+        return {**r, "choices": [{**c, "selected": False} for c in r["choices"]]}
+
+    monkeypatch.setattr(event, "read_event_choices", no_marker)
+    r = event.read_event_choice_page(frames[1])
+    assert r["selected"] is None and r["none_selected"] is False

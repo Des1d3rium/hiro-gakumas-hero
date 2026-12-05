@@ -3506,7 +3506,8 @@ class ProduceDeciders:
         if not unparsed and (k := ev.dominant(vecs)) is not None:
             return Decision(Action.event_select(choices[k]["index"]), f"{head}{choices[k].get('text')}（{ev.describe(vecs[k])}）在每一项上都不差于其他选项",
                             "rule", 0.9, cands, decider="event_choice")  # fmt: skip
-        order = sorted(range(len(choices)), key=lambda i: (i in unparsed, -scores[i]))
+        # 付不起的（粗估分 -inf）排最后：不然它排第一时没 LLM 就直接停，不会走到 N222 的默认项兜底（CodeRabbit #389）
+        order = sorted(range(len(choices)), key=lambda i: (scores[i] == float("-inf"), i in unparsed, -scores[i]))
         best = order[0]
         rule = Decision(Action.event_select(choices[best]["index"]),
                         f"{head}没有哪个选项全面更好，按粗估分选 {choices[best].get('text')}（{ev.describe(vecs[best])}，{scores[best]:.0f}）",
@@ -3522,9 +3523,12 @@ class ProduceDeciders:
         if d.source != "llm" and scores[best] == float("-inf"):
             return stop(f"{head}每个选项都付不起，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
         if d.source != "llm" and unparsed:
-            # N222（用户 12-04 定）：没 Key / LLM 没答时，效果读不出或解析不了的事件不再停机——按规则粗估的默认项选（解析出来的在前），
-            # 记一笔。原来没填模型 Key 的新用户每局「初」开局二选一都停下等人（向导里 Key 是可选）
-            return Decision(rule.action, f"{rule.reason}；{len(unparsed)} 个选项效果没读出来 / 解析不了，没有 LLM 答案，按默认项选",
+            if pf.get("page_kind") != "INITIAL_CHOICE":
+                return stop(f"{head}有选项效果没解析出来，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+            # N222（用户 12-04 定）：事件选项页（INITIAL_CHOICE，「初」开局二选一等）没 Key / LLM 没答时，效果读不出或解析不了不再停机——
+            # 按默认项选（付得起的、解析出来的在前），记一笔。原来没填模型 Key 的新用户每局「初」开局二选一都停下等人（向导里 Key 是可选）
+            c = choices[best]
+            return Decision(rule.action, f"{head}{len(unparsed)} 个选项的效果没读出来 / 解析不了，没有 LLM 答案：按默认项选「{c.get('text') or f'第 {best + 1} 项'}」",
                             "fallback", 0.3, rule.candidates, warnings=[*d.warnings, *rule.warnings,
                             f"事件选项有 {len(unparsed)} 个效果没解析出来，没有 LLM：按默认项选（N222）"], decider="event_choice")  # fmt: skip
         return d
