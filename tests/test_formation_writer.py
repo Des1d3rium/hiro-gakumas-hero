@@ -22,6 +22,21 @@ def test_fix_plan_keeps_present_cards_and_prefers_wrong_slots():
         fix_plan(["a", "b"], ["c", "d", "e"])
 
 
+def test_fix_plan_counts_duplicate_cards():
+    """N229（12-06 Mac 账号 3 回忆编成 19：叶えたい夢 / トークタイム / トークタイム / 大声援）：方案只要一份トークタイム，
+    多出来的那份算可换的格子，不再报「格子不够」。"""
+    cur = ["men-1_009", "act-1_021", "act-1_021", "act-1_030"]
+    want = ["men-1_024", "act-1_001", "act-1_021", "men-1_007"]
+    moves = fix_plan(cur, want)
+    assert sorted(i for i, _ in moves) == [0, 2, 3] and sorted(c for _, c in moves) == [
+        "act-1_001",
+        "men-1_007",
+        "men-1_024",
+    ]
+    assert fix_plan(["a", "a"], ["a", "a"]) == []  # 方案本来就要两份：两格都留
+    assert fix_plan(["a", "a", "b"], ["a", "b", "c"]) == [(1, "c")]
+
+
 @pytest.mark.lowres_sample(
     "支援卡列表样例 list-01 是 540x960 截图；自动编成默认关，DMM 支援卡列表待编成库存扫描取实机帧补进回归集"
 )

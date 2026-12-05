@@ -36,11 +36,19 @@ class FormationWriteError(RuntimeError):
 
 def fix_plan(current: list[str | None], want: list[str]) -> list[tuple[int, str]]:
     """当前各格（卡键；None = 认不出 / 空）+ 方案要的卡 → [(格子序号, 要放的卡)]，改动最少。
-    已在编成里的方案卡不动；缺的卡先放进「认出来但不在方案里」的格子，再放进认不出的格子。格子不够时报错。"""
-    missing = [w for w in want if w not in current]
+    已在编成里的方案卡不动；缺的卡先放进「认出来但不在方案里」的格子，再放进认不出的格子。格子不够时报错。
+    按张数配对（N229，12-06 Mac 账号 3：回忆编成里有两份「トークタイム」，方案只要一份——原来按「在不在」判，两格都算对上，
+    缺 3 张只剩 2 个可换的格子，停机）：方案里每张卡只认领一个格子，同一张卡多出来的那格算「不在方案里」，可以换。"""
+    remaining = list(want)
+    kept: set[int] = set()
+    for i, c in enumerate(current):
+        if c is not None and c in remaining:
+            remaining.remove(c)
+            kept.add(i)
+    missing = remaining
     if not missing:
         return []
-    wrong = [i for i, c in enumerate(current) if c is not None and c not in want]
+    wrong = [i for i, c in enumerate(current) if c is not None and i not in kept]
     unknown = [i for i, c in enumerate(current) if c is None]
     slots = wrong + unknown
     if len(slots) < len(missing):
