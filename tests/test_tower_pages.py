@@ -121,3 +121,33 @@ def test_list_card_found_when_stage_sparkles():
     assert name == "TOWER_LIST"
     tm = next(i for i in f["idols"] if i["name"] == "月村手毬")
     assert tm["stage"] is None and tm["progress"] == "41/81" and 800 < tm["center"][1] < 950
+
+
+def test_empty_formation_page_flagged():
+    """N228（12-05 Mac 账号 3 第一次进这条路线）：编成为空（Main / Sub 只有「+」、回合数是「?」）认成 TOWER_FORMATION + empty，
+    处理器据此停下说明；「STAGE」「1」分成两个框时层号也要读出来。"""
+    name, f = _hit("formation_empty_acct3_20261205.jpg")
+    assert name == "TOWER_FORMATION" and f["empty"] is True and f["layer"] == 1 and f["challenge"]
+
+
+def test_empty_formation_not_dialog_when_bar_reads_as_title(monkeypatch):
+    """N228：实机帧上「審査基準」橙条被当成弹窗标题条（白字占比在门槛边上）→ 原来判 DIALOG、60 s 停机。偶像之路认得出就按偶像之路的页。"""
+    import hiro.vision.pages as pages
+
+    monkeypatch.setattr(pages, "_last", None)  # 同一帧的判页结果有缓存
+    monkeypatch.setattr(
+        pages, "read_dialog", lambda img: {"kind": "other", "title": "審査基準", "body": "", "danger": False, "y": 314}
+    )
+    name, f = _hit("formation_empty_acct3_20261205.jpg")
+    assert name == "TOWER_FORMATION" and f["empty"] is True
+
+
+def test_other_dialog_titles_still_dialog(monkeypatch):
+    """只有标题是「審査基準」才让偶像之路判页接手；别的弹窗照旧是 DIALOG。"""
+    import hiro.vision.pages as pages
+
+    monkeypatch.setattr(pages, "_last", None)  # 同一帧的判页结果有缓存
+    monkeypatch.setattr(
+        pages, "read_dialog", lambda img: {"kind": "other", "title": "確認", "body": "", "danger": False, "y": 600}
+    )
+    assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"

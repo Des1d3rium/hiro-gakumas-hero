@@ -293,6 +293,10 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     if dialog is not None:
         if (t := tower_dialog(dialog, _texts(img))) is not None:
             return t  # 偶像之路：层详情「条件」/ 再挑戦确认（和 H.I.F 的再挑戦確認同标题，按正文分开）
+        if "審査基準" in (dialog.get("title") or "") and (t := tower_page(img, _texts(img))) is not None:
+            # N228（12-05 Mac）：偶像之路编成页上的橙色「審査基準」条下面是白底（编成为空时尤其明显），白字占比在门槛边上，
+            # 实机帧被当成弹窗标题条 → DIALOG，没有处理器、LLM 兜底说 stop，60 s 停机。偶像之路判页认得出就按偶像之路的页处理
+            return t
         return "DIALOG", dialog
     boxes = _texts(img)
     texts = [t for t, _ in boxes]
