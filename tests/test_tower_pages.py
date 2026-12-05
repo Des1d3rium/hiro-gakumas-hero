@@ -151,3 +151,16 @@ def test_other_dialog_titles_still_dialog(monkeypatch):
         pages, "read_dialog", lambda img: {"kind": "other", "title": "確認", "body": "", "danger": False, "y": 600}
     )
     assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
+
+
+def test_dialog_fallback_only_for_empty_formation(monkeypatch):
+    """N228 兜底只接空编成页：标题「審査基準」但偶像之路判页给的是别的页（结果页 / 名次页会写进度）时照旧是 DIALOG（CodeRabbit #399）。"""
+    import hiro.vision.pages as pages
+    import hiro.vision.tower as tower
+
+    monkeypatch.setattr(pages, "_last", None)
+    monkeypatch.setattr(
+        pages, "read_dialog", lambda img: {"kind": "other", "title": "審査基準", "body": "", "danger": False, "y": 314}
+    )
+    monkeypatch.setattr(tower, "tower_page", lambda img, boxes: ("TOWER_RESULT", {"cleared": True}))
+    assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
