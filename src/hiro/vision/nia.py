@@ -512,6 +512,25 @@ def read_briefing(texts, img=None) -> dict | None:
     return {**brief, "_quick": {"page": "HIF_EXAM_BRIEFING", "tap": tap, "dispatch": None, "fields": brief}}
 
 
+BRIEFING_TAP = (360, 1200)  # 「タップして次へ」那一行（读不到字时点这里）
+
+
+def read_briefing_loose(texts, img=None) -> dict | None:
+    """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页底部「タップして次へ」压在深色衣装上读成「为」「F」，read_briefing
+    不认，主循环 15 s 停。这里不要那行字：有「審査基準」+「合格条件」、三属性倍率都读到（complete）就给出说明页，点 BRIEFING_TAP。
+    倍率还在跳时也可能读全（数字在变），所以调用方（Sampler）要连着两帧倍率一样才认。"""
+    tx = _t(texts)
+    if img is None or not (any("審査基準" in s for s, _, _ in tx) and any("合格条件" in s for s, _, _ in tx)):
+        return None
+    from hiro.vision.pages import read_exam_briefing
+
+    boxes = [(t.text, tuple(int(v) for v in t.rect)) if hasattr(t, "rect") else (t[0], tuple(t[-1])) for t in texts]
+    brief = read_exam_briefing(img, boxes)
+    if not brief.get("complete"):
+        return None
+    return {**brief, "_quick": {"page": "HIF_EXAM_BRIEFING", "tap": BRIEFING_TAP, "dispatch": None, "fields": brief}}
+
+
 def read_nia_page(texts, img=None) -> tuple[str, dict] | None:
     """N.I.A 特有页面 → (页面名, 字段)；都不是 None。考前说明页借用 H.I.F 的页面名（HIF_EXAM_BRIEFING，同一种页）。"""
     if (bonus := read_audition_bonus(texts)) is not None:

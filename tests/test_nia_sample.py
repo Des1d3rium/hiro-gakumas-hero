@@ -345,3 +345,31 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
     now[0] = 193.0  # 连续认不出（advance 一直在被调用）超过 stop_s：照旧停
     with pytest.raises(ResumeBlocked, match="认不出"):
         adv(rt, f, UNKNOWN)
+
+
+def _n236(name):
+    import os
+    from pathlib import Path
+
+    import cv2
+
+    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "pages" / name
+    if not p.exists():
+        pytest.skip(f"需要实机截图 pages/{name}")
+    return cv2.imread(str(p))
+
+
+def test_briefing_with_unreadable_tap_hint_needs_two_stable_frames(tmp_path):
+    """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页「タップして次へ」压在深色衣装上读不到，原来判 unknown 15 s 停。
+    倍率读全、连着两帧一样才按说明页处理（点固定位置）；倍率还在跳的那帧不算。"""
+    from hiro.vision.nia import BRIEFING_TAP
+
+    anim = _n236("nia-briefing-tap-hidden-animating-hski-20261206.jpg")
+    a, b = _n236("nia-briefing-tap-hidden-hski-20261206-a.jpg"), _n236("nia-briefing-tap-hidden-hski-20261206-b.jpg")
+    for nia in (True, False):  # N.I.A 和初共用这个判页包装
+        s = ns.Sampler(lambda img: UNKNOWN, tmp_path / str(nia), nia=nia)
+        assert s(anim).name == "unknown"
+        assert s(a).name == "unknown"  # 第一帧稳定：还不认
+        hit = s(b)
+        assert hit.name == "HIF_EXAM_BRIEFING" and hit.fields["_quick"]["tap"] == BRIEFING_TAP
+        assert hit.fields["multiplier_pct"] == {"Vo": 477, "Da": 582, "Vi": 665}
