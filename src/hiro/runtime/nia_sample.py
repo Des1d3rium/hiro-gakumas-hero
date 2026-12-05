@@ -147,6 +147,39 @@ def new_produce(rt, difficulty: str, **prep) -> None:
     opening.start(rt)
 
 
+# ---------------------------------------------------------------- 续跑：接上选档记录
+def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
+    """N237（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：选档时把这一场的场次 / 档位写进存帧目录的 next-exam.json；桌面端「接着打」
+    开的是新任务（新目录、trace 名带 -rN），读不到它，试镜开考时档位成了 None（「查不到试镜行」，审查基准 / 倍率只靠画面）。
+    新目录里没有时，从同一局（trace 基名相同）最近一个任务的存帧目录拷过来。存帧目录不是 <资料库>/jobs/<任务>/frames 时什么都不做。"""
+    import re
+    import shutil
+
+    dst = out / "next-exam.json"
+    if dst.exists() or not trace:
+        return None
+    base = re.sub(r"-r\d+$", "", trace)
+    found = []
+    for p in out.parent.parent.glob("*/frames/next-exam.json"):
+        if p.parent == out:
+            continue
+        job = p.parent.parent
+        try:
+            tr = (json.loads((job / "job.json").read_text(encoding="utf-8")).get("params") or {}).get(
+                "trace"
+            ) or job.name
+        except (OSError, ValueError):
+            tr = job.name
+        if job.name == base or re.sub(r"-r\d+$", "", str(tr)) == base:
+            found.append(p)
+    if not found:
+        return None
+    src = max(found, key=lambda p: p.stat().st_mtime)
+    shutil.copy2(src, dst)
+    logger.info("续跑：从上一段 %s 接上选档记录 %s", src.parent.parent.name, src.read_text(encoding="utf-8").strip())
+    return src
+
+
 # ---------------------------------------------------------------- 采样：存帧 + 判页改名 + 认不出就停
 class Sampler:
     """包住 classify：存帧（画面或页面名变了）；TOWER_EXAM 当考试（N.I.A 试镜可能被偶像之路的考试判据认中），其余 TOWER_* 当认不出。"""
@@ -697,6 +730,8 @@ def run(args) -> int:
     sampler = Sampler(classify, Path(args.out))
     from hiro.produce.nia import NiaPages
 
+    if args.command == "resume":
+        inherit_next_exam(Path(args.out), args.trace)
     Core.next_exam_file = Path(args.out) / "next-exam.json"
     nia_pages = NiaPages(core, persist=Core.next_exam_file)
     device = open_device()

@@ -345,3 +345,41 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
     now[0] = 193.0  # 连续认不出（advance 一直在被调用）超过 stop_s：照旧停
     with pytest.raises(ResumeBlocked, match="认不出"):
         adv(rt, f, UNKNOWN)
+
+
+def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
+    """N237（12-06 Mac 账号 3）：桌面端「接着打」开新任务（新目录、trace 带 -r1），选档时写的 next-exam.json 在上一段的目录里，
+    原来读不到 → 试镜档位 None。续跑时从同一局最近一段拷过来；别的局的不拿。"""
+    import os
+
+    jobs = tmp_path / "jobs"
+
+    def job(jid, trace=None, nx=None, mtime=None):
+        d = jobs / jid / "frames"
+        d.mkdir(parents=True)
+        (jobs / jid / "job.json").write_text(
+            json.dumps({"params": {"trace": trace} if trace else {}}), encoding="utf-8"
+        )
+        if nx is not None:
+            p = d / "next-exam.json"
+            p.write_text(json.dumps(nx), encoding="utf-8")
+            if mtime:
+                os.utime(p, (mtime, mtime))
+        return d
+
+    job("20261206-072743-5b3a", nx={"stage": "mid1", "audition_number": 3}, mtime=1000)
+    job("20261206-070000-aaaa", nx={"stage": "final", "audition_number": 1}, mtime=2000)  # 别的局
+    out = job("20261206-074457-de3e", trace="20261206-072743-5b3a-r1")
+    assert ns.inherit_next_exam(out, "20261206-072743-5b3a-r1") is not None
+    assert json.loads((out / "next-exam.json").read_text(encoding="utf-8")) == {"stage": "mid1", "audition_number": 3}
+
+    # 第二次续跑（-r2）：拿同一局最新的那段
+    job("20261206-075500-bbbb", trace="20261206-072743-5b3a-r1", nx={"stage": "mid2", "audition_number": 2}, mtime=3000)
+    out2 = job("20261206-080000-cccc", trace="20261206-072743-5b3a-r2")
+    ns.inherit_next_exam(out2, "20261206-072743-5b3a-r2")
+    assert json.loads((out2 / "next-exam.json").read_text(encoding="utf-8"))["stage"] == "mid2"
+
+    # 已经有了 / 没 trace / 找不到同一局：不动
+    assert ns.inherit_next_exam(out2, "20261206-072743-5b3a-r2") is None
+    assert ns.inherit_next_exam(job("x1"), None) is None
+    assert ns.inherit_next_exam(job("x2"), "20990101-000000-zzzz-r1") is None
