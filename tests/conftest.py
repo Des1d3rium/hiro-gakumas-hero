@@ -388,6 +388,20 @@ def _no_real_hiro_home(monkeypatch):
     要用数据目录的用例自己 setenv（tests/cli 的 hiro_home 夹具会设）。"""
     monkeypatch.delenv("HIRO_HOME", raising=False)
     monkeypatch.delenv("HIRO_JOB_ID", raising=False)
+    # 没设 HIRO_HOME 时 hiro_home() 回落到开发机真的数据目录：续跑找 trace / 写 run.json 会读到开发机的当前账号（N205），
+    # 测试里没显式给目录、也没 setenv HIRO_HOME 就当作不知道账号；用例 setenv 了 HIRO_HOME 或传 home 就照常读那个库
+    import os
+
+    from hiro.state import idol_locks
+
+    real = idol_locks.current_account_info
+
+    def guarded(home=None):
+        if home is None and not os.environ.get("HIRO_HOME"):
+            return None, None
+        return real(home)
+
+    monkeypatch.setattr(idol_locks, "current_account_info", guarded)
 
 
 @pytest.fixture(autouse=True)

@@ -75,3 +75,17 @@ def test_job_records_account(tmp_path):
     st.switch_account("ZXCV9012")
     job = jobs.Job(tmp_path, jobs.KINDS["hajime"], {"command": "new", "idol": FKTN})
     assert job.describe()["account"] == "ZXCV9012"
+
+
+def test_current_account_info_reads_hiro_home_env(tmp_path, monkeypatch):
+    """conftest 的隔离夹具只在没给 home 也没设 HIRO_HOME 时才当作不知道账号；用例 setenv HIRO_HOME 就读那个库。"""
+    from hiro.state import idol_locks
+
+    assert idol_locks.current_account_info() == (None, None)  # 没设 HIRO_HOME：不碰开发机的库
+    st = Store(tmp_path / "hiro.db")
+    st.switch_account("QWER5678")
+    st.switch_account("ZXCV9012")
+    st.db.close()
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path))
+    account, since = idol_locks.current_account_info()
+    assert account == "ZXCV9012" and since is not None
