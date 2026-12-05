@@ -859,3 +859,18 @@ def test_open_picker_closes_leftover_switch_dialog_before_falling_back(game, mon
     monkeypatch.setattr(fm.Menu, "_open_switch", stuck)
     got = fm.open_picker(dev, "memory", ready=lambda img: img["where"] == "picker", use_set=lambda mode: ("nia", 3))
     assert (g.mode, g.number, g.where) == ("hajime", 10, "picker") and got["used"] is None
+
+
+@pytest.mark.parametrize("name, want", [
+    ("hajime-support7-acct3", 7),  # N217（12-05 Mac 账号 3）：RapidOCR 稳定把「7/20」读成「1/20」
+    ("hajime-support8-acct3", 8),
+    ("hajime-support13-acct3", 13),
+    ("hajime-support1", 1),
+    ("hif-support20", 20),
+    ("hif-memory20", 20),
+])  # fmt: skip
+def test_set_number_from_page_dots(name, want):
+    """编成号先按底部 20 个圆点里橙色那个的位置读（不靠 OCR），OCR 只在圆点读不出时兜底。"""
+    img = _frame(name)
+    assert fm._set_number(img, fm._texts(img, _ocr)) == want
+    assert fm._dot_number(img) == want
