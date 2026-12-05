@@ -88,6 +88,43 @@ def names_match(texts, names: tuple[str, str]) -> bool:
     return any(_title_key(_title_part(t)) == title for t in texts) and any(fold(t) == chara for t in texts)
 
 
+def _all_charas() -> frozenset[str]:
+    """主数据里所有角色姓名（按 fold 规整）；主数据不在时空集。"""
+    global _CHARAS
+    if _CHARAS is None:
+        from hiro.vision.textnorm import fold
+
+        try:
+            from hiro.state.context import catalog
+
+            _CHARAS = frozenset(fold(f"{r['lastName']}{r['firstName']}") for r in catalog().rows_merged("Character"))
+        except Exception as e:  # noqa: BLE001  主数据不在：认不了名字，不否决
+            logger.info("主数据不可用，没法按名字核对选中的偶像卡：%s", e)
+            _CHARAS = frozenset()
+    return _CHARAS
+
+
+_CHARAS: frozenset[str] | None = None
+
+
+def selected_name_contradicts(texts, skin_id: str) -> bool:
+    """第 1 步右上读得到的「[卡名] / 角色名」明确是另一张卡（N233）：读到的角色名是别的偶像；或角色名对、卡名读到了但是别的卡。
+    读不到 / 主数据不在都返回 False（不否决）。texts：[(文字, (x1, y1, x2, y2))]。"""
+    from hiro.produce.idol_scan import _title_key
+    from hiro.vision.textnorm import fold
+
+    names = card_names(skin_id)
+    if names is None:
+        return False
+    title, chara = names
+    top = [t for t, b in texts if (b[1] + b[3]) // 2 < 200 and (b[0] + b[2]) // 2 > 300]
+    charas = {fold(t) for t in top} & _all_charas()
+    if charas and chara not in charas:
+        return True
+    titles = [_title_key(_title_part(t)) for t in top if _BRACKETED.match(t)]
+    return bool(charas) and bool(titles) and title not in titles
+
+
 def selected_by_name(texts, skin_id: str) -> bool:
     """第 1 步右上的「[卡名] / 角色名」是不是 skin_id（图库没这张卡时用）。texts：[(文字, (x1, y1, x2, y2))]。"""
     names = card_names(skin_id)

@@ -202,19 +202,23 @@ IDOL_TRIES = 5
 
 def idol_selected(f, skin_id: str) -> bool:
     """第 1 步左上「已选偶像」框里是不是 skin_id（偶像卡图库，hiro.vision.idols）；skin_id 带不带 skin- 都行。"""
-    from hiro.produce.idol_select import card_key, has_image, selected_by_name
+    from hiro.produce.idol_select import card_key, has_image, selected_by_name, selected_name_contradicts
     from hiro.vision import idols
 
+    def boxes():
+        return [(t.text, tuple(int(v) for v in t.rect)) for t in (getattr(f, "texts", None) or [])]
+
     def by_name() -> bool:  # 读右上「[卡名] / 角色名」
-        texts = getattr(f, "texts", None) or []
-        return selected_by_name([(t.text, tuple(int(v) for v in t.rect)) for t in texts], skin_id)
+        return selected_by_name(boxes(), skin_id)
 
     if not has_image(skin_id):  # 图库没这张卡（新卡，11-28 【標】有村麻央）
         return by_name()
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
     if hit is not None and card_key(hit[0]) == card_key(skin_id):
-        return True
+        # N233（12-06 Mac 账号 3 N.I.A PRO【初心】葛城リーリヤ）：轮播入场时「已选偶像」框按图误认成目标（距离 11.8 / 14.6，阈值 20），
+        # 右上明明读得到「[雨上がりのアイリス] 花海咲季」，就点了次へ，用错的偶像开局。名字读得到、而且明确是别的卡时不认
+        return not selected_name_contradicts(boxes(), skin_id)
     # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows 账号 1）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
     return by_name()
 
