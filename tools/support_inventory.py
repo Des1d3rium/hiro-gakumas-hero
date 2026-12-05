@@ -1,12 +1,12 @@
 """支援卡库存（用户 2026-11-02：支援卡不再用おまかせ）→ reports/live/support-inventory.json，给决策的支援卡选择系统用。
 
 两种来源（hiro.vision.support_screens）：
-- --list（全量，推荐）：编成页点一个空格进入支援卡「選択」列表（3 列网格，按 Lv 排序，分页「1 / 2」），从顶滚到底、翻页，按卡 ID 合并；
+- --list（全量，推荐）：编成页点一个空格进入支援卡「選択」列表（3 列网格，按 Lv 排序），从顶滚到底，按卡 ID 合并；
   只读，最后点「キャンセル」，不点決定。
 - --live：翻遍 20 个编成看到的卡（不在编成里的看不到）。
 
 用法：
-  # 实机：先进「選択」列表（编成页点空格），停在第 1 页顶部
+  # 实机：先进「選択」列表（编成页点空格），停在列表顶部
   python tools/support_inventory.py --list
   # 实机：先进「サポートカード編成」页，从编成 1 开始
   python tools/support_inventory.py --live [--formations 20]
@@ -68,7 +68,7 @@ CONTROL_RETRIES = 3  # 读不到列表按钮时重截重读几次（N40）
 
 
 def aggregate_list(screens: list[dict]) -> dict:
-    """「選択」列表各屏读数（read_support_list，按页 / 滚动顺序）→ {cards: {id: {..., new, seen_in: ["list"], pages}}, unknown, screens}。
+    """「選択」列表各屏读数（read_support_list，按滚动顺序）→ {cards: {id: {..., new, seen_in: ["list"]}}, unknown, screens}。
     partial（插画被分页栏挡住）的格不计；认不出卡的格记进 unknown（等级 / 突破 / 属性 + 第几屏），不当新卡。"""
     cards, unknown = {}, []
     for n, scr in enumerate(screens):
@@ -87,19 +87,15 @@ def aggregate_list(screens: list[dict]) -> dict:
                     }
                 )
                 continue
-            e = cards.setdefault(
-                cid, {k: c.get(k) for k in TILE_KEYS} | {"new": c.get("new"), "seen_in": ["list"], "pages": []}
-            )
+            e = cards.setdefault(cid, {k: c.get(k) for k in TILE_KEYS} | {"new": c.get("new"), "seen_in": ["list"]})
             for k in ("level", "breaks"):
                 if e[k] is None and c.get(k) is not None:
                     e[k] = c[k]  # 被底部按钮压住的那一屏读不到等级，换一屏补上
-            if scr.get("page") not in e["pages"]:
-                e["pages"].append(scr.get("page"))
     return {"cards": cards, "unknown": unknown, "screens": len(screens)}
 
 
 def list_scan() -> list[dict]:
-    """实机：「選択」列表从第 1 页顶部开始，每页滚到底（连续两屏没有新卡 = 到底），翻到最后一页，最后点キャンセル。"""
+    """实机：「選択」列表从顶部滚到底（连续两屏没有新卡 = 到底），最后点キャンセル。"""
     from hiro.tool_device import LIST_HOLD_S, open_tool_device
     from hiro.vision.support_screens import read_support_list
 
@@ -107,8 +103,8 @@ def list_scan() -> list[dict]:
     screens, seen = [], set()
 
     def read():
-        """读一屏；读出来缺「次へ / キャンセル」按钮（文字识别那一帧读空，比如 Vision 刚坏、正在换 RapidOCR）就重截重读几次。
-        N40（G2 11-26 Mac rc.7）：翻页时这一帧读空，controls 是 None，直接 r["controls"]["next"] 崩了。"""
+        """读一屏；读出来缺「キャンセル」按钮（文字识别那一帧读空，比如 Vision 刚坏、正在换 RapidOCR）就重截重读几次。
+        N40（G2 11-26 Mac rc.7）：这一帧读空时 controls 是 None，直接取按钮坐标会崩。"""
         got = read_support_list(d.screenshot())
         for _ in range(CONTROL_RETRIES):
             if got is not None and got.get("controls"):
@@ -121,38 +117,27 @@ def list_scan() -> list[dict]:
     if r is None:
         print("停下：不在支援卡「選択」列表", flush=True)
         return screens
-    pages = r["pages"]
-    for page in range(1, pages + 1):
-        idle = 0
-        for _ in range(LIST_MAX_SCREENS):
-            r = read()
-            if r is None:
-                break
-            screens.append(r)
-            new = {c["support_card_id"] for c in r["cards"] if c.get("support_card_id")} - seen
-            seen |= new
-            # 进度：桌面版的进度栏显示最后一行日志，原来这里直接打印卡表（G3 11-26：「1 4 +6 [('すっかり秋色ですね！', 50, 2), …]」）
-            print(
-                f"支援卡扫描：第 {page} 页第 {len(screens)} 屏，这屏新认出 {len(new)} 张，一共 {len(seen)} 张",
-                flush=True,
-            )
-            logger.debug("读数 %s", [(c["name"], c["level"], c["breaks"]) for c in r["cards"] if not c["partial"]])
-            idle = idle + 1 if not new else 0
-            if idle >= 2:
-                break
-            d.swipe(*LIST_SWIPE, duration=1.0, hold=LIST_HOLD_S)  # 终点停住再松手：不带惯性
-            time.sleep(LIST_SETTLE)
-        if page < pages:
-            if r is None or not (r.get("controls") or {}).get("next"):
-                print(
-                    f"停下：第 {page} 页扫完了，但读不到翻页按钮「次へ」（文字识别可能出了问题）；已认出的 {len(seen)} 张照样入库，可以再扫一次",
-                    flush=True,
-                )
-                return screens
-            d.tap(*r["controls"]["next"])
-            time.sleep(2.0)
+    # 顶部的 1/2 页码属于上方选中卡详情，不是下方库存网格的分页。
+    idle = 0
+    for _ in range(LIST_MAX_SCREENS):
+        r = read()
+        if r is None:
+            break
+        screens.append(r)
+        new = {c["support_card_id"] for c in r["cards"] if c.get("support_card_id")} - seen
+        seen |= new
+        # 进度：桌面版的进度栏显示最后一行日志，原来这里直接打印卡表（G3 11-26：「1 4 +6 [('すっかり秋色ですね！', 50, 2), …]」）
+        print(f"支援卡扫描：第 {len(screens)} 屏，这屏新认出 {len(new)} 张，一共 {len(seen)} 张", flush=True)
+        logger.debug("读数 %s", [(c["name"], c["level"], c["breaks"]) for c in r["cards"] if not c["partial"]])
+        idle = idle + 1 if not new else 0
+        if idle >= 2:
+            break
+        d.swipe(*LIST_SWIPE, duration=1.0, hold=LIST_HOLD_S)  # 终点停住再松手：不带惯性
+        time.sleep(LIST_SETTLE)
     if r is not None and (r.get("controls") or {}).get("cancel"):
         d.tap(*r["controls"]["cancel"])  # 只读：不点決定
+    else:
+        print("停下：读不到キャンセル，保留当前画面", flush=True)
     return screens
 
 

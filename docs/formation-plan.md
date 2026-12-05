@@ -21,7 +21,7 @@
 
 ## 用法
 
-1. 扫库存（实机，只读，会操作游戏翻页）：
+1. 扫库存（实机，只读，会操作游戏滚动）：
    - 支援卡：编成页点一个空格进入「選択」列表，停在第 1 页顶部，运行 `python tools/support_inventory.py --list` → `reports/live/support-inventory.json`
    - 回忆：编成页点开任意一格回忆，停在回忆选择页，运行 `python -m hiro.memory_scan scan` → `reports/live/memory-inventory.json`
      （带全局位置，开局自动编成要用；`tools/memory_inventory.py --live` 的库存没有位置）

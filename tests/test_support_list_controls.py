@@ -1,5 +1,4 @@
-"""N40（G2 11-26 Mac rc.7）：扫支援卡翻页时那一帧读空（Vision 刚坏、换 RapidOCR），controls 是 None，
-直接 r["controls"]["next"] 崩了。现在缺按钮先重截重读，还读不到就好好停下、已认出的照样返回。"""
+"""支援卡列表按钮读空时重读；详情页码 1/2 不应触发库存列表翻页。"""
 
 import importlib.util
 import sys
@@ -51,22 +50,29 @@ def page(cards, controls=CTRL, pages=2):
 
 
 def test_missing_controls_are_reread(monkeypatch):
-    reads = [page(["a"]), page(["a"]), page([]), page([], None), page([]),  # 第 1 页：两屏没新卡；翻页前那帧读空，重读后有按钮
-             page(["b"]), page(["b"]), page(["b"])]  # fmt: skip
+    # page() 默认 pages=2 是选中卡详情栏的页码（1/2），不是库存分页，不应触发翻页
+    reads = [page(["a"]), page(["a"]), page([]), page([], None), page([])]
     _screens, dev = _run(monkeypatch, reads)
-    assert (600, 1100) in dev.taps and dev.taps[-1] == (200, 1200)
+    assert dev.taps == [(200, 1200)]
 
 
 def test_controls_never_read_stops_cleanly(monkeypatch, capsys):
     reads = [page(["a"]), page(["a"]), page([], None)] + [page([], None)] * 10
     screens, dev = _run(monkeypatch, reads)
     assert dev.taps == [] and screens
-    assert "读不到翻页按钮" in capsys.readouterr().out
+    assert "读不到キャンセル" in capsys.readouterr().out
 
 
 def test_none_frame_is_reread_too(monkeypatch):
     """#170 review：那一帧整屏认不出（None）也重读，不直接当成「不在列表」结束这一页。"""
-    reads = [page(["a"]), page(["a"]), None, page([]), page([]),  # 第 1 页中途一帧 None，重读后继续
-             page(["b"]), page(["b"]), page(["b"])]  # fmt: skip
+    reads = [page(["a"]), page(["a"]), None, page([]), page([])]
     _screens, dev = _run(monkeypatch, reads)
-    assert (600, 1100) in dev.taps and dev.taps[-1] == (200, 1200)
+    assert dev.taps == [(200, 1200)]
+
+
+def test_aggregate_list_has_no_inventory_pages_field():
+    """read_support_list 的 page 是选中卡详情栏的页码，不是库存分页，不记进每张卡的 pages。"""
+    m = _load()
+    out = m.aggregate_list([page(["a"]), page(["a", "b"])])
+    assert set(out["cards"]) == {"a", "b"}
+    assert all("pages" not in c for c in out["cards"].values())
