@@ -361,6 +361,36 @@ def test_rank_result_remembers_tier(monkeypatch, tmp_path):
     assert got == [(("produce-004", "mid1", 3, False), {"score": 12345, "rank": 2})]
 
 
+def _hif_retry_env(monkeypatch, res):
+    """H.I.F 版式结果页：交给父类前记本场档位结果（read_hif_result 用假的）。"""
+    import hiro.produce.hif as hifmod
+    import hiro.vision.hif as vhif
+    from hiro.state import nia_tiers
+
+    got = []
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append((a, kw)))
+    monkeypatch.setattr(hifmod, "device", NS(screenshot=lambda: object()))
+    monkeypatch.setattr(vhif, "is_hif_result", lambda img: True)
+    monkeypatch.setattr(vhif, "read_hif_result", lambda img: res)
+    parent = []
+    monkeypatch.setattr(hifmod.HifCore, "_retry_if_failed", lambda self, label, **kw: parent.append(label) or False)
+    Core = ns.nia_core("produce-004")
+    return Core.__new__(Core), got, parent
+
+
+def test_hif_layout_result_remembers_tier(monkeypatch):
+    c, got, parent = _hif_retry_env(monkeypatch, {"passed": False, "score": 48603, "rank": 3})
+    assert c._retry_if_failed("nia-mid1#audition-3") is False
+    assert parent == ["nia-mid1#audition-3"]
+    assert got == [(("produce-004", "mid1", 3, False), {"score": 48603, "rank": 3})]
+
+
+def test_hif_layout_result_unreadable_not_remembered(monkeypatch):
+    c, got, parent = _hif_retry_env(monkeypatch, {"passed": None, "score": None, "rank": None})
+    c._retry_if_failed("nia-mid1#audition-3")
+    assert parent == ["nia-mid1#audition-3"] and got == []
+
+
 def test_remember_tier_result_never_raises(monkeypatch, caplog):
     """记档位出任何错都只写 warning，不打断结果页处理。"""
     from hiro.state import nia_tiers

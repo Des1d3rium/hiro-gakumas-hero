@@ -79,10 +79,22 @@ def _rows_of(data: dict, k: str) -> list[dict]:
     return [r for r in rows if _valid(r)] if isinstance(rows, list) else []
 
 
+def _write(p: Path, data: dict) -> bool:
+    """原子写入；写不进去返回 False。"""
+    with contextlib.suppress(OSError):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+        return True
+    return False
+
+
 def record(mode: str | None, stage: str | None, number: int | None, passed: bool, *, score: int | None = None,
            rank: int | None = None, home: Path | None = None, now: float | None = None) -> bool:  # fmt: skip
     """记一次试镜结果；缺账号 / 模式 / 场次 / 档位就不记。写不进去不影响跑局。返回记没记。
     同一次尝试幂等：最后一条的 (档位, 过没过, 分数, 名次) 都相同、又在 DEDUP_S 秒内（续跑 / 新进程在同一结果页再调用）就不重复记；
+    名次相同、其中一方分数没读到（同一结果页先读到名次、稍后才读出分数）也算同一次：补全分数，不新增（补上分数时返回 True）。
     分数和名次都没读到时没法判断，不去重。"""
     account = _account(home)
     if not (account and mode and stage) or number is None:
@@ -99,23 +111,20 @@ def record(mode: str | None, stage: str | None, number: int | None, passed: bool
         row["r"] = int(rank)
     if (score is not None or rank is not None) and rows:
         last = rows[-1]
-        same = (last.get("n"), last.get("ok"), last.get("s"), last.get("r")) == (
-            row["n"],
-            row["ok"],
-            row.get("s"),
-            row.get("r"),
-        )
-        if same and 0 <= now - _num(last.get("t")) <= DEDUP_S:
+        recent = 0 <= now - _num(last.get("t")) <= DEDUP_S
+        same_try = (last.get("n"), last.get("ok")) == (row["n"], row["ok"]) and recent
+        if same_try and (last.get("s"), last.get("r")) == (row.get("s"), row.get("r")):
+            return False
+        if same_try and rank is not None and last.get("r") == rank and (last.get("s") is None) != (score is None):
+            # 同一张结果页先读到名次、分数稍后才读出来（或反过来）：同一次尝试，补全分数，不新增
+            if score is not None:
+                last["s"] = int(score)
+                data[k] = rows[-MAX_PER_KEY:]
+                return _write(p, data)
             return False
     rows.append(row)
     data[k] = rows[-MAX_PER_KEY:]
-    with contextlib.suppress(OSError):
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, p)
-        return True
-    return False
+    return _write(p, data)
 
 
 def failing(mode: str | None, stage: str | None, *, home: Path | None = None, now: float | None = None) -> set[int]:

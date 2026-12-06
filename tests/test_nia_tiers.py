@@ -60,3 +60,38 @@ def test_corrupt_data_is_tolerated(tmp_path):
     assert nia_tiers.failing("produce-004", "mid1", home=tmp_path, now=1100.0) == set()
     assert nia_tiers.record("produce-004", "mid1", 2, False, home=tmp_path, now=1100.0)
     assert len(_rows(tmp_path)) == 1
+
+
+def test_score_filled_in_later_updates_same_attempt(tmp_path):
+    """同一结果页先读到 rank=2、score=None，稍后读到分数：同一次尝试，补全分数，不记成两条失败。"""
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=None, rank=2, home=tmp_path, now=1000.0)
+    nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1010.0)
+    rows = _rows(tmp_path)
+    assert len(rows) == 1 and rows[0]["s"] == 12345 and rows[0]["r"] == 2
+    assert nia_tiers.failing("produce-004", "mid1", home=tmp_path, now=1020.0) == set()
+
+
+def test_score_missing_after_scored_is_same_attempt(tmp_path):
+    """反过来（先有分数、后读不出）也是同一次，保留已有分数。"""
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1000.0)
+    assert not nia_tiers.record("produce-004", "mid1", 3, False, score=None, rank=2, home=tmp_path, now=1010.0)
+    rows = _rows(tmp_path)
+    assert len(rows) == 1 and rows[0]["s"] == 12345
+
+
+def test_same_score_twice_recorded_once(tmp_path):
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1000.0)
+    assert not nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1010.0)
+    assert len(_rows(tmp_path)) == 1
+
+
+def test_different_scores_are_two_attempts(tmp_path):
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1000.0)
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=13000, rank=2, home=tmp_path, now=1010.0)
+    assert len(_rows(tmp_path)) == 2
+
+
+def test_none_score_does_not_merge_after_window(tmp_path):
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=None, rank=2, home=tmp_path, now=1000.0)
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1000.0 + 601)
+    assert len(_rows(tmp_path)) == 2

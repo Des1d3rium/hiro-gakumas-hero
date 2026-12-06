@@ -455,6 +455,8 @@ def nia_core(scenario_mode: str):
             while True:
                 img = hifmod.device.screenshot()
                 if is_hif_result(img):
+                    # H.I.F 版式结果页交给父类前，用当前带档位的标签记本场结果（父类不知道档位）；读不出结果就不记
+                    self._remember_hif_layout_result(label, img)
                     return super()._retry_if_failed(label, timeout=timeout)
                 res = hv.exam_rank(img)
                 if res is not None or time.monotonic() >= deadline:
@@ -542,6 +544,19 @@ def nia_core(scenario_mode: str):
                 "合格" if passed else "不合格",
             )
             return passed
+
+        def _remember_hif_layout_result(self, label: str, img) -> None:
+            """H.I.F 版式结果页：read_hif_result 读得出 passed 才记进 nia_tiers（带分数 / 名次，重复调用由 record 去重）。"""
+            try:
+                from hiro.vision.hif import read_hif_result
+
+                res = read_hif_result(img)
+            except Exception:
+                logger.warning("读 H.I.F 版式结果页失败（%s），不记档位", label, exc_info=True)
+                return
+            passed = res.get("passed")
+            if passed is not None:
+                self._remember_tier_result(label, bool(passed), res)
 
         def _remember_tier_result(self, label: str, passed: bool, res: dict | None = None) -> None:
             """按账号记这一场这一档的结果（hiro.state.nia_tiers，选档参考）；标签里没有档位（续跑丢了）就不记。
