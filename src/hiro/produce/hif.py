@@ -26,7 +26,7 @@ from hiro.contracts import Action, ActionKind, Candidate, Decision, ExecutionRes
 from hiro.devices.active import Loop, device, sleep
 from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
-from hiro.loop.errors import ResumeBlocked
+from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.loop.session import Session
 from hiro.produce import ops
 from hiro.produce.ops import button_text
@@ -3032,6 +3032,9 @@ class HifCore:
     _retry_interrupted = False  # 上一次再挑戦被日切换 / 数据更新框打断（_retry_took_effect 设）：考试收尾直接交回主循环
     # (label, kind, 说明)：点了「決定」、还没确认生效的那次再挑戦（生效后 _retry_used 记账）
     _retry_pending: tuple | None = None
+    # 考试中途交回主循环（HandBack：画面离开考试 / 执行层看门狗打断）时的场次：关掉框回到考试画面重进时沿用，不再按入场计数 +1
+    # （选拔在 DMM 上常读不到突破线人数）。处理过考试 / 练习课以外的页就清掉（produce.handlers.forget_resume）；初练习课也借用它
+    exam_resume_label: str | None = None
     _retry_comm_error = False  # 上一次点再挑戦遇到通信エラー（不算决定不再挑戦）
     _retry_declined: tuple | None = None  # 已决定不再挑戦的本战结算页（label, 总分, 本轮分）：同一页不再点开确认框
     # 为什么不再挑戦（停机说明用：12-03 千奈 R2 差距太大不打了，停机却写「程序没有点上再挑戦」）
@@ -3394,7 +3397,7 @@ class HifCore:
                     f.get("score"), f.get("round_score"), [(e.get("rank"), e.get("name"), e.get("score"), e.get("round_score")) for e in f.get("entries") or []])  # fmt: skip
 
     def on_exam_entered(self, ctx: Any):
-        label = self._battle_label(ctx)
+        label, self.exam_resume_label = self.exam_resume_label or self._battle_label(ctx), None
         self._last_final_page = None  # 新的一场 / 再挑戦重开：上一张结算页的决定不算数
         self.rec.log("exam_enter", image=device.screenshot(), exam=label)
         self.s.state.exam_session.label = label
@@ -3406,16 +3409,36 @@ class HifCore:
                 and find_text(device.screenshot(), "残りターン", rect=box("InProduce.BoxExamTop")) is None
             )
 
-        run_exam(self.brain, label, self.rec, ended, session=self.s, advisor=self.advisor)
+        rec = self.rec
+        assert rec is not None
+        try:
+            run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor)
+        except HandBack:
+            # 考试没打完就交回主循环（画面离开考试 / 执行层看门狗）：本场记忆已存成没打完，重进时读回、沿用场次
+            self.exam_resume_label = self._fix_exam_label(label)
+            raise
+        label = self._fix_exam_label(label)
+        try:
+            self._finish_exam(label)
+        except HandBack:
+            self.exam_resume_label = label  # 收尾中途被打断：回到考试画面（再挑戦）时沿用场次，不再按入场 +1
+            raise
+
+    def _fix_exam_label(self, label: str) -> str:
+        """考试里按审查日程面板改了场次（hiro.exec.schedule_probe.exam_from_panel）：计数跟着改，返回改后的场次；没改返回原样。
+        改过一次后场次已等于面板值，再调不会重复改（交回后重进的那一场）。"""
         fixed = getattr(self.s.state.exam_session, "label", None) if self.s is not None else None
         if fixed and fixed != label and re.fullmatch(r"qualify-[1-3]", str(fixed)):
-            # 考试里按审查日程面板改了场次（hiro.exec.schedule_probe.exam_from_panel）：计数跟着改，再挑戦 / 之后的场次才对
             if label.startswith("lesson-"):
                 self.lesson_count -= 1
                 type(self).lessons_done = self.lesson_count
             self.exam_count = int(fixed.rsplit("-", 1)[1])
             type(self).exams_done = self.exam_count
             label = fixed
+        return label
+
+    def _finish_exam(self, label: str) -> None:
+        """考试打完后的收尾：记结算、按规则再挑戦、点「次へ」走出结果页（最多 EXAM_END_LOOP_TIMEOUT 秒）。"""
         self.rec.log("exam_end", image=device.screenshot(), exam=label)
 
         self._retry_interrupted = False

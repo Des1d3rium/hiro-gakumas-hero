@@ -18,6 +18,8 @@ from collections.abc import Callable
 from hiro.runtime.loop import DONE, STAY, Outcome
 
 EXAM_PAGES = ("HIF_EXAM", "EXAM")
+# 考试 / 初练习课本身：中途交回后重进它们时要沿用场次（core.exam_resume_label），不清
+RESUME_PAGES = (*EXAM_PAGES, "PRACTICE")
 ONGOING = "プロデュース中"  # 首页中间的按钮：有进行中的培育
 ONGOING_BOX = (179, 937, 551, 1091)  # Produce.BoxProduceOngoing 兜底区域（720x1280）
 ONGOING_PAD = 20
@@ -59,9 +61,15 @@ def make_handlers(core) -> dict[str, Callable]:
         if reset is not None:
             reset()
 
+    def forget_resume(hit) -> None:
+        """处理过考试以外的页：中途交回主循环的那场考试不会再接着打了，下一场重新定场次。"""
+        if getattr(core, "exam_resume_label", None) is not None and getattr(hit, "name", None) not in RESUME_PAGES:
+            core.exam_resume_label = None
+
     def page(fn) -> Callable:
         def handler(rt, frame, hit) -> Outcome:
             gate["exam_done"] = False
+            forget_resume(hit)
             if fn != action_select:
                 left_action_select()
             out = fn(None)
@@ -86,6 +94,7 @@ def make_handlers(core) -> dict[str, Callable]:
         from hiro.runtime import finish
 
         gate["exam_done"] = False
+        forget_resume(hit)
         left_action_select()
         core.s.record(core.s.observe(scene="PRODUCE_END", fields=False, save_frame=True))
         return finish.on_produce_end(rt, frame, hit)
@@ -95,6 +104,7 @@ def make_handlers(core) -> dict[str, Callable]:
         from hiro.runtime import finish
 
         gate["exam_done"] = False
+        forget_resume(hit)
         left_action_select()
         obs = core.s.observe(scene="ALLOWANCE")
         out = finish.on_allowance(rt, frame, hit)
@@ -110,6 +120,7 @@ def make_handlers(core) -> dict[str, Callable]:
         if not any(_in_ongoing_box(t, area) and _is_ongoing_text(t.text) for t in frame.texts):
             return STAY
         gate["exam_done"] = False
+        forget_resume(hit)
         left_action_select()
         logger.warning("培育中回到了首页（通信错误重连 / 游戏重新加载）：点「%s」接着打", ONGOING)
         finish.resume_produce(rt)

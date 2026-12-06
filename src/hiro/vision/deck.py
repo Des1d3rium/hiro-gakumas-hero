@@ -95,13 +95,13 @@ def find_deck_button(img: MatLike) -> tuple[int, int] | None:
     return x1 + x + tpl.shape[1] // 2, y1 + y + tpl.shape[0] // 2
 
 
-def is_deck_list(img: MatLike) -> bool:
-    """「所持スキルカード」一览页，且当前是「スキルカード」标签（不是 P アイテム）。"""
+def is_deck_list(img: MatLike, *, any_tab: bool = False) -> bool:
+    """「所持スキルカード」一览页，且当前是「スキルカード」标签（不是 P アイテム）；any_tab=True 时哪个标签都算（只看标题条）。"""
     x1, y1, x2, y2 = TITLE_BOX
     res = cv2.matchTemplate(img[y1:y2, x1:x2], _tpl("deck_list_title"), cv2.TM_CCOEFF_NORMED)
     if float(res.max()) < TITLE_MIN:
         return False
-    return _tab_active(img)
+    return any_tab or _tab_active(img)
 
 
 def _tab_active(img: MatLike) -> bool:

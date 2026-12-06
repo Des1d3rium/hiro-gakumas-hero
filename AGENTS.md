@@ -238,6 +238,8 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 
 - 每一步写进 `traces/<run>/steps.jsonl`（截图在同目录）。
 - 看门狗：画面和局面 3 分钟没有进展就停机报警（`loop/repeat_guard.py`），不会自动重启。
+- 执行层看门狗：页面处理器（考试循环等）连续 5 分钟没观测到新局面，就在检查点打断它、交回主循环重新判页（`runtime/loop.py` 的 `EXEC_STALL_S`），
+  同一局第 3 次停机；考试里画面明确离开考试（选行动页、牌组一览之外的培育页等）也交回主循环，同一局第 10 次停机；考试 3 分钟没有进展（`exec/exam.py` 的 `EXAM_STALL_S`）同样交回、能接着打就接着打（同一场重进后还是没进展就停机，同一局最多 5 次）。两个看门狗都不计进程 / 系统被卡住（两次检查之间隔 5 分钟以上）的时间。日志关键字「执行层交回主循环」。
 - 外部暂停：设了 `HIRO_PAUSE_FLAG=<文件路径>` 时，那个文件存在就暂停对局，删掉就继续（录屏中断时用）。
 - 日志 `reports/live/<trace>.log`，每局报告 `reports/runs/<trace>.json`（含 LLM 调用次数、输入 / 缓存 / 输出 token、费用）。
 - 选拔进程非 0 退出时 `play_game` 不会自动续跑本战：先看日志，确认没问题再 `run_hif resume`。

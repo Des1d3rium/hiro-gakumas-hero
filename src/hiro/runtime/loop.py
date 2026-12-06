@@ -12,10 +12,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from hiro.loop import pause_flag
-from hiro.loop.errors import ResumeBlocked
+from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.runtime import interrupts as _interrupts
 from hiro.runtime.frame import Frame, Screen
 from hiro.runtime.guard import GuardedDevice
@@ -30,14 +30,15 @@ _PASS: list = []
 
 
 def _pass_through() -> tuple[type[BaseException], ...]:
-    """总兜底不接的异常：停机类、日切换 / 通信错误回标题（run_hif 回首页续跑）、设备没了、日常单项超时（Deadline 用异常打断）。
+    """总兜底不接的异常：停机类、日切换 / 通信错误回标题（run_hif 回首页续跑）、设备没了、日常单项超时（Deadline 用异常打断）、
+    执行层交回主循环（HandBack：drive / wait_until 里的步骤、中断层不接，一直传到 step 再处理）。
     第一次用到时才 import（hiro.daily 反过来要 import 主循环）。"""
     if not _PASS:
         from hiro.daily.common import TaskTimeout
         from hiro.devices.base import DeviceError
         from hiro.loop.date_change import DateChanged
 
-        _PASS.extend((ResumeBlocked, DateChanged, DeviceError, TaskTimeout))
+        _PASS.extend((ResumeBlocked, DateChanged, DeviceError, TaskTimeout, HandBack))
     return tuple(_PASS)
 
 
@@ -57,6 +58,14 @@ STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.
 # 不到下面的阈值不算。处理器不计：有的处理器本来就在里面等很久再返回 stay（反复这样时每次重算会让看门狗永远不触发），卡在处理器里的冻结不覆盖。
 STEP_GAP_S = 120.0  # 两拍之间隔这么久（比截图等游戏窗口恢复的 60 秒还长）= 被卡住；classify 同用这个阈值
 SHOT_STALL_S = 300.0  # 拍内截图 + 中断层这一段这么久才算被卡住（高于 DMM 慢截图最坏约 140 s）
+# 执行层看门狗（12-04 千奈选拔①：考试循环里一个没有上限的内层循环空转 13 分钟、没有日志；主循环的看门狗只在每拍查，管不到处理器里面）：
+# 处理器连续这么久没有进展（会话没观测到新局面）就在检查点打断它，交回主循环重新判页。考试每出一张牌都会观测到新局面；
+# 等人（pause_flag.hold）、录屏暂停不计时（active_clock）；drive 里的横屏 LIVE 算进展
+EXEC_STALL_S = 300.0
+EXEC_STALL_LIMIT = 3  # 本局第几次打断就停机（一直卡住）
+# 两个检查点之间隔这么久 = 进程 / 系统被卡住（N225，12-04 卡了 20 分钟），那段不算没进展。比单次长调用（Codex 最长约 240s、
+# DMM 慢截图约 140s）都长：每轮都含一次长调用的循环照样会被看门狗管到
+EXEC_GAP_S = 300.0
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -127,6 +136,10 @@ class _Rescuer(Protocol):
     def progressed(self) -> None: ...
 
 
+class ExecStalled(HandBack):
+    """处理器 EXEC_STALL_S 秒没有进展：Runtime.checkpoint 抛，打断处理器里的执行层循环。"""
+
+
 @dataclass
 class Runtime:
     """一局的运行环境。device 是原始设备（hiro.devices），对外给的 self.device 是带拦截的。"""
@@ -153,9 +166,13 @@ class Runtime:
     ] = ()  # 模式自带的弹窗危险词（GuardedDevice 第 3 条；偶像之路用 hiro.runtime.tower.DIALOG_WORDS）
     rescue: bool = False  # 没有处理器的页长时间没操作时交 LLM 看图（hiro.loop.rescue）；各模式按 --no-llm 传，HIRO_RESCUE_LLM=0 也关
     rescuer: _Rescuer | None = None  # 测试注入；None 且 rescue 开着时按本局的截图 / OCR / 带拦截的点击建一个
+    exec_stall_s: float | None = EXEC_STALL_S  # 执行层看门狗（见 EXEC_STALL_S）；None = 不管
 
     def __post_init__(self) -> None:
         self.screen = Screen(self.raw_device, self.clock)
+        # 执行层看门狗：处理器在跑时的 [页面, 上次有进展的时刻, 那时会话的 guard.progress_t, 上次过检查点的时刻]；不在处理器里时 None
+        self._exec: list | None = None
+        self._handbacks: dict[str, int] = {}  # 本局各类 HandBack 的累计次数
         self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
@@ -176,8 +193,37 @@ class Runtime:
 
     # ---------------------------------------------------------------- 等待
     def checkpoint(self) -> None:
-        """暂停检查点：录屏暂停旗标在（pause_flag.Watcher 置的）就等到恢复。"""
+        """暂停检查点：录屏暂停旗标在（pause_flag.Watcher 置的）就等到恢复；处理器里的执行层没有进展太久就打断（_check_exec）。
+        执行层的 sleep / Loop 每拍都经过这里（hiro.devices.active._tick），主循环的 tick 也是。"""
         self.flow.wait()
+        self._check_exec()
+
+    def _progress_mark(self) -> object:
+        """会话的进展时刻（Session.observe 观测到新局面时变：guard.progress_t）；没有会话时 None。"""
+        return getattr(getattr(self.session, "guard", None), "progress_t", None)
+
+    def exec_progress(self) -> None:
+        """处理器里有进展（会话之外的，例如 drive 里的横屏 LIVE）：执行层看门狗重新计时。"""
+        if self._exec is not None:
+            self._exec[1] = self.clock()
+
+    def _check_exec(self) -> None:
+        """执行层看门狗：处理器连续 exec_stall_s 秒没有进展就抛 ExecStalled（一直卡住时每个检查点都抛，中途被吞掉也还会再抛）。"""
+        ex = self._exec
+        if ex is None or not self.exec_stall_s:
+            return
+        now, mark = self.clock(), self._progress_mark()
+        last, ex[3] = ex[3], now
+        if mark != ex[2] or now - last >= EXEC_GAP_S:
+            # 有进展；或者两个检查点之间隔了 EXEC_GAP_S 以上（进程 / 系统被卡住，N225）：那段时间处理器没在空转，从现在重新计时
+            ex[1], ex[2] = now, mark
+            return
+        if now - ex[1] >= self.exec_stall_s:
+            raise ExecStalled(
+                f"{ex[0]} 页的处理器 {self.exec_stall_s:.0f}s 没有进展（局面没变），打断它、交回主循环重新判页",
+                kind="exec_stall",
+                limit=EXEC_STALL_LIMIT,
+            )
 
     def tick(self) -> tuple[Frame, str | None]:
         """一拍：检查点 → 截图 → 中断层。返回 (帧, 中断说明或 None)。"""
@@ -245,6 +291,7 @@ class Runtime:
                 # 横屏 LIVE（初 True End 等结算流程里的演出，协调 11-17）：步骤是竖屏流程，不交给它点（原来点 (12,12) 空点、黑屏也不切全屏）；
                 # 演出的时间不算这一段的超时（最多 LIVE_MAX_S）
                 live = min(live + self.clock() - t1 + every, LIVE_MAX_S)
+                self.exec_progress()  # 演出在播：处理器里调 drive 时，执行层看门狗不算没进展
                 if self.clock() - t0 - paused - live >= timeout:
                     raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
                 self.sleep(every)
@@ -281,6 +328,9 @@ class Runtime:
         停机类（ResumeBlocked）、日切换 / 通信错误回标题（DateChanged）、设备没了（DeviceError）照常抛出。"""
         try:
             out = self._step()
+        except HandBack as e:
+            self._hand_back(e)
+            return STAY
         except Exception as e:  # noqa: BLE001  总兜底：一处异常不打死整局
             if isinstance(e, _pass_through()):
                 raise
@@ -318,6 +368,26 @@ class Runtime:
             self._unknown_since = now
         if self._loading_since is not None:
             self._loading_since = now
+
+    def _hand_back(self, e: HandBack) -> None:
+        """执行层交回主循环：记日志、trace（存帧），这一拍当「有操作」（处理器刚做过事，不立刻按空闲 / 画面没变停机），
+        下一拍重新判页。同一类本局累计到 e.limit 次停机。"""
+        n = self._handbacks[e.kind] = self._handbacks.get(e.kind, 0) + 1
+        logger.warning("执行层交回主循环：%s（本局第 %d 次，到 %d 次停机）", e, n, e.limit)
+        s: Any = self.session
+        if s is not None:
+            shot = None
+            try:
+                img = getattr(self.screen.frame, "img", None)
+                if img is not None:
+                    shot = s.trace.save_frame(s.trace.next_seq(), img)
+            except Exception:  # noqa: BLE001  存帧失败不影响
+                pass
+            s.recover(e.category, f"执行层交回主循环（本局第 {n} 次）：{e}；帧 {shot}")
+        if n >= e.limit:
+            raise ResumeBlocked(f"{e}；本局第 {n} 次，停机") from e
+        self._base, self._unknown_since = None, None
+        self._mark_acted(self.clock())
 
     def _guarded(self, fn, f: Frame, where: str):
         """drive / wait_until 里调流程自己的 step / pred（开局、收尾的点击和判断）：普通异常接住（absorb），这一拍当没完成（None），
@@ -379,7 +449,16 @@ class Runtime:
             self.session.observe(scene=hit.name, img=f.img, fields=hit.fields if hit.fields is not None else False,
                                  page_source=hit.source)  # fmt: skip
         handler = self.handlers.get(hit.name)
-        out = handler(self, f, hit) if handler is not None else (DONE if self.advance(self, f, hit) else STAY)
+        if handler is not None:
+            t = self.clock()
+            # 页面、上次有进展的时刻、那时的进展标记、上次过检查点的时刻
+            self._exec = [hit.name, t, self._progress_mark(), t]
+            try:
+                out = handler(self, f, hit)
+            finally:
+                self._exec = None
+        else:
+            out = DONE if self.advance(self, f, hit) else STAY
         if out.kind == "stop":
             raise ResumeBlocked(f"{hit.name}：{out.reason}")
         frozen = self._frozen_s(hit, f)

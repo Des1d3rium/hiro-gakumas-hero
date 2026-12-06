@@ -25,7 +25,7 @@ import os
 import time
 from pathlib import Path
 
-from hiro.loop.errors import ResumeBlocked
+from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.runtime import opening
 
 logger = logging.getLogger(__name__)
@@ -221,6 +221,8 @@ def hajime_core(scenario_mode: str):
             from hiro.runtime.loop import STAY, stop
 
             reenter = False
+            # 这一节中途交回了主循环（画面离开考试 / 执行层看门狗）时的课程标签：回到课程画面重进同一节不重复计数（下面按标签比对）
+            resume, self.exam_resume_label = self.exam_resume_label, None
             if self._lesson_done:
                 done_at = getattr(self, "_lesson_done_at", None) or time.monotonic()
                 self._lesson_done_at = done_at
@@ -239,6 +241,7 @@ def hajime_core(scenario_mode: str):
             img = active.device.screenshot()
             label = lesson_label(hv.lesson_attr(img), self.last_action_choice, self.last_action_options)
             key = "-".join(str(x) for x in lesson_kind(label))
+            reenter = reenter or (resume is not None and resume == label)
             counts = self.__dict__.setdefault("_lesson_counts", {})
             if not reenter:  # 重进同一节：不重复计数
                 self.lesson_count += 1
@@ -292,7 +295,13 @@ def hajime_core(scenario_mode: str):
                                                        read_left=lambda: lesson_clear_left(active.device.screenshot(), hv))  # fmt: skip
 
                 logger.info("刷回忆 BAD：这节课离通关线还差通关线的 %.0f%% 以内就不再出牌", farm.margin_ratio() * 100)
-            run_exam(self.brain, label, self.rec, ended, session=self.s, advisor=self.advisor, wrap=wrap)
+            rec = self.rec
+            assert rec is not None
+            try:
+                run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor, wrap=wrap)
+            except HandBack:
+                self.exam_resume_label = label
+                raise
             if farming and self.s is not None:
                 self.s.note(f"刷回忆 BAD：{label} 结束时离通关还差 {live.get('left')}")
             self.rec.log("exam_end", image=active.device.screenshot(), exam=label, lesson=info.d)
