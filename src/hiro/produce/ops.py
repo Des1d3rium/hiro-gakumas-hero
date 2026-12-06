@@ -15,6 +15,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from hiro import imgio
 from hiro.contracts import Action, ExecutionResult
@@ -266,6 +267,20 @@ class Run:
         self.calib.mkdir(parents=True, exist_ok=True)
         self._snaps += 1
         imgio.imwrite(str(self.calib / f"{self._snaps:02d}-{tag}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+
+    def keep(self, img: np.ndarray, tag: str) -> Path | None:
+        """出错时留证据：calib 没开也存一帧（CALIB_DIR/<时间>-<label>/，初星助手的任务在任务目录的 calib/ 下）。存不了返回 None。"""
+        d = self.calib or CALIB_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.label}"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            self._snaps += 1
+            path = d / f"{self._snaps:02d}-{tag}.jpg"
+            imgio.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        except OSError as e:
+            logger.warning("%s：存帧失败 %s", self.label, e)
+            return None
+        logger.info("%s：存帧 %s", self.label, path)
+        return path
 
     def tap(self, xy) -> None:
         self.click_fn(int(xy[0]), int(xy[1]))

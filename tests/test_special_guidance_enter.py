@@ -195,3 +195,45 @@ def test_name_in_folds_fullwidth_punctuation():
     assert sg._name_in(boxes, "届いて！", (150, 150, 720, 520))
     assert sg._name_in([("届いて！+", 0.9, (200, 200, 400, 240))], "届いて!", (150, 150, 720, 520))
     assert not sg._name_in(boxes, "届けて！", (150, 150, 720, 520))
+
+
+def _menu_run(ocr_seq):
+    """菜单页卡名核对用的 Run：ocr 依次返回 ocr_seq 里的 boxes（用完重复最后一个）。"""
+    from hiro.contracts import Action, ActionKind
+    from hiro.produce import special_guidance as sg
+
+    t = [0.0]
+    seq = list(ocr_seq)
+
+    def ocr(img):
+        return seq.pop(0) if len(seq) > 1 else seq[0]
+
+    act = Action(ActionKind.CONTINUE, {"customize": {"card_index": 0, "item_index": 2, "levels": 1}})
+    return sg._runner(act, lambda: np.zeros((1280, 720, 3), np.uint8), lambda a, b: None, lambda: t[0],
+                      lambda s: t.__setitem__(0, t[0] + s), ocr, False)  # fmt: skip
+
+
+NAME_BOX = [("願いの力+", 0.95, (195, 175, 340, 210))]
+OTHER_BOX = [("カスタマイズメニュー", 0.95, (255, 455, 465, 480))]
+
+
+def test_menu_name_rechecks_until_drawn(monkeypatch, tmp_path):
+    """N255（12-06 Windows 第 35 张）：进菜单页第一帧卡名还没画出来，只核一次就判「不是 願いの力」退回一览；再看几帧对上就继续。"""
+    from hiro.produce import ops
+    from hiro.produce import special_guidance as sg
+
+    monkeypatch.setattr(ops, "CALIB_DIR", tmp_path)
+    r = _menu_run([OTHER_BOX, OTHER_BOX, NAME_BOX])
+    assert sg._menu_name_ok(r, np.zeros((1280, 720, 3), np.uint8), OTHER_BOX, "願いの力+")
+    assert not list(tmp_path.rglob("*.jpg"))
+
+
+def test_menu_name_mismatch_keeps_frame(monkeypatch, tmp_path):
+    """真不对（几帧都读不到）：仍判失败，并把菜单页那帧存下来（calib 没开也存）。"""
+    from hiro.produce import ops
+    from hiro.produce import special_guidance as sg
+
+    monkeypatch.setattr(ops, "CALIB_DIR", tmp_path)
+    r = _menu_run([OTHER_BOX])
+    assert not sg._menu_name_ok(r, np.zeros((1280, 720, 3), np.uint8), OTHER_BOX, "願いの力+")
+    assert [p.name for p in tmp_path.rglob("*.jpg")] == ["01-menu-name-mismatch.jpg"]
