@@ -54,6 +54,9 @@ SCREEN_DANGER = ("購入", "ジュエル", "破棄", "リタイア", "開始す�
 TARGET_DANGER = SCREEN_DANGER + ("タイトルへ", "本戦へ", "選抜試験へ", "除去する", "削除する")  # 删卡确认（决策 c39）
 # 选择页（选卡 / 饮料满 / P 道具 / 轮间商店 / 定制…）是决策层的事：认不出时只能等待 / 点空白 / 停机，不点框（否则就是替决策层默认选择）
 CHOICE_HINTS = ("選んでください", "選択してください", "選んで下さい")
+# 不合格结果页上还有「再挑戦」：再不再挑战按用户定的规则（免费 → 券，绝不花ジュエル）由程序决定。N250（12-06 Windows 第 30 张续打）：
+# 结果页没被 N.I.A 处理器接到，兜底 LLM 以「不点再挑戦，避免额外消耗」点了次へ，替用户做了不再挑战的决定
+RETRY_PAGE = ("不合格", "再挑戦")
 ACTIONS = ("tap_box", "tap_blank", "tap_close", "wait", "stop")
 CLOSE_TAP = (360, 1195)  # 覆盖层底部中间的白色 ✕ 圆钮（日程表 ✕ 中心在 (360, 1190–1200)）；固定点，不让 LLM 给坐标
 CLOSE_ZONE = (280, 1080, 440, 1270)  # ✕ 周围：这里有含危险词的文字框就不点
@@ -83,6 +86,10 @@ def check(reply: dict | None, boxes) -> tuple[dict, str | None]:
         return {"action": "stop"}, "考试画面不点（出牌 / SKIP 归考试决策器；(360,250) 是排名区）"
     if act in ("tap_box", "tap_blank", "tap_close") and danger:
         return {"action": "stop"}, f"画面有危险词 {danger}，不点任何地方"
+    if act in ("tap_box", "tap_blank", "tap_close") and all(any(w in t for t in texts) for w in RETRY_PAGE):
+        return {
+            "action": "stop"
+        }, "不合格结果页还能再挑戦：再不再挑战按规则由程序决定，兜底不点（次へ 会按失败结束这一场）"
     if act == "tap_box":
         k = reply.get("box")
         if not isinstance(k, int) or not 0 <= k < len(boxes):
