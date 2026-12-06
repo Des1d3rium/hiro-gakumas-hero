@@ -163,6 +163,7 @@ class Sampler:
         self.seq = sum(1 for _ in self.index.open(encoding="utf-8")) if self.index.exists() else 0
         self.last_thumb, self.last_page = None, None
         self._brief_prev = None  # N236：上一帧「没有提示字的考前说明页」读到的倍率（连着两帧一样才认）
+        self._brief_checked = False  # 本次 __call__ 是否走过 _briefing_hidden_tap（没走就清 _brief_prev）
 
     # 这些判法下再整帧 OCR 看是不是 N.I.A 特有页。TOWER_RANKING：N.I.A 试镜名次页（「合格 / 不合格」+ 1st–6th）被偶像之路的
     # 名次页判据认中（N221：日切换续跑后落回不合格页，转成 unknown 16 s 停），按 N.I.A 的试镜结果页（NIA_EXAM_RESULT）再认
@@ -170,6 +171,7 @@ class Sampler:
 
     def __call__(self, img):
         hit = self.classify(img)
+        self._brief_checked = False
         if not self.nia and hit.name == "unknown" and img is not None and img.shape[0] > img.shape[1]:
             # 初：认不出时只查考前说明页（審査基準 + 合格条件 + 倍率）。广那几局靠「タップして次へ」模板当过场点过去；
             # ことね（初 PRO 11-19）亮色衣装压住了提示，模板 0.23，判 unknown 180 秒停机
@@ -193,6 +195,8 @@ class Sampler:
                 hit = PageHit(nia[0], "nia_ocr", "produce", nia[1])
             elif hit.name == "unknown" and (brief := self._briefing_hidden_tap(tx, img)) is not None:
                 hit = PageHit("HIF_EXAM_BRIEFING", "briefing_ocr", "produce", brief)
+        if not self._brief_checked:
+            self._brief_prev = None  # 这一帧没走 _briefing_hidden_tap：中间隔了别的帧，只有紧邻两帧一样才算
         if hit.name == "TOWER_EXAM":
             import dataclasses
 
@@ -208,6 +212,7 @@ class Sampler:
         """N236：考前说明页「タップして次へ」读不到时，倍率读全、且和上一帧一样（演出结束、数字不跳了）才认，点固定位置。"""
         from hiro.vision.nia import read_briefing_loose
 
+        self._brief_checked = True
         brief = read_briefing_loose(texts, img)
         key = tuple(sorted((brief.get("multiplier_pct") or {}).items())) if brief else None
         same = key is not None and key == self._brief_prev

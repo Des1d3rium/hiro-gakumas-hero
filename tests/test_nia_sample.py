@@ -359,6 +359,63 @@ def _n236(name):
     return cv2.imread(str(p))
 
 
+def test_briefing_loose_needs_all_three_multipliers(monkeypatch):
+    """倍率少读一项（complete=True 但 Vo/Da/Vi 有 None）时宽松读法不认：缺项的页面连着两帧一样也可能是读漏了同一处。"""
+    from hiro.vision import nia, pages
+
+    texts = [("審査基準", (100, 300, 200, 330)), ("合格条件", (100, 400, 200, 430))]
+    img = np.zeros((1280, 720, 3), np.uint8)
+    full = {"Vo": 477, "Da": 582, "Vi": 665}
+    monkeypatch.setattr(pages, "read_exam_briefing", lambda *_: {"complete": True, "multiplier_pct": full})
+    assert nia.read_briefing_loose(texts, img) is not None
+    for broken in ({**full, "Vo": None}, {**full, "Da": None}, {**full, "Vi": None}, {}):
+        monkeypatch.setattr(pages, "read_exam_briefing", lambda *_, b=broken: {"complete": True, "multiplier_pct": b})
+        assert nia.read_briefing_loose(texts, img) is None
+
+
+def test_briefing_loose_missing_multiplier_on_real_frame(tmp_path):
+    """q17-427 的倍率 Vo 读不到：连喂两帧 Sampler 仍判 unknown。"""
+    import os
+    from pathlib import Path
+
+    import cv2
+
+    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "quick" / "briefing-tap-q17-427.jpg"
+    if not p.exists():
+        pytest.skip("需要实机截图 quick/briefing-tap-q17-427.jpg")
+    img = cv2.imread(str(p))
+    for nia in (True, False):
+        s = ns.Sampler(lambda img: UNKNOWN, tmp_path / str(nia), nia=nia)
+        assert s(img).name != "HIF_EXAM_BRIEFING"
+        assert s(img).name != "HIF_EXAM_BRIEFING"
+
+
+def test_briefing_hidden_tap_prev_cleared_by_other_frames(tmp_path, monkeypatch):
+    """unknown(M) -> 已识别页 -> unknown(M)：中间隔了别的帧，第二个 unknown(M) 不放行（只有紧邻两帧一样才算）。"""
+    from hiro.vision import nia, ocr
+
+    monkeypatch.setattr(ocr, "screen_texts", lambda img: [])
+    monkeypatch.setattr(nia, "read_briefing", lambda *a, **k: None)
+    monkeypatch.setattr(nia, "read_nia_page", lambda *a, **k: None)
+    brief = {
+        "complete": True,
+        "multiplier_pct": {"Vo": 477, "Da": 582, "Vi": 665},
+        "_quick": {"page": "HIF_EXAM_BRIEFING"},
+    }
+    monkeypatch.setattr(nia, "read_briefing_loose", lambda *a, **k: dict(brief))
+    img = np.zeros((1280, 720, 3), np.uint8)
+    for nia_flag in (True, False):
+        seq = iter([UNKNOWN, PageHit("TITLE", "t", "produce"), UNKNOWN])
+        s = ns.Sampler(lambda img, q=seq: next(q), tmp_path / str(nia_flag), nia=nia_flag)
+        assert s(img).name == "unknown"
+        assert s(img).name == "TITLE"
+        assert s(img).name == "unknown"  # 中间隔了别的帧：不放行
+    seq = iter([UNKNOWN, UNKNOWN])  # 紧邻两帧一样照旧放行
+    s = ns.Sampler(lambda img, q=seq: next(q), tmp_path / "adj", nia=True)
+    assert s(img).name == "unknown"
+    assert s(img).name == "HIF_EXAM_BRIEFING"
+
+
 def test_briefing_with_unreadable_tap_hint_needs_two_stable_frames(tmp_path):
     """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页「タップして次へ」压在深色衣装上读不到，原来判 unknown 15 s 停。
     倍率读全、连着两帧一样才按说明页处理（点固定位置）；倍率还在跳的那帧不算。"""
