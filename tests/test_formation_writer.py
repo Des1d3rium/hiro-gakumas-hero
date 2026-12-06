@@ -282,6 +282,78 @@ def test_fix_memory_picks_by_inventory_position(monkeypatch):
     assert done == [{"slot": 3, "from": "men-1_035", "to": "act-3_039"}] and mem.decided == [(7, 1)]
 
 
+def _dup_memory_env(monkeypatch, slots, card_of):
+    from hiro.produce import memory_picker
+
+    mem = FakeMemory(slots)
+    monkeypatch.setattr(
+        memory_picker,
+        "iter_rows",
+        lambda p: ((g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]) for g in range(mem.rows)),
+    )
+    monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
+    monkeypatch.setattr(fw, "memory_key", lambda e: e["key_override"])
+    dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
+    return mem, dev, lambda: mem.picker(card_of)
+
+
+def _entry(card, cell=None):
+    e = {"card_id": f"p_card-02-{card}"}
+    if cell:
+        e |= {"cell": list(cell), "key": f"key{cell[0]}{cell[1]}"}
+    return e
+
+
+def test_fix_memory_two_copies_in_plan_only_changes_the_odd_slot(monkeypatch):
+    """当前 [a,a,b,c]、方案 [a,a,b,d]：方案本来就要两份 a，只换第 4 格（c → d），不能因为 want 去重把第 2 格也换掉。"""
+    card_of = lambda r, c: "act-9_009" if (r, c) == (7, 1) else f"other{r}{c}"  # noqa: E731
+    mem, dev, make_picker = _dup_memory_env(monkeypatch, ["act-1_001", "act-1_001", "act-2_002", "act-3_003"], card_of)
+    plan = {
+        "memory": {
+            "chosen": [_entry("act-1_001"), _entry("act-1_001"), _entry("act-2_002"), _entry("act-9_009", (7, 1))]
+        }
+    }
+    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=make_picker)
+    assert done == [{"slot": 3, "from": "act-3_003", "to": "act-9_009"}] and mem.decided == [(7, 1)]
+    assert mem.slots == ["act-1_001", "act-1_001", "act-2_002", "act-9_009"]
+
+
+def test_fix_memory_adds_second_copy_of_a_card(monkeypatch):
+    """当前 [a,b,c,d]、方案 [a,a,b,c]：补一份 a 放进多出来的 d 格。"""
+    card_of = lambda r, c: "act-1_001" if (r, c) == (5, 2) else f"other{r}{c}"  # noqa: E731
+    mem, dev, make_picker = _dup_memory_env(monkeypatch, ["act-1_001", "act-2_002", "act-3_003", "act-4_004"], card_of)
+    plan = {
+        "memory": {
+            "chosen": [
+                _entry("act-1_001", (5, 2)),
+                _entry("act-1_001", (6, 0)),
+                _entry("act-2_002"),
+                _entry("act-3_003"),
+            ]
+        }
+    }
+    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=make_picker)
+    assert done == [{"slot": 3, "from": "act-4_004", "to": "act-1_001"}] and mem.decided == [(5, 2)]
+
+
+def test_fix_memory_two_copies_use_separate_inventory_positions(monkeypatch):
+    """方案要两份同卡、当前两格都不对：两次移动各取一条库存位置，不能两次都点同一份。"""
+    card_of = lambda r, c: "act-1_001" if (r, c) in {(7, 1), (8, 0)} else f"other{r}{c}"  # noqa: E731
+    mem, dev, make_picker = _dup_memory_env(monkeypatch, ["act-5_005", "act-6_006", "act-2_002", "act-3_003"], card_of)
+    plan = {
+        "memory": {
+            "chosen": [
+                _entry("act-1_001", (7, 1)),
+                _entry("act-1_001", (8, 0)),
+                _entry("act-2_002"),
+                _entry("act-3_003"),
+            ]
+        }
+    }
+    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=make_picker)
+    assert [d["slot"] for d in done] == [0, 1] and mem.decided == [(7, 1), (8, 0)]
+
+
 def test_fix_memory_without_inventory_position_refuses():
     mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"])
     plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
