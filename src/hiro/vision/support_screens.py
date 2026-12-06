@@ -40,6 +40,7 @@ ATTR_HUE = (
     ("Da", 90, 120),
     ("Vo", 150, 180),
 )  # 实测 Vi 19–20、Da 104、Vo 165；绿色叶子 = 体力（支援）
+BADGE_BLANK = (0.55, 0.4)  # 列表页卡片右上「編成中」标记：插画上半宽 55% 以右、高 40% 以上不比（N258 实测 0.51 → 0.94）
 TYPE_ATTR = {
     "SupportCardType_Vocal": "Vo",
     "SupportCardType_Dance": "Da",
@@ -48,11 +49,14 @@ TYPE_ATTR = {
 }
 
 
-def _match(img: MatLike, x: int, y: int, w: int = TILE_W) -> tuple[float, float, str, tuple[int, int]]:
-    """插画上半部分 vs 支援卡素材库（±8 像素、±6 宽度）→ (分数, 领先第二名, 资源名, 实际左上角)。"""
-    from hiro.vision.support import ART_TOP, _library, _vec
+def _match(
+    img: MatLike, x: int, y: int, w: int = TILE_W, blank: tuple[float, float] | None = None
+) -> tuple[float, float, str, tuple[int, int]]:
+    """插画上半部分 vs 支援卡素材库（±8 像素、±6 宽度）→ (分数, 领先第二名, 资源名, 实际左上角)。
+    blank：右上角这一块两边都涂灰再比（列表页「編成中」标记，N258）。"""
+    from hiro.vision.support import ART_TOP, _library, _vec, blank_corner
 
-    keys, matrix, _ = _library()
+    keys, matrix, _ = _library(blank)
     tries, vecs = [], []
     for ww in (w - 6, w - 3, w, w + 3, w + 6):
         for dy in range(-8, 9, 2):
@@ -60,7 +64,7 @@ def _match(img: MatLike, x: int, y: int, w: int = TILE_W) -> tuple[float, float,
                 crop = img[max(0, y + dy) : y + dy + int(ww / 2 * ART_TOP), max(0, x + dx) : x + dx + ww]
                 if crop.size and crop.shape[1] >= ww - 1:
                     tries.append((x + dx, y + dy))
-                    vecs.append(_vec(crop))
+                    vecs.append(_vec(blank_corner(crop, blank)))
     if not vecs:
         return 0.0, 0.0, "", (x, y)
     scores = matrix @ np.stack(vecs, axis=1)
@@ -124,13 +128,13 @@ def _attr_icon(img: MatLike, x: int, y: int) -> str | None:
     return next((a for a, lo, hi in ATTR_HUE if lo <= hue <= hi), None)
 
 
-def read_tile(img: MatLike, x: int, y: int, w: int = TILE_W, anchored: bool = False) -> dict:
+def read_tile(img: MatLike, x: int, y: int, w: int = TILE_W, anchored: bool = False, badge: bool = False) -> dict:
     """一张支援卡卡片（左上角大致位置）→ {support_card_id, name, type, attr, rarity, level, breaks, attr_icon, score, margin, rect, center}。
     attr 以素材库类型为准（attr_icon 是右下圆标的颜色，作核对）；素材库认不出（分数 < 0.7）时 support_card_id / name 为 None。"""
     from hiro.vision.support import MIN_SCORE, _library
 
     _, _, index = _library()
-    score, margin, key, (cx, cy) = _match(img, x, y, w)
+    score, margin, key, (cx, cy) = _match(img, x, y, w, BADGE_BLANK if badge else None)
     if anchored:
         cx, cy = (
             x,
@@ -296,6 +300,10 @@ LIST_COLS = (33, 255, 476)
 LIST_TOP = 555  # 分页栏下缘：卡片顶在它上面 = 插画被挡（partial，不认卡，留给上一屏）
 LIST_BOTTOM = 1060  # 底部按钮区（編成詳細 / 筛选 / キャンセル / 決定）以下不读
 ICON_DX, ICON_DY = 192, 89
+# 底部白按钮的上缘（N258）：第 1 列压在「編成詳細」（x 29–211）、第 3 列压在筛选 / 排序（x 456–691）上；第 2 列下面没有按钮。
+# 卡片的等级框 / 突破标记（左上角 +76…+104）伸到这条线以下就读不准（白按钮被当成亮的突破标记，读成 4 凸）。
+LIST_COVER_TOP = {0: 1036, 2: 1046}
+COVER_DY = 104  # 等级框 / 突破标记下缘（相对卡片左上角）
 NEW_PINK_MIN = 40  # 卡片左上「NEW」粉字像素
 LIST_CONTROLS = {"cancel": [220, 1157], "decide": [497, 1157], "filter": [524, 1071], "sort": [653, 1071], "detail": [130, 1064],
                  "prev": [233, 533], "next": [485, 533]}  # fmt: skip
@@ -332,10 +340,12 @@ def read_support_list(img: MatLike, boxes=None) -> dict | None:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     orange = (hsv[:, :, 0] >= 8) & (hsv[:, :, 0] <= 22) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 200)
     pink = ((hsv[:, :, 0] >= 165) | (hsv[:, :, 0] <= 5)) & (hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 180)
+    badges = [_center(b) for t, b in texts if "編成中" in t]
     cards = []
     for col, x in enumerate(LIST_COLS):
         for cy in _icon_rows(hsv, x):
             y = cy - ICON_DY
+            badge = any(x + TILE_W // 2 <= bx <= x + TILE_W + 8 and y - 12 <= by <= y + 36 for bx, by in badges)
             partial = y < LIST_TOP - 4
             if partial:
                 one = _one_digit(img, x, y)
@@ -343,14 +353,18 @@ def read_support_list(img: MatLike, boxes=None) -> dict | None:
                         "level": _level(img, x, y, one), "breaks": _breaks(img, x, y, one), "attr_icon": _attr_icon(img, x, y),
                         "score": None, "margin": None, "rect": [x, y, TILE_W, 118], "center": [x + TILE_W // 2, y + 59]}  # fmt: skip
             else:
-                tile = read_tile(img, x, y, anchored=True)
+                tile = read_tile(img, x, y, anchored=True, badge=badge)
             ty = tile["rect"][1]
+            covered = col in LIST_COVER_TOP and ty + COVER_DY > LIST_COVER_TOP[col]
+            if covered:
+                tile |= {"level": None, "breaks": None}  # 压在白按钮上：不猜，留给别的屏（aggregate_list 补）
             new = int(pink[max(0, ty - 16) : ty + 4, x : x + 55].sum()) >= NEW_PINK_MIN
             corners = int(
                 orange[max(0, ty - 12) : ty + 20, max(0, x - 12) : x + 20].sum()
                 + orange[ty + 95 : ty + 130, max(0, x - 12) : x + 20].sum()
             )
-            cards.append({"col": col, "row_y": ty, **tile, "new": new, "corners": corners, "partial": partial})
+            cards.append({"col": col, "row_y": ty, **tile, "new": new, "corners": corners, "partial": partial,
+                          "badge": badge, "covered": covered})  # fmt: skip
 
     # 卡面插画里的饱和色块也会被当成圆标：同一行（±6）至少 2 列都有圆标，或素材库认得出（≥0.7），才算一格
     def row_mates(c):
