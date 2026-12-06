@@ -257,9 +257,16 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     tried: list = []
 
     def go_top() -> None:
-        for _ in range(TOP_SWIPES):
+        """往下拉到画面不变为止（上限 MAX_PAGES）。原来固定拉 TOP_SWIPES 下，卡多的账号回不到顶；N253 后顶部的锁卡要靠回顶后的
+        第二遍才认得出，回不到顶就漏了（CodeRabbit #418，同 rental._scroll_top）。"""
+        last_sig = shoot()[y0:bottom:8, x0 : x0 + w : 8].tobytes()
+        for _ in range(MAX_PAGES):
             swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
             sleep(0.5)
+            sig = shoot()[y0:bottom:8, x0 : x0 + w : 8].tobytes()
+            if sig == last_sig:  # 拉了画面不动 = 到顶
+                break
+            last_sig = sig
         sleep(0.8)
 
     def scan(first_page: int, sure: bool = False) -> tuple[Box | None, bool, int]:
