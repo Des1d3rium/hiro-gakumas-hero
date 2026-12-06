@@ -1404,4 +1404,11 @@ func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
 	if tt.HasText("未连接游戏（点击重试）") || !tt.HasText("Mac · PlayCover 已连接（差辅助功能权限）") {
 		t.Errorf("侧栏底部：%q", tt.Texts())
 	}
+	// 再测一次出错（真断开）：不能沿用上次「差辅助功能」的诊断写「游戏连得上」（CodeRabbit #435）
+	delete(h.Resp, "doctor --probe")
+	delete(h.Resp, "doctor")
+	s.Probe(h)
+	if ctx := s.deviceContext(); strings.Contains(ctx, "连得上") || strings.Contains(ctx, "差辅助功能") {
+		t.Errorf("重测出错后要按本次结果写：%q", ctx)
+	}
 }

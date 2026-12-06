@@ -288,6 +288,8 @@ func (s *S) Probe(h plugin.Host) {
 			s.device = "未连接游戏（点击重试）"
 			if err != nil {
 				s.deviceOK, s.lastProbeOK = &ok, &ok
+				// 这次没读到诊断：上次的 platform（比如「已连接、差辅助功能」）不能沿用，deviceContext / 首页按本次结果写（CodeRabbit #435）
+				delete(s.doctor, "platform")
 				return
 			}
 			s.doctor = map[string]doctorItem{}
