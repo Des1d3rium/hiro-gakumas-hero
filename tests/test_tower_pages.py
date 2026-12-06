@@ -164,3 +164,27 @@ def test_dialog_fallback_only_for_empty_formation(monkeypatch):
     )
     monkeypatch.setattr(tower, "tower_page", lambda img, boxes: ("TOWER_RESULT", {"cleared": True}))
     assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
+
+
+def test_formation_new_season_ocr_variants():
+    """N270（12-07 Windows 偶像之路换赛季）：编成页顶部「応援/トラブル」Windows SIMD 读成「応援/トラプル」、rapidocr 读成「応援Iトラブル」，
+    原来逐字比对认不出编成页，点完挑戦する后判 unknown 182 s 停机。「STAGE 26」中间带空格也要读出层号；大小写读歪（StAGe 28）不认，免得层号读错。"""
+    from hiro.vision.tower import tower_page
+
+    def boxes(support, stage):
+        return [(support, (377, 11, 513, 39)), (stage, (16, 35, 148, 81)), ("16", (257, 25, 337, 83)),
+                ("ターン", (257, 75, 333, 109)), ("審査基準", (217, 300, 303, 325)), ("挑戦する", (320, 1069, 439, 1108))]  # fmt: skip
+
+    for support, stage, layer in (("応援/トラプル", "STAGE 26", 26), ("応援Iトラブル", "StAGe 28", None),
+                                  ("応援/トラブル", "STAGE26", 26)):  # fmt: skip
+        hit = tower_page(None, boxes(support, stage))
+        assert hit is not None and hit[0] == "TOWER_FORMATION", support
+        assert hit[1].get("layer") == layer and hit[1]["turns"] == 16 and hit[1]["challenge"]
+    assert tower_page(None, boxes("応援団", "STAGE 26")) is None  # 只有「応援」不够
+
+
+@pytest.mark.parametrize("name", ["27_formation_new_season_win.jpg", "28_formation_new_season_win_trace.jpg"])
+def test_formation_new_season_real_frames(name):
+    """N270 实机帧：新赛季（今シーズン / ランキング）出战编成页，倉本千奈第 26 层。"""
+    got, f = _hit(name)
+    assert got == "TOWER_FORMATION" and f.get("challenge") and f.get("turns") == 16

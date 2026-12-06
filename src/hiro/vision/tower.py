@@ -177,6 +177,14 @@ def _find(boxes, word: str, y=(0, 1280)):
     return next((b for t, b in boxes if word in t and y[0] <= (b[1] + b[3]) // 2 <= y[1]), None)
 
 
+def _support_trouble(boxes) -> bool:
+    """编成页顶部的「応援/トラブル」标签（y≤60）。N270（12-07 Windows 偶像之路换赛季后）：Windows SIMD 读成「応援/トラプル」、
+    rapidocr 读成「応援Iトラブル」，原来逐字比对认不出编成页，点完「挑戦する」后 182 s 判 unknown 停机。「応援」后面隔 0–1 个字是「ト」就算。"""
+    import re
+
+    return any(re.search(r"応援.?ト", t) and (b[1] + b[3]) // 2 <= 60 for t, b in boxes)
+
+
 def _center(b) -> list[int]:
     return [int((b[0] + b[2]) // 2), int((b[1] + b[3]) // 2)]
 
@@ -236,8 +244,10 @@ def _formation_fields(boxes, img: np.ndarray | None = None) -> dict:
     import re
 
     out: dict = {}
-    if (st := next((t for t, _ in boxes if re.fullmatch(r"STAGE\d+", t)), None)) is not None:
-        out["layer"] = int(st[5:])
+    # 「STAGE 26」：SIMD 常在 STAGE 和数字之间读出空格（N270）。不放宽大小写：rapidocr 会把新赛季页的「STAGE 26」读成「StAGe 28」，
+    # 读错的层号比没读到更糟（没读到时用层选择页的层号）
+    if (m := next((m for t, _ in boxes if (m := re.fullmatch(r"STAGE ?(\d+)", t))), None)) is not None:
+        out["layer"] = int(m.group(1))
     turn_label = _find(boxes, "ターン", (60, 130))
     if turn_label is not None:
         tx = _center(turn_label)[0]
@@ -527,7 +537,7 @@ def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
             f["layer"] = next((int(t) for t, b in boxes if t.isdigit() and abs(_center(b)[1] - _center(st)[1]) <= 15
                                and 0 <= b[0] - st[2] <= 40), None)  # fmt: skip
         return "TOWER_FORMATION", f
-    if _find(boxes, "応援/トラブル", (0, 60)) and _find(boxes, "審査基準") and _find(boxes, "ターン", (60, 130)):
+    if _support_trouble(boxes) and _find(boxes, "審査基準") and _find(boxes, "ターン", (60, 130)):
         f = _formation_fields(boxes, img)
         if f.get("page") == 2:
             f["deck"] = read_formation_deck(img)
