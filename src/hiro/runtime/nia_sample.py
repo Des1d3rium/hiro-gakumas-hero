@@ -161,6 +161,44 @@ def new_produce(rt, difficulty: str, **prep) -> None:
     opening.start(rt)
 
 
+# ---------------------------------------------------------------- 续跑：接上选档记录
+def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
+    """N237（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：选档时把这一场的场次 / 档位写进存帧目录的 next-exam.json；桌面端「接着打」
+    开的是新任务（新目录、trace 名带 -rN），读不到它，试镜开考时档位成了 None（「查不到试镜行」，审查基准 / 倍率只靠画面）。
+    新目录里没有时，从同一局（trace 基名相同）最近一个任务的存帧目录移过来。存帧目录不是 <资料库>/jobs/<任务>/frames 时什么都不做。"""
+    import re
+    import shutil
+
+    if out.name != "frames" or out.parent.parent.name != "jobs":
+        return None
+    dst = out / "next-exam.json"
+    if dst.exists() or not trace:
+        return None
+    base = re.sub(r"-r\d+$", "", trace)
+    found = []
+    for p in out.parent.parent.glob("*/frames/next-exam.json"):
+        if p.parent == out:
+            continue
+        job = p.parent.parent
+        try:
+            tr = (json.loads((job / "job.json").read_text(encoding="utf-8")).get("params") or {}).get(
+                "trace"
+            ) or job.name
+        except (OSError, ValueError):
+            tr = job.name
+        if job.name == base or re.sub(r"-r\d+$", "", str(tr)) == base:
+            found.append(p)
+    if not found:
+        return None
+    src = max(found, key=lambda p: p.stat().st_mtime)
+    shutil.move(src, dst)  # 移动：已消费的旧选档不会在之后的续跑里被带回
+    for p in found:  # 同一局里更旧的记录也清掉，之后的续跑不会再拿到过期的选档（别的局的不动）
+        if p != src:
+            p.unlink(missing_ok=True)
+    logger.info("续跑：从上一段 %s 接上选档记录 %s", src.parent.parent.name, dst.read_text(encoding="utf-8").strip())
+    return src
+
+
 # ---------------------------------------------------------------- 采样：存帧 + 判页改名 + 认不出就停
 class Sampler:
     """包住 classify：存帧（画面或页面名变了）；TOWER_EXAM 当考试（N.I.A 试镜可能被偶像之路的考试判据认中），其余 TOWER_* 当认不出。"""
@@ -456,6 +494,14 @@ def nia_core(scenario_mode: str):
                     self.next_exam_file.unlink()
                 except (OSError, ValueError) as e:
                     logger.warning("N.I.A：读下一场考试的场次失败：%s", e)
+            # 续跑进了还没打完的考试、选档记录已被前一段消费掉（A→B→C 两次交接）：从 trace 恢复带档位的完整标签
+            if (
+                self.nia_stage is None
+                and self.nia_audition_number is None
+                and (cont := self._unfinished_exam_label_from_trace()) is not None
+            ):
+                logger.info("N.I.A：续跑进未结束的考试，沿用 trace 里的标签 %s", cont)
+                return cont
             label = f"nia-{self.nia_stage}" if self.nia_stage else STAGES[min(n, len(STAGES) - 1)]
             self.nia_stage = None
             if self.nia_audition_number is not None:
@@ -605,6 +651,45 @@ def nia_core(scenario_mode: str):
                     continue
             return last
 
+        def _unfinished_exam_label_from_trace(self) -> str | None:
+            """本局各 trace 段最后停在考试页（HIF_EXAM）、且这一场带 #audition-N 的 N.I.A 考试：返回这一场的完整标签。
+            exam_session.label 考完后不清空，新一场考试头几帧 trace 里还是上一场的旧标签（on_exam_entered 才写新的），
+            所以按「连续 HIF_EXAM 页的一段」扫描：每段开始时记下进入前沿用的旧标签，这一段里只有和旧标签不同的 label（本场真正
+            写入的）才算这段的标签；最后一段（trace 末尾仍在考试页）没有本段标签就返回 None。同一场再挑戦标签不变也是 None
+            （退回不带档位的标签，宁缺勿错）。最后一步已经是结果页等别的页面、或标签不带档位：返回 None（不复用）。"""
+            last_page, cur_label, stale, seg_label = None, None, None, None
+            try:
+                dirs = self._prior_trace_dirs()
+            except Exception:  # noqa: BLE001  没有 trace（测试替身）
+                return None
+            for d in dirs:
+                try:
+                    with (d / "steps.jsonl").open(encoding="utf-8") as f:
+                        for line in f:
+                            try:
+                                step = json.loads(line)
+                            except ValueError:
+                                continue
+                            page = ((step.get("observation") or {}).get("page") or {}).get("name") or last_page
+                            if page == "HIF_EXAM" and last_page != "HIF_EXAM":
+                                stale, seg_label = cur_label, None  # 新的一段考试页：进入前沿用的标签是旧的
+                            last_page = page
+                            es = (step.get("state") or {}).get("exam_session")
+                            if es is not None and es.get("label"):
+                                cur_label = es["label"]
+                                if page == "HIF_EXAM" and cur_label != stale:
+                                    seg_label = cur_label
+                except OSError:
+                    continue
+            if (
+                last_page == "HIF_EXAM"
+                and seg_label
+                and "#audition-" in str(seg_label)
+                and str(seg_label).startswith("nia-")
+            ):
+                return str(seg_label)
+            return None
+
         def _result_label(self) -> tuple[str, str]:
             """主循环落在试镜结果页时这是哪一场：(标签, 依据)。依次：①本进程里点了再挑戦、没确认重开时记下的这一场；②本进程上一场考试
             的标签（状态 exam_session.label）；③trace 里最后一场考试的标签（新进程续跑）；④选档时写的 next-exam.json；
@@ -735,6 +820,11 @@ def run(args) -> int:
     sampler = Sampler(classify, Path(args.out))
     from hiro.produce.nia import NiaPages
 
+    if args.command == "resume":
+        try:
+            inherit_next_exam(Path(args.out), args.trace)
+        except OSError as e:
+            logger.warning("续跑：继承上一段选档记录失败（按原样续跑）：%s", e)
     Core.next_exam_file = Path(args.out) / "next-exam.json"
     nia_pages = NiaPages(core, persist=Core.next_exam_file)
     device = open_device()
