@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 
 from hiro.vision.ui_templates import tpl
 
 logger = logging.getLogger(__name__)
 
 HOME_TIMEOUT = 60.0
+# 回首页途中点过剧情 SKIP 后，这么久之内认到的首页不算（N257：生日剧情 SKIP 后约 5 s 首页上才盖出「メディアへ」浮层，
+# 先返回的话开局点「プロデュース」会点进メディア页；浮层出来时 home_button 认的是下方 ✕，点掉再回）
+SKIP_SETTLE_S = 8.0
 HOME_BUTTONS = ("Common.ButtonHome", "Common.ButtonToolbarHome", "Common.ButtonIconClose")
 
 
@@ -68,8 +73,17 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
     游戏停在标题页（刚打开游戏就发起日常、扫描等）：走续跑同一条「标题页 → 首页」的路（finish.leave_title：点 TAP TO START，
     闪到暗处读不到就点上方空白；数据下载确认、登录奖励 / 公告点掉；要「データ連携」就停下交给人）。"""
 
+    skipped_at: list[float] = []  # 最近一次点剧情 SKIP 的时刻
+
+    clock: Callable[[], float] = getattr(rt, "clock", None) or time.monotonic
+
+    def now() -> float:
+        return clock()
+
     def step(f):
         if at_home(f):
+            if skipped_at and now() - skipped_at[-1] < SKIP_SETTLE_S:
+                return None  # 刚跳过剧情：生日浮层可能还没盖上来，再看几秒
             return f
         if at_title_screen(f):
             return _TITLE
@@ -92,7 +106,10 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
         # 这里同样交给它（HIRO_UNREAD_STORY：skip 点「決定」/ stop 停下等人），不然卡在确认框上 60 秒停（#422 review）
         from hiro.runtime import scenes
 
-        scenes.commu_skip(rt, f) or scenes.first_run_settings(rt, f)
+        if scenes.commu_skip(rt, f):
+            skipped_at.append(now())
+        else:
+            scenes.first_run_settings(rt, f)
         return None
 
     for _ in range(2):
