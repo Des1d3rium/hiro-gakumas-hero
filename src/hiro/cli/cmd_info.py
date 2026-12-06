@@ -55,6 +55,10 @@ def normalize_idols(inv: dict) -> list[dict]:
         from hiro.produce.idol_scan import attach_ids
 
         inv = attach_ids({**inv, "idols": [dict(c) for c in inv["idols"]]})
+    else:  # 都对上了也按编号去重一次：N254 修之前的扫描结果里同一张卡可能有两条
+        from hiro.produce.idol_scan import dedupe_ids
+
+        inv = {**inv, "idols": dedupe_ids(list(inv.get("idols") or []))}
     out = []
     for c in inv.get("idols") or []:
         title, chara = c.get("title") or "", c.get("character") or ""

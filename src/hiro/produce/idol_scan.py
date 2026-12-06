@@ -147,6 +147,17 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
     继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
+    master: list = []  # 进度日志补稀有度用：第一次要时才读主数据
+
+    def rarity_for_log(head: dict) -> str | None:
+        # 稀有度角标常读不到（12-06 Windows 96 张里 80 张日志写 None）；结果里 attach_ids 会按主数据补，日志这里先补上，不改 head
+        if head["rarity"]:
+            return head["rarity"]
+        if not master:
+            master.append(_Master.load())
+        mst = master[0]
+        cid = mst.resolve(head) if mst is not None else None
+        return mst.rarity.get(cid) if mst is not None and cid else None
 
     def check() -> None:
         if on_list is not None and not on_list(shoot()):
@@ -171,7 +182,7 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                         len(seen),
                         head["title"],
                         head["character"],
-                        head["rarity"],
+                        rarity_for_log(head),
                         head["plan"],
                         head["effect"],
                     )
@@ -239,32 +250,77 @@ def _fuzzy_title(key: str, candidates: dict[str, str]) -> str | None:
     return best[1] if best[0] >= FUZZY_MIN and best[0] - second >= FUZZY_MARGIN else None
 
 
+class _Master:
+    """主数据里偶像卡的索引（attach_ids / 扫描进度日志共用）：角色姓名 → 角色 id、(卡名键, 角色 id) → 卡 id、卡 id → 稀有度 / 卡名。
+    主数据取 game.db + 模拟器主数据里 game.db 没有的新卡；不可用时 load() 返回 None。"""
+
+    def __init__(self, cat):
+        self.chars = {fold(f"{r['lastName']}{r['firstName']}"): r["id"] for r in cat.rows_merged("Character")}
+        cards = cat.rows_merged("IdolCard")
+        self.index = {(_title_key(r["name"]), r["characterId"]): r["id"] for r in cards}
+        self.by_char: dict[str, dict[str, str]] = {}
+        for (k, ch), cid in self.index.items():
+            self.by_char.setdefault(ch, {})[k] = cid
+        self.rarity = {r["id"]: str(r.get("rarity") or "").rsplit("_", 1)[-1].upper() or None for r in cards}
+        self.names = {r["id"]: fold(r["name"]) for r in cards}
+
+    @staticmethod
+    def load() -> _Master | None:
+        try:
+            from hiro.state.context import catalog
+
+            return _Master(catalog())
+        except Exception as e:  # noqa: BLE001  主数据不在：只出原文
+            logger.info("主数据不可用，idol_card_id 留空：%s", e)
+            return None
+
+    def resolve(self, c: dict) -> str | None:
+        cid = self.chars.get(fold(c["character"]))
+        key = _title_key(c["title"])
+        return (self.index.get((key, cid)) or _fuzzy_title(key, self.by_char.get(cid) or {})) if cid else None
+
+    def exact(self, c: dict) -> bool:
+        """读到的卡名（只 fold）和主数据卡名一字不差：同一张卡读了两条时优先留这条。"""
+        return bool(c.get("idol_card_id")) and fold(c["title"]) == self.names.get(c["idol_card_id"])
+
+
+def dedupe_ids(idols: list[dict], master: _Master | None = None) -> list[dict]:
+    """同一个 idol_card_id 只留一条（N254：12-06 Windows 账号 1【わたしが一番!】花海咲季一次读成「わたしがー番!」，
+    扫描按卡名原文去重、两条都留下，又都对上 i_card-hski-2-000，入库 96 条、实际 95 张）。
+    卡名和主数据一字不差的优先，都一样就留先读到的；没对上 id 的照留（不知道是不是同一张）。"""
+    keep: dict[str, int] = {}
+    out: list[dict] = []
+    for c in idols:
+        cid = c.get("idol_card_id")
+        if not cid:
+            out.append(c)
+            continue
+        if cid not in keep:
+            keep[cid] = len(out)
+            out.append(c)
+            continue
+        first = out[keep[cid]]
+        if master is not None and master.exact(c) and not master.exact(first):
+            out[keep[cid]] = c
+            first, c = c, first
+        logger.info("偶像卡重复：【%s】%s 和【%s】%s 是同一张 %s，只留前者", first["title"], first["character"], c["title"],
+                    c["character"], cid)  # fmt: skip
+    return out
+
+
 def attach_ids(inv: dict) -> dict:
     """按主数据对上 idol_card_id：IdolCard.name == 卡名、角色姓名 == 读到的角色名，两边都 fold（去空格、全角半角统一）再比；
-    主数据取 game.db + 模拟器主数据里 game.db 没有的新卡。对上后稀有度没读到的按主数据补。
+    主数据取 game.db + 模拟器主数据里 game.db 没有的新卡。对上后稀有度没读到的按主数据补，同一张卡读了两条的只留一条（N254）。
     主数据有的卡名用全角标点（「Yellow Big Bang！」），OCR 读成半角「!」，不 fold 就对不上、卡面出不来（11-25）。对不上的留空，入库时再按资料库对。"""
-    try:
-        from hiro.state.context import catalog
-
-        cat = catalog()
-        chars = {fold(f"{r['lastName']}{r['firstName']}"): r["id"] for r in cat.rows_merged("Character")}
-        cards = cat.rows_merged("IdolCard")
-        index = {(_title_key(r["name"]), r["characterId"]): r["id"] for r in cards}
-        by_char: dict[str, dict[str, str]] = {}
-        for (k, ch), cid in index.items():
-            by_char.setdefault(ch, {})[k] = cid
-        rarity = {r["id"]: str(r.get("rarity") or "").rsplit("_", 1)[-1].upper() or None for r in cards}
-    except Exception as e:  # noqa: BLE001  主数据不在：只出原文
-        logger.info("主数据不可用，idol_card_id 留空：%s", e)
+    master = _Master.load()
+    if master is None:
         return inv
     for c in inv["idols"]:
-        cid = chars.get(fold(c["character"]))
         # 对不上时留着原来的编号（入库合并上一份时，旧记录里已经对上的不能被清空）
-        key = _title_key(c["title"])
-        hit = (index.get((key, cid)) or _fuzzy_title(key, by_char.get(cid) or {})) if cid else None
-        c["idol_card_id"] = hit or c.get("idol_card_id")
+        c["idol_card_id"] = master.resolve(c) or c.get("idol_card_id")
         if c["idol_card_id"] and not c.get("rarity"):  # 稀有度角标 OCR 常读不到（R 卡几乎全空）：按主数据补
-            c["rarity"] = rarity.get(c["idol_card_id"])
+            c["rarity"] = master.rarity.get(c["idol_card_id"])
+    inv["idols"] = dedupe_ids(inv["idols"], master)
     return inv
 
 
