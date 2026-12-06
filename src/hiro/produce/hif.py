@@ -2535,8 +2535,11 @@ class HifCore:
                 self.s.recover(
                     "tap_no_effect", f"相談 {action} 选的 {cid} 做不成（{result.error}），本局不再选它，换下一张"
                 )
-            elif service:  # 打不开 / 已用过：本次相談不再开这个服务
+            elif service:  # 打不开 / 已用过 / 取消选卡页：本次相談不再开这个服务
                 done_services.add(service)
+                visit = getattr(self.deciders, "_consult_state", None)
+                if isinstance(visit, dict) and isinstance(visit.get("last"), dict):
+                    visit["last"]["exec_failed"] = True  # 确认没执行成：决策器的相談记账直接不再开，不走「判不了两次」
                 self.s.recover("tap_no_effect", f"相談 {action} 未成功：{result.error}，本次相談不再开「{service}」")
             elif (idx := action.args.get("index")) is not None:
                 fails[idx] = fails.get(idx, 0) + (2 if "确认框里是" in (result.error or "") else 1)

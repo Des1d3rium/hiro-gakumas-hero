@@ -148,3 +148,41 @@ def test_finals_consult_single_card_failure_keeps_delete_service(monkeypatch):
     d2 = pd.decide("CONSULT", _frame(deck, 300, 125, seq=2, p_seq=2))
     assert "delete" not in pd._consult_state["no_target"]
     assert action_key(d2.action).startswith("buy:delete"), d2.reason
+
+
+def test_finals_consult_cancelled_second_delete_not_judged_by_stale_p_seen(monkeypatch):
+    """300P、3 张眠気：第一次删后 P 漏读（价 125→150，按价格判成交、已记账 125P）；第二次删被取消，下一帧读到 P=175、牌组和价格不变。
+    判成交的基准要是已记账后的 P（175），不是漏读期间没更新的 300：否则 175 < 300 把取消的删卡当成交，又多开一次框，日志还记成 125P / 275P。"""
+    from hiro.brain.deciders import SLEEP_ID, action_key
+
+    pd = _pd(monkeypatch)
+    deck = [{"card_id": SLEEP_ID, "upgrade": 0} for _ in range(3)]
+    assert action_key(pd.decide("CONSULT", _frame(deck, 300, 125, seq=1, p_seq=1)).action).startswith("buy:delete")
+    d2 = pd.decide("CONSULT", _frame(deck[1:], 300, 150, seq=2, p_seq=1))  # P 漏读，价格涨了 = 第一次删成了
+    assert action_key(d2.action).startswith("buy:delete"), d2.reason
+    d3 = pd.decide("CONSULT", _frame(deck[1:], 175, 150, seq=3, p_seq=3))  # 第二次被取消：P 没再少
+    assert not action_key(d3.action).startswith("buy:delete"), d3.reason
+    assert "delete" in pd._consult_state["no_target"]
+    assert len(pd._consult_state["log"]) == 1, pd._consult_state["log"]
+    assert "125P" in pd._consult_state["log"][0]
+
+
+def test_finals_consult_exec_failed_is_confirmed_failure_without_evidence(monkeypatch):
+    """P 漏读、没成交证据，但 hif 已确认这一步没执行成（取消选卡页 / 打不开 / 已用过，exec_failed）：直接不再开该服务，
+    不走「连续两次判不了」的 unconfirmed（那会再多发一次 buy:delete）。card_failed（只这一张做不成）优先，服务保留。"""
+    from hiro.brain.deciders import SLEEP_ID, action_key
+
+    deck = [{"card_id": SLEEP_ID, "upgrade": 0}, {"card_id": SLEEP_ID, "upgrade": 0}]
+    pd = _pd(monkeypatch)
+    assert action_key(pd.decide("CONSULT", _frame(deck, 300, 125, seq=1, p_seq=1)).action).startswith("buy:delete")
+    pd._consult_state["last"]["exec_failed"] = True
+    d2 = pd.decide("CONSULT", _frame(deck, 300, 125, seq=2, p_seq=1))  # P 没读到、没证据
+    assert not action_key(d2.action).startswith("buy:delete"), d2.reason
+    assert "delete" in pd._consult_state["no_target"]
+
+    pd = _pd(monkeypatch)
+    assert action_key(pd.decide("CONSULT", _frame(deck, 300, 125, seq=1, p_seq=1)).action).startswith("buy:delete")
+    pd._consult_state["last"].update(exec_failed=True, card_failed=True)
+    d2 = pd.decide("CONSULT", _frame(deck, 300, 125, seq=2, p_seq=1))
+    assert "delete" not in pd._consult_state["no_target"]
+    assert action_key(d2.action).startswith("buy:delete"), d2.reason

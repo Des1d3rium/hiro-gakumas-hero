@@ -2628,11 +2628,16 @@ class ProduceDeciders:
         p_src = state.sources.get("produce.produce_point")
         p_fresh = p_src is None or p_src.seq >= state.seq
         p_now, p_prev = (ps.produce_point if p_fresh else None), v.get("p_seen")
+        if v["entry_p"] is not None and v["spent"] > 0 and p_prev is not None:
+            # 判成交的基准是已记账之后的 P：P 漏读期间 p_seen 没更新，上一笔（按价格判成的）已经花掉的钱不能再算进这一笔
+            p_prev = min(p_prev, v["entry_p"] - v["spent"])
         last = v.pop("last", None)
         v["last"] = None
         if last is not None:
             undetermined = False
-            if p_now is not None and p_prev is not None:
+            if last.get("exec_failed") and not last.get("card_failed"):
+                ok, cost = False, last["cost"]  # hif 已确认这一步没执行成（取消选卡页 / 打不开 / 已用过）：不用等第二次
+            elif p_now is not None and p_prev is not None:
                 ok, cost = p_now < p_prev, p_prev - p_now
             else:
                 ok, cost = False, last["cost"]
@@ -2645,6 +2650,7 @@ class ProduceDeciders:
                     price = (services.get(last["service"]) or {}).get("price")
                     ok = price is not None and last.get("price_before") is not None and price > last["price_before"]
                     if not ok and last["service"] == "delete" and last.get("deck_size") is not None and ps.deck:
+                        # ps.deck 来自动作账本（执行 ok 才扣卡），不是识屏读数：少了一张等价于这一步执行 ok
                         ok = len(ps.deck) < last["deck_size"]  # 牌组少了一张也算删成了
                 # P 没更新、又没找到成交证据：不能判失败（沿用的旧 P / 价格不是证据）；连续两次都判不了才按没做成处理
                 undetermined = not ok and p_now is None
