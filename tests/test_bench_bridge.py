@@ -1573,6 +1573,33 @@ def test_uiobs_uses_schedule_and_panel_permils(monkeypatch):
 
 
 @pytest.mark.bench_on
+@pytest.mark.sim_master
+@pytest.mark.parametrize("label", ["r1", "r2", "qualify-1"])
+def test_hif_uiobs_uses_schedule_turn_types(monkeypatch, label):
+    """H.I.F 本战也按审查日程定回合属性（12-03 千奈本战：日程读到 Da/Da/Vi/Da/Vi/Vo/Vo/Vi/Da，UINet 看到的却是 [2]*9 之类的猜测，
+    _fix_obs 只给初 / N.I.A 调）。倍率不按初 / N.I.A 的比例推法改，照画面读数。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_MAIN", "0")
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    monkeypatch.setattr(A.BenchAdvisor, "_audition_defaults", lambda self, idol, number: None)
+
+    def no_permil_projection(self, quiet=False):
+        raise AssertionError("H.I.F 不走初 / N.I.A 的倍率推法")
+
+    monkeypatch.setattr(A.BenchAdvisor, "_exam_permils", no_permil_projection)
+    sched = ["Da", "Da", "Vi", "Da", "Vi", "Vo", "Vo", "Vi", "Da"]
+    sess = SimpleNamespace(state=SimpleNamespace(produce={"mode": "produce-008"}, exam={"turn_types": sched}))
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    adv.on_round_start(1, {"exam": label, "idol": None, "deck": [("p_card-a", 0)], "session": sess})
+    st, mem = _state([_card(0, "p_card-a")], remaining=9, turn=1)
+    st.attr_permils = {"Vo": 11550, "Da": 26850, "Vi": 16510}
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    ex = algo.seen[-1]["exam"]
+    assert ex["types"] == [2, 2, 3, 2, 3, 1, 1, 3, 2]
+
+
+@pytest.mark.bench_on
 def test_late_loadout_passes_history_and_schedule(monkeypatch):
     """编成晚拼（T1 倍率没读到，uinet 先打）：搜索开局时 ctx.history 带上已经执行过的 (UIObs, 动作)，ctx.loadout.turn_types 带日程。"""
     from hiro.bench_bridge import tower as tw

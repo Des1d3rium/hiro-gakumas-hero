@@ -249,11 +249,14 @@ func (s *S) Plugin() *plugin.Plugin {
 			{Label: "存储空间", Icon: kit.IcDisk, Route: "storage"},
 			{Label: "设置", Icon: kit.IcSliders, Route: ""},
 		},
-		Tools:        []string{"doctor"},
-		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
-		Footer:       func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
-		Checks:       func(h plugin.Host) []plugin.Check { return s.checks(h) },
-		OnJobEnd:     func(h plugin.Host, id string, v *plugin.JobView) { s.closeGameAfter(h, v) },
+		Tools:  []string{"doctor"},
+		Panel:  func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
+		Footer: func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
+		Checks: func(h plugin.Host) []plugin.Check { return s.checks(h) },
+		OnJobEnd: func(h plugin.Host, id string, v *plugin.JobView) {
+			s.closeGameAfter(h, v)
+			s.reprobeAfterJob(h, v)
+		},
 		ContextTitle: "游戏",
 		Context:      func(context.Context, plugin.Host) string { return s.deviceContext() },
 	}
@@ -476,6 +479,35 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 			Run: func(h plugin.Host) { h.OpenPanel("settings", "model") }}
 	}
 	return []plugin.Check{game, model}
+}
+
+// reprobeAfterJob：N234（12-06 Mac）任务开始前试连失败过（比如那时游戏被命令行任务占着），之后任务都正常连上了游戏，
+// 首页和对话顶上却一直挂着「刚检测过，还是没连上：…PlayCover 里要打开 maaTools 开关」——没有任何地方会再试连。
+// 任务结束（完成 / 出错）时状态还是「没连上」就隔 closeWait 再试连一次（那时「全部开始」的下一项已经开了就不试，Probe 自己会跳过）。
+// 「跑完关游戏」开着时不试：closeGameAfter 会把状态改成「游戏已关闭」。
+func (s *S) reprobeAfterJob(h plugin.Host, v *plugin.JobView) {
+	if v == nil || (v.State != "done" && v.State != "failed") {
+		return
+	}
+	if st := s.d.Settings(); st.CloseGameAfter && CloseGameSupported {
+		return
+	}
+	stale := func() bool {
+		s.devMu.Lock()
+		defer s.devMu.Unlock()
+		return s.deviceOK != nil && !*s.deviceOK
+	}
+	if !stale() {
+		return
+	}
+	h.Go(func() func() {
+		time.Sleep(closeWait)
+		return func() {
+			if stale() {
+				s.Probe(h)
+			}
+		}
+	})
 }
 
 // CloseGameSupported 是这个平台能不能自动关游戏（game close 只支持 Windows 上的 DMM / MuMu / 雷电；测试里可改）。

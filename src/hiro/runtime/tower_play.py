@@ -410,6 +410,13 @@ class TowerPlay:
         from dataclasses import replace
 
         fields = hit.fields
+        if fields.get("empty"):
+            # N228：这条路线没编过成（Main / Sub 回忆都空着）。第一次实机不替用户编成、おまかせ 也不点：停下写清楚怎么办
+            layer = fields.get("layer") or self.layer
+            raise ResumeBlocked(
+                f"偶像之路{f'第 {layer} 层' if layer else ''}的编成是空的（Main / Sub 回忆都没放）：初星助手不替你编成，也不点おまかせ。"
+                "请先在游戏里给这条路线编好回忆（点中间的「編成」，或点おまかせ让游戏自动编），再重新开始偶像之路"
+            )
         if fields.get("page") == 2:
             self.deck = fields.get("deck")
             if self.page1 is None:  # 直接落在第 2 页（续跑）：先翻回第 1 页读倍率 / 体力
