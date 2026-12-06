@@ -366,3 +366,42 @@ def test_tap_close_rechecks_fresh_frame(extra):
     r, _ = _rescuer(f, [{"action": "tap_close"}])
     rec = r.tick(f.img, {})
     assert f.clicks == [] and "复核" in rec["skipped"]
+
+
+def test_check_failed_result_with_retry_never_tapped():
+    """N250（12-06 Windows 第 30 张续打）：不合格结果页还有「再挑戦」，兜底 LLM 点了「次へ」= 替用户决定不再挑战。一律不点，停下。"""
+    boxes = [("不合格", 1.0, (30, 120, 130, 160)), ("2nd 葛城リーリヤ 17,132Pt", 1.0, (60, 600, 600, 640)),
+             ("再挑戦", 1.0, (60, 1110, 200, 1150)), ("次へ", 1.0, (330, 1110, 450, 1150))]  # fmt: skip
+    for reply in (
+        {"action": "tap_box", "box": 3},
+        {"action": "tap_box", "box": 2},
+        {"action": "tap_blank"},
+        {"action": "tap_close"},
+    ):
+        a, why = check(reply, boxes)
+        assert a["action"] == "stop" and "再挑戦" in why
+    assert check({"action": "wait", "seconds": 3}, boxes)[0]["action"] == "wait"
+    # 合格页（没有「不合格」）照旧可以点次へ
+    ok = [("合格", 1.0, (30, 120, 130, 160)), ("次へ", 1.0, (330, 1110, 450, 1150))]
+    assert check({"action": "tap_box", "box": 1}, ok)[0]["action"] == "tap_box"
+
+
+def test_check_failed_result_real_frame():
+    import os
+    from pathlib import Path
+
+    from hiro.vision.ocr import ocr_boxes
+
+    import cv2
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "dialogs"
+        / "nia-failed-result-retry-left-win-20261206.jpg"
+    )
+    if not p.exists():
+        pytest.skip("需要实机截图 dialogs/nia-failed-result-retry-left-win-20261206.jpg")
+    boxes = ocr_boxes(cv2.imread(str(p)))
+    nxt = next(i for i, (t, _, _) in enumerate(boxes) if t.replace(" ", "") == "次へ")
+    a, why = check({"action": "tap_box", "box": nxt}, boxes)
+    assert a["action"] == "stop" and "再挑戦" in why
