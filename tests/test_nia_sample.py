@@ -347,6 +347,142 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
         adv(rt, f, UNKNOWN)
 
 
+def test_rank_result_remembers_tier(monkeypatch, tmp_path):
+    """结果页记进 nia_tiers（模式 / 场次 / 档位 / 过没过 / 分数 / 名次）；标签里没档位不记。"""
+    from hiro.state import nia_tiers
+
+    got = []
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append((a, kw)))
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    res = {"score": 12345, "rank": 2}
+    c._remember_tier_result("nia-mid1#audition-3", False, res)
+    c._remember_tier_result("nia-mid1", False, res)
+    assert got == [(("produce-004", "mid1", 3, False), {"score": 12345, "rank": 2, "attempt": None})]
+
+
+def _hif_retry_env(monkeypatch, reads):
+    """H.I.F 版式结果页走真实的父类 _retry_if_failed（read_hif_result 按 reads 依次给：先入场动画、再稳定读数）；不合格页没有再挑戦按钮就收尾。"""
+    import hiro.produce.hif as hifmod
+    import hiro.vision.hif as vhif
+    from hiro.state import nia_tiers
+
+    got = []
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append((a, kw)))
+    monkeypatch.setattr(hifmod, "device", NS(screenshot=lambda: object()))
+    monkeypatch.setattr(hifmod, "sleep", lambda s: None)
+    monkeypatch.setattr(hifmod, "screen_texts", lambda img: [])
+    monkeypatch.setattr(vhif, "is_hif_result", lambda img: True)
+    it = iter(reads)
+    last = [reads[-1]]
+    monkeypatch.setattr(vhif, "read_hif_result", lambda img: next(it, last[0]))
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    c.rec = NS(log=lambda *a, **kw: None)
+    c.s = NS(observe=lambda **kw: None, note=lambda *a, **kw: None)
+    return c, got
+
+
+def test_hif_layout_result_remembers_tier(monkeypatch):
+    c, got = _hif_retry_env(monkeypatch, [{"passed": False, "score": 48603, "rank": 3}])
+    assert c._retry_if_failed("nia-mid1#audition-3") is False
+    assert got == [(("produce-004", "mid1", 3, False), {"score": 48603, "rank": 3, "attempt": None})]
+
+
+def test_hif_layout_result_animation_then_stable_remembers_tier(monkeypatch):
+    """名单入场动画期间 passed 是 None：父类等到稳定读数后才记，不在动画帧上漏记。"""
+    anim = {"passed": None, "score": None, "rank": None}
+    c, got = _hif_retry_env(monkeypatch, [anim, anim, {"passed": False, "score": 48603, "rank": 3}])
+    assert c._retry_if_failed("nia-mid1#audition-3") is False
+    assert got == [(("produce-004", "mid1", 3, False), {"score": 48603, "rank": 3, "attempt": None})]
+
+
+def test_hif_layout_result_unreadable_not_remembered(monkeypatch):
+    c, got = _hif_retry_env(monkeypatch, [{"passed": None, "score": None, "rank": None}])
+    assert c._retry_if_failed("nia-mid1#audition-3") is False
+    assert got == []
+
+
+def test_exam_attempt_counts_exam_page_runs_across_segments(tmp_path):
+    """第几次进入考试页：本局各 trace 段里连续 HIF_EXAM 的段数；停在考试中途续跑接着同一段，结果页之后再进考试才 +1。"""
+    from hiro.runtime import segments
+
+    def write(d, pages):
+        d.mkdir(parents=True)
+        (d / "steps.jsonl").write_text(
+            "".join(json.dumps({"observation": {"page": {"name": p}}}) + "\n" for p in pages), encoding="utf-8"
+        )
+
+    base, r1, r2 = (
+        tmp_path / "nia-20261206-100000",
+        tmp_path / "nia-20261206-100000-r1",
+        tmp_path / "nia-20261206-100000-r2",
+    )
+    write(base, ["home", "HIF_EXAM", "HIF_EXAM", "HIF_EXAM_RESULT", "HIF_EXAM"])  # 第 1 次考完、再挑戦进了第 2 次
+    write(r1, ["HIF_EXAM", "HIF_EXAM_RESULT"])  # 续跑：接着第 2 次打完
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+
+    def attempt(cur):
+        c.s = NS(trace=NS(dir=cur))
+        return c._exam_attempt_from_trace()
+
+    assert attempt(r1) == 2  # base 的两段（r1 的 HIF_EXAM 接着 base 末尾那段）
+    write(r2, ["HIF_EXAM", "HIF_EXAM_RESULT"])  # 结果页之后又进考试：第 3 次
+    assert attempt(r2) == 3
+    assert segments.prior_trace_dirs(r2)  # 同一局的各段都在
+    c.s = None
+    assert c._exam_attempt_from_trace() is None  # 没有 trace：None
+
+
+def test_resumed_process_same_result_page_recorded_once(monkeypatch, tmp_path):
+    """新进程续跑落在同一结果页：attempt 从 trace 恢复，先读到名次、后读到分数合并成一条；再挑戦重进考试后同名次是第二条。"""
+    from hiro.state import idol_locks, nia_tiers
+
+    monkeypatch.setattr(idol_locks, "current_account", lambda home=None: "ACC")
+    real = nia_tiers.record
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: real(*a, home=tmp_path / "home", **kw))
+    trace = tmp_path / "nia-20261206-100000"
+    trace.mkdir()
+
+    def pages(*names):
+        (trace / "steps.jsonl").write_text(
+            "".join(json.dumps({"observation": {"page": {"name": n}}}) + "\n" for n in names), encoding="utf-8"
+        )
+
+    def rows():
+        return json.loads(nia_tiers.path(tmp_path / "home").read_text(encoding="utf-8"))["ACC|produce-004|mid1"]
+
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    c.s = NS(trace=NS(dir=trace))
+    pages("HIF_EXAM", "HIF_EXAM_RESULT")
+    c._remember_tier_result("nia-mid1#audition-3", False, {"score": None, "rank": 2})
+    c2 = Core.__new__(Core)  # 新进程
+    c2.s = NS(trace=NS(dir=trace))
+    c2._remember_tier_result("nia-mid1#audition-3", False, {"score": 12345, "rank": 2})
+    c2._remember_tier_result("nia-mid1#audition-3", False, {"score": 12345, "rank": 2})
+    assert [(r["a"], r.get("s")) for r in rows()] == [(1, 12345)]
+    pages("HIF_EXAM", "HIF_EXAM_RESULT", "HIF_EXAM", "HIF_EXAM_RESULT")  # 再挑戦又考了一次，同名次、这次没读到分数
+    c2._remember_tier_result("nia-mid1#audition-3", False, {"score": None, "rank": 2})
+    assert [r["a"] for r in rows()] == [1, 2]
+
+
+def test_remember_tier_result_never_raises(monkeypatch, caplog):
+    """记档位出任何错都只写 warning，不打断结果页处理。"""
+    from hiro.state import nia_tiers
+
+    def boom(*a, **kw):
+        raise RuntimeError("坏数据")
+
+    monkeypatch.setattr(nia_tiers, "record", boom)
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    with caplog.at_level("WARNING"):
+        c._remember_tier_result("nia-mid1#audition-3", False, {"score": 1, "rank": 2})
+    assert any("nia_tiers" in r.getMessage() or "档位" in r.getMessage() for r in caplog.records)
+
+
 def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
     """N237（12-06 Mac 账号 3）：桌面端「接着打」开新任务（新目录、trace 带 -r1），选档时写的 next-exam.json 在上一段的目录里，
     原来读不到 → 试镜档位 None。续跑时从同一局最近一段拷过来；别的局的不拿。"""

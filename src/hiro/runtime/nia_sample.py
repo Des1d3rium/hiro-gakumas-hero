@@ -525,6 +525,7 @@ def nia_core(scenario_mode: str):
             while True:
                 img = hifmod.device.screenshot()
                 if is_hif_result(img):
+                    # H.I.F 版式：父类等入场动画过去、稳定读到结果后调 _on_exam_result 记档位
                     return super()._retry_if_failed(label, timeout=timeout)
                 res = hv.exam_rank(img)
                 if res is not None or time.monotonic() >= deadline:
@@ -596,6 +597,7 @@ def nia_core(scenario_mode: str):
             sess, rec = self.s, self.rec
             assert sess is not None and rec is not None  # 跑局时都在（HifCore.__init__）
             rec.log("exam_result", image=img, exam=label, result={**res, "passed": passed})
+            self._remember_tier_result(label, passed, res)
             fields = {
                 "my_score": res.get("score"),
                 "rank": res.get("rank"),
@@ -611,6 +613,60 @@ def nia_core(scenario_mode: str):
                 "合格" if passed else "不合格",
             )
             return passed
+
+        def _on_exam_result(self, label: str, res: dict) -> None:
+            """H.I.F 版式结果页（父类 _retry_if_failed 等入场动画过去、读到结果之后）：passed 读得出才记进 nia_tiers；一直读不出就跳过。"""
+            passed = res.get("passed")
+            if passed is not None:
+                self._remember_tier_result(label, bool(passed), res)
+
+        def _exam_attempt_from_trace(self) -> int | None:
+            """这一局第几次进入考试页（含再挑戦）：本局各 trace 段里连续 HIF_EXAM 页的段数，当前目录里已写的步骤也算。
+            考试里每步都写 trace，结果页记档位时这一次考试的那一段已在里面；续跑新进程从 trace 数，结果和原进程一致
+            （停在考试中途续跑，接着同一段不新增）。没有 trace / 读不了 / 一段也没有：None（nia_tiers 退回按分数名次去重）。"""
+            n, last_page = 0, None
+            try:
+                dirs = self._prior_trace_dirs()
+            except Exception:  # noqa: BLE001  没有 trace（测试替身）
+                return None
+            for d in dirs:
+                try:
+                    with (d / "steps.jsonl").open(encoding="utf-8") as f:
+                        for line in f:
+                            try:
+                                step = json.loads(line)
+                            except ValueError:
+                                continue
+                            page = ((step.get("observation") or {}).get("page") or {}).get("name") or last_page
+                            if page == "HIF_EXAM" and last_page != "HIF_EXAM":
+                                n += 1
+                            last_page = page
+                except OSError:
+                    continue
+            return n or None
+
+        def _remember_tier_result(self, label: str, passed: bool, res: dict | None = None) -> None:
+            """按账号记这一场这一档的结果（hiro.state.nia_tiers，选档参考）；标签里没有档位（续跑丢了）就不记。
+            带上分数 / 名次 / 第几次进考试（attempt），让同一次考试的结果页重复调用时只记一次、真实再挑戦各记一条。出任何错只写 warning，不打断结果页处理。"""
+            import re
+
+            try:
+                from hiro.state import nia_tiers
+
+                m = re.match(r"nia-(mid1|mid2|final)#audition-(\d+)", label or "")
+                if m:
+                    res = res or {}
+                    nia_tiers.record(
+                        scenario_mode,
+                        m.group(1),
+                        int(m.group(2)),
+                        passed,
+                        score=res.get("score"),
+                        rank=res.get("rank"),
+                        attempt=self._exam_attempt_from_trace(),
+                    )
+            except Exception:
+                logger.warning("记 nia_tiers 档位结果失败（%s），跳过", label, exc_info=True)
 
         def _arm_rerun(self, label: str) -> None:
             """再挑戦同一场：重进考试时沿用 label（含 #audition-N），场次不加。重复调用只减一次场次。"""
