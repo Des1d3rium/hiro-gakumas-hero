@@ -17,6 +17,14 @@ def test_hif_passes_main_attr_and_sets_formations_via_env(hiro_home):
     assert env["HIRO_SUPPORT_SET"] == "4" and env["HIRO_MEMORY_SET"] == "5"
 
 
+def test_boost_passed_to_produce_jobs(hiro_home):
+    """开局页「双倍券」选项：--boost on / off 传给 H.I.F / 初 / N.I.A；没选不传（命令行缺省 = 不用，开局时取消画面上的勾）。"""
+    for kind in ("hif", "hajime", "nia"):
+        a = argv(kind, {"command": "new", "idol": "i_card-skin-shro-3-007", "boost": "on"})
+        assert a[a.index("--boost") + 1] == "on", kind
+        assert "--boost" not in argv(kind, {"command": "new", "idol": "i_card-skin-shro-3-007"}), kind
+
+
 def test_hajime_job(hiro_home):
     d = Path("/j/J1")
     a = argv(

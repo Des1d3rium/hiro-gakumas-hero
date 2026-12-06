@@ -985,13 +985,21 @@ class BenchAdvisor:
         m = {"Vo": 1, "Da": 2, "Vi": 3, 1: 1, 2: 2, 3: 3}
         return [m.get(t) for t in tt]
 
+    _types_diff: tuple = ()  # 上次日程改掉的回合属性（同样的差别只记一次日志）
+
     def _fix_obs(self, obs: dict) -> None:
         """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
         （画面真值那几项 + 按比例推，不再把当前回合那一项填给其余两项）。"""
         ex = obs.get("exam") or {}
         known = self._turn_types()
         if known and ex.get("types"):
-            ex["types"] = [known[i] if i < len(known) and known[i] else t for i, t in enumerate(ex["types"])]
+            new = [known[i] if i < len(known) and known[i] else t for i, t in enumerate(ex["types"])]
+            diff = tuple((i + 1, t, n) for i, (t, n) in enumerate(zip(ex["types"], new)) if t and t != n)
+            if diff and diff != self._types_diff:
+                # 日程覆盖了画面 / tracker 给的属性：留痕（日程面板读歪时能从日志看出来）
+                logger.info("[%s] 审查日程改了回合属性（回合, 原, 日程）：%s", self.label, diff)
+            self._types_diff = diff
+            ex["types"] = new
         if (
             str(self.label or "").lower().startswith(("hajime", "nia"))
             and ex.get("types")
@@ -1224,7 +1232,9 @@ class BenchAdvisor:
                     # 场次按画面改了：这一场的算法按新场次重选（#197 review：开局页按场次选的快速 / 搜索会选反）
                     self._pick_algo()
                     algo = self.round_algo if self.round_algo is not None else algo
-            if str(self.label or "").lower().startswith(("hajime", "nia")):
+            lab = str(self.label or "").lower()
+            if lab.startswith(("hajime", "nia", "qualify")) or lab in ("r1", "r2"):
+                # H.I.F 也按审查日程定回合属性（12-03 千奈本战：日程读到了，UINet 看到的却是 tracker 猜的；倍率推法只给初 / N.I.A）
                 self._fix_obs(obs)
             # 每步给算法的 UIObs 记进运行日志（复盘用：实机局能直接看出 UINet 看到的局面和画面差在哪）
             uiobs_log.info(

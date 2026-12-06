@@ -101,7 +101,9 @@ def advance(rt, frame, hit) -> bool:
         return False  # 横屏演出中：不点
     if hit.name in ADVANCE_PAGES and scenes.tap_next(rt, frame):
         return True
-    if hit.name == "unknown" and scenes.next_goal_talk(rt, frame):
+    if hit.name in ("unknown", "commu") and scenes.next_goal_talk(rt, frame):
+        # N230（12-06 Mac 账号 3 手毬 初 PRO）：台词框样式像剧情，KAA 模板判成 commu（不是 unknown），原来不走这里；
+        # 提示条「スキルカードを選択して強化」的「選択」「強化」又挡住连点 → 180 s 停机
         return True
     if hit.name == "unknown" and _result_bubble(rt, frame):
         return True
@@ -354,7 +356,8 @@ def run(args, session) -> int:
                         finish.finish_produce_end(rt, go_home=True)
                     opening.new_produce(rt, args.mode, idol=args.idol, support_set=formation_env.SUPPORT_SET, memory_set=formation_env.MEMORY_SET,
                                         plan=formation_env.ACTIVE_PLAN, rental_attr=args.main_attr, main_attr=args.main_attr,
-                                        expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()))  # fmt: skip
+                                        expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()),
+                                        **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
                     started = True
                 elif attempt or args.command == "resume":
                     finish.resume_produce(rt)

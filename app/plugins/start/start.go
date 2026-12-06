@@ -462,6 +462,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := examSearchRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
+	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
+		e.Rows = append(e.Rows, row)
+	}
 	return e, true
 }
 
@@ -580,6 +583,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		}
 		s.diff = min(s.diff, len(names)-1)
 		ui.Segmented(c, &s.diff, names...)
+	}
+	if produce && !s.resume {
+		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
 	}
 	if m.id == "daily" {
 		s.dailyChecklist(c, h)
@@ -858,6 +864,7 @@ func (s *state) args() ([]string, string) {
 	if s.resume { // 刷回忆接着打：带上偶像卡（考试出牌要知道是谁）
 		return a, "继续 " + m.name + "（刷回忆 · " + s.pick.Chosen.Name + "）"
 	}
+	a = append(a, s.search.boostArgs()...)
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}

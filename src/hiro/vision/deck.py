@@ -235,7 +235,8 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
     g = GEOMETRY[geometry] if geometry else _geometry(marks)
     cell, out = g["cell"], []
     row_ys: list[int] = []
-    for mx, my in marks:
+
+    def on_grid(mx: int, my: int) -> tuple[int, int, int] | None:
         x, y = mx + g["dx"], my + g["dy"]
         col = round((x - g["x0"]) / g["pitch"])
         if (
@@ -244,11 +245,20 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
             or not 0 <= col <= 3
             or abs(x - g["x0"] - col * g["pitch"]) > COL_TOL
         ):
-            continue  # 卡格不整格在视口内（滚动到一半的行）或不在网格列上（误检）
-        if row_ys:
-            k = round((y - row_ys[0]) / g["row_pitch"])
-            if abs(y - row_ys[0] - k * g["row_pitch"]) > COL_TOL:
-                continue  # 不在网格行上
+            return None  # 卡格不整格在视口内（滚动到一半的行）或不在网格列上（误检）
+        return x, y, col
+
+    def in_phase(y: int, y0: int) -> bool:
+        k = round((y - y0) / g["row_pitch"])
+        return abs(y - y0 - k * g["row_pitch"]) <= COL_TOL
+
+    cand = [p for p in (on_grid(mx, my) for mx, my in marks) if p is not None]
+    # 行网格的锚点取最多格子认同的那个 y（同一行距相位），不取第一个：效果图标的误检恰好落在列上时会把真正的行全挤掉
+    # （12-03 千奈本战 DMM：滑到底那屏 (277,583) 的误检定了行，三行真卡都差 33 像素被丢，牌组三次都没读全）
+    anchor = max((y for _, y, _ in cand), key=lambda y0: (sum(in_phase(y, y0) for _, y, _ in cand), -y0), default=0)
+    for x, y, col in cand:
+        if not in_phase(y, anchor):
+            continue  # 不在网格行上
         if not row_ys or abs(row_ys[-1] - y) > ROW_TOL:
             row_ys.append(y)
         crop = img[y : y + cell, x : x + cell]
@@ -1054,7 +1064,8 @@ GRID_SURE_VOTES = (
 )
 GRID_ART_MIN = 0.55  # 票数临界时：相关第一达到这个数、比次佳卡高 GRID_ART_MARGIN 以上才认
 GRID_ART_MARGIN = 0.13
-GRID_AGREE_MIN = 0.40  # 卡图第一与并列最高票一致时，卡图分的下限
+GRID_AGREE_MIN = 0.40  # 卡图第一与（并列 / 唯一）最高票是同一张时，卡图分的下限
+GRID_UNIQUE_MARGIN = 0.02  # 票数唯一最高 + 卡图第一同一张时，卡图领先差的下限（完全分不开的相似卡不认）
 # 票数临界、相关没有明显胜出时：KAA 并列第一（≥3 票）的卡里取相关分最高的，至少这么多才采信，否则给 None。
 # 样例里 KAA 选对的卡相关分最低 0.22（票数多的也一样），选错的（被弹窗 / 横幅挡住的格、Mac 3:2 认成 アイドル魂）都 ≤ 0.09
 GRID_KAA_ART_MIN = 0.15
@@ -1158,6 +1169,19 @@ def match_grid_card(crop):
         # 票数不够、但卡图第一正是并列最高票里的一张且明显领先：两路独立证据一致（DMM 本战相談 アイドル宣言+：
         # Windows 2:2 平票，卡图 0.472 领先 0.144；Mac 同一帧 3 票直接认对）
         return master.card_by_asset(art[0][0])
+    if (
+        top >= 2
+        and top > second
+        and len(art) >= 2
+        and art[0][0] == ranked[0]
+        and art[0][1] >= GRID_AGREE_MIN
+        and art[0][1] - art[1][1] >= GRID_UNIQUE_MARGIN
+    ):
+        # 票数唯一最高、卡图第一也是它，只是卡图没拉开到 GRID_ART_MARGIN：两路指向同一张就认（top ≥ 3 时结果和下面的 KAA 兜底相同，
+        # 实际只放宽了 2:1 / 2:0）。12-04 删卡框 ノンストップ+（白底淡橙漩涡、低纹理）2:1 票、卡图 0.425 / 0.391。
+        # 本地 trace + calib 离线对比：原尺寸 4586 格多认出 6 格（都是这张）、缩到 547 宽 4587 格多认出 5 格（祝福 / 一発勝負），
+        # 全对，没有认错 / 认丢的。余量小：同一格另一帧 2:2 平票仍是 None（删卡拼接时由另一屏补上）
+        return master.card_by_asset(ranked[0])
     if top < card_db.MIN_VOTES:
         return None
     if not art:  # 没有卡图素材：按 KAA 原规则（并列时按特征距离排第一的）
