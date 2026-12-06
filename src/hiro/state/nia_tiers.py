@@ -91,11 +91,14 @@ def _write(p: Path, data: dict) -> bool:
 
 
 def record(mode: str | None, stage: str | None, number: int | None, passed: bool, *, score: int | None = None,
-           rank: int | None = None, home: Path | None = None, now: float | None = None) -> bool:  # fmt: skip
+           rank: int | None = None, attempt: int | None = None, home: Path | None = None,
+           now: float | None = None) -> bool:  # fmt: skip
     """记一次试镜结果；缺账号 / 模式 / 场次 / 档位就不记。写不进去不影响跑局。返回记没记。
     同一次尝试幂等：最后一条的 (档位, 过没过, 分数, 名次) 都相同、又在 DEDUP_S 秒内（续跑 / 新进程在同一结果页再调用）就不重复记；
     名次相同、其中一方分数没读到（同一结果页先读到名次、稍后才读出分数）也算同一次：补全分数，不新增（补上分数时返回 True）。
-    分数和名次都没读到时没法判断，不去重。"""
+    分数和名次都没读到时没法判断，不去重。
+    attempt = 同一局第几次进入考试页（含再挑戦，从 trace 数，续跑可恢复）：前后两条都带 attempt 时，不同就一定是两次尝试、一律新增；
+    相同才按上面的规则去重 / 补分。有一方没有 attempt 退回只按（档位、过没过、名次、10 分钟、一方分数缺失）判断。"""
     account = _account(home)
     if not (account and mode and stage) or number is None:
         return False
@@ -109,16 +112,22 @@ def record(mode: str | None, stage: str | None, number: int | None, passed: bool
         row["s"] = int(score)
     if rank is not None:
         row["r"] = int(rank)
+    if attempt is not None:
+        row["a"] = int(attempt)
     if (score is not None or rank is not None) and rows:
         last = rows[-1]
         recent = 0 <= now - _num(last.get("t")) <= DEDUP_S
         same_try = (last.get("n"), last.get("ok")) == (row["n"], row["ok"]) and recent
+        if attempt is not None and last.get("a") is not None and last.get("a") != row["a"]:
+            same_try = False  # 两边都知道第几次进考试、且不同：真实再挑戦，一律新增
         if same_try and (last.get("s"), last.get("r")) == (row.get("s"), row.get("r")):
             return False
         if same_try and rank is not None and last.get("r") == rank and (last.get("s") is None) != (score is None):
             # 同一张结果页先读到名次、分数稍后才读出来（或反过来）：同一次尝试，补全分数，不新增
             if score is not None:
                 last["s"] = int(score)
+                if attempt is not None:
+                    last["a"] = int(attempt)
                 data[k] = rows[-MAX_PER_KEY:]
                 return _write(p, data)
             return False

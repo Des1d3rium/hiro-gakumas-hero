@@ -2774,6 +2774,9 @@ class HifCore:
 
     RETRY_CONFIRM = ("再挑戦する", "決定", "はい", "OK")
 
+    def _on_exam_result(self, label: str, res: dict) -> None:
+        """结算页读数稳定后（等过入场动画；passed 仍读不出就是 None）、点再挑戦 / 离页之前调一次。子类用来记这一场结果，默认什么都不做。"""
+
     def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
         """结算页玩家「敗退」时点「再挑戦」：免费 / 再挑戦券都用；确认框里出现ジュエル就取消（用户 2026-11-01 授权）。
         返回是否已发起再挑戦。"""
@@ -2800,6 +2803,7 @@ class HifCore:
             result={k: res.get(k) for k in ("score", "rank", "passed", "exam_no", "rank_line")},
         )
         self.s.observe(scene="HIF_EXAM_RESULT", img=img, fields=res)
+        self._on_exam_result(label, res)
         if res.get("passed") is not False:
             return False
         texts = screen_texts(img)

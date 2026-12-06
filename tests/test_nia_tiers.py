@@ -95,3 +95,30 @@ def test_none_score_does_not_merge_after_window(tmp_path):
     assert nia_tiers.record("produce-004", "mid1", 3, False, score=None, rank=2, home=tmp_path, now=1000.0)
     assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1000.0 + 601)
     assert len(_rows(tmp_path)) == 2
+
+
+def test_attempt_same_fills_score_and_dedups(tmp_path):
+    """同一次考试（attempt 相同）：先名次后分数 → 一条并补分；同一结果页重复读（含新进程）只一条。"""
+    assert nia_tiers.record("produce-004", "mid1", 3, False, rank=2, attempt=4, home=tmp_path, now=1000.0) is True
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, attempt=4, home=tmp_path, now=1010.0)
+    assert (
+        nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, attempt=4, home=tmp_path, now=1020.0)
+        is False
+    )
+    rows = _rows(tmp_path)
+    assert len(rows) == 1 and rows[0]["s"] == 12345 and rows[0]["a"] == 4
+
+
+def test_attempt_differs_always_appends(tmp_path):
+    """真实再挑戦（attempt 不同）：同档位同 ok 同名次、一方分数没读到也记两条；分数名次完全相同也记两条。"""
+    nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, attempt=4, home=tmp_path, now=1000.0)
+    assert nia_tiers.record("produce-004", "mid1", 3, False, rank=2, attempt=5, home=tmp_path, now=1100.0) is True
+    assert nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, attempt=6, home=tmp_path, now=1200.0)
+    assert len(_rows(tmp_path)) == 3
+
+
+def test_attempt_none_falls_back_to_old_rule(tmp_path):
+    """拿不到 attempt：退回按（档位、ok、名次、10 分钟、一方分数缺失）合并。"""
+    nia_tiers.record("produce-004", "mid1", 3, False, rank=2, home=tmp_path, now=1000.0)
+    nia_tiers.record("produce-004", "mid1", 3, False, score=12345, rank=2, home=tmp_path, now=1010.0)
+    assert len(_rows(tmp_path)) == 1
