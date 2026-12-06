@@ -30,7 +30,7 @@ import cv2
 import numpy as np
 
 logger = logging.getLogger(__name__)
-PROGRESS_EVERY = 5  # 每读几页打一行进度
+PROGRESS_EVERY = 1  # 每页更新，避免分片全读时几分钟只有「开始」
 
 COL_X = (140, 360, 580)
 CELL_W, CELL_H_MIN = 210, 100
@@ -395,6 +395,31 @@ class Picker:
                 return boxes
         raise PickerClosed("回忆选择页不见了（可能点成了「決定」，编成可能被改了）")
 
+    def _wait_select(self, before, cell: dict, timeout=TAP_TIMEOUT) -> tuple[bool, bool, np.ndarray]:
+        """等点击目标格生效：详情栏变了或橙色选中框切到目标格即结束等待；若详情差值 <= 6，等文字渐入后如实返回 refreshed=False。"""
+        if not cell.get("rect"):
+            changed, img = self._wait_change(before, DETAIL_ROI, timeout=timeout)
+            return changed, changed, img
+        t0 = self.clock()
+        while True:
+            img = self.shoot()
+            if roi_diff(before, img, DETAIL_ROI) > 6:
+                self.sleep(0.3)
+                return True, True, self.shoot()
+            if cell_selected(img, cell):
+                self.sleep(0.35)
+                settled = self.shoot()
+                changed = roi_diff(before, settled, DETAIL_ROI) > 6
+                if not changed and roi_diff(img, settled, DETAIL_ROI) > 1.5:
+                    # 详情栏还在淡入中，多等一拍避免截到半过渡帧
+                    self.sleep(0.25)
+                    settled = self.shoot()
+                    changed = roi_diff(before, settled, DETAIL_ROI) > 6
+                return True, changed, settled
+            if self.clock() - t0 >= timeout:
+                return False, False, img
+            self.sleep(0.15)
+
     def select_checked(self, cell: dict) -> tuple[bool, np.ndarray]:
         """点一格（只点一次），返回 (详情栏变了没有, 画面)。点之前核对还在选择页。
         详情栏没变也不再点同一格：再点已选中的格子可能被游戏当成「決定」（11-16 账号 2：扫描中选择页关了、编成第 1 格被换成
@@ -406,11 +431,19 @@ class Picker:
             logger.info("回忆选择页：第 %s 格已经选中，不点", cell.get("row", "?"))
             self._selected_img = before
             return True, before
+        from hiro.produce.scan_pipeline import enabled
+
         self.click(*cell["center"])
-        changed, img = self._wait_change(before, DETAIL_ROI)
-        if not changed:
-            self.sleep(0.8)
+        if enabled():
+            confirmed, changed, img = self._wait_select(before, cell)
+            if not confirmed:
+                self.sleep(0.8)
+                _, changed, img = self._wait_select(before, cell)
+        else:
             changed, img = self._wait_change(before, DETAIL_ROI)
+            if not changed:
+                self.sleep(0.8)
+                changed, img = self._wait_change(before, DETAIL_ROI)
         self._selected_img = img
         return changed, img
 
@@ -589,8 +622,19 @@ def entry_key(e: dict) -> str:
 
 
 def grid_still(a: np.ndarray, b: np.ndarray) -> bool:
-    """回忆格区两帧几乎一样（滑动没让列表动）。"""
-    return roi_diff(a, b, (GRID_X[0], GRID_Y[0], GRID_X[1] - GRID_X[0], GRID_Y[1] - GRID_Y[0])) < 2.0
+    """回忆格区两帧几乎一样（滑动没让列表动）；开启异步流水线时另排 SSR 卡面闪光。"""
+    if roi_diff(a, b, (GRID_X[0], GRID_Y[0], GRID_X[1] - GRID_X[0], GRID_Y[1] - GRID_Y[0])) < 2.0:
+        return True
+    from hiro.produce.scan_pipeline import enabled
+
+    if not enabled():
+        return False
+    prev, cur = page_rows(a), page_rows(b)
+    return (
+        bool(prev)
+        and len(prev) == len(cur)
+        and all(abs(x[0]["rect"][1] - y[0]["rect"][1]) <= 2 and same_row(x, y) for x, y in zip(prev, cur))
+    )
 
 
 def content_key(e: dict) -> str:
@@ -779,7 +823,23 @@ def scan(
         inv["scanned_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         out.write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    from hiro.produce.scan_pipeline import enabled
+
+    pipeline = None
+    if (
+        enabled()
+        and getattr(picker, "native_memory", None) is None
+        and known is None
+        and deadline is None
+        and on_entry is None
+    ):
+        from hiro.produce.memory_scan_pipeline import MemoryReads
+
+        pipeline = MemoryReads(picker)
+        pipeline.queue.start()
     closed = False
+    recalling = False
+    cur_cell = None
     try:
         while pages < max_pages:
             picker.snap(img, f"page{pages:03d}")
@@ -795,6 +855,13 @@ def scan(
                     rows = page_rows(img)
             for r in range(start, len(rows)):
                 for cell in rows[r]:
+                    if pipeline is not None:
+                        cur_cell = [row_base + r, cell["col"]]
+                        pipeline.capture(cell, {"page": pages, "slot": (row_base + r) * 3 + cell["col"],
+                                                "cell": cur_cell, "thumb": cell["hash"]})  # fmt: skip
+                        new += 1
+                        inv["new"] = new
+                        continue
                     changed, _ = picker.select_checked(cell)
                     e = picker.read_selected()
                     if last is not None and content_key(e) == content_key(last) and cell["hash"] != last.get("thumb"):
@@ -823,6 +890,8 @@ def scan(
                         break
                 if stop:
                     break
+            if pipeline is not None:
+                inv["entries"] = pipeline.records()
             save()  # 按页落盘（退出时也会再写一次），避免上千格回忆每格重写整份 JSON
             if stop:
                 logger.info("回忆扫描：%s，读了 %d 格、新的 %d 格", "连续已知、补扫完" if inv["stopped"] == "known" else "到预算时间", new, inv["new"])  # fmt: skip
@@ -839,6 +908,8 @@ def scan(
                 )
                 logger.info("回忆扫描：第 %d 页，已读 %d 格，已用 %d 分钟%s", pages, new, mins, tail)
             prev_img = picker.shoot()  # 读完重截：选中框状态和下一页一致
+            if pipeline is not None:
+                picker.ensure_open(img=prev_img)
             prev, prev_base = page_rows(prev_img) or rows, row_base
             if not prev:  # 一行都没认出：不能直接算到底，按整块列表区像素看滑不滑得动
                 moved, img = scroll_moved(picker, prev_img, int(SWIPE_ROWS * ROW_PITCH))
@@ -884,18 +955,29 @@ def scan(
                 break
             row_base = prev_base + len(prev) - 1 - k
             start = k + 1
+        if pipeline is not None:
+            inv["entries"] = pipeline.records(drain=True)
+            if inv["complete"] and mark_suspects(inv["entries"]):
+                recalling = True
+                pipeline.recall(inv["entries"])
     except PickerClosed as ex:
         # 选择页在扫描中关了：多半点成了「決定」，编成号的这一格可能被换成刚选中的回忆。立即停，不再点任何东西（不点キャンセル）
         # 先告诉调用方保留现场，再截图存证据：截图 / 存盘出错时收尾也不能点回首页（#110 review）
         picker.formation_may_have_changed = True
         closed = True
+        if pipeline is not None and not recalling:
+            inv["entries"] = pipeline.records()
         picker.snap(picker.shoot(), f"page{pages:03d}-picker-closed")
-        last_cell = inv["entries"][-1]["cell"] if inv["entries"] else None
+        last_cell = cur_cell if cur_cell is not None else (inv["entries"][-1]["cell"] if inv["entries"] else None)
         inv["aborted"] = (
             f"读格子时回忆选择页关了（最后一条记录 {last_cell}）：{ex}。编成可能被改成了刚选中的那份回忆，请人工核对编成"
         )
         inv["formation_may_have_changed"] = True
+        inv["complete"] = False
         logger.error("回忆扫描：%s", inv["aborted"])
+    finally:
+        if pipeline is not None:
+            pipeline.queue.close(cancel_pending=True)
     inv["suspects"] = mark_suspects(inv["entries"])
     save()
     if close and not closed and picker_open(picker.ocr(picker.shoot())):

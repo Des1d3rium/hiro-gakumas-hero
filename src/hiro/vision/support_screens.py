@@ -325,18 +325,35 @@ def _icon_rows(hsv: np.ndarray, col_x: int) -> list[int]:
     return out
 
 
+def _norm_list_img(img: MatLike) -> MatLike:
+    return cv2.resize(img, (720, 1280), interpolation=cv2.INTER_CUBIC) if img.shape[1] != 720 else img
+
+
 def read_support_list(img: MatLike, boxes=None) -> dict | None:
     """支援卡「選択」列表 → {cards: [{col, row_y, support_card_id, name, type, attr, rarity, level, breaks, attr_icon, new, selected, partial,
     center, score, margin}], page, pages, controls}；不是这一页时 None（租借列表有「PLv」，不算）。
     partial=True：卡片上半被分页栏挡住，不认卡（support_card_id=None），只给等级 / 突破 / 属性圆标。"""
-    if img.shape[1] != 720:
-        img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_CUBIC)
+    img = _norm_list_img(img)
+    meta = support_list_meta(img, boxes)
+    if meta is None:
+        return None
+    return {**meta, "cards": support_list_cards(img)}
+
+
+def support_list_meta(img: MatLike, boxes=None) -> dict | None:
+    """确认还在支援卡列表并读取选中卡详情页码和按钮，不做卡面识别。"""
+    img = _norm_list_img(img)
     texts = _texts(img, boxes)
     if not any("決定" in t for t, _ in texts) or any(re.match(r"P[LI]V", t, re.I) for t, _ in texts):
         return None
     page = _pager(texts)
     if page is None:
         return None
+    return {"page": int(page.group(1)), "pages": int(page.group(2)), "controls": dict(LIST_CONTROLS)}
+
+
+def support_list_cards(img: MatLike) -> list[dict]:
+    img = _norm_list_img(img)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     orange = (hsv[:, :, 0] >= 8) & (hsv[:, :, 0] <= 22) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 200)
     pink = ((hsv[:, :, 0] >= 165) | (hsv[:, :, 0] <= 5)) & (hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 180)
@@ -376,4 +393,4 @@ def read_support_list(img: MatLike, boxes=None) -> dict | None:
         c["selected"] = c is best and c["corners"] >= 150  # 选中框只有一个；相邻格会分到它的一个角
         del c["corners"]
     cards.sort(key=lambda c: (c["row_y"] // 40, c["col"]))
-    return {"cards": cards, "page": int(page.group(1)), "pages": int(page.group(2)), "controls": dict(LIST_CONTROLS)}
+    return cards

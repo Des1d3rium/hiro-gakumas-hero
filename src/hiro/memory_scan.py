@@ -113,6 +113,53 @@ def _formation_rows() -> list[dict]:
         return []
 
 
+def open_scan_picker(d, picker, rows: list[dict], arch: dict, *, sliced: bool) -> dict | None:
+    """快照里的空编成被占用时尝试下一个；现场候选均不空时退回当前编成带偏移全量读取。"""
+    from hiro.produce import formation_menu
+
+    eligible = list(rows)
+    tried = False
+    original = None
+    picked: list[tuple[str, int]] = []
+
+    def choose(mode):
+        picked.clear()
+        choice = pick_empty_set(eligible, mode, arch)
+        if choice is not None:
+            picked.append(choice)
+        elif tried:
+            logging.getLogger(__name__).warning(
+                "记录中的空回忆编成均未通过现场核对，改用当前编成带偏移全量读取，不清空或改写编成"
+            )
+        return choice
+
+    while True:
+        picked.clear()
+        where: dict | None = formation_menu.open_picker(
+            formation_menu.tool_device(d),
+            "memory",
+            ready=lambda img: picker_open(picker.ocr(img)),
+            use_set=choose if sliced else None,
+        )
+        if where is None:
+            return None
+        if original is None:
+            original = where["mode"], where["set"]
+        if not sliced or where.get("empty") or not picked:
+            if where.get("used") is None and (where.get("mode"), where.get("set")) != original:
+                where.update(used_mode=where.get("mode"), used=where.get("set"))
+            where.update(mode=original[0], set=original[1])
+            return where
+        target = picked[0]
+        logging.getLogger(__name__).warning(
+            "候选空回忆编成 %s %s 号未通过现场全空核对，尝试下一个；不清空或改写编成", *target
+        )
+        if not picker.cancel():
+            raise RuntimeError("切换空编成前未能退出回忆选择页，保留现场")
+        eligible = [r for r in eligible if (r.get("mode"), r.get("set"), r.get("kind")) != (*target, "memory")]
+        tried = True
+
+
 def known_for_slice(store, key: str, *, empty: bool | None = True):
     """增量补扫用的「资料库里已有的」。下面几种都返回 None = 这一片全读：
     - 从没完整读过（终审 I3：没读完的片增量会读到已知就停、永远补不全）；
@@ -122,12 +169,19 @@ def known_for_slice(store, key: str, *, empty: bool | None = True):
 
     cov = store.slice_coverage().get(key) or {}
     stored_empty = bool((cov.get("context") or {}).get("empty"))
-    if (
-        not cov.get("full_at")
-        or not cov.get("complete")
-        or not stored_empty
-        or (empty is not None and empty != stored_empty)
-    ):
+    reason = (
+        "没有完整基线"
+        if not cov.get("full_at")
+        else "最近一次没有读完"
+        if not cov.get("complete")
+        else "旧基线从非空编成读取，含属性偏移"
+        if not stored_empty
+        else "本次编成上下文与基线不同"
+        if empty is not None and empty != stored_empty
+        else None
+    )
+    if reason:
+        logging.getLogger(__name__).info("回忆分片 %s：%s，本次全量读取", key, reason)
         return None
     return KnownSet(store.slice_entries(key))
 
@@ -239,6 +293,11 @@ def scan_slices(
                 logging.getLogger(__name__).warning("回忆片 %s：设筛选出错（%s），停止按片扫描", key, e)
                 break
             known = known_for(key)
+            logging.getLogger(__name__).info(
+                "回忆分片 %s：开始%s",
+                key,
+                "全量读取（建立完整基线）" if known is None else "增量补扫（连续 3 格已知后停止）",
+            )
             slice_out = out_dir / f"slice-{key.replace(':', '-')}.json"
             # 这一片开扫前的文件状态：出事时只认这次扫描写过的（同名旧文件不能当成这次读到的，CodeRabbit #255）
             before = slice_out.stat().st_mtime_ns if slice_out.exists() else None
@@ -372,20 +431,18 @@ def main():
     arch = unlocks.load()  # 开放档案（低等级账号设计 5.1）：没解锁模式的片不扫、不挑那里的空编成
     try:
         if args.from_home:
-            from hiro.produce import formation_menu
-
             rows = _formation_rows()
-            where = formation_menu.open_picker(
-                formation_menu.tool_device(d),
-                "memory",
-                ready=lambda img: picker_open(picker.ocr(img)),
-                # 按片扫才切到空编成（读回忆本身的属性）；整表扫照旧从当前编成进（#116 审查重要 5：不改缺省行为）
-                use_set=(lambda mode: pick_empty_set(rows, mode, arch)) if args.slices else None,
-            )
+            where = open_scan_picker(d, picker, rows, arch, sliced=bool(args.slices))
         ctx = None
         if where is not None:
             # 从哪个编成进去的：empty=True 时属性是回忆本身的；否则带着其余 3 格的常数偏移（设计 5.3 / D11）
             ctx = scan_context(where, rows)
+            logging.getLogger(__name__).info(
+                "回忆扫描上下文：%s %s 号，%s",
+                ctx["mode"],
+                ctx["formation_set"],
+                "现场已确认空编成，无其他回忆属性偏移" if ctx["empty"] else "非空编成，不能作为无偏移增量基线",
+            )
         if args.command == "explore":
             out = Path(f"reports/live/memory-explore/{stamp}")
             explore(picker, out)

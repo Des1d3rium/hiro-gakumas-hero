@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 ENGINES = ("auto", "vision", "rapidocr", "winocr", "ppocr5", "simd")
 _engine: str | None = None
+_OCR_LOCK = threading.RLock()
 
 
 def _vision_available() -> bool:
@@ -607,23 +609,24 @@ def ocr_boxes(
     弹窗标题条贴着画面底边，正文裁出空图，cv2.resize 报 !ssize.empty()，主循环崩溃）。"""
     if img is None or getattr(img, "size", 0) == 0 or min(img.shape[:2]) < 1:
         return []
-    eng = engine()
-    if eng == "simd":
-        from hiro.vision.simd_ocr import simd_engine
+    with _OCR_LOCK:
+        eng = engine()
+        if eng == "simd":
+            from hiro.vision.simd_ocr import simd_engine
 
-        return simd_engine().read(img, scale=scale)
-    h, w = img.shape[:2]
-    if scale != 1:
-        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    if eng == "vision":
-        if _vision_fail.get("child"):
-            return _vision_child_raw(img, w, h, languages)
-        return _vision_raw(img, w, h, languages)
-    if eng == "winocr":
-        return _win_raw(img, scale, languages)
-    if eng == "ppocr5":
-        return _pp_raw(img, scale, languages)
-    return _rapid_raw(img, scale, languages)
+            return simd_engine().read(img, scale=scale)
+        h, w = img.shape[:2]
+        if scale != 1:
+            img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        if eng == "vision":
+            if _vision_fail.get("child"):
+                return _vision_child_raw(img, w, h, languages)
+            return _vision_raw(img, w, h, languages)
+        if eng == "winocr":
+            return _win_raw(img, scale, languages)
+        if eng == "ppocr5":
+            return _pp_raw(img, scale, languages)
+        return _rapid_raw(img, scale, languages)
 
 
 def ocr(img: MatLike, *, scale: float = 3.0, languages=("ja-JP", "en-US")) -> list[tuple[str, float]]:
@@ -634,10 +637,11 @@ def ocr_line(img: MatLike, *, scale: float = 3.0, languages=("ja-JP", "en-US")) 
     """已知只有一行字的框（比如 HUD 上固定位置的数字）：SIMD 后端跳过文字检测、只跑识别。"""
     if img is None or not img.size:
         return ""
-    if engine() == "simd":
-        from hiro.vision.simd_ocr import simd_engine
+    with _OCR_LOCK:
+        if engine() == "simd":
+            from hiro.vision.simd_ocr import simd_engine
 
-        return "".join(t for t, _, _ in simd_engine().read(img, scale=scale, only_rec=True))
+            return "".join(t for t, _, _ in simd_engine().read(img, scale=scale, only_rec=True))
     return "".join(t for t, _ in ocr(img, scale=scale, languages=languages))
 
 

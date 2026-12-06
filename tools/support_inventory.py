@@ -94,7 +94,7 @@ def aggregate_list(screens: list[dict]) -> dict:
     return {"cards": cards, "unknown": unknown, "screens": len(screens)}
 
 
-def list_scan(_status: dict | None = None) -> list[dict]:
+def list_scan(_status: dict | None = None, *, batched: bool = False) -> list[dict]:
     """实机：「選択」列表从顶部滚到底（连续两屏没有新卡 = 到底），最后点キャンセル。"""
     from hiro.tool_device import LIST_HOLD_S, open_tool_device
     from hiro.vision.support_screens import read_support_list
@@ -104,6 +104,8 @@ def list_scan(_status: dict | None = None) -> list[dict]:
     d = open_tool_device()
     screens, seen = [], set()
     try:
+        if batched:
+            return _list_batched(d, _status=_status)
 
         def read():
             """读一屏；读出来缺「キャンセル」按钮（文字识别那一帧读空，比如 Vision 刚坏、正在换 RapidOCR）就重截重读几次。
@@ -152,6 +154,68 @@ def _close_device(d) -> None:
     close = getattr(d, "close", None)
     if callable(close):
         close()
+
+
+def _list_batched(d, *, _status: dict | None = None) -> list[dict]:
+    from hiro.produce.ops import roi_diff
+    from hiro.produce.scan_pipeline import ScanQueue
+    from hiro.tool_device import LIST_HOLD_S
+    from hiro.vision.support_screens import LIST_BOTTOM, LIST_TOP, support_list_cards, support_list_meta
+
+    grid_roi = (42, LIST_TOP, 636, LIST_BOTTOM - LIST_TOP)
+    entries = []
+
+    def capture():
+        for _ in range(CONTROL_RETRIES + 1):
+            img = d.screenshot()
+            meta = support_list_meta(img)
+            if meta:
+                return img, meta
+            time.sleep(0.4)
+        return None, None
+
+    img, meta = capture()
+    if img is None or meta is None:
+        print("停下：不在支援卡「選択」列表", flush=True)
+        return []
+    with ScanQueue() as queue:
+        prev_img, prev_keys = None, None
+        repeats = 0
+        for n in range(LIST_MAX_SCREENS):
+            still = prev_img is not None and roi_diff(prev_img, img, grid_roi, pad=0) < 2.0
+            if still:
+                repeats += 1
+                if repeats >= 2:
+                    break
+            job = None if still else queue.submit(support_list_cards, img)
+            # 识别当前屏时先做下一次滑动；上限是采集屏数，最后一屏不再滑出范围。
+            if n + 1 < LIST_MAX_SCREENS:
+                d.swipe(*LIST_SWIPE, duration=1.0, hold=LIST_HOLD_S)
+                time.sleep(LIST_SETTLE)
+            if job is not None:
+                cards = job.result()
+                # SSR 闪光能改变卡面像素。位置和卡 ID 都一致才算同屏；有没认出的卡时不凭读数停。
+                keys = [(c["col"], c["row_y"], c["support_card_id"]) for c in cards if not c["partial"]]
+                repeats = repeats + 1 if keys and all(key[-1] for key in keys) and keys == prev_keys else 0
+                prev_keys = keys
+                # 同屏的后一次识别仍可能补上等级或突破，留给 aggregate_list 合并。
+                entries.append({**meta, "cards": cards})
+                print(f"支援卡扫描：已采集第 {len(entries)} 屏", flush=True)
+            prev_img = img
+            if repeats >= 2 or n + 1 == LIST_MAX_SCREENS:
+                break
+            img, meta = capture()
+            if img is None or meta is None:
+                break
+    if meta is not None:
+        _, meta = capture()  # 滑动或等待识别后，不能用旧帧决定要点キャンセル
+    if meta is not None and (meta.get("controls") or {}).get("cancel"):
+        d.tap(*meta["controls"]["cancel"])
+        if _status is not None:
+            _status["completed"] = True
+    else:
+        print("停下：读不到キャンセル，保留当前画面", flush=True)
+    return entries
 
 
 def offline(paths: list[str]) -> list[dict]:
@@ -213,6 +277,7 @@ def main() -> None:
     from contextlib import nullcontext
 
     from hiro.devices.scrcpy_session import is_scrcpy_device, scrcpy_session
+    from hiro.produce.scan_pipeline import enabled
 
     completed = False
     scope = nullcontext() if (a.offline or a.list_offline) else scrcpy_session(preserve_if=lambda: not completed)
@@ -238,7 +303,7 @@ def main() -> None:
                     finally:
                         _close_device(d_pick)
                 screens = (
-                    list_scan(_status=list_status)
+                    list_scan(_status=list_status, batched=enabled())
                     if a.list
                     else [r for p in a.list_offline if (r := read_support_list(_load(p))) is not None]
                 )

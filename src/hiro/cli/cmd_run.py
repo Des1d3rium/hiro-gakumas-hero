@@ -54,6 +54,7 @@ PARAMS = (
     "prepare_note",
     "prepare_what",
     "overwrite",
+    "full",
 )
 
 
@@ -801,6 +802,7 @@ def _first_reason(out: str) -> str:
     "会动游戏，第一次返回待确认，用户同意后才开始。",
     args=(
         Arg("kind", "任务种类", choices=tuple(KINDS)),
+        Arg("--full", "scan-memories：全量建立回忆基线，不使用已知记录提前停止", type="bool"),
         Arg(
             "--command",
             "hif / hajime / nia：new 新开 / resume 接着打游戏里进行中的培育（上一个任务停了、出错了也用它续；别新开，会碰「破棄」）",

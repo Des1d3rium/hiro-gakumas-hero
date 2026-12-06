@@ -145,6 +145,10 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
     """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。
     on_list(img) -> bool：每次点击前核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
     继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
+    from hiro.produce.scan_pipeline import enabled
+
+    if enabled() and on_list is not None:
+        return _scan_batched(shoot, tap, swipe, ocr, sleep, max_screens, on_list)
     seen: dict[tuple[str, str], dict] = {}
     idle, complete = 0, False
     master: list = []  # 进度日志补稀有度用：第一次要时才读主数据
@@ -211,6 +215,71 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
                 complete = True
                 break
     check()  # 点「<<」前：滑动中离开一览会被当成滑不动 = 到底，这里拦下，不盲点 BACK、不报完整
+    tap(*BACK)
+    sleep(1.0)
+    return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": complete, "idols": list(seen.values())}
+
+
+def _scan_batched(shoot, tap, swipe, ocr, sleep, max_screens, on_list):
+    from hiro.produce.scan_pipeline import ScanQueue
+
+    seen: dict[tuple[str, str], dict] = {}
+    futures = []
+
+    queue: ScanQueue | None = None
+
+    def collect(*, allow_cancelled: bool = False) -> int:
+        added = 0
+        while futures and futures[0].done():
+            fut = futures.pop(0)
+            if allow_cancelled and fut.cancelled():
+                continue
+            head = fut.result()
+            if head and card_key(head) not in seen:
+                seen[card_key(head)] = head
+                added += 1
+        return added
+
+    def check(img=None):
+        frame = shoot() if img is None else img
+        if not on_list(frame):
+            if queue is not None:
+                queue.close(cancel_pending=True)
+                collect(allow_cancelled=True)
+            raise ListLost({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "complete": False, "idols": list(seen.values())})  # fmt: skip
+        return frame
+
+    complete = False
+    with ScanQueue() as q:
+        queue = q
+        for n in range(max_screens):
+            for y in ROW_Y:
+                for x in COL_X:
+                    check()
+                    tap(x, y)
+                    sleep(0.8)
+                    img = check()
+                    futures.append(queue.submit(lambda im: read_header(ocr(im)), img))
+                    collect()
+            logger.info("偶像卡：第 %d 屏采集完成（已认出 %d 张）", n + 1, len(seen))
+            before = _grid(check())
+            for _ in range(SWIPE_RETRIES + 1):
+                check()
+                swipe(*SWIPE)
+                sleep(1.2)
+                after = check()
+                if _moved(before, _grid(after)):
+                    break
+            else:
+                complete = True
+                break
+
+    for future in futures:
+        head = future.result()
+        if head and card_key(head) not in seen:
+            seen[card_key(head)] = head
+    check()
     tap(*BACK)
     sleep(1.0)
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": complete, "idols": list(seen.values())}

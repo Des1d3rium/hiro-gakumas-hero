@@ -649,12 +649,13 @@ class Menu:
 
 
 # ---------------------------------------------------------------- 写入 + 回读
-def _settle_icons(dev: Device, tries: int = 12):
+def _settle_icons(dev: Device, tries: int = 12, *, read_icons=None):
     """回忆大图标读数稳定才算（翻编号 / 決定 后有动画）：认出了卡的连续两次一样；一份都没认出的要多读几次
     （formation_writer.settle_reads，11-29 审查：两帧都认不出也算稳定，4 份回忆全部重写）。"""
     from hiro.produce.formation_writer import settle_reads
 
-    return settle_reads(lambda: read_memory_icons(dev.shoot()),
+    read = read_memory_icons if read_icons is None else read_icons
+    return settle_reads(lambda: read(dev.shoot()),
                         lambda reads: [r.get("card") if r.get("known") else None for r in reads],
                         tries=tries, gap=WAIT_GAP, sleep=dev.sleep) or []  # fmt: skip
 
