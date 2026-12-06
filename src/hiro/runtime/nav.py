@@ -85,6 +85,12 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
             return None
         if (xy := _login_bonus_step(f)) is not None:
             rt.device.tap(*xy)
+            return None
+        # N257（12-07 01:55 Windows 第 37 张）：过 0 点后游戏放了偶像生日剧情（底栏 SKIP / ログ / AUTO / 早送り），回首页只认首页按钮 / ✕，
+        # 60 秒一下没点就「回首页没完成」停。剧情底栏的 SKIP 照主循环点（scenes.commu_skip：点之前重截核对底栏；未读剧情确认框按 HIRO_UNREAD_STORY）
+        from hiro.runtime import scenes
+
+        scenes.commu_skip(rt, f)
         return None
 
     for _ in range(2):
