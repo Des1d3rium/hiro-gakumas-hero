@@ -4989,6 +4989,23 @@ def lean_deletable(card_id: str | None) -> bool:
     return bool(card_id) and cull_tier(card_id) <= 2
 
 
+def _idol_label(idol_card_id: str) -> str:
+    """偶像卡编号 → 「【卡名】偶像名」（主数据）；查不到时原样给编号。N261（12-07 Mac N.I.A 花海咲季）：没有对应的偶像档案时
+    「偶像」一节只写编号 i_card-hski-3-006，提示词开头又是「你是数字小广（篠澤広）」，LLM 理由写成「这局是集中流的篠澤広」。"""
+    from hiro.state.context import catalog
+
+    cid = idol_card_id.replace("i_card-skin-", "i_card-")
+    try:
+        row = catalog().one("IdolCard", cid) or {}
+        ch = (catalog().one("Character", row["characterId"]) or {}) if row.get("characterId") else {}
+    except Exception:  # noqa: BLE001  主数据没有这张卡 / 没构建：退回编号
+        return idol_card_id
+    who = f"{ch.get('lastName') or ''}{ch.get('firstName') or ''}"
+    if not who:
+        return idol_card_id
+    return f"【{row['name']}】{who}" if row.get("name") else who
+
+
 def _idol_section(idol_card_id: str | None, profile: IdolProfile | None, mode_id: str | None = None) -> str:
     """初 / N.I.A 提示词里的「偶像」一节：按偶像卡的流派写（协调 11-19 多偶像）。广照原来的说法；别的偶像写拿手 buff 和冲突的 buff，
     社区依据只有流派优先表（いおん）和 g8-NIAM 的循环件，没有更细的就写「暂无」。"""
@@ -5013,7 +5030,7 @@ def _idol_section(idol_card_id: str | None, profile: IdolProfile | None, mode_id
     name = (
         profile.name
         if profile is not None and profile.idol_id == (idol_card_id or "").replace("i_card-skin-", "i_card-")
-        else (idol_card_id or "未知")
+        else _idol_label(idol_card_id)
     )
     if buff is None:  # 主数据查不到这张卡的流派：不编「主打 None」
         return (

@@ -121,3 +121,21 @@ def test_report_reads_whole_chain_for_resume_job(tmp_path, monkeypatch):
     assert report.trace_base("20261126-101734-38e8") == "20261126-074414-4f81"
     assert report.trace_base("20261126-074414-4f81") == "20261126-074414-4f81"
     assert report.trace_base("20261126-000000-dead") == "20261126-000000-dead"
+
+
+@pytest.mark.master
+def test_idol_section_names_idol_without_profile():
+    """N261（12-07 Mac N.I.A）：没有对应偶像档案时「偶像」一节原来只写编号，LLM 理由写成「集中流的篠澤広」。"""
+    from hiro.brain.deciders import _idol_section
+
+    text = _idol_section("i_card-hski-3-006", None, "produce-004")
+    assert (
+        "【古今東西ちょちょいのちょい】花海咲季" in text and "i_card-hski-3-006：" not in text and "篠澤広" not in text
+    )
+
+
+def test_hajime_nia_prompt_persona_is_not_the_idol():
+    from hiro.brain.llm import load_prompt
+
+    head = load_prompt("hajime_nia_choice.md").split("\n\n", 2)[:2]
+    assert "篠澤広" not in head[0] and "不代表这局培育的偶像" in head[1]
