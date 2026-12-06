@@ -288,7 +288,22 @@ class CodexCLI:
         self.timeout = timeout
         self.binary = binary or find_codex()
 
+    RETRIES = 1  # 进程失败 / 没回复时再试几次
+
     def _run(self, prompt: str, image_jpeg: bytes | None = None) -> LLMResult:
+        """调一次 codex exec；进程失败（退出码非 0）或没有回复时自动再试一次（12-04 千奈本战第一次调用：刷新模型列表超时，
+        Codex 退回 ChatGPT 账号用不了的默认模型，exit 1，这一步只好按模板兜底）。超时不重试（已经等满 timeout），找不到 codex 也不重试。"""
+        r = self._run_once(prompt, image_jpeg)
+        for _ in range(self.RETRIES):
+            if not (r.error or "").startswith("exit "):
+                break
+            logger.warning("Codex 调用失败（%s），再试一次", (r.error or "").split(":", 1)[0][:12])
+            again = self._run_once(prompt, image_jpeg)
+            again.seconds += r.seconds
+            r = again
+        return r
+
+    def _run_once(self, prompt: str, image_jpeg: bytes | None = None) -> LLMResult:
         import tempfile
 
         if not self.binary:

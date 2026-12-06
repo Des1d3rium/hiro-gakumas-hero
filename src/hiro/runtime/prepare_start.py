@@ -168,6 +168,46 @@ def _flag(argv: list[str], name: str) -> str | None:
     return None
 
 
+MODE_NAMES = {"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}
+LEVEL_NAMES = {"regular": "REGULAR", "pro": "PRO", "master": "MASTER", "legend": "LEGEND"}
+
+
+RECHECK_ENV = "HIRO_RECHECK_DIFFICULTY"
+
+
+def difficulty_locked(mode: str, inner: list[str]) -> str | None:
+    """N235：账号开放档案里这个模式的这一档难度记着「没解放」（choose_difficulty 撞到锁、见到「解放」字样时记的）
+    就返回停下的原因，写编成之前就停。档案没记 / 记的是开放 / 读不到都不挡（unknown 照常跑，撞到了再记）。
+    出口：记录超过 idol_locks.TTL_DAYS 天自动不拦；没有 checked_at 的旧记录按已过期（宁可多点一次，不永久拦）；
+    HIRO_RECHECK_DIFFICULTY=1 跳过这道检查，让 choose_difficulty 点一次并回写 open / locked。
+    只有这个开关管难度锁，HIRO_IGNORE_IDOL_LOCKS 只管偶像卡锁。"""
+    import time
+
+    from hiro.state import idol_locks, unlocks
+
+    if os.environ.get(RECHECK_ENV) == "1":
+        return None
+    level = _flag(inner, "--difficulty")
+    if not level:
+        return None
+    feature = f"features.difficulty.{mode}.{level}"
+    arch = unlocks.load()
+    if unlocks.state_of(arch, feature) != unlocks.LOCKED:
+        return None
+    at = unlocks.checked_at_of(arch, feature)
+    age = None if at is None else time.time() - at
+    if age is None or age >= idol_locks.TTL_DAYS * 86400:
+        return None
+    hint = unlocks.hint_of(arch, feature)
+    name = f"{MODE_NAMES.get(mode, mode)} {LEVEL_NAMES.get(level, level)}"
+    logger.warning("开放档案：%s 记着没解放（%s），写编成之前就停", feature, hint or "没有原文")
+    return (
+        f"{name} 在这个账号里还没解放"
+        + (f"（{hint}）" if hint else "")
+        + f"：换一档难度；已经在游戏里解放的话，设环境变量 {RECHECK_ENV}=1 重试，或等 {idol_locks.TTL_DAYS} 天后自动重新检查"
+    )
+
+
 def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
     """N197：这张偶像卡最近在这个模式里认出锁着（opening.step1 记的）就返回停下的原因，写编成之前就停。"""
     import time
@@ -230,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
     if why := locked_reason(opts.mode, inner):
+        return _stop(why, 7)
+    if why := difficulty_locked(opts.mode, inner):
         return _stop(why, 7)
 
     from hiro.brain import formation_plan as fp

@@ -383,3 +383,48 @@ def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
     assert ns.inherit_next_exam(out2, "20261206-072743-5b3a-r2") is None
     assert ns.inherit_next_exam(job("x1"), None) is None
     assert ns.inherit_next_exam(job("x2"), "20990101-000000-zzzz-r1") is None
+
+
+def test_choose_difficulty_records_lock_and_open(monkeypatch):
+    """N235（12-06 Mac 账号 3 N.I.A MASTER）：撞到难度锁时记进账号开放档案（带原文），点进第 1 步时记开放。"""
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    page = frame({}, _texts(("プロ", 180, 876), ("マスター", 540, 876)))
+    toast = frame({}, _texts(("N.I.A PROを1回クリアで解放", 360, 627), ("プロ", 180, 876), ("マスター", 540, 876)))
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [toast if len(taps) == 1 else page])
+    with pytest.raises(ResumeBlocked, match="还没解放"):
+        ns.choose_difficulty(rt, "master")
+    assert rec == [("features.difficulty.nia.master", unlocks.LOCKED, "N.I.APROを1回クリアで解放")]  # 原文去空格
+
+    rec.clear()
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [frame({"Produce.TextStepIndicator1": (93, 49)})])
+    ns.choose_difficulty(rt, "pro")
+    assert rec == [("features.difficulty.nia.pro", unlocks.OPEN, None)]
+
+
+def test_choose_difficulty_without_hint_does_not_record_lock(monkeypatch):
+    """没见到「解放」字样（多半只是点偏了）：只停，不往档案记 locked（否则没有出口永久拦）。"""
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    page = frame({}, _texts(("プロ", 180, 876), ("マスター", 540, 876)))
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [page])
+    with pytest.raises(ResumeBlocked, match="还没解放"):
+        ns.choose_difficulty(rt, "master")
+    assert rec == []
+
+
+def test_hajime_difficulty_records_under_hajime(monkeypatch):
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    page = frame({}, _texts(("レギュラー", 228, 881), ("プロ", 494, 881)))
+    toast = frame({}, _texts(("初星課題40達成で解放", 360, 627), ("レギュラー", 228, 881), ("プロ", 494, 881)))
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: [toast if len(taps) == 1 else page])
+    with pytest.raises(ResumeBlocked):
+        ns.choose_difficulty(rt, "pro", mode="hajime")
+    assert rec and rec[0][:2] == ("features.difficulty.hajime.pro", unlocks.LOCKED)

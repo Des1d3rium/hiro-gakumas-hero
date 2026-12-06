@@ -1082,3 +1082,41 @@ def test_frozen_screen_with_quick_beats_still_trips_watchdog():
         for _ in range(40):
             rt.step()
             clock.now += 10
+
+
+RELINK = {"kind": "other", "title": "確認", "danger": False, "y": 950}
+
+
+def test_login_lost_relink_dialog_stops_with_instructions():
+    """N240（12-06 Mac 重启后账号 3）：标题页「確認：機種変更をした場合は、データ連携をしてアプリの再起動を…」，点開始就弹。
+    原来没处理器、LLM 兜底点两次「閉じる」后停，只说 DIALOG 认不出；现在停下写清要做データ連携，不点任何按钮。"""
+    rt, _ = runtime([frame([T("確認", 120, 950), T("機種変更をした場合は、", 300, 1010),
+                            T("データ連携をしてアプリの再起動をお願いします。", 360, 1045),
+                            T("閉じる", 225, 1163), T("お問い合わせ", 520, 1163)], RELINK)])  # fmt: skip
+    with pytest.raises(ResumeBlocked, match=r"登录失效.*データ連携"):
+        interrupts.check(rt.screen.shot(), rt)
+    assert rt.raw_device.taps == []
+    # 只有标题页的「データ連携」按钮（没有「機種変更」）：不停
+    rt, _ = runtime([frame([T("データ連携", 95, 119), T("確認", 120, 950), T("何かのお知らせ", 360, 1010)], RELINK)])
+    assert interrupts.stop_notice(rt.screen.shot(), rt) is None
+
+
+def test_login_lost_relink_dialog_real_frame():
+    import os
+    from pathlib import Path
+
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "dialogs"
+        / "title-relink-needed-acct3-20261206.jpg"
+    )
+    if not p.exists():
+        pytest.skip("需要实机截图 dialogs/title-relink-needed-acct3-20261206.jpg")
+    f = Frame(cv2.imread(str(p)), 0.0)
+    assert f.has_dialog
+    with pytest.raises(ResumeBlocked, match="登录失效"):
+        interrupts.stop_notice(f, None)

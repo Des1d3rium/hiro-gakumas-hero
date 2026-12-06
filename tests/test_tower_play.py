@@ -94,6 +94,17 @@ def test_formation_change_stops(tmp_path, monkeypatch):
         p.on_formation(_rt()[0], None, NS(fields={"layer": 15, "challenge": [381, 1091], "page": 1}))
 
 
+def test_empty_formation_stops_with_hint(tmp_path):
+    """N228：编成为空时不点挑戦する / おまかせ，停下并告诉用户先在游戏里编好回忆。"""
+    p = _play(tmp_path)
+    rt, taps = _rt()
+    with pytest.raises(ResumeBlocked, match=r"第 1 层的编成是空的.*先在游戏里给这条路线编好回忆"):
+        p.on_formation(
+            rt, None, NS(fields={"empty": True, "layer": 1, "challenge": [380, 1088], "omakase": [641, 1089]})
+        )
+    assert taps == []
+
+
 def test_result_retry_until_three_stars_then_stop_after_one_layer(tmp_path):
     p = _play(tmp_path)
     p.layer = 15
