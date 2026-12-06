@@ -192,6 +192,9 @@ def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
         return None
     src = max(found, key=lambda p: p.stat().st_mtime)
     shutil.move(src, dst)  # 移动：已消费的旧选档不会在之后的续跑里被带回
+    for p in found:  # 同一局里更旧的记录也清掉，之后的续跑不会再拿到过期的选档（别的局的不动）
+        if p != src:
+            p.unlink(missing_ok=True)
     logger.info("续跑：从上一段 %s 接上选档记录 %s", src.parent.parent.name, dst.read_text(encoding="utf-8").strip())
     return src
 
@@ -467,6 +470,14 @@ def nia_core(scenario_mode: str):
                     self.next_exam_file.unlink()
                 except (OSError, ValueError) as e:
                     logger.warning("N.I.A：读下一场考试的场次失败：%s", e)
+            # 续跑进了还没打完的考试、选档记录已被前一段消费掉（A→B→C 两次交接）：从 trace 恢复带档位的完整标签
+            if (
+                self.nia_stage is None
+                and self.nia_audition_number is None
+                and (cont := self._unfinished_exam_label_from_trace()) is not None
+            ):
+                logger.info("N.I.A：续跑进未结束的考试，沿用 trace 里的标签 %s", cont)
+                return cont
             label = f"nia-{self.nia_stage}" if self.nia_stage else STAGES[min(n, len(STAGES) - 1)]
             self.nia_stage = None
             if self.nia_audition_number is not None:
@@ -615,6 +626,37 @@ def nia_core(scenario_mode: str):
                 except OSError:
                     continue
             return last
+
+        def _unfinished_exam_label_from_trace(self) -> str | None:
+            """本局各 trace 段最后一步还停在考试页（HIF_EXAM）、且状态里是一场带 #audition-N 的 N.I.A 考试：返回这一场的完整标签。
+            最后一步已经是结果页等别的页面（这场考完了）、或标签不带档位：返回 None（不复用，已结束考试的选档不带到后面的场次）。"""
+            last_page, last_label = None, None
+            try:
+                dirs = self._prior_trace_dirs()
+            except Exception:  # noqa: BLE001  没有 trace（测试替身）
+                return None
+            for d in dirs:
+                try:
+                    with (d / "steps.jsonl").open(encoding="utf-8") as f:
+                        for line in f:
+                            try:
+                                step = json.loads(line)
+                            except ValueError:
+                                continue
+                            last_page = ((step.get("observation") or {}).get("page") or {}).get("name") or last_page
+                            es = (step.get("state") or {}).get("exam_session")
+                            if es is not None:
+                                last_label = es.get("label") or last_label
+                except OSError:
+                    continue
+            if (
+                last_page == "HIF_EXAM"
+                and last_label
+                and "#audition-" in str(last_label)
+                and str(last_label).startswith("nia-")
+            ):
+                return str(last_label)
+            return None
 
         def _result_label(self) -> tuple[str, str]:
             """主循环落在试镜结果页时这是哪一场：(标签, 依据)。依次：①本进程里点了再挑戦、没确认重开时记下的这一场；②本进程上一场考试

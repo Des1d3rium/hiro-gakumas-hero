@@ -378,6 +378,9 @@ def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
     out2 = job("20261206-080000-cccc", trace="20261206-072743-5b3a-r2")
     ns.inherit_next_exam(out2, "20261206-072743-5b3a-r2")
     assert json.loads((out2 / "next-exam.json").read_text(encoding="utf-8"))["stage"] == "mid2"
+    # 别的局的记录保留（同局更旧的清理见 test_inherit_next_exam_drops_older_records_of_same_run_only）
+    assert not (jobs / "20261206-075500-bbbb" / "frames" / "next-exam.json").exists()
+    assert (jobs / "20261206-070000-aaaa" / "frames" / "next-exam.json").exists()
 
     # 已经有了 / 没 trace / 找不到同一局：不动
     assert ns.inherit_next_exam(out2, "20261206-072743-5b3a-r2") is None
@@ -465,3 +468,99 @@ def test_hajime_difficulty_records_under_hajime(monkeypatch):
     with pytest.raises(ResumeBlocked):
         ns.choose_difficulty(rt, "pro", mode="hajime")
     assert rec and rec[0][:2] == ("features.difficulty.hajime.pro", unlocks.LOCKED)
+
+
+def test_inherit_next_exam_drops_older_records_of_same_run_only(tmp_path):
+    """同一局里除了最新的那份，更旧的 next-exam.json 也要删（否则之后的续跑还会拿到过期的选档）；别的局的不动；目标已存在时什么都不做。"""
+    import os
+
+    jobs = tmp_path / "jobs"
+
+    def job(jid, trace=None, nx=None, mtime=None):
+        d = jobs / jid / "frames"
+        d.mkdir(parents=True)
+        (jobs / jid / "job.json").write_text(
+            json.dumps({"params": {"trace": trace} if trace else {}}), encoding="utf-8"
+        )
+        if nx is not None:
+            p = d / "next-exam.json"
+            p.write_text(json.dumps(nx), encoding="utf-8")
+            os.utime(p, (mtime, mtime))
+        return d
+
+    old = job("20261206-072743-5b3a", nx={"stage": "mid1", "audition_number": 1}, mtime=1000)
+    mid = job(
+        "20261206-074000-aaaa", trace="20261206-072743-5b3a-r1", nx={"stage": "mid2", "audition_number": 2}, mtime=2000
+    )
+    other = job("20261206-070000-cccc", nx={"stage": "final", "audition_number": 5}, mtime=3000)  # 别的局
+    out = job("20261206-080000-dddd", trace="20261206-072743-5b3a-r2")
+    ns.inherit_next_exam(out, "20261206-072743-5b3a-r2")
+    assert json.loads((out / "next-exam.json").read_text(encoding="utf-8"))["stage"] == "mid2"
+    assert not (old / "next-exam.json").exists() and not (mid / "next-exam.json").exists()
+    assert (other / "next-exam.json").exists()
+
+    # 目标已存在：什么都不做（同局的旧记录也不删）
+    keep = job("20261206-072743-b5b5", nx={"stage": "mid1", "audition_number": 1}, mtime=1000)
+    out2 = job(
+        "20261206-090000-eeee", trace="20261206-072743-b5b5-r1", nx={"stage": "mid2", "audition_number": 2}, mtime=1500
+    )
+    assert ns.inherit_next_exam(out2, "20261206-072743-b5b5-r1") is None
+    assert (keep / "next-exam.json").exists()
+
+
+def test_resume_mid_exam_after_two_handoffs_keeps_audition_label(tmp_path):
+    """A 留档 → B 继承 → B 进考试（_battle_label 消费并删掉记录）→ B 在考试中停机 → C 续跑：A、B 都没有记录，
+    C 进未结束的考试时标签仍要带 #audition-N（从 trace 恢复）；已结束的考试不被后面的场次复用。"""
+    import json as _json
+    from types import SimpleNamespace as NS
+
+    jobs = tmp_path / "jobs"
+    traces = tmp_path / "traces"
+
+    def job(jid, trace=None, nx=None):
+        d = jobs / jid / "frames"
+        d.mkdir(parents=True)
+        (jobs / jid / "job.json").write_text(
+            json.dumps({"params": {"trace": trace} if trace else {}}), encoding="utf-8"
+        )
+        if nx is not None:
+            (d / "next-exam.json").write_text(json.dumps(nx), encoding="utf-8")
+        return d
+
+    def core_for(out, trace_name):
+        cls = ns.nia_core("produce-004")
+        core = cls.__new__(cls)
+        tdir = traces / trace_name
+        tdir.mkdir(parents=True, exist_ok=True)
+        core.s = NS(trace=NS(dir=str(tdir)), state=NS(exam_session=NS(label=None)))
+        core.exam_count = 0
+        core.nia_stage = core.nia_audition_number = None
+        core.next_exam_file = out / "next-exam.json"
+        return core, tdir
+
+    job("20261206-072743-5b3a", nx={"stage": "mid1", "audition_number": 3})
+    b = job("20261206-074457-de3e", trace="20261206-072743-5b3a-r1")
+    assert ns.inherit_next_exam(b, "20261206-072743-5b3a-r1") is not None
+    core_b, tdir_b = core_for(b, "20261206-072743-5b3a-r1")
+    label = core_b._battle_label(None)  # B 进考试：正常消费移入的记录
+    assert label == "nia-mid1#audition-3" and not (b / "next-exam.json").exists()
+    # B 在考试里停机：trace 最后一步还在考试页，标签带档位
+    (tdir_b / "steps.jsonl").write_text(
+        _json.dumps({"observation": {"page": {"name": "HIF_EXAM"}}, "state": {"exam_session": {"label": label}}})
+        + "\n",
+        encoding="utf-8",
+    )
+    c = job("20261206-080000-cccc", trace="20261206-072743-5b3a-r2")
+    ns.inherit_next_exam(c, "20261206-072743-5b3a-r2")
+    core_c, _ = core_for(c, "20261206-072743-5b3a-r2")
+    assert core_c._battle_label(None) == "nia-mid1#audition-3"
+
+    # 上一场已经结束（trace 最后一步是结果页）：不复用，按已考场数推
+    (tdir_b / "steps.jsonl").write_text(
+        _json.dumps({"observation": {"page": {"name": "HIF_EXAM"}}, "state": {"exam_session": {"label": label}}}) + "\n"
+        + _json.dumps({"observation": {"page": {"name": "HIF_EXAM_RESULT"}}, "state": {"exam_session": {"label": label}}}) + "\n",
+        encoding="utf-8",
+    )  # fmt: skip
+    d = job("20261206-090000-dddd", trace="20261206-072743-5b3a-r3")
+    core_d, _ = core_for(d, "20261206-072743-5b3a-r3")
+    assert core_d._battle_label(None) == "nia-mid1"
