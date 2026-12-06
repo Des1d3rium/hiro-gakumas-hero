@@ -43,9 +43,9 @@ type Settings struct {
 	AssistantOff bool `json:"assistant_off,omitempty"`
 	// ErrorShotsToModelOff：关掉「出错分析附截图」（缺省附：出错画面作为图片交给模型，设计 2026-12-04「看截图」）。
 	ErrorShotsToModelOff bool `json:"error_shots_to_model_off,omitempty"`
-	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
+	// CloseGameAfter：任务正常完成后自动关游戏（出错 / 暂停 / 中断保留现场）（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
-	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
+	// CloseSelfAfter：任务正常完成后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`
 	// OpenIn：打开时进哪种界面："chat" = 问 AI，其余 = 页面（首页，缺省；11-26 用户定）
 	OpenIn string `json:"open_in,omitempty"`
@@ -249,11 +249,14 @@ func (s *S) Plugin() *plugin.Plugin {
 			{Label: "存储空间", Icon: kit.IcDisk, Route: "storage"},
 			{Label: "设置", Icon: kit.IcSliders, Route: ""},
 		},
-		Tools:        []string{"doctor"},
-		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
-		Footer:       func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
-		Checks:       func(h plugin.Host) []plugin.Check { return s.checks(h) },
-		OnJobEnd:     func(h plugin.Host, id string, v *plugin.JobView) { s.closeGameAfter(h, v) },
+		Tools:  []string{"doctor"},
+		Panel:  func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
+		Footer: func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
+		Checks: func(h plugin.Host) []plugin.Check { return s.checks(h) },
+		OnJobEnd: func(h plugin.Host, id string, v *plugin.JobView) {
+			s.closeGameAfter(h, v)
+			s.reprobeAfterJob(h, v)
+		},
 		ContextTitle: "游戏",
 		Context:      func(context.Context, plugin.Host) string { return s.deviceContext() },
 	}
@@ -397,13 +400,13 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		ui.Row(c).Key("close-game-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &closeOn)
 			ui.Text(c, "跑完关游戏").FontSize(kit.FNote).TextColor(kit.Ink2)
-		}).Tooltip("任务结束（完成或出错）后自动关闭游戏；下次启动前需手动打开游戏")
+		}).Tooltip("任务正常完成后自动关闭游戏；出错、暂停、停止或中断时保留现场")
 	}
 	if s.d.Quit != nil {
 		ui.Row(c).Key("close-self-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &selfOn)
 			ui.Text(c, "跑完关助手").FontSize(kit.FNote).TextColor(kit.Ink2)
-		}).Tooltip("任务结束（完成或出错）后自动关闭助手（手动停止时不关闭）")
+		}).Tooltip("任务正常完成后自动关闭助手（出错、暂停或停止时不关闭）")
 	}
 	if closeOn != st.CloseGameAfter || selfOn != st.CloseSelfAfter {
 		st.CloseGameAfter, st.CloseSelfAfter = closeOn, selfOn
@@ -478,6 +481,35 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 	return []plugin.Check{game, model}
 }
 
+// reprobeAfterJob：N234（12-06 Mac）任务开始前试连失败过（比如那时游戏被命令行任务占着），之后任务都正常连上了游戏，
+// 首页和对话顶上却一直挂着「刚检测过，还是没连上：…PlayCover 里要打开 maaTools 开关」——没有任何地方会再试连。
+// 任务结束（完成 / 出错）时状态还是「没连上」就隔 closeWait 再试连一次（那时「全部开始」的下一项已经开了就不试，Probe 自己会跳过）。
+// 「跑完关游戏」开着时不试：closeGameAfter 会把状态改成「游戏已关闭」。
+func (s *S) reprobeAfterJob(h plugin.Host, v *plugin.JobView) {
+	if v == nil || (v.State != "done" && v.State != "failed") {
+		return
+	}
+	if st := s.d.Settings(); st.CloseGameAfter && CloseGameSupported {
+		return
+	}
+	stale := func() bool {
+		s.devMu.Lock()
+		defer s.devMu.Unlock()
+		return s.deviceOK != nil && !*s.deviceOK
+	}
+	if !stale() {
+		return
+	}
+	h.Go(func() func() {
+		time.Sleep(closeWait)
+		return func() {
+			if stale() {
+				s.Probe(h)
+			}
+		}
+	})
+}
+
 // CloseGameSupported 是这个平台能不能自动关游戏（game close 只支持 Windows 上的 DMM / MuMu / 雷电；测试里可改）。
 var CloseGameSupported = runtime.GOOS == "windows"
 
@@ -487,7 +519,8 @@ var closeWait = 5 * time.Second
 // closeRetries 是助手忙 / 有确认卡在等时最多再看几次（每次隔 closeWait，约 2 分钟）。
 var closeRetries = 24
 
-// closeGameAfter：「跑完关游戏」开着时，任务做完（完成 / 出错，不含被你停下的）后关游戏。
+// closeGameAfter：「跑完关游戏」开着时，仅在任务正常完成（done）后关游戏；
+// 出错、暂停、手动停止或进程中断均保留现场，不关游戏也不关助手。
 // 等 5 秒再看：「全部开始」排着的下一项这时已经开始了，就不关（不然下一项连不上游戏）。
 // 「跑完关助手」也在这里：游戏要关的先关游戏，关成了再关助手（没关成留着窗口，让你看到原因）。
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
@@ -495,7 +528,7 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 		st := s.d.Settings()
 		return st.CloseGameAfter && CloseGameSupported, st.CloseSelfAfter && s.d.Quit != nil
 	}
-	if g, me := want(); v == nil || (v.State != "done" && v.State != "failed") || (!g && !me) {
+	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
 	if v.Job != nil && v.Job.Kind == "fit-window" {

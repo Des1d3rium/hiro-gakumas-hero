@@ -903,3 +903,83 @@ def test_step2_rent_tip_real_frame_n207():
     assert 150 < x < 330 and 1130 < y < 1190
     s2 = Frame(load(cv2.imread(s2_path)), 0.0)
     assert nav.find(s2, "Produce.TextStepIndicator2") is not None and nav.find(s2, "Produce.TextRentAvailable") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "skin", "want"),
+    [
+        ("step1-wrong-idol-hski-want-kllj-acct3-20261206.jpg", "i_card-kllj-1-001", False),
+        ("step1-right-idol-jsna-acct3-20261206.jpg", "i_card-jsna-3-011", True),
+        ("step1-right-idol-ttmr-acct3-20261206.jpg", "i_card-ttmr-1-000", True),
+    ],
+)
+def test_idol_selected_vetoed_by_readable_name(name, skin, want):
+    """N233（12-06 Mac 账号 3 N.I.A PRO）：轮播入场时「已选偶像」框按图误认成【初心】葛城リーリヤ，右上读得到
+    「[雨上がりのアイリス] 花海咲季」——名字明确是别的卡时不认；选对的两帧照旧认。"""
+    import os
+    from pathlib import Path
+
+    from hiro.runtime import opening
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "pages" / name
+    if not p.exists():
+        pytest.skip(f"需要实机截图 pages/{name}")
+    assert opening.idol_selected(Frame(cv2.imread(str(p)), 0.0), skin) is want
+
+
+def test_selected_name_contradicts_rules(monkeypatch):
+    from hiro.produce import idol_select
+
+    monkeypatch.setattr(idol_select, "card_names", lambda sid: ("初心", "葛城リーリヤ"))
+    monkeypatch.setattr(idol_select, "sibling_titles", lambda sid: frozenset({"学園生活", "白線"}))
+    monkeypatch.setattr(idol_select, "_all_charas", lambda: frozenset({"葛城リーリヤ", "花海咲季"}))
+
+    def tx(*ts):
+        return [(t, (400, 40 + 40 * i, 650, 70 + 40 * i)) for i, t in enumerate(ts)]
+
+    assert idol_select.selected_name_contradicts(tx("[雨上がりのアイリス]", "花海咲季"), "x")  # 别的偶像
+    assert idol_select.selected_name_contradicts(tx("[学園生活]", "葛城リーリヤ"), "x")  # 同一偶像、别的卡
+    assert not idol_select.selected_name_contradicts(tx("[初心]", "葛城リーリヤ"), "x")
+    assert not idol_select.selected_name_contradicts(
+        tx("[初心者]", "葛城リーリヤ"), "x"
+    )  # 读错、找不到对应的卡：不否决
+    assert not idol_select.selected_name_contradicts(tx("1.アイドル選択"), "x")  # 读不到名字：不否决
+    assert not idol_select.selected_name_contradicts(
+        tx("[雨上がりのアイリス]"), "x"
+    )  # 只读到卡名、没读到角色名：不否决
+
+
+def test_selected_name_misread_title_not_vetoed(monkeypatch):
+    """目标 shro-3-002「仮装狂騒曲」，OCR 把卡名读成「仮装狂騒局」：读到的不是同角色任何一张卡的卡名、和目标又很像，不能误拒；
+    读到的卡名精确等于同角色另一张卡（且和目标不像）才否决。"""
+    from hiro.produce import idol_select
+
+    monkeypatch.setattr(idol_select, "card_names", lambda sid: ("仮装狂騒曲", "篠澤広"))
+    monkeypatch.setattr(idol_select, "sibling_titles", lambda sid: frozenset({"初", "仮装狂騒曲改"}))
+    monkeypatch.setattr(idol_select, "_all_charas", lambda: frozenset({"篠澤広", "花海咲季"}))
+
+    def tx(*ts):
+        return [(t, (400, 40 + 40 * i, 650, 70 + 40 * i)) for i, t in enumerate(ts)]
+
+    assert not idol_select.selected_name_contradicts(tx("[仮装狂騒局]", "篠澤広"), "x")
+    assert not idol_select.selected_name_contradicts(
+        tx("[仮装狂騒曲改]", "篠澤広"), "x"
+    )  # 兄弟卡但和目标模糊相似：不否决
+    assert idol_select.selected_name_contradicts(tx("[初]", "篠澤広"), "x")  # 精确等于另一张卡、和目标不像：否决
+    assert idol_select.selected_name_contradicts(tx("[仮装狂騒局]", "花海咲季"), "x")  # 角色不符照旧否决
+
+
+def test_sibling_titles_from_catalog():
+    """真主数据：shro-3-002 的兄弟卡卡名（同角色、id 不同），不含目标自己；卡名读错一个字不否决。"""
+    from hiro.produce import idol_select
+
+    sib = idol_select.sibling_titles("i_card-shro-3-002")
+    if not sib:
+        pytest.skip("需要主数据")
+    assert idol_select.card_names("i_card-shro-3-002")[0] not in sib
+    assert not idol_select.selected_name_contradicts(
+        [("[仮装狂騒局]", (400, 40, 650, 70)), ("篠澤広", (400, 80, 650, 110))], "i_card-shro-3-002"
+    )

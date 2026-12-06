@@ -101,7 +101,9 @@ def advance(rt, frame, hit) -> bool:
         return False  # 横屏演出中：不点
     if hit.name in ADVANCE_PAGES and scenes.tap_next(rt, frame):
         return True
-    if hit.name == "unknown" and scenes.next_goal_talk(rt, frame):
+    if hit.name in ("unknown", "commu") and scenes.next_goal_talk(rt, frame):
+        # N230（12-06 Mac 账号 3 手毬 初 PRO）：台词框样式像剧情，KAA 模板判成 commu（不是 unknown），原来不走这里；
+        # 提示条「スキルカードを選択して強化」的「選択」「強化」又挡住连点 → 180 s 停机
         return True
     if hit.name == "unknown" and _result_bubble(rt, frame):
         return True

@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -96,6 +97,29 @@ def commands(
         serial = env.get("HIRO_ADB") or f"127.0.0.1:{MUMU_BASE_PORT + MUMU_PORT_STEP * inst}"
         logger.warning("找不到 MuMuManager.exe（可设 HIRO_MUMU_MANAGER）：只用 adb 关游戏，模拟器不关")
         return [[adb, "-s", serial, "shell", "am", "force-stop", PACKAGE]]
+    if kind == "scrcpy":
+        from hiro.devices.scrcpy import parse_online_devices
+        from hiro.devices.scrcpy_session import find_active_session
+
+        serial = (env.get("HIRO_ADB") or "").strip()
+        if not serial and (found := find_active_session(env=env, include_dead=True)):
+            serial = found[1].get("serial") or ""
+        if not serial:
+            try:
+                proc = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=5, check=False)
+                online = parse_online_devices(proc.stdout or "") if proc.returncode == 0 else []
+                if len(online) == 1:
+                    serial = online[0]
+            except (OSError, subprocess.TimeoutExpired):
+                serial = ""
+        # 先关闭应用，再关闭 scrcpy 虚拟屏（没有运行中的会话时第二条会安全跳过）
+        cmds = []
+        if serial:
+            cmds.append([adb, "-s", serial, "shell", "am", "force-stop", PACKAGE])
+        else:
+            logger.warning("无法确定唯一的 scrcpy 设备：跳过关闭游戏，可通过 HIRO_ADB 指定设备序列号")
+        cmds.append([sys.executable, "-m", "hiro.devices.scrcpy", "--close-session", "--no-close-app"])
+        return cmds
     if kind in ("adb", "leidian"):
         serial = env.get("HIRO_ADB") or "127.0.0.1:5555"
         cmds = [[adb, "-s", serial, "shell", "am", "force-stop", PACKAGE]]
@@ -126,7 +150,7 @@ def _run(cmd: list[str]) -> int:
 
 def close(what: str | None = None, *, why: str = "", env: Mapping[str, str] | None = None, run: Runner = _run,
           exists: Callable[[str], bool] = os.path.exists) -> bool:  # fmt: skip
-    """按 what（缺省读 HIRO_CLOSE_GAME）关游戏 / 模拟器。what 为 off 时什么都不做。返回有没有至少一条命令成功。"""
+    """按 what 关游戏 / 模拟器。返回有没有关闭命令成功；scrcpy 只释放会话不算关了游戏。"""
     env = env if env is not None else os.environ
     what = target(env) if what is None else what
     if what == "off":
@@ -136,7 +160,11 @@ def close(what: str | None = None, *, why: str = "", env: Mapping[str, str] | No
     if not cmds:
         return False
     logger.warning("关%s（%s 后端）%s", "模拟器" if what == "emulator" else "游戏", kind, f"：{why}" if why else "")
-    return any([run(c) == 0 for c in cmds])  # noqa: C419  列表：每条关闭命令都要跑，不能遇到第一个成功就停
+    closed = False
+    for cmd in cmds:
+        if run(cmd) == 0 and (kind != "scrcpy" or cmd[3:6] == ["shell", "am", "force-stop"]):
+            closed = True
+    return closed
 
 
 def close_at_exit(*, why: str = "跑完了", env: Mapping[str, str] | None = None, run: Runner = _run) -> bool:

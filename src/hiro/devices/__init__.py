@@ -17,7 +17,7 @@ import sys
 
 from .base import LANDSCAPE, PORTRAIT, Device, DeviceError, DeviceGone, DeviceUnavailable, LogicalScreen  # noqa: F401
 
-NAMES = {"maatools": "maatools", "dmm": "dmm-win32", "adb": "adb", "mumu": "adb", "leidian": "adb"}
+NAMES = {"maatools": "maatools", "dmm": "dmm-win32", "adb": "adb", "scrcpy": "scrcpy", "mumu": "adb", "leidian": "adb"}
 
 
 def device_name(name: str | None = None, env=None) -> str | None:
@@ -36,7 +36,7 @@ def open_device(name: str | None = None) -> Device:
     """按名字（缺省 HIRO_DEVICE；auto 见 device_name）建设备，不连接。"""
     key = device_name(name)
     if key is None:
-        raise ValueError("这个系统认不出用哪种游戏设备：请设 HIRO_DEVICE（maatools、dmm、adb、mumu、leidian）")
+        raise ValueError("这个系统认不出用哪种游戏设备：请设 HIRO_DEVICE（maatools、dmm、adb、scrcpy、mumu、leidian）")
     impl = NAMES.get(key)
     if impl is None:
         raise ValueError(
@@ -50,6 +50,10 @@ def open_device(name: str | None = None) -> Device:
         from .dmm_win32 import DmmWin32Device
 
         return DmmWin32Device()
+    if impl == "scrcpy":
+        from .scrcpy import ScrcpyDevice
+
+        return ScrcpyDevice()
     from .adb import AdbDevice
 
     return AdbDevice()

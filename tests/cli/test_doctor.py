@@ -142,6 +142,73 @@ def test_platform_says_need_admin_when_game_is_elevated(monkeypatch):
     assert not cmd_doctor._platform(True).get("need_admin")
 
 
+@pytest.mark.synthetic  # ADB 返回的是用例现场编码的 PNG，不读实机样例
+def test_scrcpy_probe_without_session_only_reads_adb_screenshot(monkeypatch):
+    from hiro.cli import cmd_doctor
+    from hiro.devices import scrcpy, scrcpy_session
+
+    import cv2
+    import numpy as np
+
+    monkeypatch.setenv("HIRO_DEVICE", "scrcpy")
+    monkeypatch.setenv("HIRO_ADB_PATH", "test-adb")
+    monkeypatch.delenv("HIRO_ADB", raising=False)
+    calls = []
+    monkeypatch.setattr(scrcpy, "resolve_server_path", lambda: calls.append("server"))
+    monkeypatch.setattr(scrcpy, "_import_av", lambda: calls.append("av"))
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda: calls.append("session"))
+    _, png = cv2.imencode(".png", np.zeros((20, 10, 3), dtype=np.uint8))
+    replies = {
+        ("devices",): b"List of devices attached\nUSB\tdevice\n",
+        ("-s", "USB", "get-state"): b"device\n",
+        ("-s", "USB", "exec-out", "screencap", "-p"): png.tobytes(),
+    }
+
+    def adb(argv, _timeout):
+        assert argv[0] == "test-adb"
+        cmd = tuple(argv[1:])
+        calls.append(cmd)
+        return 0, replies[cmd], b""
+
+    def no_spawn(*_a, **_kw):
+        pytest.fail("doctor 不应启动 scrcpy hub")
+
+    monkeypatch.setattr(scrcpy.ScrcpyDevice, "_subprocess", staticmethod(adb))
+    monkeypatch.setattr(scrcpy_session, "_spawn_hub", no_spawn)
+    result = cmd_doctor._platform(True)
+    assert result["ok"] is True and "10×20" in result["detail"]
+    assert calls == ["server", "av", "session", *replies]
+
+
+def test_scrcpy_probe_active_session_leaves_unpinned_hub_running(monkeypatch, tmp_path):
+    from hiro.cli import cmd_doctor
+    from hiro.devices import scrcpy
+    from hiro.devices import scrcpy_session as ss
+
+    import numpy as np
+
+    monkeypatch.setenv("HIRO_DEVICE", "scrcpy")
+    for key in (ss.SESSION_ENV, "HIRO_ADB", "HIRO_SCRCPY_DISPLAY", "HIRO_SCRCPY_NEW_DISPLAY", "HIRO_SCRCPY_CODEC"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ss, "session_dir", lambda: tmp_path)
+    monkeypatch.setattr(scrcpy, "resolve_server_path", lambda: None)
+    monkeypatch.setattr(scrcpy, "_import_av", lambda: None)
+    dev = scrcpy.ScrcpyDevice(serial="USB", display="virtual")
+    ops = []
+    monkeypatch.setattr(dev, "connect", lambda: None)
+    monkeypatch.setattr(dev, "alive", lambda: True)
+    monkeypatch.setattr(dev, "close_app", lambda: ops.append("force-stop"))
+    monkeypatch.setattr(dev, "screenshot", lambda: ops.append("shot") or np.zeros((20, 10, 3), dtype=np.uint8))
+    hub = ss.ScrcpySessionHub(dev, tmp_path / "session-test.json")
+    hub.start()
+    try:
+        result = cmd_doctor._platform(True)
+        assert result["ok"] is True and "10×20" in result["detail"]
+        assert ops == ["shot"] and not hub._done.is_set()
+    finally:
+        hub.shutdown(close_app=False)
+
+
 def test_doctor_ocr_item_on_mac_follows_engine_auto_rule(monkeypatch, tmp_path):
     """#182 起 Mac 缺省也先用 SIMD：装好了 doctor 要写 SIMD（原来一律写 Apple Vision，设置页和实际不一致，11-28 rc.12 真窗口）；
     没装好退回 Apple Vision，不算出错。"""
