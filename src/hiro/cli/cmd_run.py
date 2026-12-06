@@ -36,6 +36,7 @@ PARAMS = (
     "farm",
     "farm_target",
     "exam_search",
+    "boost",
     "items",
     "contest_pick",
     "shop",
@@ -826,6 +827,12 @@ def _first_reason(out: str) -> str:
             "--exam-search",
             "hajime / nia / hif：哪几场考试用搜索出牌（更准、每步约 5 秒，H.I.F 本战约 15 秒），其余用快速出牌；逗号分隔，none = 都快速。"
             "hajime：mid1 final lesson（缺省全搜）；nia：mid1 mid2 final（缺省都不搜）；hif：q1 q2 q3（选拔，缺省不搜）r1 r2（本战，缺省都搜）",
+        ),
+        Arg(
+            "--boost",
+            "hif / hajime / nia：开局用不用双倍券（開始確認页「獲得量上昇アイテム」两项：ノート数 / 支援強化Pt）；"
+            "on 都勾、off 都不勾，不给 = off（缺省不用券，取消画面上的勾）",
+            choices=("on", "off"),
         ),
         Arg(
             "--final-rank",
