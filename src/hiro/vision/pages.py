@@ -499,15 +499,16 @@ def _brief_pct_merged(img: MatLike, row, cy: int) -> int | None:
     取「%」前面那串数字，在倍率列的固定位置用 ddddocr 再读；取 ddddocr 读数开头对得上的最长后缀（至少两位）。"""
     from hiro.vision.digits import read_dddd
 
-    runs = [mm.group(1) for t, b in row if b[0] < BRIEF_PCT_COL[1] and b[2] > BRIEF_PCT_COL[0]
+    runs = [(mm.group(1), b) for t, b in row if b[0] < BRIEF_PCT_COL[1] and b[2] > BRIEF_PCT_COL[0]
             and (mm := re.search(r"(\d{2,})%", t))]  # fmt: skip
-    if not runs:
-        return None
-    dddd = read_dddd(img, (BRIEF_PCT_COL[0], max(0, cy - 30), BRIEF_PCT_COL[1], cy + 30))
-    if dddd is None:
-        return None
-    reads = (str(dddd), str(dddd)[1:])
-    for digits in runs:
+    for digits, b in runs:
+        # 按这个框自己的纵向中心读，不用固定行位置：整页往下偏十几像素时（12-07 SIMD 初 ことね：Vo 框中心 944、BRIEF_ROWS 930）
+        # 固定窗口切掉半行，ddddocr 读成「2」
+        mid = (b[1] + b[3]) // 2 if b[3] > b[1] else cy
+        dddd = read_dddd(img, (BRIEF_PCT_COL[0], max(0, mid - 30), BRIEF_PCT_COL[1], mid + 30))
+        if dddd is None:
+            continue
+        reads = (str(dddd), str(dddd)[1:])
         for k in range(min(len(digits), 6), 1, -1):
             c = digits[-k:]
             if not c.startswith("0") and any(r.startswith(c) for r in reads):

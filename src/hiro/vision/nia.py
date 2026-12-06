@@ -506,17 +506,19 @@ def read_briefing(texts, img=None) -> dict | None:
     tx = _t(texts)
     if not (any("審査基準" in s for s, _, _ in tx) and any("合格条件" in s for s, _, _ in tx)):
         return None
-    # 「タップして次へ」压在亮色衣装上时 OCR 只读出半截（初 PRO ことね 11-19：「プして次へ」），读到「次へ」就算
-    tap = next(
-        ((x, y) for s, x, y in tx if ("タップして次へ" in s or "して次へ" in s or s.endswith("次へ")) and y > 1100),
-        None,
-    )
+    # 「タップして次へ」压在亮色衣装上时 OCR 只读出半截（初 PRO ことね 11-19：「プして次へ」），读到「次へ」就算；
+    # 末尾「へ」也常读丢（SIMD / RapidOCR：「タップして次」，同 quick._brief_hint_by_ocr），读到「して次」也算
+    tap = next(((x, y) for s, x, y in tx if ("して次" in s or s.endswith("次へ")) and y > 1100), None)
     if tap is None or img is None:
         return None  # 倍率还在跳（ボーナス演出）：没有「タップして次へ」先不认
     from hiro.vision.pages import read_exam_briefing
 
     boxes = [(t.text, tuple(int(v) for v in t.rect)) if hasattr(t, "rect") else (t[0], tuple(t[-1])) for t in texts]
     brief = read_exam_briefing(img, boxes)
+    mult = brief.get("multiplier_pct") or {}
+    if not brief.get("complete") or any(mult.get(a) is None for a in ("Vo", "Da", "Vi")):
+        # 倍率没读全（或还在加成演出）：不带着缺项往下走，交给 read_briefing_loose 的两帧路径（N236）/ 下一帧再认（同 quick 要 complete）
+        return None
     return {**brief, "_quick": {"page": "HIF_EXAM_BRIEFING", "tap": tap, "dispatch": None, "fields": brief}}
 
 
