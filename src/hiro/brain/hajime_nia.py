@@ -542,7 +542,7 @@ def choose_sales_event(st: Status, choices: list[dict]) -> tuple[int, str, list[
 
 
 def choose_audition(
-    st: Status, votes: int | None, tiers: list[dict], *, failed: int = 0
+    st: Status, votes: int | None, tiers: list[dict], *, failed: int = 0, avoid: set[int] | frozenset[int] = frozenset()
 ) -> tuple[int, int | None, str, list[str]]:
     """试镜选档 → (tiers 里的 index, 档位编号 audition_number, 理由, 规则)。
     通关档（设计稿第六节，模拟估过关率之前）：选投票够得上、没锁的最高档（参考 MaaGakumasu ProduceChooseMirrorAuto）；
@@ -552,11 +552,18 @@ def choose_audition(
         t = min(tiers, key=lambda t: int(t.get("vote_need") or 0))
         return t["index"], t.get("number"), "没有解锁的档位（读数可能不全），选门槛最低的一档", []
     ok.sort(key=lambda t: -int(t.get("number") or t.get("vote_need") or 0))
+    skipped: list[int] = []
+    if avoid:
+        # 近期同一场这一档失败 ≥2 次、没过过（hiro.state.nia_tiers，开关 HIRO_NIA_TIER_HISTORY）：从上往下跳过，至少留最低一档
+        while len(ok) > 1 and int(ok[0].get("number") or -1) in avoid:
+            skipped.append(int(ok.pop(0).get("number") or -1))
     k = min(max(0, int(failed)), len(ok) - 1)
     t = ok[k]
     need = int(t.get("vote_need") or 0)
     why = f"投票 {votes:,}" if votes is not None else "投票数没读到"
     tail = f"，失败过 {failed} 次，降 {k} 档" if failed else ""
+    if skipped:
+        tail += f"；近期这一场第 {'、'.join(map(str, skipped))} 档失败过 2 次以上、没过过，跳过"
     return (
         t["index"],
         t.get("number"),

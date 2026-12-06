@@ -345,3 +345,16 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
     now[0] = 193.0  # 连续认不出（advance 一直在被调用）超过 stop_s：照旧停
     with pytest.raises(ResumeBlocked, match="认不出"):
         adv(rt, f, UNKNOWN)
+
+
+def test_rank_result_remembers_tier(monkeypatch, tmp_path):
+    """结果页记进 nia_tiers（模式 / 场次 / 档位 / 过没过）；标签里没档位不记。"""
+    from hiro.state import nia_tiers
+
+    got = []
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append(a))
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    c._remember_tier_result("nia-mid1#audition-3", False)
+    c._remember_tier_result("nia-mid1", False)
+    assert got == [("produce-004", "mid1", 3, False)]

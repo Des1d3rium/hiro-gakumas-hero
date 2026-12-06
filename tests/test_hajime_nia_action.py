@@ -991,3 +991,59 @@ def test_hajime_lesson_all_capped_falls_back():
     opts = [_opt("training", "Vo", True), _opt("training", "Da", False)]
     o, _, _ = _pick(_st(main_attr="Vo", params={"Vo": 1000, "Da": 1000, "Vi": 1000}), opts)
     assert o["attr"] == "Vo"  # 都封顶了：照原来的规则选，不卡住
+
+
+TIERS3 = [{"index": 0, "number": 1, "vote_need": 0, "locked": False}, {"index": 1, "number": 2, "vote_need": 4000, "locked": False},
+          {"index": 2, "number": 3, "vote_need": 9000, "locked": False}]  # fmt: skip
+
+
+def test_audition_skips_tiers_failing_recently():
+    """用户 12-06 定：近期同一场这一档失败过 2 次以上、没过过就跳过（账号 3 档 3 连着 8 次第 2）。"""
+    i, number, reason, _ = choose_audition(_nia(), 10764, TIERS3, avoid={3})
+    assert (i, number) == (1, 2) and "跳过" in reason and "第 3 档" in reason
+    i, number, _, _ = choose_audition(_nia(), 10764, TIERS3, avoid={1, 2, 3})
+    assert number == 1  # 至少留最低一档
+    assert choose_audition(_nia(), 10764, TIERS3)[1] == 3  # 不给 avoid：照旧够得上的最高档
+
+
+def test_nia_tier_history_records_and_flags(monkeypatch, tmp_path):
+    from hiro.state import idol_locks, nia_tiers
+
+    monkeypatch.setattr(idol_locks, "current_account", lambda home=None: "ZXCV9012")
+    for ok in (False, False, False, False):
+        assert nia_tiers.record("produce-004", "mid1", 3, ok, home=tmp_path, now=1000.0)
+    nia_tiers.record("produce-004", "mid1", 2, False, home=tmp_path, now=1000.0)  # 只失败 1 次：不跳
+    assert nia_tiers.failing("produce-004", "mid1", home=tmp_path, now=1100.0) == {3}
+    assert nia_tiers.failing("produce-004", "mid2", home=tmp_path, now=1100.0) == set()  # 别的场次
+    assert nia_tiers.failing("produce-005", "mid1", home=tmp_path, now=1100.0) == set()  # 别的难度
+    nia_tiers.record("produce-004", "mid1", 3, True, home=tmp_path, now=1200.0)
+    assert nia_tiers.failing("produce-004", "mid1", home=tmp_path, now=1300.0) == set()  # 过过一次就不跳
+    assert nia_tiers.failing("produce-004", "final", home=tmp_path, now=1000.0 + 15 * 86400) == set()
+    monkeypatch.setattr(idol_locks, "current_account", lambda home=None: None)
+    assert not nia_tiers.record("produce-004", "mid1", 3, False, home=tmp_path)  # 没识别出账号：不记
+
+
+def test_audition_select_uses_history_only_when_switch_on(monkeypatch):
+    from hiro.brain.deciders import ProduceDeciders
+    from hiro.brain.state import CAMPUS_HIRO
+    from hiro.contracts import GameState
+    from hiro.state import nia_tiers
+
+    monkeypatch.setattr(
+        nia_tiers, "failing", lambda mode, stage, **kw: {3} if (mode, stage) == ("produce-004", "mid1") else set()
+    )
+    prod = {
+        "mode": "produce-004",
+        "step": 9,
+        "stamina": 25,
+        "max_stamina": 30,
+        "produce_point": 0,
+        "params": {"Vo": 1, "Da": 1, "Vi": 1},
+    }
+    st = GameState(produce=prod, page_fields={"votes": 10764, "stage": "mid1", "tiers": TIERS3})
+    pd = ProduceDeciders(CAMPUS_HIRO, None)
+    monkeypatch.delenv(nia_tiers.SWITCH, raising=False)
+    assert pd.decide("NIA_AUDITION_SELECT", st).action.args["audition_number"] == 3  # 缺省关：不变
+    monkeypatch.setenv(nia_tiers.SWITCH, "1")
+    d = pd.decide("NIA_AUDITION_SELECT", st)
+    assert d.action.args["audition_number"] == 2 and "跳过" in d.reason

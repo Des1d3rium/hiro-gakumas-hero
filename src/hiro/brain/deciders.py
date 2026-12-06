@@ -649,9 +649,13 @@ class ProduceDeciders:
                 decider="audition_select",
             )
         votes = pf.get("votes") if pf.get("votes") is not None else (state.produce or {}).get("votes")
-        i, number, reason, _ = choose_audition(
-            self._hajime_nia_status(state), votes, tiers, failed=int(pf.get("failed") or 0)
-        )
+        st = self._hajime_nia_status(state)
+        avoid: set[int] = set()
+        from hiro.state import nia_tiers
+
+        if nia_tiers.enabled():
+            avoid = nia_tiers.failing(st.mode, pf.get("stage") or st.stage)
+        i, number, reason, _ = choose_audition(st, votes, tiers, failed=int(pf.get("failed") or 0), avoid=avoid)
         return Decision(
             Action(ActionKind.EVENT_SELECT, {"select": int(i), "audition_number": number}),
             reason,
