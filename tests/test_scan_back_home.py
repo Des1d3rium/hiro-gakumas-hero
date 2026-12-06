@@ -225,3 +225,21 @@ def test_back_home_recovers_from_date_change(monkeypatch):
     monkeypatch.setattr(nav, "goto_home", comm)
     monkeypatch.setattr(date_change, "recover_to_home", lambda *a, **k: True)
     assert nav.back_home(raw) is True
+
+
+def test_back_home_data_link_page_returns_false(monkeypatch):
+    """CodeRabbit #434：日切换恢复撞到「データ連携」页时 recover_to_home 抛 DataLinkBlocked；back_home 不抛、返回 False，
+    データ連携页不点（交给人）。"""
+    from hiro.loop import date_change
+
+    def changed(rt, timeout=nav.HOME_TIMEOUT):
+        raise date_change.DateChanged("日付変更")
+
+    def blocked(*a, **k):
+        raise date_change.DataLinkBlocked("データ連携")
+
+    monkeypatch.setattr(nav, "goto_home", changed)
+    monkeypatch.setattr(date_change, "recover_to_home", blocked)
+    taps = []
+    raw = SimpleNamespace(name="fake", screenshot=lambda: None, tap=lambda x, y: taps.append((x, y)))
+    assert nav.back_home(raw) is False and taps == []

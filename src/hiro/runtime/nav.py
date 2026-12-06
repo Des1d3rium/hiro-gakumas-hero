@@ -191,7 +191,7 @@ def back_home(device, timeout: float = HOME_TIMEOUT) -> bool:
 def _recover_date_change_home(rt) -> bool:
     """日切换后回首页（hiro.loop.date_change.recover_to_home，首页按自有判页认）；回不去 / 设备出错返回 False，不抛异常。"""
     from hiro.devices.base import DeviceError
-    from hiro.loop.date_change import recover_to_home
+    from hiro.loop.date_change import DataLinkBlocked, recover_to_home
     from hiro.produce.ops import ocr_boxes
     from hiro.runtime.frame import Frame
     from hiro.vision.classify import classify
@@ -203,6 +203,9 @@ def _recover_date_change_home(rt) -> bool:
     try:
         ok = recover_to_home(lambda: rt.screen.shot().img, rt.device.tap, ocr_boxes,
                              lambda img: classify(img).name == "home", home_button=home_btn)  # fmt: skip
+    except DataLinkBlocked as e:  # 要「データ連携」：不点，交给人（CodeRabbit #434），back_home 照样只返回 False
+        logger.warning("日切换后游戏要データ連携，没回首页（请在游戏里处理）：%s", e)
+        return False
     except DeviceError as e:
         logger.warning("日切换后回首页时设备出错：%s", e)
         return False
