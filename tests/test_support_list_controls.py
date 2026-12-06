@@ -2,7 +2,10 @@
 
 import importlib.util
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 
 def _load():
@@ -27,7 +30,7 @@ class Dev:
         pass
 
 
-def _run(monkeypatch, reads):
+def _rig(monkeypatch, reads):
     m = _load()
     dev = Dev()
     it = iter(reads)
@@ -38,6 +41,11 @@ def _run(monkeypatch, reads):
 
     monkeypatch.setattr(ss, "read_support_list", lambda img: next(it))
     monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    return m, dev
+
+
+def _run(monkeypatch, reads):
+    m, dev = _rig(monkeypatch, reads)
     return m.list_scan(), dev
 
 
@@ -68,6 +76,44 @@ def test_none_frame_is_reread_too(monkeypatch):
     reads = [page(["a"]), page(["a"]), None, page([]), page([])]
     _screens, dev = _run(monkeypatch, reads)
     assert dev.taps == [(200, 1200)]
+
+
+@pytest.mark.parametrize(
+    "reads,complete",
+    [
+        ([None] * 4, False),  # 起点就认不出列表
+        ([page(["a"]), page(["a"])] + [None] * 4, False),  # 滚动后认不出列表
+        ([page(["a"])] + [page([], None)] * 8, False),  # 读不到キャンセル
+        ([page(["a"]), page(["a"]), page([]), page([])], True),
+    ],
+)
+@pytest.mark.parametrize("device", ["scrcpy", "adb"])
+def test_list_scan_only_releases_session_on_completion(monkeypatch, tmp_path, reads, complete, device):
+    """扫描中止时 scrcpy 保留现场（不回首页）；其他设备照旧回首页（与 main 一致，#395 review）。"""
+    from hiro.devices import scrcpy_session
+    from hiro.produce import formation_menu
+    from hiro.runtime import nav
+
+    monkeypatch.setenv("HIRO_DEVICE", device)
+    m, dev = _rig(monkeypatch, reads)
+    kept, home = [], []
+
+    @contextmanager
+    def scope(*, preserve_if):
+        yield
+        kept.append(preserve_if())
+
+    monkeypatch.setattr(scrcpy_session, "scrcpy_session", scope)
+    monkeypatch.setattr(formation_menu, "open_picker", lambda *_a, **_kw: None)
+    monkeypatch.setattr(nav, "back_home", lambda _d: home.append(True))
+    monkeypatch.setattr(
+        sys, "argv", ["support_inventory", "--list", "--from-home", "--out", str(tmp_path / "out.json")]
+    )
+    m.main()
+
+    assert kept == [not complete]
+    assert home == ([True] if complete or device != "scrcpy" else [])
+    assert dev.taps == ([CTRL["cancel"]] if complete else [])
 
 
 def test_aggregate_list_has_no_inventory_pages_field():
