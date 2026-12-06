@@ -526,7 +526,7 @@ def nia_core(scenario_mode: str):
             sess, rec = self.s, self.rec
             assert sess is not None and rec is not None  # 跑局时都在（HifCore.__init__）
             rec.log("exam_result", image=img, exam=label, result={**res, "passed": passed})
-            self._remember_tier_result(label, passed)
+            self._remember_tier_result(label, passed, res)
             fields = {
                 "my_score": res.get("score"),
                 "rank": res.get("rank"),
@@ -543,15 +543,22 @@ def nia_core(scenario_mode: str):
             )
             return passed
 
-        def _remember_tier_result(self, label: str, passed: bool) -> None:
-            """按账号记这一场这一档的结果（hiro.state.nia_tiers，选档参考）；标签里没有档位（续跑丢了）就不记。"""
+        def _remember_tier_result(self, label: str, passed: bool, res: dict | None = None) -> None:
+            """按账号记这一场这一档的结果（hiro.state.nia_tiers，选档参考）；标签里没有档位（续跑丢了）就不记。
+            带上分数 / 名次，让续跑在同一结果页重复调用时只记一次。出任何错只写 warning，不打断结果页处理。"""
             import re
 
-            from hiro.state import nia_tiers
+            try:
+                from hiro.state import nia_tiers
 
-            m = re.match(r"nia-(mid1|mid2|final)#audition-(\d+)", label or "")
-            if m:
-                nia_tiers.record(scenario_mode, m.group(1), int(m.group(2)), passed)
+                m = re.match(r"nia-(mid1|mid2|final)#audition-(\d+)", label or "")
+                if m:
+                    res = res or {}
+                    nia_tiers.record(
+                        scenario_mode, m.group(1), int(m.group(2)), passed, score=res.get("score"), rank=res.get("rank")
+                    )
+            except Exception:
+                logger.warning("记 nia_tiers 档位结果失败（%s），跳过", label, exc_info=True)
 
         def _arm_rerun(self, label: str) -> None:
             """再挑戦同一场：重进考试时沿用 label（含 #audition-N），场次不加。重复调用只减一次场次。"""

@@ -554,9 +554,14 @@ def choose_audition(
     ok.sort(key=lambda t: -int(t.get("number") or t.get("vote_need") or 0))
     skipped: list[int] = []
     if avoid:
-        # 近期同一场这一档失败 ≥2 次、没过过（hiro.state.nia_tiers，开关 HIRO_NIA_TIER_HISTORY）：从上往下跳过，至少留最低一档
-        while len(ok) > 1 and int(ok[0].get("number") or -1) in avoid:
-            skipped.append(int(ok.pop(0).get("number") or -1))
+        # 近期同一场这一档失败 ≥2 次、没过过（hiro.state.nia_tiers，开关 HIRO_NIA_TIER_HISTORY）：回避档全部滤掉（降档也不会落到它），
+        # 滤完没有了就只留最低一档
+        keep = [t for t in ok if int(t.get("number") or -1) not in avoid]
+        skipped = [int(t.get("number") or -1) for t in ok if int(t.get("number") or -1) in avoid]
+        if not keep:
+            keep = [ok[-1]]
+            skipped = [n for n in skipped if n != int(ok[-1].get("number") or -1)]
+        ok = keep
     k = min(max(0, int(failed)), len(ok) - 1)
     t = ok[k]
     need = int(t.get("vote_need") or 0)

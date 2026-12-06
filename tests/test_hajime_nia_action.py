@@ -1006,6 +1006,18 @@ def test_audition_skips_tiers_failing_recently():
     assert choose_audition(_nia(), 10764, TIERS3)[1] == 3  # 不给 avoid：照旧够得上的最高档
 
 
+def test_audition_avoid_middle_tier_not_picked_by_failed_downgrade():
+    """CodeRabbit：降档不能落到回避档。avoid={2}、failed=1、三档：不能选第 2 档，应选第 1 档，理由写第 2 档被跳过。"""
+    i, number, reason, _ = choose_audition(_nia(), 10764, TIERS3, failed=1, avoid={2})
+    assert number == 1 and i == 0
+    assert "第 2 档" in reason and "跳过" in reason
+    # 回避档在更低处：failed 降档也跳过它
+    i, number, _, _ = choose_audition(_nia(), 10764, TIERS3, failed=1, avoid={3})
+    assert number == 1  # 过滤后剩 2、1，降 1 档到第 1 档
+    # 全被回避：只留最低档
+    assert choose_audition(_nia(), 10764, TIERS3, failed=2, avoid={1, 2, 3})[1] == 1
+
+
 def test_nia_tier_history_records_and_flags(monkeypatch, tmp_path):
     from hiro.state import idol_locks, nia_tiers
 

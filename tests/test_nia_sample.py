@@ -348,16 +348,32 @@ def test_unknown_timer_resets_after_other_handlers_ran(tmp_path, monkeypatch):
 
 
 def test_rank_result_remembers_tier(monkeypatch, tmp_path):
-    """结果页记进 nia_tiers（模式 / 场次 / 档位 / 过没过）；标签里没档位不记。"""
+    """结果页记进 nia_tiers（模式 / 场次 / 档位 / 过没过 / 分数 / 名次）；标签里没档位不记。"""
     from hiro.state import nia_tiers
 
     got = []
-    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append(a))
+    monkeypatch.setattr(nia_tiers, "record", lambda *a, **kw: got.append((a, kw)))
     Core = ns.nia_core("produce-004")
     c = Core.__new__(Core)
-    c._remember_tier_result("nia-mid1#audition-3", False)
-    c._remember_tier_result("nia-mid1", False)
-    assert got == [("produce-004", "mid1", 3, False)]
+    res = {"score": 12345, "rank": 2}
+    c._remember_tier_result("nia-mid1#audition-3", False, res)
+    c._remember_tier_result("nia-mid1", False, res)
+    assert got == [(("produce-004", "mid1", 3, False), {"score": 12345, "rank": 2})]
+
+
+def test_remember_tier_result_never_raises(monkeypatch, caplog):
+    """记档位出任何错都只写 warning，不打断结果页处理。"""
+    from hiro.state import nia_tiers
+
+    def boom(*a, **kw):
+        raise RuntimeError("坏数据")
+
+    monkeypatch.setattr(nia_tiers, "record", boom)
+    Core = ns.nia_core("produce-004")
+    c = Core.__new__(Core)
+    with caplog.at_level("WARNING"):
+        c._remember_tier_result("nia-mid1#audition-3", False, {"score": 1, "rank": 2})
+    assert any("nia_tiers" in r.getMessage() or "档位" in r.getMessage() for r in caplog.records)
 
 
 def test_choose_difficulty_records_lock_and_open(monkeypatch):

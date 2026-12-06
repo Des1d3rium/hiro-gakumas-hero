@@ -21,6 +21,7 @@ FILE = "nia-tier-history.json"
 KEEP_DAYS = 14
 MAX_PER_KEY = 20
 MIN_FAIL = 2
+DEDUP_S = 600  # 同一次尝试的去重窗口
 
 
 def enabled() -> bool:
@@ -53,18 +54,61 @@ def key(account: str, mode: str, stage: str) -> str:
     return f"{account}|{mode}|{stage}"
 
 
-def record(mode: str | None, stage: str | None, number: int | None, passed: bool, *, home: Path | None = None,
-           now: float | None = None) -> bool:  # fmt: skip
-    """记一次试镜结果；缺账号 / 模式 / 场次 / 档位就不记。写不进去不影响跑局。返回记没记。"""
+def _num(v, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _valid(r) -> bool:
+    """一行记录：是 dict，t（时间）和 n（档位）都是数字；否则丢掉。"""
+    if not isinstance(r, dict):
+        return False
+    try:
+        float(r["t"])
+        int(r["n"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _rows_of(data: dict, k: str) -> list[dict]:
+    """取某个键下的有效记录；不是 list 按空处理。"""
+    rows = data.get(k)
+    return [r for r in rows if _valid(r)] if isinstance(rows, list) else []
+
+
+def record(mode: str | None, stage: str | None, number: int | None, passed: bool, *, score: int | None = None,
+           rank: int | None = None, home: Path | None = None, now: float | None = None) -> bool:  # fmt: skip
+    """记一次试镜结果；缺账号 / 模式 / 场次 / 档位就不记。写不进去不影响跑局。返回记没记。
+    同一次尝试幂等：最后一条的 (档位, 过没过, 分数, 名次) 都相同、又在 DEDUP_S 秒内（续跑 / 新进程在同一结果页再调用）就不重复记；
+    分数和名次都没读到时没法判断，不去重。"""
     account = _account(home)
     if not (account and mode and stage) or number is None:
         return False
     now = time.time() if now is None else now
     p = path(home)
     data = _load(p)
-    rows = [r for r in data.get(key(account, mode, stage), []) if now - float(r.get("t") or 0) <= KEEP_DAYS * 86400]
-    rows.append({"n": int(number), "ok": bool(passed), "t": now})
-    data[key(account, mode, stage)] = rows[-MAX_PER_KEY:]
+    k = key(account, mode, stage)
+    rows = [r for r in _rows_of(data, k) if now - _num(r.get("t")) <= KEEP_DAYS * 86400]
+    row = {"n": int(number), "ok": bool(passed), "t": now}
+    if score is not None:
+        row["s"] = int(score)
+    if rank is not None:
+        row["r"] = int(rank)
+    if (score is not None or rank is not None) and rows:
+        last = rows[-1]
+        same = (last.get("n"), last.get("ok"), last.get("s"), last.get("r")) == (
+            row["n"],
+            row["ok"],
+            row.get("s"),
+            row.get("r"),
+        )
+        if same and 0 <= now - _num(last.get("t")) <= DEDUP_S:
+            return False
+    rows.append(row)
+    data[k] = rows[-MAX_PER_KEY:]
     with contextlib.suppress(OSError):
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
@@ -75,17 +119,17 @@ def record(mode: str | None, stage: str | None, number: int | None, passed: bool
 
 
 def failing(mode: str | None, stage: str | None, *, home: Path | None = None, now: float | None = None) -> set[int]:
-    """近期同一场里失败 ≥ MIN_FAIL 次、一次都没过的档位编号。"""
+    """近期同一场里失败 ≥ MIN_FAIL 次、一次都没过的档位编号。坏数据（t / n 不是数字、记录不是 list）按空处理。"""
     account = _account(home)
     if not (account and mode and stage):
         return set()
     now = time.time() if now is None else now
     fails: dict[int, int] = {}
     oks: set[int] = set()
-    for r in _load(path(home)).get(key(account, mode, stage), []):
-        if now - float(r.get("t") or 0) > KEEP_DAYS * 86400:
+    for r in _rows_of(_load(path(home)), key(account, mode, stage)):
+        if now - _num(r.get("t")) > KEEP_DAYS * 86400:
             continue
-        n = int(r.get("n"))
+        n = int(r["n"])
         if r.get("ok"):
             oks.add(n)
         else:
