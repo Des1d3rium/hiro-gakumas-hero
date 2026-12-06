@@ -1339,3 +1339,46 @@ func TestReprobeAfterJobSkips(t *testing.T) {
 		t.Error("跑完关游戏开着时不该试连")
 	}
 }
+
+// N259（12-07 Mac）：试连结果是「连上了、差辅助功能权限」时，首页 / 对话顶上照写这个原因，修复按钮去「设置 → 游戏与账号」；
+// 原来写「打开学マス并停在首页；PlayCover 里要打开 maaTools 开关」，看不出是权限的事。
+func TestChecksGameNeedsPermission(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	s := New(Deps{Settings: func() Settings { return Settings{Provider: "deepseek", HasKey: true} }})
+	no := false
+	s.deviceOK = &no
+	s.probedAt = h.Now()
+	detail := "Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）"
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	g := s.checks(h)[0]
+	if g.OK || g.Value != detail || g.Fix != "去设置" || g.Run == nil {
+		t.Fatalf("差权限要照写原因：%+v", g)
+	}
+	g.Run(h)
+	if h.Panel != [2]string{"settings", "game"} {
+		t.Errorf("「去设置」应打开游戏与账号：%v", h.Panel)
+	}
+	// 上次就是从 game 进的设置、之后手动切到别的标签：再点「去设置」也要回到游戏与账号（CodeRabbit #426：lastRoute 一样时不切标签）
+	s.lastRoute, s.tab = "game", 0
+	g.Run(h)
+	if s.lastRoute != "" {
+		t.Errorf("「去设置」要清掉 lastRoute，让设置页按 game 重新选标签：%q", s.lastRoute)
+	}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { s.panel(c, h, "game") }), 560, 1200)
+	tt.Frame()
+	if s.tab != 2 {
+		t.Errorf("重复进设置也要选中游戏与账号：tab=%d", s.tab)
+	}
+	// 别的原因（真没连上）照旧
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: "Mac · PlayCover：无法连接游戏（timeout）"}}
+	g = s.checks(h)[0]
+	if g.Fix != "检测连接" || !strings.HasPrefix(g.Value, "刚检测过，还是没连上") {
+		t.Errorf("真没连上照旧：%+v", g)
+	}
+	// 任务在跑时照旧写「任务进行中」
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	h.Live = "j1"
+	if g = s.checks(h)[0]; !g.OK {
+		t.Errorf("任务在跑：%+v", g)
+	}
+}
