@@ -199,3 +199,29 @@ def test_memory_scan_keeps_scene_even_if_saving_fails(monkeypatch, tmp_path):
     # #116 第二轮审查：标记打上后又出错，按「编成可能被改」以 FORMATION_CHANGED_EXIT 退出（开局前补扫才会停下不开局），照样保留现场
     assert ms.main() == ms.FORMATION_CHANGED_EXIT
     assert calls == []
+
+
+def test_back_home_recovers_from_date_change(monkeypatch):
+    """N267（12-07 Windows 一键全收集）：回忆扫完回首页撞「日付変更」，DateChanged 原来直接冒出去、扫描以退出码 1 结束。
+    现在走日切换恢复（タイトルへ → TAP TO START → 首页），回到首页算成功；回不去返回 False，都不抛异常。"""
+    from hiro.loop import date_change
+    from hiro.loop.comm_error import CommErrorToTitle
+
+    def changed(rt, timeout=nav.HOME_TIMEOUT):
+        raise date_change.DateChanged("日付変更")
+
+    monkeypatch.setattr(nav, "goto_home", changed)
+    calls = []
+    monkeypatch.setattr(date_change, "recover_to_home", lambda *a, **k: calls.append(k) or True)
+    raw = SimpleNamespace(name="fake", screenshot=lambda: None, tap=lambda x, y: None)
+    assert nav.back_home(raw) is True and len(calls) == 1 and "home_button" in calls[0]
+
+    monkeypatch.setattr(date_change, "recover_to_home", lambda *a, **k: False)
+    assert nav.back_home(raw) is False
+
+    def comm(rt, timeout=nav.HOME_TIMEOUT):
+        raise CommErrorToTitle("通信エラー")
+
+    monkeypatch.setattr(nav, "goto_home", comm)
+    monkeypatch.setattr(date_change, "recover_to_home", lambda *a, **k: True)
+    assert nav.back_home(raw) is True
