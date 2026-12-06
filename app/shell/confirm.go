@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -276,6 +277,9 @@ func (a *App) confirmNote() string {
 	for _, ch := range a.reg.Checks(a) {
 		// 检测中、还不知道（没有修复动作）时不提醒：「好像没连上（正在检测…）」自相矛盾（#277 审查）
 		if ch.Name == "游戏" && !ch.OK && !ch.Option && !ch.Busy && ch.Fix != "" {
+			if ch.Fix != "检测连接" { // N259：连上了、差权限（辅助功能 / 管理员），照写原因，别叫人去检测连接
+				return "游戏连接还差一步：" + strings.TrimSuffix(ch.Value, "。") + "。可以先到「设置 → 游戏与账号」处理，再确认。"
+			}
 			return "游戏还没连上。先在左下角检测连接，连上了再确认。"
 		}
 	}

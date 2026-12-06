@@ -448,6 +448,7 @@ func gameHint() string {
 func (s *S) checks(h plugin.Host) []plugin.Check {
 	s.devMu.Lock()
 	text, ok, probing := s.device, s.deviceOK, s.probing
+	plat := s.doctor["platform"]
 	s.devMu.Unlock()
 	game := plugin.Check{Name: "游戏", Value: text, Fix: "检测连接", Run: func(h plugin.Host) { s.Probe(h) }}
 	switch {
@@ -462,6 +463,11 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 		game.Value, game.Fix, game.Busy = "正在检测游戏连接…", "", probing
 	case probing: // 没连上之后又点了检测：照旧算没连上，按钮写「检测中…」
 		game.Value, game.Busy = "正在检测游戏连接…", true
+	case plat.NeedAccessibility || plat.NeedAdmin:
+		// N259（12-07 Mac）：游戏其实连上了，差的是权限（Mac 辅助功能 / Windows 管理员）。原来照样写「打开学マス并停在首页；
+		// PlayCover 里要打开 maaTools 开关」，首页、对话顶上、确认卡都看不出真正原因，只有「设置 → 游戏与账号」里写了。
+		game.Value = plat.Detail
+		game.Fix, game.Run = "去设置", func(h plugin.Host) { h.OpenPanel("settings", "game") }
 	default:
 		game.Value = gameHint()
 		if !s.probedAt.IsZero() {

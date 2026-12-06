@@ -1339,3 +1339,35 @@ func TestReprobeAfterJobSkips(t *testing.T) {
 		t.Error("跑完关游戏开着时不该试连")
 	}
 }
+
+// N259（12-07 Mac）：试连结果是「连上了、差辅助功能权限」时，首页 / 对话顶上照写这个原因，修复按钮去「设置 → 游戏与账号」；
+// 原来写「打开学マス并停在首页；PlayCover 里要打开 maaTools 开关」，看不出是权限的事。
+func TestChecksGameNeedsPermission(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	s := New(Deps{Settings: func() Settings { return Settings{Provider: "deepseek", HasKey: true} }})
+	no := false
+	s.deviceOK = &no
+	s.probedAt = h.Now()
+	detail := "Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）"
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	g := s.checks(h)[0]
+	if g.OK || g.Value != detail || g.Fix != "去设置" || g.Run == nil {
+		t.Fatalf("差权限要照写原因：%+v", g)
+	}
+	g.Run(h)
+	if h.Panel != [2]string{"settings", "game"} {
+		t.Errorf("「去设置」应打开游戏与账号：%v", h.Panel)
+	}
+	// 别的原因（真没连上）照旧
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: "Mac · PlayCover：无法连接游戏（timeout）"}}
+	g = s.checks(h)[0]
+	if g.Fix != "检测连接" || !strings.HasPrefix(g.Value, "刚检测过，还是没连上") {
+		t.Errorf("真没连上照旧：%+v", g)
+	}
+	// 任务在跑时照旧写「任务进行中」
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	h.Live = "j1"
+	if g = s.checks(h)[0]; !g.OK {
+		t.Errorf("任务在跑：%+v", g)
+	}
+}
