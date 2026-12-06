@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 RESUME_TIMEOUT = 40.0
 LESSON_PARAM_UP = "上昇した"  # 课程结束属性上涨条「Vo.が0上昇した!」
 LESSON_PARAM_UP_TAP = (360, 640)  # 画面中间空白（12-01 Windows 实机：点这里翻到「PERFECT / 獲得Pポイント」）
+BRIEFING_HEAD, BRIEFING_PASS = "審査基準", "合格条件"  # 考前说明页（初 / H.I.F / N.I.A）的两个标题，N231
 UNKNOWN_HOME_S = 8.0  # 续跑时画面一直认不出这么久：按回首页的按钮点一下（主页通知框之类，中断层没接的）
 FINISH_TIMEOUT = 180.0
 BLANK_TAP = (12, 12)  # 没有按钮的过场：点左上角空白（同 KAA skip() / hiro.loop.advance.ADVANCE_TAP）
@@ -124,6 +125,13 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 # 也是在培育内（协调 11-17：在营業事件页 resume，40 秒「续跑进培育」没完成）。
                 # 初的考前说明页（審査基準 / 合格条件 / タップして次へ）同样靠这层 OCR 兜底才认得出（协调 11-20：停在这一页 resume 40 秒超时）
                 logger.info("已在培育内（%s），直接开始主循环", h2.name)
+                return "already"
+            flat = _texts(f)  # 去掉空格再比：OCR 常把标题读成「審査 基準」（CodeRabbit #402）
+            if any(BRIEFING_HEAD in t for t in flat) and any(BRIEFING_PASS in t for t in flat):
+                # N231（12-06 Mac 账号 3 手毬 初 PRO 中間前）：考前说明页底部「タップして次へ」被偶像的手挡住、读不到，
+                # 采样器的考前说明页认不出（它要这行字防倍率跳动的演出），40 秒「续跑进培育」超时。「審査基準」+「合格条件」
+                # 只出现在培育内的考前说明页：算已在培育内，交给主循环（主循环里这页判 unknown，照常点空白翻过去）
+                logger.info("已在培育内（考前说明页，「タップして次へ」读不到），直接开始主循环")
                 return "already"
             now = rt.clock()
             if state["unknown_since"] is None:

@@ -369,7 +369,8 @@ def guess_unread_target(img, cards: list[dict], card_id: str, remove_upgrade: in
     """阶段 2 要换的卡没在卡格里认出来时，在认不出的格子里按目标卡核对：卡图相关第一正是 card_id、分数 ≥ CHANGE_GUESS_ART_MIN，
     强化次数不冲突，且只有一格符合 → 返回这一格（guessed=True，点了以后要详情栏卡名确认才换）；否则 None。
     mainz3（11-18 03:47，DMM 559x993）：ひなたぼっこ 左侧两个角标盖住卡面，票数 2:2 并列、卡图 0.494 只领先 0.086，
-    通用识别认不出；账本挑出它，执行侧找不到就点キャンセル，绕回换卡页死循环。不放宽通用门槛，只在知道找哪张时核对。"""
+    通用识别认不出；账本挑出它，执行侧找不到就点キャンセル，绕回换卡页死循环。平票时通用门槛不放宽（12-04 起票数唯一最高 + 卡图第一同一张的已由
+    deck.match_grid_card 认出），只在知道找哪张时核对。"""
     from hiro import master
     from hiro.vision.deck import _plus, grid_art_scores
 

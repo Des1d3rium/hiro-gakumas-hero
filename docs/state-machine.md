@@ -175,5 +175,5 @@ HiroController._update（每周期）
 - **故障恢复**统一记 `recover:<kind>`：`page_misjudged`（转移校验 / 补判）、`missing_fields`（最多等 5 帧）、`llm_invalid`（规则兜底）、`tap_no_effect`（重试 / 跳过）、`dialog`（KAA 中断 / H.I.F 确认框）、`crash_restart`（主循环异常续跑）。
 - **LLM 用量上限**：`ClaudeCLI` 识别到（`duration_api_ms=0`）后打 ERROR、每 5 分钟重试、最长 6 小时，不静默兜底；报告单独计 `usage_limit`。
 - **报告** `python -m hiro.loop.report traces/<run>`：考试内截图→点击耗时分布、LLM 调用 / 失败 / 用量上限 / token、恢复次数、每场考试。
-- **入口** `python -m hiro.run_hif resume|new [--mode qualify|main] [--idol <skin>] [--main-attr Vo|Da|Vi] [--exams-done N] [--llm claude:sonnet|openai:<model>] [--no-save] [--trace 名]`，运行前核对 `hiro.loop.manifest`。
+- **入口** `python -m hiro.run_hif resume|new [--mode qualify|main] [--idol <skin>] [--main-attr Vo|Da|Vi] [--boost on|off] [--exams-done N] [--llm claude:sonnet|openai:<model>] [--no-save] [--trace 名]`，运行前核对 `hiro.loop.manifest`。
 - **下一步**：状态推算与识别互验（事件 → 预测 → 互验 → 主动查看），方案见 `docs/state-events.md`（待用户确认）。
