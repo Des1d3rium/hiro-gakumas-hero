@@ -1374,7 +1374,9 @@ class HifCore:
             return
         cur = self.s.state
         produce = {**last["produce"], **{k: v for k, v in (cur.produce or {}).items() if v is not None}}
-        sources = {**{f"produce.{k}": Source("infer", last_seq) for k in last["produce"]}, **cur.sources}
+        # 来源帧号记 -1（低于新段所有帧）：不带 --trace 续跑时新段帧号从 1 数起，沿用上一段的帧号（如 200）会让
+        # _consult_visit 的「本帧读到」判断（来源帧号 >= state.seq）把恢复的旧 P 当本帧新读数（CodeRabbit #410）
+        sources = {**{f"produce.{k}": Source("infer", -1) for k in last["produce"]}, **cur.sources}
         mode = cur.mode if cur.mode != "unknown" else last.get("mode", cur.mode)
         self.s.state = replace(cur, produce=produce, sources=sources, mode=mode)
         p = last["produce"]
