@@ -11,13 +11,13 @@ pytestmark = pytest.mark.synthetic
 
 @pytest.mark.parametrize("wanted", ["i_card-shro-3-007", "i_card-skin-shro-3-007"])
 def test_find_on_page_accepts_card_id_with_or_without_skin(monkeypatch, wanted):
-    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold: ("i_card-skin-shro-3-007_1.png", 6.1))
+    monkeypatch.setattr(idol_select.idols, "query_margin", lambda crop: ("i_card-skin-shro-3-007_1.png", 6.1, 12.0))
     hit = idol_select.find_on_page(np.zeros((1280, 720, 3), np.uint8), wanted)
     assert hit is not None and hit.x1 == idol_select.COLS[0]
 
 
 def test_find_on_page_does_not_match_other_card(monkeypatch):
-    monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold: ("i_card-skin-shro-3-001_1.png", 3.0))
+    monkeypatch.setattr(idol_select.idols, "query_margin", lambda crop: ("i_card-skin-shro-3-001_1.png", 3.0, 12.0))
     assert idol_select.find_on_page(np.zeros((1280, 720, 3), np.uint8), "i_card-shro-3-00") is None  # 不能只比前缀
 
 
