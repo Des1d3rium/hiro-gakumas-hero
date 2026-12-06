@@ -299,9 +299,15 @@ func (s *S) Probe(h plugin.Host) {
 					s.device = label + " 已连接"
 				}
 			}
-			s.deviceOK, s.lastProbeOK = &ok, &ok
 			it, has := s.doctor["platform"]
 			need := has && it.NeedAccessibility
+			if !ok && need {
+				// N265（12-07 Mac）：游戏连得上、只差「辅助功能」权限。原来照样写「未连接游戏（点击重试）」，AI 据此不肯续跑、
+				// 说要先连上游戏；侧栏底部也是这句。deviceOK 仍是 false：向导、首页、确认卡照旧提醒去开权限（N101 / N259）
+				label, _, _ := strings.Cut(it.Detail, "：")
+				s.device = label + " 已连接（差辅助功能权限）"
+			}
+			s.deviceOK, s.lastProbeOK = &ok, &ok
 			if !need {
 				s.axSince = time.Time{}
 			} else if s.axSince.IsZero() {
@@ -358,7 +364,13 @@ func (s *S) deviceContext() string {
 	if s.deviceOK == nil {
 		return "还没试连过游戏。"
 	}
-	return s.device + "（" + s.probedAt.Format("01-02 15:04") + " 试连）"
+	when := "（" + s.probedAt.Format("01-02 15:04") + " 试连）"
+	if it := s.doctor["platform"]; !*s.deviceOK && it.NeedAccessibility {
+		// N265：给 AI 说清楚「连得上」，别当成没连上而不开任务 / 不续跑
+		return s.device + when + "：游戏连得上，开局、续跑、扫描都能正常操作游戏；只有横屏 LIVE 黑屏时要让游戏窗口进全屏才用这个权限，" +
+			"没有时会在 LIVE 停下等人（开好权限后续跑即可）。权限要玩家自己在系统设置 → 隐私与安全性 → 辅助功能里打开。"
+	}
+	return s.device + when
 }
 
 func (s *S) footer(c *ui.Context, h plugin.Host) {

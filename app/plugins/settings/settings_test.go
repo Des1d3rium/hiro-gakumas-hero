@@ -1382,3 +1382,26 @@ func TestChecksGameNeedsPermission(t *testing.T) {
 		t.Errorf("任务在跑：%+v", g)
 	}
 }
+
+// N265（12-07 Mac）：试连结果是「已连接、只差辅助功能权限」时，侧栏底部和给 AI 的上下文原来写「未连接游戏（点击重试）」，
+// AI 据此不肯续跑（「游戏没连上，maaTools 截不到画面」）、说要先连上游戏才能自检。现在照写「已连接（差辅助功能权限）」，
+// 上下文说明只影响横屏 LIVE 进全屏、开局 / 续跑 / 扫描都能连游戏。deviceOK 仍是 false（向导 / 确认卡照旧提醒去开权限）。
+func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
+	need := `{"id":"platform","ok":false,"detail":"Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）","need_accessibility":true}`
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`, "doctor --probe": `{"items":[` + need + `]}`})
+	s := New(f.deps())
+	s.Probe(h)
+	ctx := s.deviceContext()
+	if strings.Contains(ctx, "未连接") || !strings.Contains(ctx, "已连接") || !strings.Contains(ctx, "辅助功能") || !strings.Contains(ctx, "续跑") {
+		t.Fatalf("上下文要写已连接、差权限、只影响横屏 LIVE：%q", ctx)
+	}
+	if s.deviceConnected() {
+		t.Error("差权限时 deviceOK 仍是 false（向导、确认卡照旧提醒）")
+	}
+	tt := ui.NewTester(func(c *ui.Context) { s.footer(c, h) }, 400, 200)
+	tt.Frame()
+	if tt.HasText("未连接游戏（点击重试）") || !tt.HasText("Mac · PlayCover 已连接（差辅助功能权限）") {
+		t.Errorf("侧栏底部：%q", tt.Texts())
+	}
+}
