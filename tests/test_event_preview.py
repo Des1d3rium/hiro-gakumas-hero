@@ -421,3 +421,44 @@ def test_none_selected_false_when_selected_button_is_orange(monkeypatch):
     monkeypatch.setattr(event, "read_event_choices", no_marker)
     r = event.read_event_choice_page(frames[1])
     assert r["selected"] is None and r["none_selected"] is False
+
+
+def test_event_choice_adapter_passes_none_selected_through():
+    """审查 #389：none_selected 经观测适配器被丢掉，点开看效果的主路径在真实运行里是死代码。EVENT_CHOICE 要把它透传到 fields。"""
+    from hiro.vision.observe import observation
+
+    raw = {"choices": [], "selected": None, "effect": None, "complete": True, "none_selected": True}
+    obs = observation(1, 0.0, "EVENT_CHOICE", raw)
+    assert obs.fields["none_selected"] is True
+    assert obs.field_meta["none_selected"].method == "derived"
+    assert "none_selected" in __import__("hiro.contracts", fromlist=["FIELD_CATALOG"]).FIELD_CATALOG["EVENT_CHOICE"]
+
+
+def test_event_choice_real_frame_none_selected_reaches_fields_and_previews(monkeypatch):
+    """真实帧 read_event_choice_page → observation：none_selected 到达 fields；决策层看到它就会点开看效果。"""
+    from pathlib import Path
+
+    from hiro.vision.event import read_event_choice_page
+    from hiro.vision.observe import observation
+
+    import cv2
+
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    if not p.exists():
+        pytest.skip("需要实机截图")
+    img = cv2.imread(str(p))
+    obs = observation(1, 0.0, "EVENT_CHOICE", read_event_choice_page(img))
+    assert obs.fields["none_selected"] is True
+
+    # 把观测 fields 当 page_fields 交给 _preview_event_effects：不再因为没有 none_selected 而直接 return None
+    taps = []
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: img, click=lambda x, y: taps.append(y)))
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    choices = [dict(c) for c in obs.fields["choices"]]
+    notes = []
+    fake = NS(s=NS(state=NS(page_fields=dict(obs.fields)), note=notes.append), PREVIEW_WAIT_S=0, PREVIEW_RECHECK_S=0,
+              SELECTED_DY=hif.HifCore.SELECTED_DY, _selected_y=hif.HifCore._selected_y, _same_event=hif.HifCore._same_event)  # fmt: skip
+    fake._is_selected = lambda img, y: hif.HifCore._is_selected(fake, img, y)
+    hif.HifCore._preview_event_effects(fake, choices)
+    assert not any("认不出哪项是选中态" in n for n in notes)
+    assert taps  # 走到了逐项点开的分支：真的点了第一项
