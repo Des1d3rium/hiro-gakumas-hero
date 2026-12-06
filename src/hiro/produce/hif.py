@@ -2467,7 +2467,7 @@ class HifCore:
             for _ in range(
                 self.CONSULT_P_REREADS
             ):  # 要用 P 判断买不买：读不到先重读（D43），还读不到由决策按「未识别」处理
-                if (self.s.state.produce or {}).get("produce_point") is not None:
+                if (self.s.state.produce or {}).get("produce_point") is not None and not self._consult_p_stale():
                     break
                 sleep(self.SELECT_RETRY_WAIT)
                 obs = self.s.observe(scene="CONSULT")
@@ -2513,6 +2513,10 @@ class HifCore:
                 kind, cid = type(self).last_dialog_pick[:2]
                 type(self).op_failed.setdefault(kind, set()).add(cid)
                 type(self).last_dialog_pick = None
+                # 只这一张做不成：告诉决策器的相談记账，别把整个服务当成「没有可做的卡」而禁用（下一张还要接着删 / 强化）
+                visit = getattr(self.deciders, "_consult_state", None)
+                if isinstance(visit, dict) and isinstance(visit.get("last"), dict):
+                    visit["last"]["card_failed"] = True
                 self.s.recover(
                     "tap_no_effect", f"相談 {action} 选的 {cid} 做不成（{result.error}），本局不再选它，换下一张"
                 )
@@ -2549,6 +2553,17 @@ class HifCore:
             v["last"]["label"] = f"{verb} {name or cid}"  # 下一步记账日志按实际那张
         args = {**d.action.args, "card_id": cid, "upgrade": upgrade}
         return replace(d, action=Action(d.action.kind, {k: x for k, x in args.items() if x is not None}))
+
+    def _consult_p_stale(self) -> bool:
+        """上一步做了删卡 / 强化 / 购买、这一帧却没读到 P（reduce 沿用旧值）：记账靠 P 差判成交，先重读，不拿旧 P 判做没做成。"""
+        visit = getattr(self.deciders, "_consult_state", None)
+        if not (isinstance(visit, dict) and visit.get("last")):
+            return False
+        sess = self.s
+        if sess is None:
+            return False
+        src = sess.state.sources.get("produce.produce_point")
+        return src is not None and src.seq < sess.state.seq
 
     def _consult_open_dialog(self, d: Decision, done: set) -> Decision:
         """牌组未识别时决策器不出强化 / 删卡（q9、q10 第 12 天 440P 没花）。选卡对话框里能读到整副牌组（识别 26675e4 + 执行 c9ede96），

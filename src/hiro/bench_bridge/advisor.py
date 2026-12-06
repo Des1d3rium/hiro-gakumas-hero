@@ -986,12 +986,21 @@ class BenchAdvisor:
         return [m.get(t) for t in tt]
 
     _types_diff: tuple = ()  # 上次日程改掉的回合属性（同样的差别只记一次日志）
+    _types_skip: tuple = ()  # 上次因回合表对不齐没按日程改的（局面长度, 日程长度）
 
     def _fix_obs(self, obs: dict) -> None:
         """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
         （画面真值那几项 + 按比例推，不再把当前回合那一项填给其余两项）。"""
         ex = obs.get("exam") or {}
         known = self._turn_types()
+        if known and ex.get("types") and len(ex["types"]) != len(known):
+            # 日程按实际回合编号（长度 = 总回合数），obs 的回合从 memory.turn 数：续跑没恢复考试记忆时 turn 从 1 数起、limit 只剩余下的回合，
+            # 两边对不齐，按下标覆盖会把别的回合的属性套到当前回合（CodeRabbit #394）：证据不足，不覆盖
+            if self._types_skip != (len(ex["types"]), len(known)):
+                logger.info("[%s] 审查日程 %d 回合、局面回合表 %d 回合，对不齐（续跑没恢复考试记忆？），不按日程改回合属性",
+                            self.label, len(known), len(ex["types"]))  # fmt: skip
+            self._types_skip = (len(ex["types"]), len(known))
+            known = None
         if known and ex.get("types"):
             new = [known[i] if i < len(known) and known[i] else t for i, t in enumerate(ex["types"])]
             diff = tuple((i + 1, t, n) for i, (t, n) in enumerate(zip(ex["types"], new)) if t and t != n)

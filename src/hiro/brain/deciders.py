@@ -2452,8 +2452,13 @@ class ProduceDeciders:
         # 就不再开删卡框，不然同一个决定重复 3 次被停机
         v = self._consult_visit(state, ps, shelf or [], services)
         delete = services.get("delete") or {}
+        # 删卡付得起要看记账推出的 P：本帧没读到 P 时 ps 里是沿用的旧值（删过一张之后偏高）
+        p_aff = v["p"] if v.get("p") is not None else p
         can_delete = (
-            deck_known and delete.get("available", True) and _affordable(delete, p) and "delete" not in v["no_target"]
+            deck_known
+            and delete.get("available", True)
+            and _affordable(delete, p_aff)
+            and "delete" not in v["no_target"]
         )
         # 换 / 删同序（cull_pool，用户 2026-11-03）：眠気 > 非一次性的非核心牌（思い出し笑い「能换掉的时候就应该换掉」）；
         # 牌组 > 22 张时再删 FINALS_DELETE / 冲突牌（A5 模拟删除收益），删到 22 为止。顺序：删眠気 → 买缺的必拿卡 → 删其余
@@ -2477,6 +2482,7 @@ class ProduceDeciders:
                 "cost": delete["price"],
                 "service": "delete",
                 "price_before": delete["price"],
+                "deck_size": len(ps.deck),
             }
             # 「> 22 张按模拟删除收益」只说广的删卡顺序（cull_pool 在 ≤ 22 张时只给 0–1 档）；流派删卡池不按张数筛，不这么写
             big = "flow_tier" not in c and tier >= 3
@@ -2618,10 +2624,14 @@ class ProduceDeciders:
                                        "svc_price": {}, "p_seen": ps.produce_point}  # fmt: skip
         if v["entry_p"] is None:
             v["entry_p"] = v["p_seen"] = ps.produce_point
-        p_now, p_prev = ps.produce_point, v.get("p_seen")
+        # P 是本帧新读到的才能拿来判做没做成：reduce 会沿用旧 P（本帧漏读时），把它当「P 没少」会把删成功的判成失败（CodeRabbit #394）
+        p_src = state.sources.get("produce.produce_point")
+        p_fresh = p_src is None or p_src.seq >= state.seq
+        p_now, p_prev = (ps.produce_point if p_fresh else None), v.get("p_seen")
         last = v.pop("last", None)
         v["last"] = None
         if last is not None:
+            undetermined = False
             if p_now is not None and p_prev is not None:
                 ok, cost = p_now < p_prev, p_prev - p_now
             else:
@@ -2634,9 +2644,21 @@ class ProduceDeciders:
                 elif last.get("service"):
                     price = (services.get(last["service"]) or {}).get("price")
                     ok = price is not None and last.get("price_before") is not None and price > last["price_before"]
-            if not ok and last.get("service"):
-                v["no_target"].add(last["service"])  # 对话框里没选（没有该做的卡）或没做成：本次不再开
+                    if not ok and last["service"] == "delete" and last.get("deck_size") is not None and ps.deck:
+                        ok = len(ps.deck) < last["deck_size"]  # 牌组少了一张也算删成了
+                # P 没更新、又没找到成交证据：不能判失败（沿用的旧 P / 价格不是证据）；连续两次都判不了才按没做成处理
+                undetermined = not ok and p_now is None
+            if undetermined and last.get("service") and not last.get("card_failed"):
+                n = v.setdefault("unconfirmed", {}).get(last["service"], 0) + 1
+                v["unconfirmed"][last["service"]] = n
+                if n >= 2:
+                    v["no_target"].add(last["service"])
+            elif not ok and last.get("service") and not last.get("card_failed"):
+                # 对话框里没选（确认没有该做的卡）或没做成：本次不再开。选了某张却做不成（card_failed）只记那一张（hif.op_failed），服务保留
+                v["no_target"].add(last["service"])
             if ok:
+                if last.get("service"):
+                    v.setdefault("unconfirmed", {}).pop(last["service"], None)
                 v["log"].append(f"{last['label']}（{cost}P）")
                 if p_now is None or v["entry_p"] is None:
                     v["spent"] += cost

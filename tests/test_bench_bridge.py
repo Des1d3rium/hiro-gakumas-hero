@@ -1600,6 +1600,26 @@ def test_hif_uiobs_uses_schedule_turn_types(monkeypatch, label):
 
 
 @pytest.mark.bench_on
+def test_schedule_not_applied_when_resumed_without_exam_memory(monkeypatch):
+    """从第 5 回合续跑、考试记忆没恢复：memory.turn 从 1 数起、局面回合表只剩 4 回合（实际第 9 回合），
+    和按实际回合编号存的 12 回合日程对不齐：不能把日程第 1–4 回合的属性套到当前回合上（CodeRabbit #394）。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_MAIN", "0")
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    monkeypatch.setattr(A.BenchAdvisor, "_audition_defaults", lambda self, idol, number: None)
+    sched = ["Da", "Da", "Vi", "Da", "Vi", "Vo", "Vo", "Vi", "Vo", "Vo", "Da", "Da"]
+    sess = SimpleNamespace(state=SimpleNamespace(produce={"mode": "produce-008"}, exam={"turn_types": sched}))
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    adv.on_round_start(1, {"exam": "r1", "idol": None, "deck": [("p_card-a", 0)], "session": sess})
+    st, mem = _state([_card(0, "p_card-a")], remaining=4, turn=1)
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    ex = algo.seen[-1]["exam"]
+    assert len(ex["types"]) == 4
+    assert ex["types"] != [2, 2, 3, 2], "第 5 回合续跑：日程第 1–4 回合的属性不能覆盖实际第 9 回合起的局面"
+
+
+@pytest.mark.bench_on
 def test_late_loadout_passes_history_and_schedule(monkeypatch):
     """编成晚拼（T1 倍率没读到，uinet 先打）：搜索开局时 ctx.history 带上已经执行过的 (UIObs, 动作)，ctx.loadout.turn_types 带日程。"""
     from hiro.bench_bridge import tower as tw
