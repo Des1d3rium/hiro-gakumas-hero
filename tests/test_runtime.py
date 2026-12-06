@@ -1093,7 +1093,7 @@ def test_login_lost_relink_dialog_stops_with_instructions():
     rt, _ = runtime([frame([T("確認", 120, 950), T("機種変更をした場合は、", 300, 1010),
                             T("データ連携をしてアプリの再起動をお願いします。", 360, 1045),
                             T("閉じる", 225, 1163), T("お問い合わせ", 520, 1163)], RELINK)])  # fmt: skip
-    with pytest.raises(ResumeBlocked, match="登录失效.*データ連携"):
+    with pytest.raises(ResumeBlocked, match=r"登录失效.*データ連携"):
         interrupts.check(rt.screen.shot(), rt)
     assert rt.raw_device.taps == []
     # 只有标题页的「データ連携」按钮（没有「機種変更」）：不停
