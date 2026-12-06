@@ -85,6 +85,12 @@ def main():
         default=None,
         help="主属性（按支援卡编成定）；不给时按识别到的支援卡，再不行按成长率推测",
     )
+    parser.add_argument(
+        "--boost",
+        choices=["on", "off"],
+        default=None,
+        help="开局用不用双倍券（開始確認页「獲得量上昇アイテム」两项）；不给 = off（缺省不用券）",
+    )
     parser.add_argument("--exams-done", type=int, default=0, help="续跑时已完成的考试场数（决定 qualify-N 标签）")
     parser.add_argument("--trace", default=None, help="trace 目录名（默认时间戳）")
     parser.add_argument("--force", action="store_true", help="资源清单有问题（素材包过期等）也继续")

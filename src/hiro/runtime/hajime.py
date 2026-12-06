@@ -550,7 +550,7 @@ def run(args) -> int:
         rt.screen.shot = opening_shot
         finish.finish_produce_end(rt, go_home=True)
         new_produce(rt, args.difficulty, idol=args.idol, support_set=support_set, memory_set=memory_set, plan=formation_env.ACTIVE_PLAN,
-                    rental_attr=args.main_attr, main_attr=args.main_attr)  # fmt: skip
+                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
 
     def resume():
         rt.screen.shot = opening_shot
@@ -587,6 +587,12 @@ def main(argv=None) -> int:
         "--difficulty", choices=sorted(MODES), default=None, help="new 缺省 regular；resume 缺省接上一段 trace 的难度"
     )
     ap.add_argument("--main-attr", default=None)
+    ap.add_argument(
+        "--boost",
+        choices=("on", "off"),
+        default=None,
+        help="开局用不用双倍券（獲得量上昇アイテム）；不给 = off（缺省不用券）",
+    )
     ap.add_argument("--support-set", type=int, default=None)
     ap.add_argument("--memory-set", type=int, default=None)
     ap.add_argument("--no-llm", action="store_true")
