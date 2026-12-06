@@ -44,6 +44,14 @@ def test_collect_all_partial_retries_only_failed_steps():
     assert m[0]["id"] == "collect_partial" and "--only memories" in m[0]["fix"] and "不要整套重跑" in m[0]["fix"]
 
 
+def test_collect_all_account_failed_summary_still_matches():
+    # 首页数值没认出账号：汇总行中间带「跳过 …」，原来的 pattern（完成 N 步，失败 N 步 紧挨着）匹配不上（CodeRabbit #431）
+    m = agent_fixes.match(
+        "一键全收集：完成 0 步，跳过 1 项（没认出账号，偶像卡、支援卡、编成、回忆没做（免得记到别的账号）），失败 1 步（首页数值）"
+    )
+    assert m and m[0]["id"] == "collect_partial" and "没认出账号" in m[0]["fix"] and "跳过" in m[0]["fix"]
+
+
 def test_unknown_reason_has_no_match():
     assert agent_fixes.match("something completely new") == []
     assert agent_fixes.match("") == []
