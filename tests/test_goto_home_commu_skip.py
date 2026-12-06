@@ -31,13 +31,17 @@ def _drive_through(monkeypatch, frames, screen):
     monkeypatch.setattr(nav, "tower_back", lambda f: None)
     monkeypatch.setattr(scenes, "screen_texts", lambda img: screen)
 
+    t = [0.0]
+
     def drive(step, timeout, what):
         for f in frames:
+            t[0] += nav.SKIP_SETTLE_S  # 每帧隔开一个等待窗口：这里只测点不点 SKIP
             if (r := step(f)) is not None:
                 return r
         raise AssertionError("没回到首页")
 
-    rt = NS(drive=drive, device=NS(tap=lambda x, y: taps.append((x, y))), screen=NS(shot=lambda: NS(img=None)))
+    rt = NS(drive=drive, clock=lambda: t[0], device=NS(tap=lambda x, y: taps.append((x, y))),
+            screen=NS(shot=lambda: NS(img=None)))  # fmt: skip
     return nav.goto_home(rt), taps
 
 
@@ -98,14 +102,66 @@ def test_unread_skip_confirm_then_home(monkeypatch):
     monkeypatch.setattr(scenes, "screen_texts", lambda img: shown["screen"])
     frames = [NS(texts=BAR, img=None), NS(texts=CONFIRM, img=None), NS(texts=[T("ホーム", 360, 1200)], img=None)]
 
+    t = [0.0]
+
     def drive(step, timeout, what):
         for f in frames:
+            t[0] += nav.SKIP_SETTLE_S
             shown["screen"] = f.texts
             if (r := step(f)) is not None:
                 return r
         raise AssertionError("没回到首页")
 
-    rt = NS(drive=drive, device=NS(tap=lambda x, y: taps.append((x, y))), screen=NS(shot=lambda: NS(img=None)),
-            sleep=lambda s: None, session=None)  # fmt: skip
+    rt = NS(drive=drive, clock=lambda: t[0], device=NS(tap=lambda x, y: taps.append((x, y))),
+            screen=NS(shot=lambda: NS(img=None)), sleep=lambda s: None, session=None)  # fmt: skip
     home = nav.goto_home(rt)
     assert home.texts[0].text == "ホーム" and taps == [(200, 1200), (520, 800)]
+
+
+def test_home_right_after_skip_waits_for_birthday_overlay(monkeypatch):
+    """N257 实机（9580c0c 12-07）：生日剧情 SKIP 后约 5 s，首页上盖出「メディアへ」浮层（橙色按钮压在「プロデュース」上、下方白色 ✕）。
+    SKIP 后马上认到首页就返回的话，浮层随后盖上来，开局点「プロデュース」会点进メディア页。SKIP 后 SKIP_SETTLE_S 内的首页不算，
+    浮层出来时 home_button（✕，实测 0.98）点掉，之后的首页才返回。"""
+    t = [0.0]
+    taps = []
+    HOME = [T("ホーム", 360, 1200)]
+    OVERLAY = [T("メディアへ", 383, 1056), T("×", 359, 1193)]
+    monkeypatch.setattr(nav, "at_home", lambda f: f.texts is HOME)
+    monkeypatch.setattr(nav, "at_title_screen", lambda f: False)
+    monkeypatch.setattr(nav, "home_button", lambda f: "x" if f.texts is OVERLAY else None)
+    monkeypatch.setattr(nav, "tap_match", lambda rt, m: taps.append("✕"))
+    monkeypatch.setattr(nav, "tower_back", lambda f: None)
+    monkeypatch.setattr(scenes, "screen_texts", lambda img: BAR)
+    frames = [(0.0, BAR), (1.0, HOME), (5.0, OVERLAY), (6.0, HOME), (nav.SKIP_SETTLE_S + 0.5, HOME)]
+
+    def drive(step, timeout, what):
+        for at, texts in frames:
+            t[0] = at
+            if (r := step(NS(texts=texts, img=None))) is not None:
+                return r
+        raise AssertionError("没回到首页")
+
+    rt = NS(drive=drive, clock=lambda: t[0], device=NS(tap=lambda x, y: taps.append((x, y))),
+            screen=NS(shot=lambda: NS(img=None)), sleep=lambda s: None, session=None)  # fmt: skip
+    home = nav.goto_home(rt)
+    assert home.texts is HOME and t[0] == nav.SKIP_SETTLE_S + 0.5 and taps == [(200, 1200), "✕"]
+
+
+def test_birthday_overlay_close_is_home_button_on_real_frame():
+    """实机（Windows DMM 12-07，整屏截图裁出游戏区缩到 720x1280）：浮层不是首页，home_button 认的是下方 ✕（不是「メディアへ」）。"""
+    import os
+
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "pages"
+        / "birthday-media-overlay-win-dmm-20261207.png"
+    )
+    if not p.exists():
+        pytest.skip(f"没有 {p.name}")
+    f = Frame(cv2.imread(str(p)), 0.0)
+    m = nav.home_button(f)
+    assert not nav.at_home(f) and m is not None and abs(m.rect.center.x - 360) < 30 and m.rect.center.y > 1150
