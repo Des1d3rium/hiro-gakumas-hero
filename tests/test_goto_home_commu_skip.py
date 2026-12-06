@@ -75,3 +75,37 @@ def test_real_birthday_commu_frame():
     taps = []
     rt = NS(device=NS(tap=lambda x, y: taps.append((x, y))), screen=NS(shot=lambda: NS(img=img)))
     assert scenes.commu_skip(rt, Frame(img, 0.0)) and len(taps) == 1 and taps[0][1] > 1120 and taps[0][0] < 360
+
+
+CONFIRM = [
+    T("スキップ確認", 360, 500),
+    T("未読のコミュです", 360, 600),
+    T("キャンセル", 200, 800),
+    T("決定", 520, 800),
+]
+
+
+def test_unread_skip_confirm_then_home(monkeypatch):
+    """生日剧情多半没看过：点 SKIP 后弹「スキップ確認：未読のコミュです」。回首页的 rt.drive 中断层不处理它（主循环靠 play.py 里的
+    first_run_settings），原来会卡在确认框上 60 秒停（#422 review）。HIRO_UNREAD_STORY 缺省 skip：点「決定」再回首页。"""
+    monkeypatch.delenv("HIRO_UNREAD_STORY", raising=False)
+    taps = []
+    shown = {"screen": BAR}
+    monkeypatch.setattr(nav, "at_home", lambda f: bool(f.texts) and f.texts[0].text == "ホーム")
+    monkeypatch.setattr(nav, "at_title_screen", lambda f: False)
+    monkeypatch.setattr(nav, "home_button", lambda f: None)
+    monkeypatch.setattr(nav, "tower_back", lambda f: None)
+    monkeypatch.setattr(scenes, "screen_texts", lambda img: shown["screen"])
+    frames = [NS(texts=BAR, img=None), NS(texts=CONFIRM, img=None), NS(texts=[T("ホーム", 360, 1200)], img=None)]
+
+    def drive(step, timeout, what):
+        for f in frames:
+            shown["screen"] = f.texts
+            if (r := step(f)) is not None:
+                return r
+        raise AssertionError("没回到首页")
+
+    rt = NS(drive=drive, device=NS(tap=lambda x, y: taps.append((x, y))), screen=NS(shot=lambda: NS(img=None)),
+            sleep=lambda s: None, session=None)  # fmt: skip
+    home = nav.goto_home(rt)
+    assert home.texts[0].text == "ホーム" and taps == [(200, 1200), (520, 800)]
