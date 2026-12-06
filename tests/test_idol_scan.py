@@ -246,3 +246,52 @@ def test_scan_leaving_list_during_swipe_does_not_tap_back():
                lambda *a: swipes.append(a), lambda img: head("A卡", "有村麻央"), sleep=lambda s: None,
                on_list=lambda img: not swipes)  # fmt: skip
     assert m.BACK not in taps and len(swipes) >= 1
+
+
+class _HskiCat:
+    def rows_merged(self, table):
+        if table == "Character":
+            return [{"id": "hski", "lastName": "花海", "firstName": "咲季"}]
+        return [{"id": "i_card-hski-2-000", "name": "わたしが一番！", "characterId": "hski", "rarity": "IdolCardRarity_Sr"},
+                {"id": "i_card-hski-1-000", "name": "学園生活", "characterId": "hski", "rarity": "IdolCardRarity_R"}]  # fmt: skip
+
+
+def test_attach_ids_drops_same_card_read_twice(monkeypatch):
+    """N254（12-06 Windows 账号 1）：【わたしが一番!】一次读成「ー番」，按卡名原文去重两条都留下、又都对上同一张卡 → 只留一条，
+    卡名和主数据一字不差的那条优先（哪怕后读到）。"""
+    monkeypatch.setattr("hiro.state.context.catalog", lambda: _HskiCat())
+    inv = {"idols": [{"title": "わたしがー番!", "character": "花海咲季", "rarity": None, "plan": "logic"},
+                     {"title": "学園生活", "character": "花海咲季", "rarity": None},
+                     {"title": "わたしが一番!", "character": "花海咲季", "rarity": "SR", "plan": "logic"}]}  # fmt: skip
+    got = m.attach_ids(inv)["idols"]
+    assert [c["idol_card_id"] for c in got] == ["i_card-hski-2-000", "i_card-hski-1-000"]
+    assert got[0]["title"] == "わたしが一番!"
+
+
+def test_dedupe_keeps_unmatched_and_first_of_equal():
+    idols = [{"title": "A", "character": "x", "idol_card_id": "i1"}, {"title": "?", "character": "y", "idol_card_id": None},
+             {"title": "A2", "character": "x", "idol_card_id": "i1"}, {"title": "?", "character": "y", "idol_card_id": None}]  # fmt: skip
+    got = m.dedupe_ids(idols)
+    assert [c["title"] for c in got] == ["A", "?", "?"]
+
+
+def test_import_dedupes_old_scan_with_ids(monkeypatch):
+    """N254 修之前的扫描结果（id 都有、同一张卡两条）入库时也只留一条。"""
+    from hiro.cli.cmd_info import normalize_idols
+
+    rows = normalize_idols({"idols": [
+        {"title": "わたしがー番!", "character": "花海咲季", "rarity": "SR", "idol_card_id": "i_card-hski-2-000"},
+        {"title": "わたしが一番!", "character": "花海咲季", "rarity": "SR", "idol_card_id": "i_card-hski-2-000"}]})  # fmt: skip
+    assert [r["id"] for r in rows] == ["i_card-hski-2-000"]
+
+
+def test_scan_log_fills_rarity_from_master(monkeypatch, caplog):
+    """N254 附带：稀有度角标没读到时，进度日志按主数据补（12-06 Windows 96 张里 80 张日志写 None）；结果里的 rarity 不在扫描时改。"""
+    monkeypatch.setattr("hiro.state.context.catalog", lambda: _HskiCat())
+    texts = head("学園生活", "花海 咲季", rarity="")
+    with caplog.at_level("INFO", logger="hiro.produce.idol_scan"):
+        out = m.scan(
+            lambda: None, lambda x, y: None, lambda *a: None, lambda img: texts, sleep=lambda s: None, max_screens=2
+        )
+    assert "【学園生活】花海咲季 R logic" in caplog.text
+    assert out["idols"][0]["rarity"] is None
