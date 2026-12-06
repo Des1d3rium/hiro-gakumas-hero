@@ -185,3 +185,13 @@ def test_leave_gives_up_when_end_never_appears():
     r = sg.leave(shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=lambda a, b: taps.append((a, b)),
                  clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s), ocr=lambda img: [hint], calib=False)  # fmt: skip
     assert not r.ok and taps == [] and sg.LEAVE_FIND_S <= t[0] <= sg.LEAVE_FIND_S + 1.0
+
+
+def test_name_in_folds_fullwidth_punctuation():
+    """N241（12-06 Windows 第 26 张紫雲清夏）：主数据「届いて！」全角，OCR 读成半角「届いて!+」，原来两次定制都核对失败退回一览。"""
+    from hiro.produce import special_guidance as sg
+
+    boxes = [("届いて!+", 0.9, (200, 200, 400, 240))]
+    assert sg._name_in(boxes, "届いて！", (150, 150, 720, 520))
+    assert sg._name_in([("届いて！+", 0.9, (200, 200, 400, 240))], "届いて!", (150, 150, 720, 520))
+    assert not sg._name_in(boxes, "届けて！", (150, 150, 720, 520))
