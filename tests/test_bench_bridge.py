@@ -1599,6 +1599,114 @@ def test_hif_uiobs_uses_schedule_turn_types(monkeypatch, label):
     assert ex["types"] == [2, 2, 3, 2, 3, 1, 1, 3, 2]
 
 
+def _resume_types(monkeypatch, sched, *, turns=None, remaining, turn=1, label="r1"):
+    """跑一步 decide，返回 (UIObs 回合属性, advisor)。turns = 编成 / 主数据给的总回合数（有它且画面有剩余回合时
+    局面表按实际回合编号）；sched None = 平台没读到日程（基线，用来比「对不齐时和修正前完全相同」）。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_MAIN", "0")
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    monkeypatch.setattr(A.BenchAdvisor, "_audition_defaults", lambda self, idol, number: None)
+    exam = {"turn_types": sched} if sched is not None else {}
+    sess = SimpleNamespace(state=SimpleNamespace(produce={"mode": "produce-008"}, exam=exam))
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    adv.on_round_start(1, {"exam": label, "idol": None, "deck": [("p_card-a", 0)], "session": sess})
+    if turns:
+        adv.exam["turns"] = turns
+    st, mem = _state([_card(0, "p_card-a")], remaining=remaining, turn=turn)
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    obs = algo.seen[-1]
+    return list(obs["exam"]["types"]), adv
+
+
+@pytest.mark.bench_on
+def test_schedule_not_applied_when_resumed_without_exam_memory(monkeypatch):
+    """从第 5 回合续跑、考试记忆没恢复：memory.turn 从 1 数起、局面回合表只剩 4 回合（实际第 9 回合），
+    和按实际回合编号存的 12 回合日程对不齐：不能把日程第 1–4 回合的属性套到当前回合上（CodeRabbit #394）。
+    对不齐时整张回合表和没有日程时完全相同（不是只看前几项）。"""
+    sched = ["Da", "Da", "Vi", "Da", "Vi", "Vo", "Vo", "Vi", "Vo", "Vo", "Da", "Da"]
+    base, _ = _resume_types(monkeypatch, None, remaining=4)
+    got, _ = _resume_types(monkeypatch, sched, remaining=4)
+    assert len(got) == 4 and got == base
+    assert got != [2, 2, 3, 2], "第 5 回合续跑：日程第 1–4 回合的属性不能覆盖实际第 9 回合起的局面"
+
+
+@pytest.mark.bench_on
+def test_schedule_same_length_still_applies_by_index(monkeypatch):
+    """长度一致（正常从第 1 回合开始）：按下标整表覆盖，和修正前一致。"""
+    sched = ["Vo", "Vi", "Da", "Da", "Vo", "Vo", "Vi", "Da", "Vo"]
+    got, _ = _resume_types(monkeypatch, sched, remaining=9)
+    assert got == [1, 3, 2, 2, 1, 1, 3, 2, 1]
+
+
+@pytest.mark.bench_on
+def test_schedule_prefix_applies_by_turn_number_when_table_is_actual(monkeypatch):
+    """实际第 3 回合剩 7 回合：日程探测拿剩余回合数当长度（7，前两回合没读到 None），局面表按实际回合编号（总回合 9 → 长 9）。
+    两边都是实际回合编号，日程已读的第 3–7 回合覆盖猜测值；第 1、2、8、9 回合没有日程，保留原属性（CodeRabbit #410）。"""
+    sched = [None, None, "Vi", "Da", "Vo", "Vo", "Vi"]
+    base, _ = _resume_types(monkeypatch, None, turns=9, remaining=7)
+    got, _ = _resume_types(monkeypatch, sched, turns=9, remaining=7)
+    assert len(got) == 9 and len(base) == 9
+    assert got[2:7] == [3, 2, 1, 1, 3]
+    assert got[:2] == base[:2] and got[7:] == base[7:]
+
+
+@pytest.mark.bench_on
+def test_schedule_longer_than_actual_table_is_not_applied(monkeypatch):
+    """日程比回合表还长（探测的回合数和这一场对不上）：对不齐，整张回合表和没有日程时完全相同。"""
+    sched = ["Da", "Da", "Vi", "Da", "Vi", "Vo", "Vo", "Vi", "Vo", "Vo", "Da", "Da"]
+    base, _ = _resume_types(monkeypatch, None, turns=9, remaining=7)
+    got, _ = _resume_types(monkeypatch, sched, turns=9, remaining=7)
+    assert got == base
+
+
+@pytest.mark.bench_on
+def test_short_schedule_not_applied_when_table_numbering_unknown(monkeypatch):
+    """没有总回合数（局面表 turn 用本场计数，续跑没恢复记忆从 1 数起）：日程更短也不能当前缀套上去。"""
+    sched = [None, None, "Vi", "Da", "Vo", "Vo", "Vi"]
+    base, _ = _resume_types(monkeypatch, None, remaining=9)
+    got, _ = _resume_types(monkeypatch, sched, remaining=9)
+    assert len(got) == 9 and got == base
+
+
+@pytest.mark.bench_on
+def test_search_ctx_turn_types_follow_same_alignment(monkeypatch):
+    """搜索路径：ctx.loadout["turn_types"] 和局面路径同一对齐规则——长度一致原样给；实际编号下的短日程补 None 到回合表长度；对不齐不给。"""
+
+    def ctx_types(sched, **kw):
+        _, adv = _resume_types(monkeypatch, sched, **kw)
+        adv.exam_loadout = {}  # 搜索类编成（_ctx 才会带日程）
+        obs = {"exam": {"types": [1] * (adv.exam.get("turns") or kw["remaining"])}}
+        return adv._ctx(obs).loadout.get("turn_types")
+
+    full = ["Vo", "Vi", "Da", "Da", "Vo", "Vo", "Vi", "Da", "Vo"]
+    assert ctx_types(full, remaining=9) == [1, 3, 2, 2, 1, 1, 3, 2, 1]
+    short = [None, None, "Vi", "Da", "Vo", "Vo", "Vi"]
+    assert ctx_types(short, turns=9, remaining=7) == [None, None, 3, 2, 1, 1, 3, None, None]
+    assert ctx_types(short, remaining=9) is None  # 回合表编号不确定
+    assert ctx_types(full + ["Vo"] * 3, turns=9, remaining=7) is None  # 日程比回合表长
+
+
+def test_exam_gnrpa_align_writes_known_types_only_when_aligned(monkeypatch):
+    """ExamGnrpa._align：日程和引擎回合表长度一致才按下标写；对不齐（更长 / 更短）不写、回合属性和 free 都保持原样。"""
+    from hiro.search import exam_algo as X
+    from hiro.search.tower_algo import TowerGnrpa
+
+    def run(known):
+        g = X.ExamGnrpa.__new__(X.ExamGnrpa)
+        g.rx = SimpleNamespace(turn_types=[1, 1, 1, 1])
+        g.free = [1, 2, 3]
+        g._known_types = known
+        monkeypatch.setattr(TowerGnrpa, "_align", lambda self, o: None)
+        g._align({})
+        return g.rx.turn_types, g.free
+
+    assert run([2, None, 3, 2]) == ([2, 1, 3, 2], [1])  # 长度一致：原有行为
+    assert run([2, 3, 2, 2, 1]) == ([1, 1, 1, 1], [1, 2, 3])  # 日程更长：不写
+    assert run([2, 3]) == ([1, 1, 1, 1], [1, 2, 3])  # 日程更短（中转层没补齐）：不写
+    assert run(None) == ([1, 1, 1, 1], [1, 2, 3])
+
+
 @pytest.mark.bench_on
 def test_late_loadout_passes_history_and_schedule(monkeypatch):
     """编成晚拼（T1 倍率没读到，uinet 先打）：搜索开局时 ctx.history 带上已经执行过的 (UIObs, 动作)，ctx.loadout.turn_types 带日程。"""

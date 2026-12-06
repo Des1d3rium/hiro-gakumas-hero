@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from hiro.contracts import Action, Candidate, Decision, Preview
+from hiro.search.turn_align import align_known_types
 
 logger = logging.getLogger(__name__)
 uiobs_log = logging.getLogger("hiro.bench_bridge.uiobs")  # 每步一行 JSON，量大：不想要时把这个 logger 调到 WARNING
@@ -986,12 +987,29 @@ class BenchAdvisor:
         return [m.get(t) for t in tt]
 
     _types_diff: tuple = ()  # 上次日程改掉的回合属性（同样的差别只记一次日志）
+    _types_skip: tuple = ()  # 上次因回合表对不齐没按日程改的（局面长度, 日程长度）
+
+    def _table_actual(self, types) -> bool:
+        """局面回合表是不是按实际回合编号：from_screen 在编成 / 主数据给了总回合数（exam["turns"]）且画面读到剩余回合时，
+        turn = 总数 − 剩余 + 1，表长 = 总数；否则 turn 是本场计数（续跑没恢复记忆从 1 数起），编号不确定。"""
+        turns = self.exam.get("turns")
+        return bool(turns and getattr(self, "_remaining", None) and len(types) == int(turns))
 
     def _fix_obs(self, obs: dict) -> None:
         """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
         （画面真值那几项 + 按比例推，不再把当前回合那一项填给其余两项）。"""
         ex = obs.get("exam") or {}
         known = self._turn_types()
+        if known and ex.get("types"):
+            raw = known
+            # 日程按实际回合编号；局面表编号不一定（见 turn_align）：对齐不了就不覆盖，续跑没恢复考试记忆时 turn 从 1 数起，
+            # 按下标覆盖会把别的回合的属性套到当前回合（CodeRabbit #394 / #410）
+            known = align_known_types(raw, len(ex["types"]), actual=self._table_actual(ex["types"]))
+            if known is None:
+                if self._types_skip != (len(ex["types"]), len(raw)):
+                    logger.info("[%s] 审查日程 %d 回合、局面回合表 %d 回合，对不齐（续跑没恢复考试记忆？），不按日程改回合属性",
+                                self.label, len(raw), len(ex["types"]))  # fmt: skip
+                self._types_skip = (len(ex["types"]), len(raw))
         if known and ex.get("types"):
             new = [known[i] if i < len(known) and known[i] else t for i, t in enumerate(ex["types"])]
             diff = tuple((i + 1, t, n) for i, (t, n) in enumerate(zip(ex["types"], new)) if t and t != n)
@@ -1203,7 +1221,11 @@ class BenchAdvisor:
         full = self.tower_loadout or self.exam_loadout  # 搜索类算法要整份编成（偶像之路 / 初 / N.I.A）
         loadout = dict(full) if full else {"idol_card_id": self.exam.get("idol")}
         if self.exam_loadout is not None and (known := self._turn_types()):
-            loadout["turn_types"] = known  # 审查日程（ExamGnrpa 按它排回合属性）
+            # 审查日程（ExamGnrpa 按它排回合属性）：和局面路径同一对齐规则，对不齐不给（搜索保留原属性）
+            types = (obs.get("exam") or {}).get("types") or []
+            aligned = align_known_types(known, len(types), actual=self._table_actual(types)) if types else known
+            if aligned is not None:
+                loadout["turn_types"] = aligned
         return SimpleNamespace(obs=obs, budget=DECIDE_BUDGET_S, loadout=loadout, meta=meta, known_draws=self.known_draws,
                                rng=self.rng, worlds=worlds, true_session=None, seed=None,
                                history=list(getattr(self, "_history", ())))  # fmt: skip
@@ -1223,6 +1245,7 @@ class BenchAdvisor:
         t0 = time.monotonic()
         try:
             obs, slot_of, origin = self._obs(state, memory, legal)
+            self._remaining = getattr(state, "remaining_turns", None)  # 回合表编号判断用（_table_actual）
             self._seen_pm.update({k: v for k, v in (getattr(state, "attr_permils", None) or {}).items() if v})
             if not getattr(self, "_round_checked", True):
                 self._round_checked = True
