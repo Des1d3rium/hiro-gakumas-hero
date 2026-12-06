@@ -19,6 +19,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/labels"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/common"
 )
 
 const (
@@ -522,6 +523,13 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			why = "没留下原因，看复盘或日志"
 		}
 		var next []kit.Act
+		if args := retryArgs(v); len(args) > 0 { // 12-07 用户：报错后要能直接人工重试，不靠后台分析的修复卡、也不用先去别的页
+			next = append(next, kit.Act{Label: "重试", Do: func() {
+				if h != nil {
+					h.RunArgs("重试「"+labels.Kind(kindOf(v))+"」", args)
+				}
+			}})
+		}
 		if panel, route, label := againAt(kindOf(v)); label != "" { // 只切页，不直接发命令
 			next = append(next, kit.Act{Label: label, Do: func() {
 				if h != nil {
@@ -548,6 +556,24 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			ui.Text(c, "已手动停止。").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		})
 	}
+}
+
+// retryArgs 是出错卡上「重试」要发的命令（照样走确认 / 权限档）：只给出错（不是中断）、不是培育类的任务——
+// 培育类重试可能多用一次培育，照旧去开局页（同对话里「重试」卡的规则）；一键全收集只重做失败的那几步。
+func retryArgs(v *plugin.JobView) []string {
+	if v == nil || v.Job == nil || v.State != "failed" {
+		return nil
+	}
+	kind := kindOf(v)
+	switch kind {
+	case "", "hajime", "nia", "tower", "hif":
+		return nil
+	}
+	params := v.Job.Params
+	if kind == "collect-all" {
+		params = common.ResumeCollectAll(params, v.Events)
+	}
+	return common.StartArgv(kind, params)
 }
 
 // againAt 是出错后去哪重新做（#266 审查：原来除了日常都写「去开局页」，扫描、检查设置点过去做不了）：
