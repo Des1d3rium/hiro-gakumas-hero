@@ -120,8 +120,10 @@ def choose_difficulty(
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 账号 3 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
-                # N235（12-06 Mac 账号 3 N.I.A MASTER）：记进账号开放档案，下次开局前（写编成之前）就停，不再白写 5 分钟编成
-                unlocks.record(feature, unlocks.LOCKED, hint)
+                # N235（12-06 Mac 账号 3 N.I.A MASTER）：见到「解放」字样才记进账号开放档案，下次开局前（写编成之前）就停，
+                # 不再白写 5 分钟编成。没见到字样多半只是点偏了，只停不记（记了也没有出口）
+                if hint:
+                    unlocks.record(feature, unlocks.LOCKED, hint)
                 raise ResumeBlocked(
                     f"难度「{btn.text}」点了 {state['taps']} 次还在剧本页，多半还没解放"
                     + (f"：{hint}" if hint else "（按钮上有锁时看剧本页的解放条件）")
