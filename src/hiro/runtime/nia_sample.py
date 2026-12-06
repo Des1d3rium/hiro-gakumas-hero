@@ -652,9 +652,12 @@ def nia_core(scenario_mode: str):
             return last
 
         def _unfinished_exam_label_from_trace(self) -> str | None:
-            """本局各 trace 段最后一步还停在考试页（HIF_EXAM）、且状态里是一场带 #audition-N 的 N.I.A 考试：返回这一场的完整标签。
-            最后一步已经是结果页等别的页面（这场考完了）、或标签不带档位：返回 None（不复用，已结束考试的选档不带到后面的场次）。"""
-            last_page, last_label = None, None
+            """本局各 trace 段最后停在考试页（HIF_EXAM）、且这一场带 #audition-N 的 N.I.A 考试：返回这一场的完整标签。
+            exam_session.label 考完后不清空，新一场考试头几帧 trace 里还是上一场的旧标签（on_exam_entered 才写新的），
+            所以按「连续 HIF_EXAM 页的一段」扫描：每段开始时记下进入前沿用的旧标签，这一段里只有和旧标签不同的 label（本场真正
+            写入的）才算这段的标签；最后一段（trace 末尾仍在考试页）没有本段标签就返回 None。同一场再挑戦标签不变也是 None
+            （退回不带档位的标签，宁缺勿错）。最后一步已经是结果页等别的页面、或标签不带档位：返回 None（不复用）。"""
+            last_page, cur_label, stale, seg_label = None, None, None, None
             try:
                 dirs = self._prior_trace_dirs()
             except Exception:  # noqa: BLE001  没有 trace（测试替身）
@@ -667,19 +670,24 @@ def nia_core(scenario_mode: str):
                                 step = json.loads(line)
                             except ValueError:
                                 continue
-                            last_page = ((step.get("observation") or {}).get("page") or {}).get("name") or last_page
+                            page = ((step.get("observation") or {}).get("page") or {}).get("name") or last_page
+                            if page == "HIF_EXAM" and last_page != "HIF_EXAM":
+                                stale, seg_label = cur_label, None  # 新的一段考试页：进入前沿用的标签是旧的
+                            last_page = page
                             es = (step.get("state") or {}).get("exam_session")
-                            if es is not None:
-                                last_label = es.get("label") or last_label
+                            if es is not None and es.get("label"):
+                                cur_label = es["label"]
+                                if page == "HIF_EXAM" and cur_label != stale:
+                                    seg_label = cur_label
                 except OSError:
                     continue
             if (
                 last_page == "HIF_EXAM"
-                and last_label
-                and "#audition-" in str(last_label)
-                and str(last_label).startswith("nia-")
+                and seg_label
+                and "#audition-" in str(seg_label)
+                and str(seg_label).startswith("nia-")
             ):
-                return str(last_label)
+                return str(seg_label)
             return None
 
         def _result_label(self) -> tuple[str, str]:

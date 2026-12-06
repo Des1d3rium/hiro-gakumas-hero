@@ -649,3 +649,38 @@ def test_resume_mid_exam_after_two_handoffs_keeps_audition_label(tmp_path):
     d = job("20261206-090000-dddd", trace="20261206-072743-5b3a-r3")
     core_d, _ = core_for(d, "20261206-072743-5b3a-r3")
     assert core_d._battle_label(None) == "nia-mid1"
+
+
+def test_unfinished_exam_label_ignores_stale_label_of_previous_exam(tmp_path):
+    """上一场考完后 exam_session.label 不清空，新一场考试头几帧 trace 里还是旧标签（on_exam_entered 之后才写新的）。
+    停在这几帧：不能把上一场的档位套到这一场（返回 None，退回不带档位的标签）；新标签已写入后停下：返回新标签。"""
+    import json as _json
+    from types import SimpleNamespace as NS
+
+    def step(page, label):
+        return (
+            _json.dumps({"observation": {"page": {"name": page}}, "state": {"exam_session": {"label": label}}}) + "\n"
+        )
+
+    def core_with(steps):
+        tdir = tmp_path / "trace-prev"
+        tdir.mkdir(exist_ok=True)
+        (tdir / "steps.jsonl").write_text("".join(steps), encoding="utf-8")
+        cls = ns.nia_core("produce-004")
+        core = cls.__new__(cls)
+        core.s = NS(trace=NS(dir=str(tmp_path / "trace-cur")), state=NS(exam_session=NS(label=None)))
+        core._prior_trace_dirs = lambda: [tdir]
+        return core
+
+    old = "nia-mid1#audition-3"
+    done = [step("HIF_EXAM", old), step("HIF_EXAM", old), step("HIF_EXAM_RESULT", old)]
+    # ①新一场刚进考试、label 还是旧值：不复用
+    assert core_with([*done, step("HIF_EXAM", old), step("HIF_EXAM", old)])._unfinished_exam_label_from_trace() is None
+    # ②新标签已写入：返回新标签
+    new = "nia-mid2#audition-2"
+    got = core_with([*done, step("HIF_EXAM", old), step("HIF_EXAM", new), step("HIF_EXAM", new)])
+    assert got._unfinished_exam_label_from_trace() == new
+    # 第一场（前面没有别的标签）停在考试里：返回它
+    assert core_with([step("HIF_EXAM", old)])._unfinished_exam_label_from_trace() == old
+    # 同一场再挑戦、标签没变：宁缺勿错，返回 None
+    assert core_with([*done, step("HIF_EXAM", old)])._unfinished_exam_label_from_trace() is None
