@@ -48,6 +48,8 @@ bench = [
     "gkms-uinet @ https://github.com/yuzeis/GKMSUINet/archive/1fc50378753bd35fb239bebb77cb315c019915ff.tar.gz",
     "onnxruntime",
 ]
+# 低延迟 Android scrcpy 虚拟屏 / 主屏后端（HIRO_DEVICE=scrcpy）
+scrcpy = ["av>=14.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

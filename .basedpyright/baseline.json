@@ -2360,16 +2360,6 @@
                 }
             }
         ],
-        "./src/hiro/produce/formation_writer.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 30,
-                    "endColumn": 43,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/hiro/produce/hif.py": [
             {
                 "code": "reportOptionalMemberAccess",
