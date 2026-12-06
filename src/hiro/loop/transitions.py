@@ -78,6 +78,10 @@ _NEXT["ACQUIRE"].add("CONSULT")  # 相談购买后的获得演出（6c6f0b0）
 for _p in {"ACQUIRE", "SELECT_CARD", "STUDY", "OUTING", "CONSULT", "PRACTICE"}:
     _NEXT.setdefault(_p, set()).add("STAR_GAIN")
 _NEXT["ACTION_SELECT"] |= {"HIF_EXAM_BRIEFING", "SPECIAL_GUIDANCE"}
+# 事件选项（开局二选一「特定のPドリンク / スキルカードを選択して獲得」、随机事件）选完：选卡 / 饮料三选一、获得演出、强化 / 删卡是正常去向
+# （N222 12-06 实机：选完直接到 ACQUIRE，trace 记了 recover:page_misjudged）
+for _p in ("INITIAL_CHOICE", "EVENT_CHOICE"):
+    _NEXT.setdefault(_p, set()).update({"ACTION_SELECT", "ACQUIRE", "STAR_GAIN"} | SELECTS | CARD_OPS | DRINK_FULL)
 _NEXT["HIF_EXAM_BRIEFING"] = {"HIF_EXAM", "HIF_FINALS_RANKING"}
 _NEXT["HIF_FINALS_RANKING"] = {"HIF_EXAM", "ACTION_SELECT", "HIF_ROUND_INTERVAL", "PRODUCE_END"}
 _NEXT["ACTION_SELECT"].add("HIF_FINALS_RANKING")

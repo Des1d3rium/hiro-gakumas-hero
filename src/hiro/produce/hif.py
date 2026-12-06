@@ -50,6 +50,7 @@ def _missing_key_fields(obs) -> list[str]:
 
 
 TAP_RETRIES = 2
+STOP_TAIL_WAIT = "已存帧，停下等你决定"  # 程序有意停下等人（不再挑戦）时的停机结尾；_stop 据此换日志说法
 EXAM_END_LOOP_TIMEOUT = 90.0  # 考试结束后点「次へ」/ 结果页的总时长上限
 
 
@@ -1611,9 +1612,12 @@ class HifCore:
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
-    def _event_page(self, page: str, commit_index, n_options: int | None = None):
+    def _event_page(self, page: str, commit_index, n_options: int | None = None, page_kind: str | None = None):
         t0 = time.monotonic()
         obs = self.s.observe(scene=page)
+        # 决策层据此决定没 LLM 时的兜底（N222 只管 INITIAL_CHOICE）
+        if page_kind is not None and self.s is not None and self.s.state.page_fields is not None:
+            self.s.state.page_fields["page_kind"] = page_kind
         btn_n = n_options
         choices = self.s.state.page_fields.get("choices") or []
         if n_options is not None and len(choices) > n_options:
@@ -1769,7 +1773,7 @@ class HifCore:
         点过以后中途对不上返回 "abort"（选中态可能已经变了，调用方不能再用原来的双击提交）。
         说明框没读到的项记 effect=None、effect_unread=True（效果未知，决策不当成没效果）。"""
         from hiro.vision.classify import option_regions
-        from hiro.vision.event import effect_above
+        from hiro.vision.event import effect_above, read_event_choice_page
 
         assert self.s is not None
         pf = self.s.state.page_fields or {}
@@ -1778,14 +1782,17 @@ class HifCore:
             return None
         labels = [c.get("text") or "" for c in choices]
         sel = next((c["index"] for c in live if c.get("selected")), None)
-        if sel is None:
+        # N222（12-04 Mac 账号 3「初」开局二选一，rc.1 没填 Key）：一项都没选中时原来当成「认不出选中项」不看，两项效果都未知 →
+        # 决策交 LLM，没 Key 就停。识别层确认都没选中（none_selected）时单击只是选中：按顺序点开看
+        none_sel = sel is None and bool(pf.get("none_selected"))
+        if sel is None and not none_sel:
             # 没读到效果的项标成未读：效果未知，解析层判不完整，决策不按代价直接选（CodeRabbit #198）
             for c in live:
                 if not c.get("effect"):
                     c["effect_unread"] = True
             self.s.note("EVENT_CHOICE：认不出哪项是选中态，不逐个看效果（单击选中项会直接确认）")
             return None
-        order = [c for c in live if c["index"] != sel] + [c for c in live if c["index"] == sel]
+        order = live if none_sel else [c for c in live if c["index"] != sel] + [c for c in live if c["index"] == sel]
 
         def gone(img, lab) -> bool:
             boxes = ops.ocr_boxes(img)
@@ -1801,10 +1808,17 @@ class HifCore:
                 # 预览下一项之前核对事件身份：这页的选项字不全在了 = 页面走了（进了别的事件），不读、不按旧坐标点（CodeRabbit #198）
                 self.s.note("EVENT_CHOICE：看效果途中这页的选项字不全在了，当页面走了")
                 return "left"
+            if none_sel and not clicked and not read_event_choice_page(img).get("none_selected"):
+                # 第一次点之前用当前帧重核「都没选中」（d23553b #389 审查）：判页那帧之后选中态可能变了，变了就不点
+                self.s.note("EVENT_CHOICE：点之前重看，已经不是「都没选中」，不逐个看效果")
+                for o in live:
+                    if not o.get("effect"):
+                        o["effect_unread"] = True
+                return None
             if self._is_selected(img, y):
                 pass  # 已经是选中态：不点（点了就确认），直接读它的说明
             else:
-                if self._selected_y(img) is None:
+                if self._selected_y(img) is None and not (none_sel and not clicked):
                     self.s.note("EVENT_CHOICE：看效果途中认不出选中项，不再点")
                     return "abort" if clicked else None
                 device.click(int(x), int(y))
@@ -1826,7 +1840,8 @@ class HifCore:
                     self.s.note(f"EVENT_CHOICE：点了第 {c['index'] + 1} 项后这页的选项字不全在了，当页面走了")
                     return "left"
             # 没读到说明时记 None（未知），不记 ""：选项决策把 effect == "" 当成「确认没有效果」，两项都没读到会直接选第一项（CodeRabbit #196）
-            c["effect"] = effect_above(boxes, int(y), labels) or None
+            ys = [int(o["center"][1]) for o in choices if o.get("center")]
+            c["effect"] = effect_above(boxes, int(y), labels, ys) or None
             c["effect_unread"] = c["effect"] is None
             c["selected"] = True
             for o in choices:
@@ -1881,7 +1896,8 @@ class HifCore:
         """新主循环：事件选项页（判页 INITIAL_CHOICE：「審査基準」+ 两个以上选项按钮、没有授業 / 外出等标题，随机事件、开局二选一等）。
         按 EVENT_CHOICE 决策（hiro.brain.event_choice：按整局培育选，算法 → LLM → 兜底，选不出就停）；点法同授業（选中再确认）。
         KAA 判到就双击第一项；原来新主循环没处理器，撞上就 3 分钟停机。"""
-        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
+        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
+                         page_kind="INITIAL_CHOICE")  # fmt: skip
 
     def on_outing_stamina_max(self, ctx=None):
         """「確認：体力が最大なので回復効果は発動しません。次に進みますか？」（キャンセル / 選択する）：所选那项已经按决策选了，
@@ -1996,6 +2012,7 @@ class HifCore:
         obs=None,
         decision: Decision | None = None,
         exc: type[UnhandledPage] = UnhandledPage,
+        tail: str = "已存帧，停止运行，需要补逻辑",
     ):
         """没有接管 / 读不出 / 决策不合法：存帧、记 recover:unhandled、报警，停止运行。绝不交给 KAA 默认（弃赛刷奖励的 commit(0)）。"""
         if obs is None:
@@ -2004,8 +2021,11 @@ class HifCore:
             self.s.observe(scene=page, fields=False, save_frame=True)
         self.s.recover("unhandled", f"{page}：{why}")
         self.s.record(obs, decision=decision)
-        logger.error("未接管的页面 / 钩子：%s：%s。已存帧，停止运行", page, why)
-        raise exc(f"{page}：{why}。已存帧，停止运行，需要补逻辑")
+        if tail == STOP_TAIL_WAIT:  # 程序有意停下等人（不再挑戦）：不是缺逻辑；recover / 异常类别照旧，不改出错分类
+            logger.error("停机等你决定：%s：%s。已存帧，停止运行", page, why)
+        else:
+            logger.error("未接管的页面 / 钩子：%s：%s。已存帧，停止运行", page, why)
+        raise exc(f"{page}：{why}。{tail}")
 
     def _note_fallback(self, page: str, d: Decision) -> None:
         """决策器走了社区模板兜底（source=fallback）：记 recover:llm_invalid，理由取 warnings 第一条。"""
@@ -2990,6 +3010,11 @@ class HifCore:
     _retry_pending: tuple | None = None
     _retry_comm_error = False  # 上一次点再挑戦遇到通信エラー（不算决定不再挑戦）
     _retry_declined: tuple | None = None  # 已决定不再挑戦的本战结算页（label, 总分, 本轮分）：同一页不再点开确认框
+    # 为什么不再挑戦（停机说明用：12-03 千奈 R2 差距太大不打了，停机却写「程序没有点上再挑戦」）
+    _retry_declined_why = ""
+    _last_final_page: tuple | None = (
+        None  # 最近一次 _finals_retry 看到的本战结算页（只有这张页上的决定算数，免得报出上一次的原因）
+    )
     RESULT_WORDS = ("突破", "敗退")  # 结算名单每行 / 突破线横幅上的字：整屏没有这些 = 不在结算页
     RETRY_JEWEL = ("ジュエル",)
     RETRY_CONFIRM_WAIT = 15.0
@@ -3016,6 +3041,13 @@ class HifCore:
             left = screen_retries_left(screen_texts(device.screenshot()))
         if left == 0:
             return None
+        if declined := self._declined_why(label):
+            # 程序自己决定了不再挑戦（_finals_retry）：照实说，结束培育仍由用户点
+            shown = f"画面还能再挑戦，あと {left} 回" if left is not None else "读不出画面上还剩几次再挑戦"
+            return (
+                f"{label} 没拿第 1（{shown}），程序已决定不再挑戦：{declined}。"
+                "「プロデュース終了」会结束这局培育，不替你选：确定结束就自己点「プロデュース終了」，想再挑戦就点「再挑戦」后让我继续"
+            )
         if left is None:
             # 读不出次数就不替用户结束（CodeRabbit #351：原来 left=None 会放行，局直接失败）
             return (
@@ -3233,17 +3265,19 @@ class HifCore:
         if not hit or hit[0] != "HIF_FINALS_RANKING" or hit[1].get("kind") != "final":
             return False
         f = hit[1]
+        page_key = (label, f.get("score"), f.get("round_score"))
+        # 只在认出结算页时更新：点「次へ」后「再挑戦確認」框那一帧认成 DIALOG，要沿用刚才那张结算页上的决定（12-03 frames/00672）
+        self._last_final_page = page_key
         if f.get("rank") == 1 or (
             f.get("outcome") and "敗退" not in str(f.get("outcome")) and f.get("passed") is not False
         ):
             return False
-        page_key = (label, f.get("score"), f.get("round_score"))
         if page_key == self._retry_declined:
             return False  # 这张结算页已经决定不再挑戦：别再点开确认框，让调用方点「次へ」收尾
         if self._handoff_retry(label):
             if self._handoff_in_exam:
                 return True  # 交回时还在考试里：同一场重开了，主循环重新进考试
-            self._retry_declined = page_key
+            self._decline_retry(page_key, "再挑戦交给你处理过，交回后程序不再自动挑戦")
             return False  # 人处理过了：从当前画面接着收尾
         if (gap := self._gap_to_first(f)) is not None and gap[1] > self._retry_gap_max():
             # 离第 1 太远：重打 R2 只是在原分数附近波动，追不上，还会把更好的一次覆盖掉、多花券（mainz4 11-18：差 23.4 万 = 本轮分 65%，
@@ -3253,7 +3287,7 @@ class HifCore:
                 f"本战第 {f.get('rank')} 名，离第 1 差 {need:,}（本轮分的 {ratio:.0%}，超过 {self._retry_gap_max():.0%}），差距太大，不再挑戦"
             )
             logger.info("本战离第 1 差 %s（本轮分的 %.0f%%），差距太大，不再挑戦", f"{need:,}", ratio * 100)
-            self._retry_declined = page_key
+            self._decline_retry(page_key, f"离第 1 差 {need:,}（本轮分的 {ratio:.0%}），差距太大")
             return False
         texts = screen_texts(img)
         btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
@@ -3263,18 +3297,31 @@ class HifCore:
         kind = self._click_retry(label, btn, texts)
         if kind is not None and not self._retry_took_effect(label):
             if not self._retry_interrupted:  # 日切换打断（N221）不算决定不再挑戦：回来后同一页还要再判断
-                self._retry_declined = page_key
+                # 点了没生效（点击丢了）是没做成、不是决定不打：停机说明照旧说「没有点上」、要补逻辑
+                self._decline_retry(page_key, "点了再挑戦但没生效", decided=False)
             return False
         if kind is None:
             # 取消了再挑戦（要花ジュエル / 到上限）后，收尾循环不要每轮又点开确认框再取消（Windows 第七局空转 187s 停机，一直没点「次へ」）
             if not self._retry_comm_error:
-                self._retry_declined = page_key
+                self._decline_retry(page_key, "再挑戦没用上（要花ジュエル / 次数到上限，见前面的说明）")
             return False
         logger.info("本战敗退（第 %s 名，总分 %s），使用再挑戦（%s）", f.get("rank"), f.get("score"), kind)
         self.s.note(f"本战敗退（第 {f.get('rank')} 名，总分 {f.get('score')}），使用再挑戦（{kind}）")
         self.rec.log("exam_retry", exam=label, retry_kind=kind, finals=True)
         self.exam_restarted = True  # 主循环据此重新进入 on_exam_entered（HiroController._rearm_exam）
         return True
+
+    def _decline_retry(self, page_key: tuple, why: str, *, decided: bool = True) -> None:
+        """记下这张本战结算页不再挑戦（收尾循环不再点开确认框），以及原因（_end_produce_blocked 停机时照实说）。
+        decided=False：没做成（点了没生效），不是程序有意不打——不记原因，停机说明照旧「没有点上」。"""
+        self._retry_declined, self._retry_declined_why = page_key, (why if decided else "")
+
+    def _declined_why(self, label: str) -> str:
+        """本场考试最近一次认出的结算页上程序决定不再挑戦的原因（之后「再挑戦確認」框那一帧不改它）；那张页上没做这个决定就返回空。"""
+        page = self._last_final_page
+        if page is None or page[0] != label or page != self._retry_declined:  # 没做成的（decided=False）原因是空
+            return ""
+        return self._retry_declined_why
 
     RETRY_GAP_MAX = 0.3  # 离第 1 的差距超过本轮分的这个比例就不重打（HIRO_RETRY_GAP_MAX 覆盖；用户 11-18 定默认开）
 
@@ -3324,6 +3371,7 @@ class HifCore:
 
     def on_exam_entered(self, ctx: Any):
         label = self._battle_label(ctx)
+        self._last_final_page = None  # 新的一场 / 再挑戦重开：上一张结算页的决定不算数
         self.rec.log("exam_enter", image=device.screenshot(), exam=label)
         self.s.state.exam_session.label = label
 
@@ -3379,7 +3427,9 @@ class HifCore:
                 device.click(*btn.center)
             elif btn := tpl("InProduce.TextRechallengeEndProduce").find(before):
                 if why := self._end_produce_blocked(label, before):
-                    self._stop("HIF_EXAM_RESULT", why)
+                    # 程序有意不再挑戦时是在等人决定，不是缺逻辑
+                    tail = STOP_TAIL_WAIT if self._declined_why(label) else "已存帧，停止运行，需要补逻辑"
+                    self._stop("HIF_EXAM_RESULT", why, tail=tail)
                 device.click(*btn.center)
                 self.rec.log("exam_failed", exam=label)
                 self.s.note(f"{label} 未过线，游戏提示重挑战 / 结束培育")

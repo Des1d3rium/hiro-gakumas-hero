@@ -78,17 +78,27 @@ def _other_hajime_page(texts, words) -> bool:
 
 
 def choose_difficulty(
-    rt, difficulty: str, timeout: float = opening.MODE_TIMEOUT, *, words: tuple[str, ...] | None = None
+    rt,
+    difficulty: str,
+    timeout: float = opening.MODE_TIMEOUT,
+    *,
+    words: tuple[str, ...] | None = None,
+    mode: str = "nia",
 ) -> None:
     """剧本页点难度按钮（OCR 找「プロ / PRO」），直到进了第 1 步。AP 不足只喝 APドリンク（同 opening.choose_mode）。
     words：按钮字样（初的「レギュラー / REGULAR」由 hiro.runtime.hajime 传），不给按 DIFFICULTY_WORDS。"""
     from hiro.loop import ap_refill
+    from hiro.state import unlocks
 
     words = words or DIFFICULTY_WORDS[difficulty]
     state = {"refilled": False, "taps": 0, "hint": None, "switched": None, "switches": 0}
 
+    feature = f"features.difficulty.{mode}.{difficulty}"
+
     def step(f):
         if nav.find(f, "Produce.TextStepIndicator1") is not None:
+            if state["taps"]:
+                unlocks.record(feature, unlocks.OPEN)  # 点了这一档进了第 1 步：开放的（档案误记 locked 时改回来）
             return True
         if nav.find(f, "Produce.TextAPInsufficient") is not None:
             if state["refilled"]:
@@ -110,6 +120,10 @@ def choose_difficulty(
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 账号 3 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
+                # N235（12-06 Mac 账号 3 N.I.A MASTER）：见到「解放」字样才记进账号开放档案，下次开局前（写编成之前）就停，
+                # 不再白写 5 分钟编成。没见到字样多半只是点偏了，只停不记（记了也没有出口）
+                if hint:
+                    unlocks.record(feature, unlocks.LOCKED, hint)
                 raise ResumeBlocked(
                     f"难度「{btn.text}」点了 {state['taps']} 次还在剧本页，多半还没解放"
                     + (f"：{hint}" if hint else "（按钮上有锁时看剧本页的解放条件）")
@@ -731,7 +745,7 @@ def run(args) -> int:
         rt.screen.shot = opening_shot
         finish.finish_produce_end(rt, go_home=True)
         new_produce(rt, args.difficulty, idol=args.idol, support_set=support_set, memory_set=memory_set, plan=formation_env.ACTIVE_PLAN,
-                    rental_attr=args.main_attr, main_attr=args.main_attr)  # fmt: skip
+                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
 
     def resume():
         rt.screen.shot = opening_shot
@@ -768,6 +782,12 @@ def main(argv=None) -> int:
         "--difficulty", choices=sorted(MODES), default=None, help="new 缺省 pro；resume 缺省接上一段 trace 的难度"
     )
     ap.add_argument("--main-attr", default=None)
+    ap.add_argument(
+        "--boost",
+        choices=("on", "off"),
+        default=None,
+        help="开局用不用双倍券（獲得量上昇アイテム）；不给 = off（缺省不用券）",
+    )
     ap.add_argument("--support-set", type=int, default=None)
     ap.add_argument("--memory-set", type=int, default=None)
     ap.add_argument("--no-llm", action="store_true")

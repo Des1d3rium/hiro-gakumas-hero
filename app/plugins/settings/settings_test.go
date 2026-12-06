@@ -1263,3 +1263,59 @@ func TestAIShotsToggle(t *testing.T) {
 		t.Fatalf("取消勾选后应记成关：%+v", f.s)
 	}
 }
+
+// N234（12-06 Mac）：试连失败过、之后任务正常跑完：任务结束时再试连一次，不再一直挂着「还是没连上」。
+func TestReprobeAfterJobClearsStaleDisconnected(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	s := New(f.deps())
+	off := false
+	s.deviceOK, s.device, s.probedAt = &off, "未连接游戏（点击重试）", time.Now()
+	h := plugintest.New(map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`})
+	s.Plugin().OnJobEnd(h, "j1", &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "nia"}})
+	if !h.Called("doctor --probe") || s.deviceOK == nil || !*s.deviceOK {
+		t.Fatalf("任务结束后应再试连一次并连上：called=%v ok=%v device=%q", h.Called("doctor --probe"), s.deviceOK, s.device)
+	}
+	for _, c := range s.checks(h) {
+		if c.Name == "游戏" && (!c.OK || strings.Contains(c.Value, "还是没连上")) {
+			t.Errorf("首页游戏一项还在说没连上：%+v", c)
+		}
+	}
+}
+
+// 已连上 / 任务还在跑 / 跑完关游戏开着：不额外试连。
+func TestReprobeAfterJobSkips(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	probe := map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`}
+	done := &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "nia"}}
+
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	s := New(f.deps())
+	on := true
+	s.deviceOK = &on
+	h := plugintest.New(probe)
+	s.reprobeAfterJob(h, done)
+	if h.Called("doctor --probe") {
+		t.Error("已连上不该再试连")
+	}
+
+	off := false
+	s.deviceOK = &off
+	h2 := plugintest.New(probe)
+	s.reprobeAfterJob(h2, &plugin.JobView{State: "running", Job: &plugin.Job{ID: "j1", Kind: "nia"}})
+	if h2.Called("doctor --probe") {
+		t.Error("任务没结束不该试连")
+	}
+
+	CloseGameSupported = true
+	f.s.CloseGameAfter = true
+	h3 := plugintest.New(probe)
+	s.reprobeAfterJob(h3, done)
+	if h3.Called("doctor --probe") {
+		t.Error("跑完关游戏开着时不该试连")
+	}
+}

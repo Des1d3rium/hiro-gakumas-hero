@@ -388,7 +388,11 @@ type produceOpt struct {
 func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 	var out []produceOpt
 	for _, r := range s.replays(h, cat) {
-		out = append(out, produceOpt{key: "replay:" + r.job, title: "再打一把 " + r.label, sub: "按上次的设置新开一局（" + r.when + "）", art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
+		sub := "按上次的设置新开一局（" + r.when + "）"
+		if r.boost != "" {
+			sub += " · " + r.boost
+		}
+		out = append(out, produceOpt{key: "replay:" + r.job, title: "再打一把 " + r.label, sub: sub, art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
 	}
 	kind := recentProduceKind(s.recent)
 	sub := "按「" + modeName(kind) + "」接着打；游戏里要先停在培育中"
@@ -544,6 +548,7 @@ type replayItem struct {
 	job                    string // 任务编号：弹窗里按它选（同一偶像两张卡、同模式时 label 会一样，#248 复审）
 	label, when, art, attr string
 	full                   string // 带【卡名】的全名：label 重名时换成它
+	boost                  string // 这一局用不用双倍券（本次的选择，不是上次那局的）
 	run                    func(h plugin.Host)
 }
 
@@ -569,7 +574,12 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 			name, full = shortIdol(e.Name), e.Name
 		}
 		// 重放不了的记录（刷回忆的局等）不占名额、不写 seen：同一偶像 + 模式更早的普通局照样能出（CodeRabbit #198）
-		run := replay(j, name, mode)
+		rj := j
+		if j.Kind != "tower" { // 新开的培育按现在的「使用双倍券」选择开（旧记录没有这一项）
+			s.search.load(h)
+			rj.Params = s.search.withBoost(j.Params)
+		}
+		run := replay(rj, name, mode)
 		if run == nil {
 			continue
 		}
@@ -579,6 +589,9 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 			key = id + "@" + j.Kind
 		}
 		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
+		if j.Kind != "tower" {
+			it.boost = s.search.boostLabel()
+		}
 		if e != nil {
 			it.art, it.attr = cat.Sprite(h, e.Asset), e.Attr
 		}

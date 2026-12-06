@@ -36,11 +36,19 @@ class FormationWriteError(RuntimeError):
 
 def fix_plan(current: list[str | None], want: list[str]) -> list[tuple[int, str]]:
     """当前各格（卡键；None = 认不出 / 空）+ 方案要的卡 → [(格子序号, 要放的卡)]，改动最少。
-    已在编成里的方案卡不动；缺的卡先放进「认出来但不在方案里」的格子，再放进认不出的格子。格子不够时报错。"""
-    missing = [w for w in want if w not in current]
+    已在编成里的方案卡不动；缺的卡先放进「认出来但不在方案里」的格子，再放进认不出的格子。格子不够时报错。
+    按张数配对（N229，12-06 Mac 账号 3：回忆编成里有两份「トークタイム」，方案只要一份——原来按「在不在」判，两格都算对上，
+    缺 3 张只剩 2 个可换的格子，停机）：方案里每张卡只认领一个格子，同一张卡多出来的那格算「不在方案里」，可以换。"""
+    remaining = list(want)
+    kept: set[int] = set()
+    for i, c in enumerate(current):
+        if c is not None and c in remaining:
+            remaining.remove(c)
+            kept.add(i)
+    missing = remaining
     if not missing:
         return []
-    wrong = [i for i, c in enumerate(current) if c is not None and c not in want]
+    wrong = [i for i, c in enumerate(current) if c is not None and i not in kept]
     unknown = [i for i, c in enumerate(current) if c is None]
     slots = wrong + unknown
     if len(slots) < len(missing):
@@ -493,33 +501,40 @@ def fix_memory(dev: Device, plan: dict, *, read_icons, make_picker, slots=STEP3_
     slots：点开选择页的四个位置（编成菜单用 formation_menu.MEMORY_TILES）。"""
     from hiro.vision.memory_icons import card_key
 
-    chosen = (plan.get("memory") or {}).get("chosen") or []
-    targets = {card_key(c["card_id"]): c for c in chosen if c.get("card_id")}
-    if not targets:
+    chosen = [
+        (k, c)
+        for c in (plan.get("memory") or {}).get("chosen") or []
+        if c.get("card_id") and (k := card_key(c["card_id"]))
+    ]
+    if not chosen:
         return []
-    missing_pos = [k for k, c in targets.items() if not c.get("cell") or not c.get("key")]
+    want_keys = [k for k, _ in chosen]  # 按张数的完整卡键列表（同卡两份就是两条），与 formation_menu.memory_diff 同口径
+    queues: dict[str, list[dict]] = {}  # 同卡的各份按方案顺序各占一条库存位置，每次换格弹出一条
+    for k, c in chosen:
+        queues.setdefault(k, []).append(c)
     img = dev.shoot()
     reads = read_icons(img)
     current = [r["card"] if r.get("known") else None for r in reads]
-    moves = fix_plan(current, list(targets))
-    if not moves:
+    plan_moves = fix_plan(current, want_keys)
+    if not plan_moves:
         return []
-    if any(k in missing_pos for _, k in moves):
+    moves = [(slot, key, queues[key].pop(0)) for slot, key in plan_moves]
+    if any(not t.get("cell") or not t.get("key") for _, _, t in moves):
         raise FormationWriteError("方案里的回忆没有库存位置（旧版方案），请重扫回忆库存后重新生成方案")
     done = []
     hint: dict = {}  # 几格共用：第一格找到时的位置偏移（扫描后多了几份新回忆，各格挪的格数一样）
     filter_state = None  # 套过分片筛选时，进第一个选择页前的排序（写完恢复，D15）
     closed = False  # 选择页意外关了（编成可能被改）：停下交给人，什么都不再点（#116 审查严重 2）
     try:
-        for slot, key in moves:
+        for slot, key, target in moves:
             logger.info("编成修正：回忆第 %d 格 %s → %s", slot + 1, current[slot] or "认不出", key)
             picker = _open_slot(dev, make_picker, slots[slot])
-            if targets[key].get("slice") and filter_state is None:
+            if target.get("slice") and filter_state is None:
                 from hiro.produce import memory_filter
 
                 filter_state = memory_filter.read_state(picker)
             try:
-                _fix_slot(dev, picker, targets[key], slot, key, current, read_icons, done, hint)
+                _fix_slot(dev, picker, target, slot, key, current, read_icons, done, hint)
             except FormationWriteError as e:
                 from hiro.produce.memory_picker import LeftPicker, PickerClosed
 
