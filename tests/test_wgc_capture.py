@@ -1,5 +1,7 @@
 """N191：DMM 截图的 WGC 后端（HIRO_DMM_CAPTURE=wgc，缺省关）。WGC 本身只能在 Windows 实机上测；这里测客户区裁剪和开关。"""
 
+from typing import ClassVar
+
 from hiro.devices.wgc_capture import client_crop
 
 import numpy as np
@@ -109,7 +111,7 @@ class _FakeWin32:
 class _FakeSession:
     """latest() 依次给 frames 里的帧（用完重复最后一帧）。"""
 
-    made: list = []
+    made: ClassVar[list] = []
 
     def __init__(self, hwnd, frames):
         self.hwnd, self.closed, self.frames = hwnd, False, list(frames)
