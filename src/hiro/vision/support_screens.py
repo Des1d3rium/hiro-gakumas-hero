@@ -399,15 +399,13 @@ def support_list_cards(img: MatLike, texts=None) -> list[dict]:
     # N269：插画在属性圆标旁边也是饱和色时，圆标和插画连成一长条（3-0029「夏を満喫するわよ！」70 px），_icon_rows 找不到这一格；
     # 每次滑 2 行、一屏 3 行，中间那行的卡只在一屏里完整出现，丢一次就整张漏掉（连 unknown 都不记）。
     # 同一行别的列有卡、这一列没有时，按这一行的位置直接认这一列；素材库认得出（≥ MIN_SCORE）才算（列表末尾的空格不会补出卡）。
-    from hiro.vision.support import MIN_SCORE
-
     for row_y in sorted({c["row_y"] for c in cards if not c["partial"]}):
         row = [c for c in cards if abs(c["row_y"] - row_y) <= 6]
         for col, x in enumerate(LIST_COLS):
             if any(c["col"] == col for c in row):
                 continue
             card = add(col, x, row_y, filled=True)
-            if (card["score"] or 0) < MIN_SCORE:
+            if not card["support_card_id"]:  # 按认没认出卡判：score 是 round 过的，0.6996 会记成 0.7（CodeRabbit #432）
                 cards.remove(card)
     best = max(cards, key=lambda c: c["corners"], default=None)
     for c in cards:

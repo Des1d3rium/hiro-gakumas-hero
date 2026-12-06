@@ -35,3 +35,23 @@ def test_end_of_list_empty_slot_not_filled():
     """列表末尾最后一行只有 2 张：第 3 列是空的，不能补出卡来。"""
     cards = _cards("f022-end")
     assert len(cards) == 8
+
+
+def test_filled_cell_needs_recognized_id(monkeypatch):
+    """CodeRabbit #432：read_tile 的 score 是 round(…, 3) 过的，0.6996 记成 0.7、但 support_card_id 按未取整的分数给 None；
+    补建格按分数判会留下一张 unknown（aggregate_list 记成认不出的卡）。按 support_card_id 有没有认出判。"""
+    from hiro.vision import support_screens as ss
+
+    import numpy as np
+
+    monkeypatch.setattr(ss, "_icon_rows", lambda hsv, x: [700] if x == ss.LIST_COLS[0] else [])
+
+    def tile(img, x, y, w=ss.TILE_W, anchored=False, badge=False):
+        ok = x == ss.LIST_COLS[0]
+        return {"support_card_id": "s_card-1-0001" if ok else None, "name": None, "type": None, "attr": None,
+                "rarity": None, "level": 1, "breaks": 0, "attr_icon": None, "score": 0.9 if ok else 0.7,
+                "margin": 0.3, "rect": [x, y, ss.TILE_W, 118], "center": [x, y]}  # fmt: skip
+
+    monkeypatch.setattr(ss, "read_tile", tile)
+    cards = ss.support_list_cards(np.full((1280, 720, 3), 40, np.uint8))
+    assert [(c["col"], c["support_card_id"]) for c in cards] == [(0, "s_card-1-0001")]
