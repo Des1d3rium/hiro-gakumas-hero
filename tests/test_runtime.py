@@ -1109,7 +1109,11 @@ def test_login_lost_relink_dialog_real_frame():
 
     import cv2
 
-    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "dialogs" / "title-relink-needed-acct3-20261206.jpg"
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "dialogs"
+        / "title-relink-needed-acct3-20261206.jpg"
+    )
     if not p.exists():
         pytest.skip("需要实机截图 dialogs/title-relink-needed-acct3-20261206.jpg")
     f = Frame(cv2.imread(str(p)), 0.0)
