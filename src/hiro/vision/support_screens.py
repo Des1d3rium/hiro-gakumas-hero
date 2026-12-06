@@ -334,10 +334,11 @@ def read_support_list(img: MatLike, boxes=None) -> dict | None:
     center, score, margin}], page, pages, controls}；不是这一页时 None（租借列表有「PLv」，不算）。
     partial=True：卡片上半被分页栏挡住，不认卡（support_card_id=None），只给等级 / 突破 / 属性圆标。"""
     img = _norm_list_img(img)
-    meta = support_list_meta(img, boxes)
+    texts = _texts(img, boxes)  # 只 OCR 一次：页面判据和「編成中」标记共用
+    meta = support_list_meta(img, texts)
     if meta is None:
         return None
-    return {**meta, "cards": support_list_cards(img)}
+    return {**meta, "cards": support_list_cards(img, texts)}
 
 
 def support_list_meta(img: MatLike, boxes=None) -> dict | None:
@@ -352,12 +353,14 @@ def support_list_meta(img: MatLike, boxes=None) -> dict | None:
     return {"page": int(page.group(1)), "pages": int(page.group(2)), "controls": dict(LIST_CONTROLS)}
 
 
-def support_list_cards(img: MatLike) -> list[dict]:
+def support_list_cards(img: MatLike, texts=None) -> list[dict]:
+    """列表里的卡格。texts：这一帧的 OCR（[(文字, 框)]），用来找卡右上「編成中」标记（N258）；不给时（扫描流水线只交图）
+    当作没有标记，带标记的卡可能认不出。"""
     img = _norm_list_img(img)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     orange = (hsv[:, :, 0] >= 8) & (hsv[:, :, 0] <= 22) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 200)
     pink = ((hsv[:, :, 0] >= 165) | (hsv[:, :, 0] <= 5)) & (hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 180)
-    badges = [_center(b) for t, b in texts if "編成中" in t]
+    badges = [_center(b) for t, b in (texts or ()) if "編成中" in t]
     cards = []
     for col, x in enumerate(LIST_COLS):
         for cy in _icon_rows(hsv, x):
