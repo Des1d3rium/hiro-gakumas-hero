@@ -571,6 +571,9 @@ func retryArgs(v *plugin.JobView) []string {
 	}
 	params := v.Job.Params
 	if kind == "collect-all" {
+		if !v.Final {
+			return nil // 事件还没读完：算不出失败的是哪几步，重试会把整个全收集重跑一遍（#424 CodeRabbit）；先只给切页
+		}
 		params = common.ResumeCollectAll(params, v.Events)
 	}
 	return common.StartArgv(kind, params)

@@ -616,3 +616,32 @@ func TestAutoFixMarkCheckedAgainWhenPostingCards(t *testing.T) {
 		t.Fatal("模型回复没提要确认时，补一句说明为什么要点确认")
 	}
 }
+
+// #424 CodeRabbit：别的任务在跑时点修复卡，不发确认（确认是一次性的，服务会因为忙拒绝、卡就废了）；卡照旧等着，写一句为什么
+func TestFixCardClickedWhileJobRunningStaysWaiting(t *testing.T) {
+	call := liveCall("running")
+	call.resp["confirm p9"] = ok(`{"job":{"id":"j8","kind":"scan-memories"}}`)
+	pend := map[string]any{"id": "p9", "command": "hiro run start scan-memories", "summary": "扫描回忆", "expires_at": 4102444800, "access": "read"}
+	ask := func(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error) {
+		return Reply{Text: "先重扫：", Cards: []plugin.Card{{"type": "confirm", "status": "waiting", "pending": pend}}}, nil
+	}
+	a, run := newTestApp(newMem(), call, ask, nil)
+	a.d.HasModel = func() bool { return true }
+	a.d.AssistantOn = func() bool { return true }
+	a.NewThread()
+	ownJob(a, "j7")
+	failJob(a, call, run)
+	m, card := findConfirmMsg(a, "p9")
+	a.live = "j9" // 玩家手动开了别的任务，正在跑
+	a.resolve(m, card, "confirm")
+	run.Drain()
+	if call.called("confirm p9") || card["status"] != "waiting" {
+		t.Fatalf("有任务在跑：不发确认、卡照旧等着：%v %v", card["status"], call.calls)
+	}
+	if msg, _ := card["message"].(string); !strings.Contains(msg, "等") {
+		t.Errorf("卡上要写为什么没开始：%q", msg)
+	}
+	if len(a.toasts) == 0 || !strings.Contains(a.toasts[len(a.toasts)-1].Title, "有任务在跑") {
+		t.Errorf("点了没开始要弹提示条说为什么：%+v", a.toasts)
+	}
+}

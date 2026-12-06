@@ -513,7 +513,7 @@ func TestStatusFailedRetryButton(t *testing.T) {
 		v := h.Job("j7")
 		v.State, v.Job.State, v.Job.Kind, v.Job.Reason = c.state, c.state, c.kind, "通信エラー 点了 10 次リトライ（50s）还在，停机"
 		v.Job.Params = map[string]any{}
-		v.Events = c.events
+		v.Events, v.Final = c.events, true
 		tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
 		tt.Frame()
 		if c.want == "" {
@@ -528,5 +528,18 @@ func TestStatusFailedRetryButton(t *testing.T) {
 		if len(h.RunArgs_) != 1 || strings.Join(h.RunArgs_[0][1:], " ") != c.want {
 			t.Errorf("%s：重试要发 %q，实际 %v", c.kind, c.want, h.RunArgs_)
 		}
+	}
+}
+
+// #424 CodeRabbit：一键全收集的事件还没读完（刚打开运行状态页）时不给「重试」——拿不到失败的是哪几步，会把整个全收集重跑一遍
+func TestStatusCollectAllRetryWaitsForEvents(t *testing.T) {
+	h, p := liveHost(), New()
+	v := h.Job("j7")
+	v.State, v.Job.State, v.Job.Kind, v.Job.Reason = "failed", "failed", "collect-all", "第 3 步出错"
+	v.Job.Params, v.Events, v.Final = map[string]any{}, nil, false
+	tt := ui.NewTester(func(c *ui.Context) { p.Page(c, h, "") }, 1180, 1000)
+	tt.Frame()
+	if tt.HasText("重试") || !tt.HasText("去资料库重新扫描") {
+		t.Errorf("事件没读完：只给切页，不给「重试」：%q", tt.Texts())
 	}
 }

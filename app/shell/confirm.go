@@ -59,6 +59,14 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 	if !ok || !a.waiting(card) {
 		return
 	}
+	if fix, _ := card["analysisFix"].(bool); fix && action == "confirm" && a.live != "" {
+		// 出错分析的修复卡不进全局锁（12-07），玩家可能在别的任务跑着时点它：确认是一次性的、服务会因为忙拒绝，卡就废了。
+		// 这时不发，卡照旧等着，写一句为什么（#424 CodeRabbit）
+		card["message"] = "有任务在跑：等它结束再点「开始」，这张修复卡还留着"
+		a.toasts = append(a.toasts, ui.Toast{Title: "有任务在跑，修复先不开始", Description: "等当前任务结束再点「开始」，这张修复卡还留着。",
+			Type: "info", Timeout: 8 * time.Second})
+		return
+	}
 	if a.ui.resolving == nil {
 		a.ui.resolving = map[string]bool{}
 	}
@@ -179,6 +187,9 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 				ui.Text(c, e.Title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink).Wrap()
 				if e.Subtitle != "" {
 					ui.Text(c, e.Subtitle).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
+				}
+				if msg, _ := card["message"].(string); msg != "" { // 点了没开始的原因（有任务在跑时的修复卡，#424）
+					ui.Text(c, msg).FontSize(kit.FSmall).TextColor(kit.WarnInk).Wrap()
 				}
 				ui.Row(c).Gap(kit.S2).Padding(kit.S1, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					kit.AttrTag(c, e.Attr)
