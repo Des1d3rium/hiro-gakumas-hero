@@ -385,6 +385,43 @@ def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
     assert ns.inherit_next_exam(job("x2"), "20990101-000000-zzzz-r1") is None
 
 
+def test_inherit_next_exam_moves_so_consumed_pick_is_not_brought_back(tmp_path):
+    """继承用移动：A 留档、B 继承后 A 的副本没了；C 续跑时 A、B 都没有新档 → 返回 None（已消费的旧选档不再带回）。"""
+    jobs = tmp_path / "jobs"
+
+    def job(jid, trace=None, nx=None):
+        d = jobs / jid / "frames"
+        d.mkdir(parents=True)
+        (jobs / jid / "job.json").write_text(
+            json.dumps({"params": {"trace": trace} if trace else {}}), encoding="utf-8"
+        )
+        if nx is not None:
+            (d / "next-exam.json").write_text(json.dumps(nx), encoding="utf-8")
+        return d
+
+    a = job("20261206-072743-5b3a", nx={"stage": "mid1", "audition_number": 3})
+    b = job("20261206-074457-de3e", trace="20261206-072743-5b3a-r1")
+    assert ns.inherit_next_exam(b, "20261206-072743-5b3a-r1") is not None
+    assert (b / "next-exam.json").exists()
+    assert not (a / "next-exam.json").exists()
+    (b / "next-exam.json").unlink()  # B 里消费掉了，没有写新档
+    c = job("20261206-080000-cccc", trace="20261206-072743-5b3a-r2")
+    assert ns.inherit_next_exam(c, "20261206-072743-5b3a-r2") is None
+    assert not (c / "next-exam.json").exists()
+
+
+def test_inherit_next_exam_ignores_non_job_frames_dir(tmp_path):
+    """存帧目录不是 <资料库>/jobs/<任务>/frames（如 jobs/current/custom）：不动、不写文件。"""
+    jobs = tmp_path / "jobs"
+    (jobs / "20261206-072743-5b3a" / "frames").mkdir(parents=True)
+    (jobs / "20261206-072743-5b3a" / "frames" / "next-exam.json").write_text("{}", encoding="utf-8")
+    out = jobs / "current" / "custom"
+    out.mkdir(parents=True)
+    assert ns.inherit_next_exam(out, "20261206-072743-5b3a-r1") is None
+    assert not (out / "next-exam.json").exists()
+    assert (jobs / "20261206-072743-5b3a" / "frames" / "next-exam.json").exists()
+
+
 def test_choose_difficulty_records_lock_and_open(monkeypatch):
     """N235（12-06 Mac 账号 3 N.I.A MASTER）：撞到难度锁时记进账号开放档案（带原文），点进第 1 步时记开放。"""
     from hiro.state import unlocks

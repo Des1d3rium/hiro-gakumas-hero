@@ -165,10 +165,12 @@ def new_produce(rt, difficulty: str, **prep) -> None:
 def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
     """N237（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：选档时把这一场的场次 / 档位写进存帧目录的 next-exam.json；桌面端「接着打」
     开的是新任务（新目录、trace 名带 -rN），读不到它，试镜开考时档位成了 None（「查不到试镜行」，审查基准 / 倍率只靠画面）。
-    新目录里没有时，从同一局（trace 基名相同）最近一个任务的存帧目录拷过来。存帧目录不是 <资料库>/jobs/<任务>/frames 时什么都不做。"""
+    新目录里没有时，从同一局（trace 基名相同）最近一个任务的存帧目录移过来。存帧目录不是 <资料库>/jobs/<任务>/frames 时什么都不做。"""
     import re
     import shutil
 
+    if out.name != "frames" or out.parent.parent.name != "jobs":
+        return None
     dst = out / "next-exam.json"
     if dst.exists() or not trace:
         return None
@@ -189,8 +191,8 @@ def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
     if not found:
         return None
     src = max(found, key=lambda p: p.stat().st_mtime)
-    shutil.copy2(src, dst)
-    logger.info("续跑：从上一段 %s 接上选档记录 %s", src.parent.parent.name, src.read_text(encoding="utf-8").strip())
+    shutil.move(src, dst)  # 移动：已消费的旧选档不会在之后的续跑里被带回
+    logger.info("续跑：从上一段 %s 接上选档记录 %s", src.parent.parent.name, dst.read_text(encoding="utf-8").strip())
     return src
 
 
@@ -745,7 +747,10 @@ def run(args) -> int:
     from hiro.produce.nia import NiaPages
 
     if args.command == "resume":
-        inherit_next_exam(Path(args.out), args.trace)
+        try:
+            inherit_next_exam(Path(args.out), args.trace)
+        except OSError as e:
+            logger.warning("续跑：继承上一段选档记录失败（按原样续跑）：%s", e)
     Core.next_exam_file = Path(args.out) / "next-exam.json"
     nia_pages = NiaPages(core, persist=Core.next_exam_file)
     device = open_device()
