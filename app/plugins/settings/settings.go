@@ -467,7 +467,10 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 		// N259（12-07 Mac）：游戏其实连上了，差的是权限（Mac 辅助功能 / Windows 管理员）。原来照样写「打开学マス并停在首页；
 		// PlayCover 里要打开 maaTools 开关」，首页、对话顶上、确认卡都看不出真正原因，只有「设置 → 游戏与账号」里写了。
 		game.Value = plat.Detail
-		game.Fix, game.Run = "去设置", func(h plugin.Host) { h.OpenPanel("settings", "game") }
+		game.Fix, game.Run = "去设置", func(h plugin.Host) {
+			s.lastRoute = "" // 上次也从 game 进、之后切了别的标签时，设置页只在 route 变了才切标签：清掉让它重新选（CodeRabbit #426）
+			h.OpenPanel("settings", "game")
+		}
 	default:
 		game.Value = gameHint()
 		if !s.probedAt.IsZero() {

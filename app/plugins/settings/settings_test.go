@@ -1358,6 +1358,17 @@ func TestChecksGameNeedsPermission(t *testing.T) {
 	if h.Panel != [2]string{"settings", "game"} {
 		t.Errorf("「去设置」应打开游戏与账号：%v", h.Panel)
 	}
+	// 上次就是从 game 进的设置、之后手动切到别的标签：再点「去设置」也要回到游戏与账号（CodeRabbit #426：lastRoute 一样时不切标签）
+	s.lastRoute, s.tab = "game", 0
+	g.Run(h)
+	if s.lastRoute != "" {
+		t.Errorf("「去设置」要清掉 lastRoute，让设置页按 game 重新选标签：%q", s.lastRoute)
+	}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { s.panel(c, h, "game") }), 560, 1200)
+	tt.Frame()
+	if s.tab != 2 {
+		t.Errorf("重复进设置也要选中游戏与账号：tab=%d", s.tab)
+	}
 	// 别的原因（真没连上）照旧
 	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: "Mac · PlayCover：无法连接游戏（timeout）"}}
 	g = s.checks(h)[0]
