@@ -2150,6 +2150,9 @@ class ProduceDeciders:
         if not pool:
             if lean:
                 why = "选拔相談只删 眠気 / 非一次性不带再動的牌 / 初始卡 / 不好用的牌：这里没有"
+            elif self._hif_other(state):
+                # 流派删卡池不看张数：空了是因为剩下的都是循环件 / 固有 / 定制 / 攻略保护的卡（12-04 千奈：原来这里写「≤ 22 张」误导）
+                why = "按流派 + 偶像卡攻略没有该删的卡（循环件 / 固有卡 / 定制卡 / 攻略保护的不删，没认出的格不选）"
             elif finals and (size is None or size <= FINALS_DECK_TARGET):
                 why = f"本战牌组 {size if size is not None else '张数未知'}（≤ {FINALS_DECK_TARGET} 张时删了 R2 会补基础卡），只删 眠気 / 非一次性的非核心牌：这里没有"
             else:
@@ -2445,8 +2448,13 @@ class ProduceDeciders:
             return Decision(action, reason, "rule", 0.8, cands, decider="consult",
                             warnings=[] if deck_known else ["牌组未识别：没有做删卡 / 强化"])  # fmt: skip
 
+        # 同一次相談的记账（上一步删卡做没做成）：删卡框里没删成（12-04 千奈：记账当成没定制的 積み重ね+ 框里读出定制、不删、取消）
+        # 就不再开删卡框，不然同一个决定重复 3 次被停机
+        v = self._consult_visit(state, ps, shelf or [], services)
         delete = services.get("delete") or {}
-        can_delete = deck_known and delete.get("available", True) and _affordable(delete, p)
+        can_delete = (
+            deck_known and delete.get("available", True) and _affordable(delete, p) and "delete" not in v["no_target"]
+        )
         # 换 / 删同序（cull_pool，用户 2026-11-03）：眠気 > 非一次性的非核心牌（思い出し笑い「能换掉的时候就应该换掉」）；
         # 牌组 > 22 张时再删 FINALS_DELETE / 冲突牌（A5 模拟删除收益），删到 22 为止。顺序：删眠気 → 买缺的必拿卡 → 删其余
         from hiro.state.knowledge import FINALS_DECK_TARGET
@@ -2464,9 +2472,17 @@ class ProduceDeciders:
             c = pool[0]
             tier = c.get("flow_tier", cull_tier(c["card_id"]))
             label = FLOW_CULL[tier] if "flow_tier" in c else CULL_TIERS.get(tier, "")
+            v["last"] = {
+                "label": f"删 {_card_label(c)}",
+                "cost": delete["price"],
+                "service": "delete",
+                "price_before": delete["price"],
+            }
+            # 「> 22 张按模拟删除收益」只说广的删卡顺序（cull_pool 在 ≤ 22 张时只给 0–1 档）；流派删卡池不按张数筛，不这么写
+            big = "flow_tier" not in c and tier >= 3
             return done(Action(ActionKind.SHOP_BUY, {"service": "delete", "card_index": c["index"]}),
                         f"删{label} {_card_label(c)}（{delete['price']}P；换 / 删同序，用户 2026-11-03"
-                        + (f"；本战牌组 {len(ps.deck)} 张 > {FINALS_DECK_TARGET}，按模拟删除收益（A5）" if tier >= 3 else "") + "）")  # fmt: skip
+                        + (f"；本战牌组 {len(ps.deck)} 张 > {FINALS_DECK_TARGET}，按模拟删除收益（A5）" if big else "") + "）")  # fmt: skip
 
         if pool and pool[0].get("flow_tier", cull_tier(pool[0]["card_id"])) == 0:
             return delete_first()
@@ -2502,7 +2518,6 @@ class ProduceDeciders:
                 plan["source"] = "rule"
                 return d
 
-        v = self._consult_visit(state, ps, shelf or [], services)
         if self._consult_free_slots(state, ps) > 0 and p >= 50 and self._consult_can_reroll(state, ps, shelf or [], v):
             # 免费刷新：按价值没有值得买的饮料 → 刷新，新货架重新估值（_finals_consult_drinks 按货架签名重算）
             return done(Action(ActionKind.REROLL, {"scope": "consult"}),

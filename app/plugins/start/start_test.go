@@ -171,7 +171,7 @@ func TestPanelStartsWithChosenIdol(t *testing.T) {
 		t.Fatalf("没发起：%v", h.RunArgs_)
 	}
 	got := strings.Join(h.RunArgs_[0], " ")
-	if !strings.Contains(got, "run start hajime --command new --exam-search mid1,final,lesson --idol i_card-skin-hski-3-0001 --difficulty pro") {
+	if !strings.Contains(got, "run start hajime --command new --exam-search mid1,final,lesson --idol i_card-skin-hski-3-0001 --boost off --difficulty pro") {
 		t.Errorf("参数 %q", got)
 	}
 }
@@ -234,7 +234,7 @@ func TestStartersFromRecentRuns(t *testing.T) {
 		t.Fatalf("点首页卡不能直接开局：%v", h.RunArgs_)
 	}
 	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "再打一把")
-	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "run start hajime --idol i_card-skin-ttmr-3-0012") {
+	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "run start hajime --boost off --idol i_card-skin-ttmr-3-0012") {
 		t.Errorf("再打一把：%v", h.RunArgs_)
 	}
 }
@@ -615,7 +615,7 @@ func TestArgsHajimeLegend(t *testing.T) {
 	s := &state{mode: 1, diff: 3}
 	s.pick.Chosen = idol{ID: "i_card-skin-hski-3-0001", Name: "篠澤広"}
 	a, say := s.args()
-	if got := strings.Join(a, " "); got != "run start hajime --command new --exam-search mid1,final,lesson --idol i_card-skin-hski-3-0001 --difficulty legend" {
+	if got := strings.Join(a, " "); got != "run start hajime --command new --exam-search mid1,final,lesson --idol i_card-skin-hski-3-0001 --boost off --difficulty legend" {
 		t.Errorf("参数 %q", got)
 	}
 	if say != "开局 · 初（篠澤広）" {

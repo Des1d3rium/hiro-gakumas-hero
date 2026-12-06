@@ -513,6 +513,20 @@ def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
     ):
         # 「STAGE」小字在居中大节点的层号上面（y≈690）；左栏「STAGE15 報酬」在 y≈745，不算
         return "TOWER_LAYERS", _layers_fields(img, boxes)
+    if (
+        (_find(boxes, "おすすめ効果に応じて") or _find(boxes, "メインメモリーのおすすめ"))
+        and _find(boxes, "審査基準")
+        and _find(boxes, "挑戦する", (1000, 1150))
+    ):
+        # N228（12-05 Mac 账号 3 第一次进这条路线）：编成是空的（Main / Sub 都只有「+」），中间只有「メインメモリーのおすすめ効果に応じて
+        # ターン数、応援/トラブル、Pアイテムが決まります」提示。回合数 / 倍率都是「?」，处理器据此停下说明，不点挑戦する / おまかせ
+        f = _formation_fields(boxes, img)
+        f["empty"] = True
+        if "layer" not in f and (st := _find(boxes, "STAGE", (30, 90))) is not None:
+            # 「STAGE」和层号常分成两个框（「STAGE」「1」）：取同一行右边紧挨着的数字
+            f["layer"] = next((int(t) for t, b in boxes if t.isdigit() and abs(_center(b)[1] - _center(st)[1]) <= 15
+                               and 0 <= b[0] - st[2] <= 40), None)  # fmt: skip
+        return "TOWER_FORMATION", f
     if _find(boxes, "応援/トラブル", (0, 60)) and _find(boxes, "審査基準") and _find(boxes, "ターン", (60, 130)):
         f = _formation_fields(boxes, img)
         if f.get("page") == 2:

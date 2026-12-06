@@ -45,6 +45,7 @@ func examGroups(mode string, hifMain int, resume bool) []string {
 
 type startPrefs struct {
 	ExamSearch map[string]map[string]bool `json:"exam_search,omitempty"`
+	Boost      *bool                      `json:"boost,omitempty"` // 使用双倍券（boost.go）；没存过 = 缺省用
 }
 
 // searchState 是「考试出牌」的选择（按组、按场次）和存盘位置。
@@ -52,6 +53,7 @@ type searchState struct {
 	loaded bool
 	path   string
 	picks  map[string]map[string]bool
+	boost  *bool // 开局「使用双倍券」（boost.go）
 }
 
 func (ss *searchState) load(h plugin.Host) {
@@ -65,8 +67,11 @@ func (ss *searchState) load(h plugin.Host) {
 	}
 	ss.path = filepath.Join(h.Home(), "start-prefs.json")
 	var p startPrefs
-	if b, err := os.ReadFile(ss.path); err == nil && json.Unmarshal(b, &p) == nil && p.ExamSearch != nil {
-		ss.picks = p.ExamSearch
+	if b, err := os.ReadFile(ss.path); err == nil && json.Unmarshal(b, &p) == nil {
+		if p.ExamSearch != nil {
+			ss.picks = p.ExamSearch
+		}
+		ss.boost = p.Boost
 	}
 }
 
@@ -74,7 +79,7 @@ func (ss *searchState) save() {
 	if ss.path == "" {
 		return
 	}
-	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks}, "", "  ")
+	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost}, "", "  ")
 	if err == nil {
 		_ = os.WriteFile(ss.path, b, 0o644)
 	}

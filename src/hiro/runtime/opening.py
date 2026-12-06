@@ -557,24 +557,65 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
 
 
 # ---------------------------------------------------------------- 第 4 步：加成 / 本战开局前的选拔回忆
-def _set_checkbox(rt, name: str, want: bool) -> None:
+CHECKBOX_WAIT_S = 3.0  # 点完等勾变过来；12-04 实机帧：点完约 1.2 秒还没变、还带点击波纹
+CHECKBOX_POLL_S = 0.3
+
+
+def _set_checkbox(rt, name: str, want: bool | None) -> bool:
+    """按设置勾 / 不勾，只点一次。点完在原位置等它变过来（不再按模板重找：勾上后模板分只有 0.62–0.69，
+    叠上点击波纹会掉到 0.6 以下；也不重点：晚一步生效时第二下会把它点回去）。
+    等满还没变：第 4 步指示器不见了 = 弹了框（道具详情 / 道具不够等）→ 停机，不往下点开始（框上可能有「確認」）；
+    还在第 4 步 = 点击丢了 → 返回 False，调用方别再在这个画面上点别的。"""
     from hiro.vision.ui_templates import checkbox_checked
 
+    if want is None:
+        return True  # 没指定：画面上勾成什么样就是什么样
+    label = name.rsplit(".", 1)[-1]
+    word = "勾上" if want else "不勾"
     f = rt.screen.shot()
     if (m := nav.find(f, name, threshold=0.6)) is None:
-        return
-    if (state := checkbox_checked(f.img, m)) is not None and state != want:
-        nav.tap_match(rt, m)
-        rt.sleep(1.0)
+        logger.warning("开局加成 %s：画面上没找到这个勾，没法设成%s", label, word)
+        return True
+    if (state := checkbox_checked(f.img, m)) is None:
+        logger.warning("开局加成 %s：读不出勾没勾，不点", label)
+        return True
+    if state == want:
+        logger.info("开局加成 %s：已经是%s", label, word)
+        return True
+    nav.tap_match(rt, m)
+    after = state
+    for _ in range(round(CHECKBOX_WAIT_S / CHECKBOX_POLL_S)):
+        rt.sleep(CHECKBOX_POLL_S)
+        f = rt.screen.shot()
+        # 只在还在第 4 步时才算变过来：弹的框盖住勾时那块颜色也会变（不勾 → 误读成功）
+        if (after := checkbox_checked(f.img, m)) == want and nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
+            logger.info("开局加成 %s：%s → %s", label, "勾上" if state else "不勾", word)
+            return True
+    if nav.find(f, "Produce.TextStepIndicator4Or2") is None:
+        raise ResumeBlocked(
+            f"开局加成 {label}：点了以后离开了开始确认页（可能弹了道具详情 / 道具不够的框），停下，没点开始"
+        )
+    logger.warning("开局加成 %s：点了 %.0f 秒没变成%s（现在：%s），另一项不再点", label, CHECKBOX_WAIT_S, word, after)
+    return False
+
+
+def boost_kw(boost: str | None) -> dict:
+    """--boost on / off →「獲得量上昇アイテム」两项（ノート数 / 支援強化Pt，玩家叫「双倍券」）的勾法；
+    不给 = 空（走 prepare / step4 的缺省：两项都不勾，取消画面上事先勾着的，缺省不消耗券，12-06 用户定）。
+    12-04 千奈本战：原来两项写死「不勾」，玩家想用券也勾不上，所以加了这个选项。"""
+    if boost is None:
+        return {}
+    on = boost == "on"
+    return {"note_boost": on, "pt_boost": on}
 
 
 def step4(rt, *, note_boost: bool = False, pt_boost: bool = False) -> None:
-    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）。"""
+    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）；缺省都不勾。"""
     rt.drive(
         lambda f: True if nav.find(f, "Produce.TextStepIndicator4Or2") is not None else None, STEP_TIMEOUT, "等第 4 步"
     )
-    _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost)
-    _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
+    if _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost):
+        _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
 
 
 def check_main_memory(rt, expect: tuple[str, ...]) -> None:
@@ -599,7 +640,7 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 # ---------------------------------------------------------------- 串起来
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
-            note_boost: bool = False, pt_boost: bool = False, scope: str | None = None) -> bool:  # fmt: skip
+            note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
     """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
@@ -625,8 +666,14 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
             return True
         check_main_memory(rt, expect_memory)
         if r == "finals_start":
+            if note_boost is not None or pt_boost is not None:
+                # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
+                # 不去点（误中别的东西会点开回忆列表），记一行
+                logger.warning(
+                    "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
+                )
             return _press_finals_start(rt)
-    step4(rt, note_boost=note_boost, pt_boost=pt_boost)
+    step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
     return False
 
 
