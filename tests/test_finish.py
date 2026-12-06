@@ -206,6 +206,15 @@ def test_resume_briefing_with_hidden_tap_hint(monkeypatch):
     assert finish.resume_produce(rt) == "already" and rt.raw_device.taps == []
 
 
+def test_resume_briefing_titles_with_spaces(monkeypatch):
+    """OCR 把标题读成带空格的「審査 基準」「合格 条件」：去空格后照样算考前说明页（CodeRabbit #402）。"""
+    monkeypatch.setattr("hiro.vision.quick.quick_page", lambda img: None)
+    monkeypatch.setattr("hiro.vision.classify.classify_scene", lambda img: UNKNOWN)
+    rt, _ = rig(monkeypatch, [frame({}, [T("審査 基準", 150, 715), T("合格 条件", 450, 715), T("3位以上", 450, 760)])])
+    rt.classify = lambda img: UNKNOWN
+    assert finish.resume_produce(rt) == "already" and rt.raw_device.taps == []
+
+
 def test_resume_briefing_needs_both_titles(monkeypatch):
     """只有「審査基準」（H.I.F HUD 等）不算：照旧按认不出处理。"""
     monkeypatch.setattr("hiro.vision.quick.quick_page", lambda img: None)

@@ -126,7 +126,8 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 # 初的考前说明页（審査基準 / 合格条件 / タップして次へ）同样靠这层 OCR 兜底才认得出（协调 11-20：停在这一页 resume 40 秒超时）
                 logger.info("已在培育内（%s），直接开始主循环", h2.name)
                 return "already"
-            if any(BRIEFING_HEAD in t for t in texts) and any(BRIEFING_PASS in t for t in texts):
+            flat = _texts(f)  # 去掉空格再比：OCR 常把标题读成「審査 基準」（CodeRabbit #402）
+            if any(BRIEFING_HEAD in t for t in flat) and any(BRIEFING_PASS in t for t in flat):
                 # N231（12-06 Mac 账号 3 手毬 初 PRO 中間前）：考前说明页底部「タップして次へ」被偶像的手挡住、读不到，
                 # 采样器的考前说明页认不出（它要这行字防倍率跳动的演出），40 秒「续跑进培育」超时。「審査基準」+「合格条件」
                 # 只出现在培育内的考前说明页：算已在培育内，交给主循环（主循环里这页判 unknown，照常点空白翻过去）
