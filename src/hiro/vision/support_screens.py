@@ -362,35 +362,53 @@ def support_list_cards(img: MatLike, texts=None) -> list[dict]:
     pink = ((hsv[:, :, 0] >= 165) | (hsv[:, :, 0] <= 5)) & (hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 180)
     badges = [_center(b) for t, b in (texts or ()) if "編成中" in t]
     cards = []
+
+    def add(col: int, x: int, y: int, *, filled: bool = False) -> dict:
+        badge = any(x + TILE_W // 2 <= bx <= x + TILE_W + 8 and y - 12 <= by <= y + 36 for bx, by in badges)
+        partial = y < LIST_TOP - 4
+        if partial:
+            one = _one_digit(img, x, y)
+            tile = {"support_card_id": None, "name": None, "type": None, "attr": _attr_icon(img, x, y), "rarity": None,
+                    "level": _level(img, x, y, one), "breaks": _breaks(img, x, y, one), "attr_icon": _attr_icon(img, x, y),
+                    "score": None, "margin": None, "rect": [x, y, TILE_W, 118], "center": [x + TILE_W // 2, y + 59]}  # fmt: skip
+        else:
+            tile = read_tile(img, x, y, anchored=True, badge=badge)
+        ty = tile["rect"][1]
+        covered = col in LIST_COVER_TOP and ty + COVER_DY > LIST_COVER_TOP[col]
+        if covered:
+            tile |= {"level": None, "breaks": None}  # 压在白按钮上：不猜，留给别的屏（aggregate_list 补）
+        new = int(pink[max(0, ty - 16) : ty + 4, x : x + 55].sum()) >= NEW_PINK_MIN
+        corners = int(
+            orange[max(0, ty - 12) : ty + 20, max(0, x - 12) : x + 20].sum()
+            + orange[ty + 95 : ty + 130, max(0, x - 12) : x + 20].sum()
+        )
+        card = {"col": col, "row_y": ty, **tile, "new": new, "corners": corners, "partial": partial,
+                "badge": badge, "covered": covered, "filled": filled}  # fmt: skip
+        cards.append(card)
+        return card
+
     for col, x in enumerate(LIST_COLS):
         for cy in _icon_rows(hsv, x):
-            y = cy - ICON_DY
-            badge = any(x + TILE_W // 2 <= bx <= x + TILE_W + 8 and y - 12 <= by <= y + 36 for bx, by in badges)
-            partial = y < LIST_TOP - 4
-            if partial:
-                one = _one_digit(img, x, y)
-                tile = {"support_card_id": None, "name": None, "type": None, "attr": _attr_icon(img, x, y), "rarity": None,
-                        "level": _level(img, x, y, one), "breaks": _breaks(img, x, y, one), "attr_icon": _attr_icon(img, x, y),
-                        "score": None, "margin": None, "rect": [x, y, TILE_W, 118], "center": [x + TILE_W // 2, y + 59]}  # fmt: skip
-            else:
-                tile = read_tile(img, x, y, anchored=True, badge=badge)
-            ty = tile["rect"][1]
-            covered = col in LIST_COVER_TOP and ty + COVER_DY > LIST_COVER_TOP[col]
-            if covered:
-                tile |= {"level": None, "breaks": None}  # 压在白按钮上：不猜，留给别的屏（aggregate_list 补）
-            new = int(pink[max(0, ty - 16) : ty + 4, x : x + 55].sum()) >= NEW_PINK_MIN
-            corners = int(
-                orange[max(0, ty - 12) : ty + 20, max(0, x - 12) : x + 20].sum()
-                + orange[ty + 95 : ty + 130, max(0, x - 12) : x + 20].sum()
-            )
-            cards.append({"col": col, "row_y": ty, **tile, "new": new, "corners": corners, "partial": partial,
-                          "badge": badge, "covered": covered})  # fmt: skip
+            add(col, x, cy - ICON_DY)
 
     # 卡面插画里的饱和色块也会被当成圆标：同一行（±6）至少 2 列都有圆标，或素材库认得出（≥0.7），才算一格
     def row_mates(c):
         return sum(1 for o in cards if o is not c and abs(o["row_y"] - c["row_y"]) <= 6)
 
     cards = [c for c in cards if row_mates(c) >= 1 or (c["score"] or 0) >= 0.7]
+    # N269：插画在属性圆标旁边也是饱和色时，圆标和插画连成一长条（3-0029「夏を満喫するわよ！」70 px），_icon_rows 找不到这一格；
+    # 每次滑 2 行、一屏 3 行，中间那行的卡只在一屏里完整出现，丢一次就整张漏掉（连 unknown 都不记）。
+    # 同一行别的列有卡、这一列没有时，按这一行的位置直接认这一列；素材库认得出（≥ MIN_SCORE）才算（列表末尾的空格不会补出卡）。
+    from hiro.vision.support import MIN_SCORE
+
+    for row_y in sorted({c["row_y"] for c in cards if not c["partial"]}):
+        row = [c for c in cards if abs(c["row_y"] - row_y) <= 6]
+        for col, x in enumerate(LIST_COLS):
+            if any(c["col"] == col for c in row):
+                continue
+            card = add(col, x, row_y, filled=True)
+            if (card["score"] or 0) < MIN_SCORE:
+                cards.remove(card)
     best = max(cards, key=lambda c: c["corners"], default=None)
     for c in cards:
         c["selected"] = c is best and c["corners"] >= 150  # 选中框只有一个；相邻格会分到它的一个角
