@@ -117,13 +117,16 @@ class ExamGnrpa(TowerGnrpa):
         super()._align(obs)
         # 和局面路径同一对齐规则（hiro.search.turn_align）：长度和引擎回合表一致才按下标写；中转层已把按实际回合编号的短日程补齐到
         # 回合表长度。对不齐不写、保留原属性（以前按下标硬写，续跑后日程和回合表错位会把别的回合的属性套上去；CodeRabbit #410）
-        known = align_known_types(getattr(self, "_known_types", None), len(self.rx.turn_types))
+        rx = self.rx
+        if rx is None:
+            return
+        known = align_known_types(getattr(self, "_known_types", None), len(rx.turn_types))
         if known:
-            tt = [int(t) for t in self.rx.turn_types]
+            tt = [int(t) for t in rx.turn_types]
             for i, t in enumerate(known):
                 if t:
                     tt[i] = int(t)
-            self.rx.turn_types = tt
+            rx.turn_types = tt
             self.free = [i for i in (self.free or ()) if i >= len(known) or not known[i]]
 
     def decide(self, ctx):
