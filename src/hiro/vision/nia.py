@@ -424,7 +424,11 @@ def read_audition_select(texts, img=None) -> dict | None:
             ),
             None,
         )
-    if not (prompt or start):
+    # N239（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：点了某一档、「オーディション開始」还没滑出来的那几帧，提示语换成了这一档的组合名，
+    # 两样都没有 → 认不出、判成 commu，主循环点 (12,12) 把选中点掉，选档页来回转了 2 分钟。这页两种状态都有「推奨投票数ランク」，
+    # 加上两个以上档位标签也认成选档页（没展开：处理器在 ACT_WAIT_S 内不再点，等按钮出来）
+    ranked = any("推奨投票数ランク" in s for s, _, _ in tx) and len(labels) >= 2
+    if not (prompt or start or ranked):
         return None
     if not labels:
         return None
@@ -433,6 +437,10 @@ def read_audition_select(texts, img=None) -> dict | None:
     tiers = [{"index": i, "number": order.index(n) + 1, "vote_need": n, "locked": False, "center": [360, y - 50]}
              for i, (y, n) in enumerate(labels)]  # fmt: skip
     out = {"tiers": tiers, "votes": read_votes(img), "expanded": start is not None, "stage": _audition_stage(tx)}
+    if not (prompt or start):
+        # 只靠「推奨投票数ランク」认出的过渡帧（按钮在滑入）：档位标签可能没显示全，按可见顺序编的档位号不可靠，
+        # 处理器在这种帧上不重新决策、不记档位号（CodeRabbit #409）
+        out["settling"] = True
     if start is not None:
         below = [(y, n) for y, n in labels if 0 < y - start[1] < 120]
         out["chosen_need"] = below[0][1] if below else None

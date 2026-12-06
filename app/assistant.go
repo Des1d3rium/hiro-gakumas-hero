@@ -99,7 +99,7 @@ type Settings struct {
 	AssistantOff bool `json:"assistant_off,omitempty"`
 	// ErrorShotsToModelOff：关掉「出错分析附截图」（缺省附：出错画面作为图片交给模型，设计 2026-12-04「看截图」）。
 	ErrorShotsToModelOff bool `json:"error_shots_to_model_off,omitempty"`
-	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
+	// CloseGameAfter：任务正常完成后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
 	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`

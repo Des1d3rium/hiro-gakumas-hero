@@ -671,6 +671,26 @@ func TestCloseGameAfterUpdatesConnection(t *testing.T) {
 	}
 }
 
+func TestCloseGameAfterSkipsNonDoneStates(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	CloseGameSupported = true
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true, CloseGameAfter: true, CloseSelfAfter: true}, secrets: map[string]string{}, ready: true}
+	quits := 0
+	d := f.deps()
+	d.Quit = func() { quits++ }
+	s := New(d)
+	for _, st := range []string{"failed", "stopped", "lost", "paused"} {
+		h := plugintest.New(map[string]string{"game close": `{"closed":true}`})
+		s.closeGameAfter(h, &plugin.JobView{State: st, Job: &plugin.Job{ID: "j-" + st, Kind: "hif"}})
+		if h.Called("game close") || quits != 0 {
+			t.Fatalf("state %s triggered close: game=%v quits=%d", st, h.Called("game close"), quits)
+		}
+	}
+}
+
 // CodeRabbit #197 / #138 review：任务结束时助手还在回复 / 有确认卡在等，不直接放弃关游戏：过一会儿再看；
 // 一直忙就发一句没执行（不悄悄不关）；下一项已经开始了就不关。
 func TestCloseGameAfterWaitsWhileBusy(t *testing.T) {

@@ -205,21 +205,41 @@ def _probe_main(kind: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import os
+
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--probe"] and len(argv) == 2:
         return _probe_main(argv[1])
+    passthrough = argv[argv.index("--") + 1 :] if "--" in argv else []
+    cli_argv = argv[: argv.index("--")] if "--" in argv else argv
+    args = _parse_args(cli_argv)
+    # 设备操作前：外部暂停旗标在就等。也放子进程里：导入 hiro 包会连带 cv2 / kotonebot，Windows 上包装进程因此常驻约 500 MB（第二十局）
+    subprocess.call([PY, "-c", "from hiro.loop import pause_flag; pause_flag.wait_until_recording()"], cwd=ROOT,
+                    env=child_env())  # fmt: skip
     code = 1
+    if (os.environ.get("HIRO_DEVICE") or "").strip().lower() == "scrcpy":
+        sys.path.insert(0, str(ROOT / "src"))
+        from hiro.devices.scrcpy_session import scrcpy_session
+
+        with scrcpy_session(preserve_if=lambda: code != 0):
+            try:
+                code = _run_game(args, passthrough)
+                return code
+            finally:
+                close_game_at_exit(code)
     try:
-        code = _main(argv)
+        code = _run_game(args, passthrough)
         return code
     finally:
         close_game_at_exit(code)
 
 
 def close_game_at_exit(code: int) -> None:
-    """整局（选拔 + 本战）结束后按 HIRO_CLOSE_GAME 关游戏 / 模拟器（hiro.runtime.close_game；不管成败）。放子进程里跑，包装进程不导入 hiro。"""
+    """整局（选拔 + 本战）正常结束后按 HIRO_CLOSE_GAME 关游戏 / 模拟器（hiro.runtime.close_game；出错 / 未完成时保留现场）。放子进程里跑，包装进程不导入 hiro。"""
     import os
 
+    if code != 0:
+        return
     if (os.environ.get("HIRO_CLOSE_GAME") or "off").strip().lower() in ("", "0", "off", "no", "false"):
         return
     env = {k: v for k, v in child_env().items() if k != "HIRO_CLOSE_GAME_BY_PARENT"}
@@ -227,9 +247,7 @@ def close_game_at_exit(code: int) -> None:
                                f"close_game.close_at_exit(why='play_game 结束（退出码 {code}）')"], cwd=ROOT, env=env)  # fmt: skip
 
 
-def _main(argv: list[str]) -> int:
-    passthrough = argv[argv.index("--") + 1 :] if "--" in argv else []
-    argv = argv[: argv.index("--")] if "--" in argv else argv
+def _parse_args(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--idol", required=True, help="偶像卡 skin id（如 i_card-skin-shro-3-007）")
     ap.add_argument("--main-attr", choices=["Vo", "Da", "Vi"], default=None, help="主属性（按支援卡编成定）")
@@ -239,14 +257,12 @@ def _main(argv: list[str]) -> int:
     )
     ap.add_argument("--memory", default="", help="本战要核对的选拔回忆 Vo,Da,Vi；不给就在开始确认页读")
     ap.add_argument("--no-settings-check", action="store_true", help="跳过开局前设置检查")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def _run_game(args: argparse.Namespace, passthrough: list[str]) -> int:
     common = ["--idol", args.idol, *(["--main-attr", args.main_attr] if args.main_attr else []), *passthrough]
     t0 = time.monotonic()
-    # 设备操作前：外部暂停旗标在就等。也放子进程里：导入 hiro 包会连带 cv2 / kotonebot，Windows 上包装进程因此常驻约 500 MB（第二十局）
-    import os  # noqa: F401
-
-    subprocess.call([PY, "-c", "from hiro.loop import pause_flag; pause_flag.wait_until_recording()"], cwd=ROOT,
-                    env=child_env())  # fmt: skip
     if not args.no_settings_check:
         # 开局前检查设置（重新登录后会被重置；只报警，不改，不阻断）。只打本战也要查（第二十三局）
         r = _probe("settings")

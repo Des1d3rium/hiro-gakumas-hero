@@ -66,13 +66,19 @@ def _survey(mode: str, kinds=("support", "memory")) -> dict:
     from hiro.tool_device import open_tool_device
     from hiro.vision.support_screens import read_support_formation
 
-    dev = formation_menu.tool_device(open_tool_device())
-    return survey(dev, mode, kinds=tuple(kinds), read_formation=read_support_formation, stop_at_blank=True)
+    raw = open_tool_device()
+    try:
+        dev = formation_menu.tool_device(raw)
+        return survey(dev, mode, kinds=tuple(kinds), read_formation=read_support_formation, stop_at_blank=True)
+    finally:
+        if hasattr(raw, "close"):
+            raw.close()
 
 
 def _go_home() -> None:
     """停下前把游戏退回首页（N48，G2 11-26：读完编成位发现全满停下时游戏留在「メモリー編成」页，下一个任务得从那里起步）。
     尽力而为：退不回去只记警告，不盖掉停下的原因。"""
+    dev = None
     try:
         from hiro.daily import Popup, make_runtime
         from hiro.devices import open_device
@@ -83,6 +89,9 @@ def _go_home() -> None:
         nav.goto_home(make_runtime(dev, popup=Popup()))
     except Exception as e:  # noqa: BLE001
         logger.warning("停下前退回首页没成功：%s", e)
+    finally:
+        if dev is not None and hasattr(dev, "close"):
+            dev.close()
 
 
 def _ensure_home() -> str | None:
@@ -94,6 +103,7 @@ def _ensure_home() -> str | None:
     from hiro.loop.date_change import DataLinkBlocked
     from hiro.runtime.guard import DangerBlocked
 
+    dev = None
     try:
         from hiro.daily import Popup, make_runtime
         from hiro.devices import open_device
@@ -107,6 +117,9 @@ def _ensure_home() -> str | None:
         return f"回首页时遇到要玩家处理的界面（{e}），没有读 / 写编成，也没有开局"
     except Exception as e:  # noqa: BLE001
         logger.warning("开局前准备：先回首页没成功（%s），照旧进编成菜单", e)
+    finally:
+        if dev is not None and hasattr(dev, "close"):
+            dev.close()
     return None
 
 
@@ -129,10 +142,10 @@ def _exec(argv: list[str], *, platform: str = sys.platform) -> int:
     """接着跑原来的开局命令（hiro.cli.jobs 拼的）。POSIX 用 exec 换掉本进程（退出码、停止信号都直接到对局进程）。
     Windows 不能 exec：os.execvp 在 Windows 上是另起新进程、本进程立刻以 0 退出——任务层等到 0 就报「完成」，
     对局出错也一样；停止时 taskkill /T 也找不到真正在打的那个进程（N51，G3 第 3 轮 11-26：收尾超时 180 秒仍报完成）。
-    Windows 上改成起子进程等它结束，原样返回它的退出码；子进程在本进程的进程树里，停止任务时一起结束。"""
+    Windows 上（或本进程负责收尾 scrcpy 会话时）改成起子进程等它结束，原样返回它的退出码。"""
     sys.stdout.flush()
     sys.stderr.flush()
-    if platform == "win32":
+    if platform == "win32" or os.environ.get("HIRO_SCRCPY_SESSION_OWNER") == str(os.getpid()):
         return subprocess.call(argv)  # noqa: S603
     os.execvp(argv[0], argv)  # noqa: S606
     return 0  # 只在测试替身里走到
@@ -166,6 +179,46 @@ def _flag(argv: list[str], name: str) -> str | None:
         if a.startswith(name + "="):
             return a.split("=", 1)[1]
     return None
+
+
+MODE_NAMES = {"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}
+LEVEL_NAMES = {"regular": "REGULAR", "pro": "PRO", "master": "MASTER", "legend": "LEGEND"}
+
+
+RECHECK_ENV = "HIRO_RECHECK_DIFFICULTY"
+
+
+def difficulty_locked(mode: str, inner: list[str]) -> str | None:
+    """N235：账号开放档案里这个模式的这一档难度记着「没解放」（choose_difficulty 撞到锁、见到「解放」字样时记的）
+    就返回停下的原因，写编成之前就停。档案没记 / 记的是开放 / 读不到都不挡（unknown 照常跑，撞到了再记）。
+    出口：记录超过 idol_locks.TTL_DAYS 天自动不拦；没有 checked_at 的旧记录按已过期（宁可多点一次，不永久拦）；
+    HIRO_RECHECK_DIFFICULTY=1 跳过这道检查，让 choose_difficulty 点一次并回写 open / locked。
+    只有这个开关管难度锁，HIRO_IGNORE_IDOL_LOCKS 只管偶像卡锁。"""
+    import time
+
+    from hiro.state import idol_locks, unlocks
+
+    if os.environ.get(RECHECK_ENV) == "1":
+        return None
+    level = _flag(inner, "--difficulty")
+    if not level:
+        return None
+    feature = f"features.difficulty.{mode}.{level}"
+    arch = unlocks.load()
+    if unlocks.state_of(arch, feature) != unlocks.LOCKED:
+        return None
+    at = unlocks.checked_at_of(arch, feature)
+    age = None if at is None else time.time() - at
+    if age is None or age >= idol_locks.TTL_DAYS * 86400:
+        return None
+    hint = unlocks.hint_of(arch, feature)
+    name = f"{MODE_NAMES.get(mode, mode)} {LEVEL_NAMES.get(level, level)}"
+    logger.warning("开放档案：%s 记着没解放（%s），写编成之前就停", feature, hint or "没有原文")
+    return (
+        f"{name} 在这个账号里还没解放"
+        + (f"（{hint}）" if hint else "")
+        + f"：换一档难度；已经在游戏里解放的话，设环境变量 {RECHECK_ENV}=1 重试，或等 {idol_locks.TTL_DAYS} 天后自动重新检查"
+    )
 
 
 def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
@@ -229,7 +282,18 @@ def main(argv: list[str] | None = None) -> int:
     if not inner:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
+    from hiro.devices.scrcpy_session import scrcpy_session
+
+    rc = 1
+    with scrcpy_session(preserve_if=lambda: rc != 0):
+        rc = _main_with_opts(opts, inner)
+    return rc
+
+
+def _main_with_opts(opts, inner: list[str]) -> int:
     if why := locked_reason(opts.mode, inner):
+        return _stop(why, 7)
+    if why := difficulty_locked(opts.mode, inner):
         return _stop(why, 7)
 
     from hiro.brain import formation_plan as fp
