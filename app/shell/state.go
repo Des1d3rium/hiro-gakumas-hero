@@ -148,9 +148,14 @@ func (a *App) Pending() bool {
 		return true
 	}
 	// 所有对话（不只当前这个）和页面记录里还在等的确认卡都算（CodeRabbit #138 / #197：切到别的对话后，原对话的卡被漏看）
+	// 出错自动分析给的修复卡不算（12-07 用户：自动分析不能堵住修复 / 人工重试的主链路）：它在后台「出错分析」对话里等玩家点，
+	// 玩家可能根本没打开那个对话；算进来会把资料库 / 开局页的按钮全锁住。玩家点它时服务照样只许一个任务在跑
 	for _, t := range a.allThreads() {
 		for _, m := range t.Messages {
 			for _, card := range m.Cards {
+				if fix, _ := card["analysisFix"].(bool); fix {
+					continue
+				}
 				if a.waiting(card) {
 					return true
 				}
