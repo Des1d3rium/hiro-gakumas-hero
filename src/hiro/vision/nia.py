@@ -437,6 +437,10 @@ def read_audition_select(texts, img=None) -> dict | None:
     tiers = [{"index": i, "number": order.index(n) + 1, "vote_need": n, "locked": False, "center": [360, y - 50]}
              for i, (y, n) in enumerate(labels)]  # fmt: skip
     out = {"tiers": tiers, "votes": read_votes(img), "expanded": start is not None, "stage": _audition_stage(tx)}
+    if not (prompt or start):
+        # 只靠「推奨投票数ランク」认出的过渡帧（按钮在滑入）：档位标签可能没显示全，按可见顺序编的档位号不可靠，
+        # 处理器在这种帧上不重新决策、不记档位号（CodeRabbit #409）
+        out["settling"] = True
     if start is not None:
         below = [(y, n) for y, n in labels if 0 < y - start[1] < 120]
         out["chosen_need"] = below[0][1] if below else None
