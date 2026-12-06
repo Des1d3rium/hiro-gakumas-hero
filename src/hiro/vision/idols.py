@@ -58,3 +58,22 @@ def query(img: np.ndarray, threshold: float | None = None) -> tuple[str, float] 
     d = 0.5 * np.sum((mat - q) ** 2 / (mat + q + 1e-10), axis=1)
     i = int(np.argmin(d))
     return None if threshold is not None and d[i] >= threshold else (keys[i], float(d[i]))
+
+
+def _card(name: str) -> str:
+    """图库文件名 → 卡（去掉 _<n>.png 的卡面序号：同一张卡的几张图算一张）。"""
+    return name.rsplit("_", 1)[0]
+
+
+def query_margin(img: np.ndarray) -> tuple[str, float, float] | None:
+    """最像的一张和它领先多少：(文件名, 卡方距离, 别的卡里最近的距离)；库是空的 None。
+    哪张都不像的格（错位、被角标盖住）各卡距离挤在一起，最小的那张只领先零点几，靠这个和真命中区分（N253）。"""
+    keys, mat = _db()
+    if not keys:
+        return None
+    q = descriptor(img)
+    d = 0.5 * np.sum((mat - q) ** 2 / (mat + q + 1e-10), axis=1)
+    i = int(np.argmin(d))
+    best = _card(keys[i])
+    others = [float(v) for k, v in zip(keys, d, strict=True) if _card(k) != best]
+    return keys[i], float(d[i]), min(others, default=float("inf"))

@@ -98,6 +98,7 @@ def test_locate_falls_back_to_names_when_image_never_matches(monkeypatch):
     monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
     monkeypatch.setattr(idol_select, "card_names", lambda skin: NAMES)
     monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: None)
+    monkeypatch.setattr(idol_select.idols, "query_margin", lambda crop: None)
     seq = iter(range(1000))
 
     def descriptor(crop):

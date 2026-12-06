@@ -27,6 +27,12 @@ CARD_W, CARD_H = 149, 197
 MIN_H = 120  # 裁剪高度不足时不查（被底部遮住的行）
 ROW_STEP = 16
 MATCH_THRESHOLD = 12  # 实测命中距离 2–8，误匹配 ≥ 10
+# 确定的命中（N253）：距离 < SURE_HIT，或比别的卡近 MIN_MARGIN 以上。12-06 Windows 账号 1 第 32 张找【初心】姫崎莉波，
+# 一览靠上的【雪解けに】月村手毬那格（窗口没对齐）各卡距离挤在 11.6–14，莉波恰好最小、领先 0.3，被当成命中点了进去
+# （真卡在列表下面，对齐后 5.4）；第 1 步核对出不对后按名字逐张点开找，多花 4 分半。
+# 只认确定的命中会漏掉盖着锁图标的卡（实测 11.3、领先约 1.0）：所以第一遍只认确定的，翻到底没有再回顶部按原规则找一遍
+SURE_HIT = 8.0
+MIN_MARGIN = 1.5
 
 
 def card_key(name: str) -> str:
@@ -201,8 +207,9 @@ def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, s
     return None
 
 
-def find_on_page(img, skin_id: str) -> Box | None:
-    """这一屏里 skin_id 那张卡的位置（整帧坐标）；没有 None。skin_id 带不带 skin- 都行（资料库和初星助手传的是不带的）。"""
+def find_on_page(img, skin_id: str, *, sure: bool = False) -> Box | None:
+    """这一屏里 skin_id 那张卡的位置（整帧坐标）；没有 None。skin_id 带不带 skin- 都行（资料库和初星助手传的是不带的）。
+    sure：只认确定的命中（SURE_HIT / MIN_MARGIN，N253）。"""
     want = card_key(skin_id)
     _x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
     bottom = y0 + h
@@ -212,8 +219,12 @@ def find_on_page(img, skin_id: str) -> Box | None:
             crop = img[y : min(y + CARD_H, bottom), x : x + CARD_W]
             if crop.shape[0] < MIN_H:
                 continue
-            hit = idols.query(crop, threshold=MATCH_THRESHOLD)
-            if hit is not None and card_key(hit[0]) == want and (best is None or hit[1] < best[0]):
+            hit = idols.query_margin(crop)
+            if hit is None or card_key(hit[0]) != want or hit[1] >= MATCH_THRESHOLD:
+                continue
+            if sure and hit[1] >= SURE_HIT and hit[2] - hit[1] < MIN_MARGIN:  # 哪张都不太像、只是恰好最小
+                continue
+            if best is None or hit[1] < best[0]:
                 best = (hit[1], x, y, crop.shape[0])
     if best is None:
         return None
@@ -246,17 +257,24 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     tried: list = []
 
     def go_top() -> None:
-        for _ in range(TOP_SWIPES):
+        """往下拉到画面不变为止（上限 MAX_PAGES）。原来固定拉 TOP_SWIPES 下，卡多的账号回不到顶；N253 后顶部的锁卡要靠回顶后的
+        第二遍才认得出，回不到顶就漏了（CodeRabbit #418，同 rental._scroll_top）。"""
+        last_sig = shoot()[y0:bottom:8, x0 : x0 + w : 8].tobytes()
+        for _ in range(MAX_PAGES):
             swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
             sleep(0.5)
+            sig = shoot()[y0:bottom:8, x0 : x0 + w : 8].tobytes()
+            if sig == last_sig:  # 拉了画面不动 = 到顶
+                break
+            last_sig = sig
         sleep(0.8)
 
-    def scan(first_page: int) -> tuple[Box | None, bool, int]:
-        """往下翻着找：(卡位, 第一屏是不是就已经在底, 翻了几页)。"""
+    def scan(first_page: int, sure: bool = False) -> tuple[Box | None, bool, int]:
+        """往下翻着找：(卡位, 第一屏是不是就已经在底, 翻了几页)。sure：按图时只认确定的命中（N253）。"""
         last_sig = None
         for page in range(MAX_PAGES):
             img = shoot()
-            if names is None and (hit := find_on_page(img, skin_id)) is not None:
+            if names is None and (hit := find_on_page(img, skin_id, sure=sure)) is not None:
                 return hit, False, page
             if names is not None and tap is not None and ocr is not None:
                 n0 = len(tried)
@@ -273,14 +291,15 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
             sleep(SETTLE)
         return None, False, MAX_PAGES
 
-    hit, _, pages = scan(0)
+    hit, _, pages = scan(0, sure=True)
     if hit is not None:
         return hit
     if pages >= MAX_PAGES:
         logger.info("翻了 %d 页仍未找到 %s", MAX_PAGES, skin_id)
     else:
-        # 第一次上滑画面就没变：可能只有一屏，也可能打开时就停在底部、上面还有卡（CodeRabbit #211），一样回顶再找一遍
-        logger.info("翻到底没找到 %s：回到顶部再找一遍（打开时可能不在顶上）", skin_id)
+        # 第一次上滑画面就没变：可能只有一屏，也可能打开时就停在底部、上面还有卡（CodeRabbit #211），一样回顶再找一遍；
+        # 第一遍只认确定的命中（N253），这一遍放宽到原来的规则（盖着锁图标的卡只有这样认得出）
+        logger.info("翻到底没有确定的 %s：回到顶部再找一遍（放宽匹配；打开时也可能不在顶上）", skin_id)
         go_top()
         hit, _, pages2 = scan(pages)
         if hit is not None:
