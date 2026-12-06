@@ -14,6 +14,16 @@ import re
 
 FIXES: list[dict] = [
     {
+        # N268（12-07 Windows 第 39 张）：回忆那步失败后，AI 给的修复是整套一键全收集重跑（约 70 分钟），前 4 步白做一遍
+        "id": "collect_partial",
+        "patterns": [r"一键全收集：完成 \d+ 步，失败 \d+ 步"],
+        "why": "一键全收集里有几步没做成；做成的那几步已经入库，不用重做",
+        "fix": "只补失败的那几步，不要整套重跑（整套约 1 小时）：先处理失败那步停下的原因（游戏弹窗、回了标题、不在首页等），"
+        "再开一键全收集、只做失败的步骤（首页数值 account、偶像卡 idols、支援卡 supports、编成 formations、回忆 memories，"
+        "例如回忆失败就用 --only memories）",
+        "tools": ["job_show"],
+    },
+    {
         "id": "game_images",
         "patterns": [
             r"候选都没认出",

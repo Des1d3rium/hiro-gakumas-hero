@@ -24,3 +24,9 @@ description: 任务失败（已出错 / 停下等人）怎么查原因、怎么�
 ## 续跑
 
 培育类任务（hajime / nia / hif / tower）中途停下后，修好原因可以从「开局」页续跑这一局（`run_start` 同 kind，`--command resume`），不用从头开。
+
+## 一键全收集（collect-all）只坏了几步
+
+一键全收集是五步（首页数值 account → 偶像卡 idols → 支援卡 supports → 编成 formations → 回忆 memories），一步出错不挡后面的，做成的步骤已经入库。
+事件里「一键全收集：完成 N 步，失败 N 步（…）」写着哪几步没成。修复只补这几步：`run_start collect-all --only <失败的步骤>`（例如 `--only memories`），不要整套重跑（整套约 1 小时）。
+同一步因为同一个原因又失败了，先查清原因（游戏停在弹窗 / 标题页等）再补，不要接着重试。
