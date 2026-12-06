@@ -443,6 +443,11 @@ func (a *App) onJobStarted(card map[string]any) {
 	}
 	a.started[id] = true
 	a.Job(id)
+	if a.live == "" {
+		// 任务一开始就算「在跑」，不等下一次轮询（#424 CodeRabbit：重试刚确认、轮询前点修复卡会发出确认、被服务拒绝后卡就废了）；
+		// 轮询读到它已经结束会照常改回来
+		a.live = id
+	}
 	if a.ui.autoOpened == nil {
 		a.ui.autoOpened = map[string]bool{}
 	}

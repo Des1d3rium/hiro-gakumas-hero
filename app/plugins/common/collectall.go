@@ -63,6 +63,11 @@ func ResumeCollectAll(params map[string]any, events []plugin.JobEvent) map[strin
 	if len(left) == 0 {
 		return params
 	}
+	if left[0] != collectAllSteps[0] && (len(want) == 0 || want[collectAllSteps[0]]) {
+		// 原来包含「首页数值」的重试总把它带上（多约 1 分钟）：它核对现在登的是哪个号——只重做后面几步时，
+		// 玩家中途在游戏里换了号，扫到的就会记到上一个账号名下（#424 CodeRabbit）
+		left = append([]string{collectAllSteps[0]}, left...)
+	}
 	out := map[string]any{}
 	for k, v := range params {
 		out[k] = v

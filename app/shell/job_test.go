@@ -793,13 +793,14 @@ func TestCollectAllRetryResumesFromFailedStep(t *testing.T) {
 	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 1/5 步 首页数值"}, {Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
 		{Type: "log", Text: "一键全收集：第 3/5 步 支援卡"}, {Type: "log", Text: "一键全收集：第 3 步（支援卡）出错停下（退出码 1），前面几步已经入库"}}
 	got := resumeCollectAll(map[string]any{"only": "account,idols,supports,formations,memories"}, ev)
-	if got["only"] != "supports,formations,memories" {
-		t.Errorf("应从第 3 步接着做：%v", got)
+	// #424 CodeRabbit：原来包含「首页数值」的，重试总把它带上——它核对现在登的是哪个号，换了号不会记到别的账号名下
+	if got["only"] != "account,supports,formations,memories" {
+		t.Errorf("应从第 3 步接着做（带上首页数值核账号）：%v", got)
 	}
 	if got := resumeCollectAll(map[string]any{"only": "idols,memories"}, ev); got["only"] != "memories" {
 		t.Errorf("原来只做几步时取交集：%v", got)
 	}
-	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "supports,formations,memories" {
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "account,supports,formations,memories" {
 		t.Errorf("没给 only（全做）时也从第 3 步接着：%v", got)
 	}
 	if got := resumeCollectAll(map[string]any{"only": "account"}, nil); got["only"] != "account" {
@@ -837,11 +838,11 @@ func TestCollectAllRetryRedoesOnlyFailedSteps(t *testing.T) {
 		{Type: "log", Text: "一键全收集：第 3 步（支援卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
 		{Type: "log", Text: "一键全收集：第 4/5 步 编成"}, {Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
 		{Type: "log", Text: "一键全收集：第 5 步（回忆）运行出错（退出码 3），已入库的照样保留，接着做下一步"}}
-	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "supports,memories" {
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "account,supports,memories" {
 		t.Errorf("只重做失败的第 3、5 步：%v", got)
 	}
 	keep := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"}, {Type: "log", Text: "一键全收集：第 2 步（偶像卡）要保留现场，后面的步骤不做了"}}
-	if got := resumeCollectAll(map[string]any{}, keep); got["only"] != "idols,supports,formations,memories" {
+	if got := resumeCollectAll(map[string]any{}, keep); got["only"] != "account,idols,supports,formations,memories" {
 		t.Errorf("保留现场停下的：从那一步起都没做：%v", got)
 	}
 }
@@ -851,7 +852,7 @@ func TestCollectAllRetryWithoutSummaryKeepsSuffix(t *testing.T) {
 	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
 		{Type: "log", Text: "一键全收集：第 2 步（偶像卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
 		{Type: "log", Text: "一键全收集：第 3/5 步 支援卡"}}
-	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "idols,supports,formations,memories" {
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "account,idols,supports,formations,memories" {
 		t.Errorf("没有汇总：失败的第 2 步 + 第 3 步起都要做：%v", got)
 	}
 }
@@ -861,13 +862,13 @@ func TestCollectAllRetryAlsoRedoesStepsLeftUnfinished(t *testing.T) {
 	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 1/5 步 首页数值"}, {Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
 		{Type: "log", Text: "一键全收集：第 2 步（偶像卡）运行出错（退出码 2），已入库的照样保留，接着做下一步"},
 		{Type: "log", Text: "一键全收集：第 3/5 步 支援卡"}, {Type: "log", Text: "一键全收集：第 4/5 步 编成"}}
-	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "idols,formations,memories" {
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "account,idols,formations,memories" { // 带上首页数值核账号（#424）
 		t.Errorf("应重做第 2 步和没跑完的第 4、5 步：%v", got)
 	}
 	// 跑完了（有汇总行）：最后一个开始行的那步是正常做完的，不多加
 	done := append(append([]plugin.JobEvent{}, ev...), plugin.JobEvent{Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
 		plugin.JobEvent{Type: "log", Text: "一键全收集：完成 3 步，失败 1 步（偶像卡）"})
-	if got := resumeCollectAll(map[string]any{}, done); got["only"] != "idols" {
+	if got := resumeCollectAll(map[string]any{}, done); got["only"] != "account,idols" {
 		t.Errorf("已有汇总行：只重做失败的第 2 步：%v", got)
 	}
 	if got := resumeCollectAll(map[string]any{"only": "idols,memories"}, ev); got["only"] != "idols,memories" {

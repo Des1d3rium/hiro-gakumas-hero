@@ -505,7 +505,7 @@ func TestStatusFailedRetryButton(t *testing.T) {
 	}{
 		{"scan-memories", "failed", nil, "run start scan-memories"},
 		{"check-settings", "failed", nil, "run start check-settings"},
-		{"collect-all", "failed", collectEv, "run start collect-all --only supports"},
+		{"collect-all", "failed", collectEv, "run start collect-all --only account,supports"}, // 带上首页数值核账号（#424 CodeRabbit）
 		{"hajime", "failed", nil, ""},
 		{"scan-memories", "lost", nil, ""},
 	} {

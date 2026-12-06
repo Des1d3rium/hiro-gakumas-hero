@@ -645,3 +645,26 @@ func TestFixCardClickedWhileJobRunningStaysWaiting(t *testing.T) {
 		t.Errorf("点了没开始要弹提示条说为什么：%+v", a.toasts)
 	}
 }
+
+// #424 CodeRabbit：人工重试刚开始、下一次轮询之前点修复卡，同样不发确认（任务一开始就算「在跑」，不等轮询）
+func TestFixCardGuardRightAfterManualStart(t *testing.T) {
+	call := liveCall("running")
+	call.resp["confirm p9"] = ok(`{"job":{"id":"j8","kind":"scan-memories"}}`)
+	pend := map[string]any{"id": "p9", "command": "hiro run start scan-memories", "summary": "扫描回忆", "expires_at": 4102444800, "access": "read"}
+	ask := func(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error) {
+		return Reply{Text: "先重扫：", Cards: []plugin.Card{{"type": "confirm", "status": "waiting", "pending": pend}}}, nil
+	}
+	a, run := newTestApp(newMem(), call, ask, nil)
+	a.d.HasModel = func() bool { return true }
+	a.d.AssistantOn = func() bool { return true }
+	a.NewThread()
+	ownJob(a, "j7")
+	failJob(a, call, run)
+	a.onJobStarted(map[string]any{"type": "run", "jobId": "j9"}) // 人工重试刚确认成功，还没轮询
+	m, card := findConfirmMsg(a, "p9")
+	a.resolve(m, card, "confirm")
+	run.Drain()
+	if call.called("confirm p9") || card["status"] != "waiting" {
+		t.Fatalf("重试刚开始：修复卡不发确认、照旧等着：%v %v", card["status"], call.calls)
+	}
+}
