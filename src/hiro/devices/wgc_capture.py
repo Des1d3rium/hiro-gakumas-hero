@@ -25,6 +25,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 FIRST_FRAME_TIMEOUT_S = 3.0  # 新会话等第一帧最多这么久
+RESIZE_WAIT_S = 1.0  # 窗口刚变大小：等新尺寸的帧最多这么久，还不对就重开一次会话
 PACKAGE = "windows-capture>=2.0.1,<3"  # setup.ps1 用 --no-deps 装的版本
 
 
@@ -114,22 +115,43 @@ class WgcCapturer:
         self.win32 = win32
         self.session: WgcSession | None = None
 
-    def grab(self, hwnd: int) -> np.ndarray:
-        import cv2
-
+    def _session(self, hwnd: int) -> WgcSession:
         s = self.session
         if s is None or s.hwnd != hwnd or s.closed:
             if s is not None:
                 s.stop()
             s = self.session = WgcSession(hwnd)
             logger.info("WGC 截图会话已开（窗口 %s）", hwnd)
-        frame = s.latest()
+        return s
+
+    def _frame(self, hwnd: int) -> np.ndarray:
+        frame = self._session(hwnd).latest()
         if frame is None:
-            s.stop()
-            self.session = None
+            self.close()
             raise OSError("WGC 没有出帧（窗口最小化了？）")
-        sl = client_crop(frame.shape, self.win32.frame_bounds(hwnd), self.win32.client_origin(hwnd),
-                         self.win32.client_size(hwnd))  # fmt: skip
+        return frame
+
+    def _crop(self, frame: np.ndarray, hwnd: int) -> tuple[slice, slice] | None:
+        return client_crop(frame.shape, self.win32.frame_bounds(hwnd), self.win32.client_origin(hwnd),
+                           self.win32.client_size(hwnd))  # fmt: skip
+
+    def grab(self, hwnd: int) -> np.ndarray:
+        """客户区画面（BGR）。窗口刚变大小时帧还是旧尺寸（12-06 Windows：开局 fit_dmm_window 调完窗口紧接着截图，
+        「和窗口边框对不上」当设备错误停机）：等 RESIZE_WAIT_S 让新尺寸的帧出来；还不对就重开一次会话再截。"""
+        import cv2
+
+        frame = self._frame(hwnd)
+        sl = self._crop(frame, hwnd)
+        deadline = time.monotonic() + RESIZE_WAIT_S
+        while sl is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+            frame = self._frame(hwnd)
+            sl = self._crop(frame, hwnd)
+        if sl is None:
+            logger.info("WGC 画面 %dx%d 和窗口边框对不上，重开截图会话", frame.shape[1], frame.shape[0])
+            self.close()
+            frame = self._frame(hwnd)
+            sl = self._crop(frame, hwnd)
         if sl is None:
             raise OSError(f"WGC 画面 {frame.shape[1]}x{frame.shape[0]} 和窗口边框对不上（窗口正在变大小？）")
         return cv2.cvtColor(frame[sl], cv2.COLOR_BGRA2BGR)
