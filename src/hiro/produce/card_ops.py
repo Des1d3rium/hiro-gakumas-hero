@@ -354,6 +354,31 @@ def _mark_card_name(img, mark) -> str:
 
 
 STAGE2_MAX_CANCELS = 2
+SETTLE_TRIES, SETTLE_STILL_PX = 3, 12  # 翻屏找到目标后最多再看几帧等列表停稳；两帧目标位置差不到这么多像素算停稳
+
+
+def _settle_target(area, target: dict, read_card_dialog) -> dict | None:
+    """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到它就点，列表到底回弹，
+    连着 3 次都选中了第一屏同位置的 落ち着きの基本、点キャンセル 绕回阶段 1，189 s 后看门狗停机）。
+    再看最多 SETTLE_TRIES 帧：同 card_id（和强化，知道时）的卡离上一帧位置不到 SETTLE_STILL_PX 就用它；目标这一帧不见了就接着看；
+    一直没停稳返回 None（调用方按「没找到」取消）。"""
+    prev = target
+    for _ in range(SETTLE_TRIES):
+        _sleep(CARD_OP_SCROLL_SETTLE)
+        cards = read_card_dialog(device.screenshot(), area)["cards"]
+        same = [c for c in cards if c.get("card_id") == target.get("card_id") and c.get("center")
+                and (target.get("upgrade") is None or c.get("upgrade") in (None, target.get("upgrade")))]  # fmt: skip
+        if not same:
+            prev = None
+            continue
+        pc = (prev or target)["center"]
+        cur = min(same, key=lambda c: abs(c["center"][0] - pc[0]) + abs(c["center"][1] - pc[1]))
+        if prev is not None and abs(cur["center"][0] - pc[0]) + abs(cur["center"][1] - pc[1]) <= SETTLE_STILL_PX:
+            return {**target, **cur}
+        prev = cur
+    return None
+
+
 _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2 因找不到那张而取消的次数
 
 
@@ -460,6 +485,14 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                     why += "（翻屏找到）"
                     break
             run.snap(img, "stage2-scrolled")
+            if target is not None:
+                settled = _settle_target(area, target, read_card_dialog)
+                if settled is None:
+                    why, target = f"{why}，但等列表停稳后位置一直在变 / 不见了", None
+                else:
+                    if settled["center"] != target["center"]:
+                        why += f"（停稳后位置 {target['center']} → {settled['center']}）"
+                    target = settled
     if target is None and not cancel and card_id:
         guess = guess_unread_target(img, dialog["cards"], card_id, remove_upgrade)
         if guess is not None:
@@ -515,6 +548,10 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     ):
         logger.warning("换卡阶段 2：选中的是 %s（强化 %s），不是要换的 %s（强化 %s），点「キャンセル」", chosen, chosen_up, target["card_id"],
                        target.get("upgrade"))  # fmt: skip
+        if (
+            card_id and not cancel
+        ):  # 选错也算一次取消：同一张连着选错就走上面「改换强化最低的那张」的兜底，不无限绕（12-08 H.I.F）
+            _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
         if not layout["event"]:
             device.click(*CHANGE_CANCEL_TAP)
         return False
