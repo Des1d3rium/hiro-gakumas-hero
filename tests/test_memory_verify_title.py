@@ -112,3 +112,38 @@ def test_read_memory_icons_on_windows_frame():
     reads = fm.read_memory_icons(cv2.imread(str(path)))
     assert [r["card"] for r in reads] == ["men-2_037", "act-2_001", "men-3_006", "men-2_012"]
     assert all(r["known"] for r in reads) and reads[3].get("by_title")
+
+
+def test_verify_checks_title_against_target_key(monkeypatch):
+    """N279（12-07 Windows 第 52 张【め】篠澤広）：卡面库缺 act-1_042「積み重ね」，图标最像 act-1_022「準備運動」认不准；
+    格子上方印的是「積み重ね+」。核对要拿卡名对要写的 act-1_042，不是对最像的 act-1_022。"""
+    seen = []
+
+    def title(img, slot, key):
+        seen.append(key)
+        return key == "act-1_042"
+
+    monkeypatch.setattr(fm, "slot_title_matches", title)
+    reads = [{}, {"card": "act-1_022", "known": False}]
+    assert fw.verify_slot(None, reads, 1, "act-1_042") is None and seen == ["act-1_042"]
+    assert "认不准（最像 act-1_022）" in fw.verify_slot(None, reads, 1, "men-3_058")  # 卡名对不上要写的卡：照旧停
+    # 图标明确认成别的卡：不看卡名
+    seen.clear()
+    assert "认成 act-1_022，不是 act-1_042" in fw.verify_slot(
+        None, [{}, {"card": "act-1_022", "known": True}], 1, "act-1_042"
+    )
+    assert seen == []
+    # 空格不看卡名
+    assert "认不准" in fw.verify_slot(None, [{}, {"card": None, "known": False, "empty": True}], 1, "act-1_042")
+
+
+@pytest.mark.master  # 卡名要跟主数据对：没有主数据库时跳过（不是失败）
+def test_verify_real_frame_title_confirms_target():
+    """Windows 实机帧：第 2 格上方「積み重ね+」——图标读数换成当时那份（act-1_022 认不准）也能靠卡名确认是 act-1_042。"""
+    path = Path(__file__).parent / "fixtures" / "formation" / "memory-verify-missing-art-win-20261207.jpg"
+    if not path.exists():
+        pytest.skip(f"需要实机截图 {path}")
+    img = cv2.imread(str(path))
+    assert fm.slot_title_matches(img, 1, "act-1_042") and not fm.slot_title_matches(img, 1, "act-1_022")
+    reads = [{}, {"card": "act-1_022", "known": False, "score": 40.4, "margin": 1.73}]
+    assert fw.verify_slot(img, reads, 1, "act-1_042") is None

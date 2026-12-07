@@ -657,14 +657,22 @@ def _fix_slot(dev: Device, picker, target: dict, slot: int, key: str, current: l
     done.append({"slot": slot, "from": current[slot], "to": key})
 
 
-def verify_slot(img, reads: list, slot: int, key: str) -> str | None:  # noqa: ARG001  img 留给调用方存帧
+def verify_slot(img, reads: list, slot: int, key: str) -> str | None:
     """改完一格后的核对：认出且是 key → None；其余返回停机原因。认不准（known=False）时写「改完认不准（最像 X）」，
     不再写成「认成 X，不是 X」（N158：12-02 Mac 两边卡号一样，看着像判断写反了）。图标被角标压住认不准的，
-    编成菜单的读数（formation_menu.read_memory_icons）已经按格子上方的卡名补认过。"""
+    编成菜单的读数（formation_menu.read_memory_icons）已经按格子上方的卡名补认过。
+    图标认不准时再拿格子上方印的卡名对一次 **要写的** key（N279：12-07 Windows 卡面库缺 act-1_042「積み重ね」，图标最像的是
+    act-1_022「準備運動」，read_memory_icons 拿卡名去对 act-1_022 自然对不上；其实上方印着「積み重ね+」，写对了）。
+    图标明确认成别的卡（known=True 且不是 key）时不看卡名，照旧停。"""
+    from hiro.produce.formation_menu import slot_title_matches
+
     got = reads[slot] if slot < len(reads) else {}
     card = got.get("card")
     if got.get("known") and card == key:
         return None
     if got.get("known"):
         return f"回忆第 {slot + 1} 格改完认成 {card}，不是 {key}"
+    if not got.get("empty") and slot_title_matches(img, slot, key):
+        logger.info("回忆第 %d 格：图标认不准（最像 %s），上方卡名是 %s，算写对", slot + 1, card, key)
+        return None
     return f"回忆第 {slot + 1} 格改完认不准（最像 {card}），不能确认是 {key}"
