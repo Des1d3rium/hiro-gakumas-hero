@@ -256,9 +256,10 @@ def hajime_core(scenario_mode: str):
                 prod.get("idol_card_id") or getattr(self.profile, "idol_id", None),
             )
             logger.info("初练习课：%s（第 %d 节，同种同属性第 %d 次）", label, self.lesson_count, counts[key])
-            if (saved := self._lesson_from_trace(label)) is not None:
+            if (saved := self._lesson_from_trace(label, reenter=reenter)) is not None:
                 info.restore(saved)
                 logger.info("初练习课：续跑，沿用上一段 trace 的课程读数 %s", info.d)
+            self._lessons_entered = getattr(self, "_lessons_entered", 0) + 1
             self.rec.log("exam_enter", image=img, exam=label)
             self.s.state.exam_session.label = label
             self.s.state.exam_session.lesson = dict(info.d)
@@ -308,10 +309,15 @@ def hajime_core(scenario_mode: str):
             self.s.note(f"初练习课 {label}：{info.d}")
             self._lesson_done, self._lesson_done_at = True, time.monotonic()
 
-        def _lesson_from_trace(self, label: str) -> dict | None:
-            """上一段 trace 停在这一节课里（最后一步的 exam_session.label 就是它、带课程读数）：返回那份读数；否则 None。"""
+        def _lesson_from_trace(self, label: str, reenter: bool = False) -> dict | None:
+            """上一段 trace 停在这一节课里（最后一步的 exam_session.label 就是它、带课程读数）：返回那份读数；否则 None。
+            只在这个进程进第一节课时沿用（续跑刚起来）：N273（12-07 Windows 第 49 张）当前段也算在 trace 里、课程标签不分第几节，
+            同一段一直在跑时第 3 节 Vi 课沿用了第 2 节的读数（param_start 是第 2 节开课时的属性，课程预览也没读）。
+            reenter：这一节中途交回主循环后重进同一节（执行层看门狗 / 画面离开考试），照旧沿用本节读数。"""
             import json
 
+            if getattr(self, "_lessons_entered", 0) and not reenter:
+                return None
             last = None
             try:
                 dirs = self._prior_trace_dirs()
