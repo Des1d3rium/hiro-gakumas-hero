@@ -287,6 +287,13 @@ def scan_slices(
                     on_slice(rec)
                 pending.remove(key)
                 continue
+            except memory_filter.PickerGone as e:
+                # 选择页已经关了、画面在编成页（编成可能被改）：按「选择页被关」处理，finally 里不再恢复排序 / 点キャンセル
+                filter_error = str(e)
+                picker.formation_may_have_changed = True
+                closed = True
+                logging.getLogger(__name__).warning("回忆片 %s：%s", key, e)
+                break
             except memory_filter.MemoryFilterError as e:
                 # 设筛选出错：不再往下扫，交给 finally 恢复排序 / 重置筛选，结果里记下原因（N43，#173 review）
                 filter_error = str(e)

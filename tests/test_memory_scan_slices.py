@@ -519,3 +519,27 @@ def test_reopen_refuses_unknown_mode(monkeypatch):
     _menu(monkeypatch, mode=None)
     dev = _Dev()
     assert memory_scan.make_reopen(dev, where, ready=lambda img: True)() is False and dev.clicks == []
+
+
+def test_picker_gone_while_setting_filter_stops_and_touches_nothing(fakes, tmp_path, monkeypatch):
+    """12-04：设筛选时发现画面已经回到编成页（PickerGone）：按「编成可能被改」停，不恢复排序、不关弹窗、不点キャンセル。"""
+    from hiro.produce import memory_filter
+
+    monkeypatch.setattr(memory_filter, "close_popup", lambda pk: (pk.log.append("close_popup"), True)[1])
+
+    def apply(pk, k):
+        pk.log.append(f"apply {k}")
+        if k == "common:hif":
+            raise memory_filter.PickerGone(memory_filter.PICKER_GONE)
+
+    monkeypatch.setattr(memory_filter, "apply_slice", apply)
+    got = []
+    out = memory_scan.scan_slices(fakes, ["sense:hif", "common:hif", "logic:hif"], tmp_path, known_for=lambda k: None,
+                                  plan_of=lambda cid: None, on_slice=got.append)  # fmt: skip
+    assert fakes.log[-1] == "apply common:hif" and "restore" not in " ".join(fakes.log) and "cancel" not in fakes.log
+    assert [r["key"] for r in got] == ["sense:hif"]
+    assert (
+        out["formation_may_have_changed"] is True
+        and out["complete"] is False
+        and "选择页已经关了" in out["filter_error"]
+    )

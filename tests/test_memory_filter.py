@@ -730,3 +730,81 @@ def test_tab_skips_when_already_active_and_retries_once_on_drop():
     p.click = flaky
     mf._tab(p, "ソート")
     assert p.tab == "sort" and len(p.clicks) == 2
+
+
+class PickerGoneAfterReset(FakePicker):
+    """点「フィルタをリセット」之后选择页关了，画面回到编成页（12-04 Mac 账号 3：之后还在编成页上滑着找「プラン」）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.gone = False
+        self.swipes_after_gone = 0
+
+    def _visible(self):
+        if self.gone:
+            return [("メモリー編成1", (180, 98, 300, 122)), ("サポート編成", (60, 1068, 200, 1094)),
+                    ("メモリー編成", (240, 1068, 390, 1094)), ("編成詳細", (520, 1068, 660, 1094))]  # fmt: skip
+        return super()._visible()
+
+    def swipe(self, x1, y1, x2, y2):
+        if self.gone:
+            self.swipes_after_gone += 1
+        super().swipe(x1, y1, x2, y2)
+
+    def click(self, x, y):
+        if self.gone:
+            self.clicks.append((x, y))
+            return
+        before = self.popup and self.tab == "filter"
+        super().click(x, y)
+        if before and any(t == "フィルタをリセット" and x1 <= x <= x2 and y1 <= y <= y2
+                          for t, (x1, y1, x2, y2) in super()._visible()):  # fmt: skip
+            self.gone = True
+
+
+def test_picker_gone_stops_instead_of_searching_on_formation_page():
+    """12-04：选择页关了、画面在编成页时，不在编成页上滑着找「プラン」（原来滑 10 次后报「没找到那一组」），直接 PickerGone。"""
+    p = PickerGoneAfterReset()
+    with pytest.raises(mf.PickerGone, match="选择页已经关了"):
+        mf.apply_slice(p, "sense:hif")
+    assert p.swipes_after_gone == 0
+
+
+def test_open_on_formation_page_does_not_click_blind():
+    """收尾恢复排序时画面已经是编成页：不按缺省位置点排序按钮（原来点了两次，落在编成页的页签 / 圆点附近）。"""
+    p = PickerGoneAfterReset()
+    p.gone = True
+    with pytest.raises(mf.PickerGone):
+        mf.restore(p, {"sort": "入手", "dir": "desc"})
+    assert p.clicks == []
+
+
+def test_formation_tabs_alone_on_picker_page_are_not_gone():
+    """回忆选择页底部只有「編成詳細」，没有两个编成页签：不能误判（761 帧 OCR 缓存里只有编成页同时有两个页签）。"""
+    picker = [
+        ("編成詳細", (520, 1020, 660, 1044)),
+        ("キャンセル", (160, 1135, 270, 1160)),
+        ("決定", (490, 1135, 540, 1160)),
+    ]
+    assert not mf.on_formation_page([(mf.fold(t), b) for t, b in picker])
+
+
+@pytest.mark.fixtures
+def test_real_frame_formation_page_after_picker_closed():
+    """12-04 Mac 账号 3 那次报「滑了 10 次没找到『プラン』」时存下的帧：其实是编成页（メモリー編成 1/20）。"""
+    from pathlib import Path
+
+    from hiro.vision.ocr import ocr_boxes
+
+    import cv2
+
+    root = Path(__file__).parent / "fixtures"
+    gone = cv2.imread(str(root / "memory" / "filter-gone-formation-page-1204.jpg"))
+    picker = cv2.imread(str(root / "formation_menu" / "hif-memory-picker.jpg"))
+    assert gone is not None and picker is not None
+
+    def boxes(img):
+        return [(mf.fold(t), tuple(int(v) for v in b)) for t, _, b in ocr_boxes(img)]
+
+    assert mf.on_formation_page(boxes(gone))
+    assert not mf.on_formation_page(boxes(picker))
