@@ -561,3 +561,234 @@ def test_progress_says_which_slice_of_how_many(fakes, tmp_path, monkeypatch, cap
     assert "回忆扫描 第 1 / 3 片（センス · H.I.F）：开始从头读" in out
     assert "回忆扫描 第 2 / 3 片（アノマリー · H.I.F）：这一片没有回忆" in out
     assert "回忆扫描 第 3 / 3 片（ロジック · 初）：读了" in out
+
+
+# ---- #454：每页进度带片名、从断点接着扫 ----
+
+
+def _rows(r0, r1, tag="m"):
+    return [
+        {"cell": [r, c], "slot": r * 3 + c, "card": {"card_id": f"{tag}{r}-{c}"}}
+        for r in range(r0, r1)
+        for c in range(3)
+    ]
+
+
+def _capture(monkeypatch, result):
+    from hiro.produce import memory_picker
+
+    calls = []
+
+    def fake_scan(pk, out, *, known=None, deadline=None, close=True, label=None, resume=None, on_page=None, **kw):
+        key = pk.log[-1].split()[-1]
+        pk.log.append(f"scan {key}")
+        calls.append({"key": key, "label": label, "resume": resume})
+        return result(key, resume, on_page)
+
+    monkeypatch.setattr(memory_picker, "scan", fake_scan)
+    return calls
+
+
+def _done(entries):
+    return {"entries": entries, "complete": True, "new": len(entries), "stopped": None}
+
+
+def test_each_slice_page_progress_gets_the_slice_label(fakes, tmp_path, monkeypatch):
+    """#454：片内每页的进度行（驾驶舱显示最新一行）由 memory_picker.scan 打，要把「第几片 / 共几片（片名）」交给它。"""
+    calls = _capture(monkeypatch, lambda k, r, p: _done([]))
+    memory_scan.scan_slices(fakes, ["sense:hif", "logic:hajime"], tmp_path, known_for=lambda k: None,
+                            plan_of=lambda c: None)  # fmt: skip
+    assert [c["label"] for c in calls] == ["第 1 / 2 片（センス · H.I.F）", "第 2 / 2 片（ロジック · 初）"]
+
+
+def test_resume_reads_on_from_last_row_and_merges(fakes, tmp_path, monkeypatch, capsys):
+    """#454：上次全读到第 5 行（行号 4）停了：这次带 resume 读，结果 = 上次读的 1..4 行 + 这次读的第 0 行和第 4 行起，按格子排好、算全读。"""
+    prior = _rows(0, 5)
+    calls = _capture(monkeypatch, lambda k, r, p: {**_done(_rows(0, 1) + _rows(4, 8)), "resumed_from": 4})
+    out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                                  resume_for=lambda k: {"row": 4, "entries": prior})  # fmt: skip
+    rec = out["slices"][0]
+    assert calls[0]["resume"] == {"row": 4, "entries": prior}
+    assert rec["mode"] == "full" and rec["complete"] and rec["resumed_from"] == 4
+    assert [tuple(e["cell"]) for e in rec["entries"]] == [(r, c) for r in range(8) for c in range(3)]
+    assert "回忆扫描 第 1 / 1 片（センス · H.I.F）：接着上次读到的第 5 行往下读" in capsys.readouterr().out
+
+
+def test_resume_mismatch_falls_back_to_full_read(fakes, tmp_path, monkeypatch):
+    """第 1 行或重叠行对不上（回忆有增减）：这一片不接着读，改从头全读一遍。"""
+
+    def result(k, resume, p):
+        if resume:
+            return {"entries": _rows(0, 1), "complete": False, "new": 3, "stopped": "resume_mismatch"}
+        return _done(_rows(0, 6, tag="n"))
+
+    calls = _capture(monkeypatch, result)
+    out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                                  resume_for=lambda k: {"row": 4, "entries": _rows(0, 5)})  # fmt: skip
+    assert [c["resume"] is not None for c in calls] == [True, False]
+    rec = out["slices"][0]
+    assert rec["complete"] and len(rec["entries"]) == 18 and "resumed_from" not in rec and out["complete"]
+
+
+def test_incremental_slices_never_resume(fakes, tmp_path, monkeypatch):
+    """增量补扫（资料库有完整基线）不用续读：连续已知就停，本来就快。"""
+    calls = _capture(monkeypatch, lambda k, r, p: _done([]))
+    asked = []
+    memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: object(), plan_of=lambda c: None,
+                            resume_for=lambda k: asked.append(k) or {"row": 4, "entries": _rows(0, 5)})  # fmt: skip
+    assert calls[0]["resume"] is None and asked == []
+
+
+def test_fresh_slices_are_skipped_not_pending(fakes, tmp_path, monkeypatch, capsys):
+    """#454：一键全收集（全读）中途停了再点：刚完整读过的片跳过，不从第 1 片重来；跳过的不算没扫完。"""
+    calls = _capture(monkeypatch, lambda k, r, p: _done([]))
+    out = memory_scan.scan_slices(fakes, ["sense:hif", "common:hif"], tmp_path, known_for=lambda k: None,
+                                  plan_of=lambda c: None, fresh={"sense:hif": "2 小时前"})  # fmt: skip
+    assert [c["key"] for c in calls] == ["common:hif"] and "apply sense:hif" not in fakes.log
+    assert out["fresh"] == ["sense:hif"] and out["pending"] == [] and out["complete"]
+    assert [s["key"] for s in out["slices"]] == ["common:hif"]
+    assert "回忆扫描 第 1 / 2 片（センス · H.I.F）：2 小时前刚完整读过，这次跳过" in capsys.readouterr().out
+
+
+def test_in_progress_slice_reported_each_page(fakes, tmp_path, monkeypatch):
+    """#454：任务被停（进程被杀）时正在读的那一片也要能入库：每页把这一片目前读到的交给 on_progress（标没读完）。"""
+
+    def result(k, resume, on_page):
+        on_page({"entries": _rows(0, 1)})
+        on_page({"entries": _rows(0, 1) + _rows(4, 6)})
+        return _done(_rows(0, 1) + _rows(4, 8))
+
+    _capture(monkeypatch, result)
+    got = []
+    memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                            resume_for=lambda k: {"row": 4, "entries": _rows(0, 5)}, on_progress=got.append)  # fmt: skip
+    assert [r["key"] for r in got] == ["sense:hif", "sense:hif"]
+    assert all(r["complete"] is False and r["mode"] == "full" and r["stopped"] == "interrupted" for r in got)
+    # 续读时合并好再交：上次的 1..3 行 + 这次的第 0 行（12 张）；再加这次的第 4、5 行（18 张）
+    assert [len(r["entries"]) for r in got] == [12, 18]
+
+
+def test_progress_writer_keeps_one_in_progress_slice(tmp_path):
+    out = tmp_path / "out.json"
+    w = memory_scan.slices_progress_writer(out, {"empty": True})
+    w({"key": "sense:hif", "entries": [], "complete": True})
+    w({"key": "common:hif", "entries": [1], "complete": False}, final=False)
+    w({"key": "common:hif", "entries": [1, 2], "complete": False}, final=False)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [(s["key"], len(s["entries"])) for s in data["slices"]] == [("sense:hif", 0), ("common:hif", 2)]
+    w({"key": "common:hif", "entries": [1, 2, 3], "complete": True})
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [(s["key"], s["complete"]) for s in data["slices"]] == [("sense:hif", True), ("common:hif", True)]
+
+
+def test_store_keeps_resume_point_of_unfinished_full_read(tmp_path):
+    st = Store(tmp_path / "hiro.db")
+    st.save_slice("sense:hif", _rows(0, 5), mode="full", complete=False, context={"empty": True})
+    r = st.slice_resume("sense:hif")
+    assert r["row"] == 4 and len(r["entries"]) == 15
+    assert Store(tmp_path / "hiro.db").slice_resume("sense:hif")["row"] == 4  # 存在库里，换进程照样在
+    st.save_slice("sense:hif", _rows(0, 8), mode="full", complete=True, context={"empty": True})
+    assert st.slice_resume("sense:hif") is None  # 读完整了：清掉
+
+
+def test_store_adds_resume_column_to_old_db(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "hiro.db")
+    db.execute("CREATE TABLE slice_coverage (account TEXT NOT NULL, slice TEXT NOT NULL, scanned_at TEXT NOT NULL,"
+               " full_at TEXT, mode TEXT NOT NULL, complete INTEGER, context TEXT, read INTEGER NOT NULL,"
+               " added INTEGER NOT NULL, PRIMARY KEY (account, slice))")  # fmt: skip
+    db.execute(
+        "INSERT INTO slice_coverage VALUES ('', 'sense:hif', '2026-12-01 00:00:00', NULL, 'full', 0, '{}', 3, 3)"
+    )
+    db.commit()
+    db.close()
+    st = Store(tmp_path / "hiro.db")
+    assert st.slice_resume("sense:hif") is None and st.slice_coverage()["sense:hif"]["complete"] is False
+
+
+def test_resume_for_slice_needs_switch_and_empty_context(tmp_path, monkeypatch):
+    """续读是行为变化：开关 HIRO_MEMORY_SCAN_RESUME（或设置 memory_scan_resume）缺省关。只在两次都从空编成读时续（签名才对得上）。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path))
+    monkeypatch.delenv("HIRO_MEMORY_SCAN_RESUME", raising=False)
+    st = Store(tmp_path / "hiro.db")
+    st.save_slice("sense:hif", _rows(0, 5), mode="full", complete=False, context={"empty": True})
+    st.save_slice("logic:hif", _rows(0, 5), mode="full", complete=False, context={"empty": False})
+    assert memory_scan.resume_for_slice(st, "sense:hif", empty=True) is None  # 缺省关
+    (tmp_path / "settings.json").write_text('{"memory_scan_resume": true}', encoding="utf-8")
+    assert memory_scan.resume_for_slice(st, "sense:hif", empty=True)["row"] == 4
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "0")
+    assert memory_scan.resume_for_slice(st, "sense:hif", empty=True) is None
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "1")
+    assert memory_scan.resume_for_slice(st, "sense:hif", empty=False) is None
+    assert memory_scan.resume_for_slice(st, "logic:hif", empty=True) is None
+    assert memory_scan.resume_for_slice(st, "anomaly:hif", empty=True) is None
+
+
+def test_fresh_slices_only_recent_complete_full_reads(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "1")
+    st = Store(tmp_path / "hiro.db")
+    ctx = {"empty": True}
+    st.save_slice("sense:hif", [], mode="full", complete=True, context=ctx, scanned_at="2026-12-08 10:00:00")
+    st.save_slice("logic:hif", [], mode="full", complete=True, context=ctx, scanned_at="2026-12-07 10:00:00")
+    st.save_slice("common:hif", _rows(0, 2), mode="full", complete=False, context=ctx, scanned_at="2026-12-08 11:00:00")
+    st.save_slice(
+        "anomaly:hif", [], mode="full", complete=True, context={"empty": False}, scanned_at="2026-12-08 11:00:00"
+    )
+    keys = ["sense:hif", "logic:hif", "common:hif", "anomaly:hif", "sense:nia"]
+    got = memory_scan.fresh_slices(st, keys, empty=True, now=datetime(2026, 12, 8, 12, 30))
+    assert got == {"sense:hif": "2 小时前"}
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "0")
+    assert memory_scan.fresh_slices(st, keys, empty=True, now=datetime(2026, 12, 8, 12, 30)) == {}
+
+
+@pytest.mark.parametrize("resume_on", [False, True])
+def test_big_slice_under_budget_finishes_only_with_resume(fakes, tmp_path, monkeypatch, resume_on):
+    """#454 复现：开局前补扫每次只有 3 分钟（约 60 张），一片 150 张。原来没读完的片下次从这片顶上全读，
+    每次都在第 60 张左右停，这片永远补不完；续读时每次从上次停的行接着读，三次读完。"""
+    from hiro.cli import cmd_info
+
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "1" if resume_on else "0")
+    st = Store(tmp_path / "hiro.db")
+    monkeypatch.setattr(cmd_info, "open_store", lambda: st)
+    total_rows, per_run = 50, 60
+
+    def result(k, resume, p):
+        rows = [0, *range(resume["row"], total_rows)] if resume else list(range(total_rows))
+        read = []
+        for r in rows:
+            read += _rows(r, r + 1)
+            if len(read) >= per_run:
+                return {"entries": read, "complete": False, "new": len(read), "stopped": "budget",
+                        **({"resumed_from": resume["row"]} if resume else {})}  # fmt: skip
+        return {**_done(read), **({"resumed_from": resume["row"]} if resume else {})}
+
+    _capture(monkeypatch, result)
+    for _ in range(3):  # 续读：60 + 57 + 42 张，三次读完
+        out = memory_scan.scan_slices(
+            fakes, ["sense:hif"], tmp_path, known_for=lambda k: memory_scan.known_for_slice(st, k),
+            plan_of=lambda c: None, resume_for=lambda k: memory_scan.resume_for_slice(st, k, empty=True))  # fmt: skip
+        cmd_info.import_inventory("memories", {**out, "context": {"empty": True}}, source="scan:t")
+    cov = st.slice_coverage()["sense:hif"]
+    assert cov["complete"] is resume_on and bool(cov["full_at"]) is resume_on
+    if resume_on:
+        assert cov["count"] == total_rows * 3
+
+
+def test_finish_line_says_how_many_slices_and_what_is_left():
+    """#454：扫描结束时最后一行（驾驶舱「当前进度」和结束后的卡片都显示它）写清读完几片、还剩哪几片、为什么停、再扫会接着补。"""
+    inv = {"slices": [{"key": "sense:hif", "complete": True, "entries": [1] * 120, "new": 3},
+                      {"key": "logic:hif", "complete": False, "entries": [1] * 60, "new": None, "stopped": "budget"}],
+           "pending": ["logic:hif", "common:hif"], "fresh": ["anomaly:hif"], "complete": False}  # fmt: skip
+    line = memory_scan.finish_line(inv, total=4)
+    assert line.startswith("回忆扫描结束：4 片里读完 2 片（1 片刚读过、跳过），这次读了 180 张")
+    assert "还有 2 片没扫完（ロジック · H.I.F、共通 · H.I.F）" in line and "到了时间预算" in line
+    assert "再扫一次会接着补" in line
+    done = {
+        "slices": [{"key": "sense:hif", "complete": True, "entries": [], "new": 0}],
+        "pending": [],
+        "complete": True,
+    }
+    assert memory_scan.finish_line(done, total=1) == "回忆扫描结束：1 片全部读完，这次读了 0 张"

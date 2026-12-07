@@ -93,6 +93,9 @@ class Store:
         if "account" not in cols:  # 旧库：补列，原有快照的账号是 NULL（不知道是谁的）
             with self.db:
                 self.db.execute("ALTER TABLE snapshots ADD COLUMN account TEXT")
+        if "resume" not in {r[1] for r in self.db.execute("PRAGMA table_info(slice_coverage)")}:
+            with self.db:  # #454：全读中途停了，这一片读到哪（续读用）；旧库补列，原有的是 NULL（没有续读点）
+                self.db.execute("ALTER TABLE slice_coverage ADD COLUMN resume TEXT")
 
     def current_account(self) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key='account'").fetchone()
@@ -259,7 +262,8 @@ class Store:
             # 只标最近一次没读完（complete=0：下次全读），完整全读时间保留，原来的数据照样能用（#116 第二轮 / 第三轮审查）
             with self.db:
                 self.db.execute(
-                    "UPDATE slice_coverage SET scanned_at=?, mode=?, complete=0, read=?, added=0 WHERE account=? AND slice=?",
+                    "UPDATE slice_coverage SET scanned_at=?, mode=?, complete=0, read=?, added=0, resume=NULL"
+                    " WHERE account=? AND slice=?",
                     (at, mode, len(entries), acc, slice_key),
                 )
             return {"read": len(entries), "added": 0}
@@ -272,6 +276,9 @@ class Store:
             new = [dict(e, slice=slice_key) for e in entries if not known.take(e)]
             # 入手排序下新回忆在最上面，旧的整体往后挪：新的放前面、整片重算格子位置（终审 C1：写编成按行 / 列找）
             added, keep = len(new), [_at_slot(e, i) for i, e in enumerate(new + old)]
+        # #454：全读中途停了（预算到、任务被停）：记下这次全读读到的（带原来的格子位置），下次从这里接着读；
+        # 读完整了 / 增量补扫不留续读点
+        resume = entries if mode == "full" and not complete and any(e.get("cell") for e in entries) else None
         with self.db:
             self.db.execute("DELETE FROM memory_slices WHERE account=? AND slice=?", (acc, slice_key))
             self.db.executemany(
@@ -279,12 +286,27 @@ class Store:
                 [(acc, slice_key, i, json.dumps(e, ensure_ascii=False)) for i, e in enumerate(keep)],
             )
             self.db.execute(
-                "INSERT OR REPLACE INTO slice_coverage(account, slice, scanned_at, full_at, mode, complete, context, read, added)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO slice_coverage(account, slice, scanned_at, full_at, mode, complete, context, read,"
+                " added, resume) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (acc, slice_key, at, at if replace else prev.get("full_at"), mode, int(complete),
-                 json.dumps(context or {}, ensure_ascii=False), len(entries), added),
+                 json.dumps(context or {}, ensure_ascii=False), len(entries), added,
+                 None if resume is None else json.dumps(resume, ensure_ascii=False)),
             )  # fmt: skip
         return {"read": len(entries), "added": added}
+
+    def slice_resume(self, slice_key: str) -> dict | None:
+        """这一片上次全读没读完时读到哪（#454）：{"row": 最后读到的行号, "entries": 那次全读读到的（原来的格子位置）}；没有 None。"""
+        row = self.db.execute(
+            "SELECT resume FROM slice_coverage WHERE account=? AND slice=?", (self._acc(), slice_key)
+        ).fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            entries = json.loads(row[0])
+        except ValueError:
+            return None
+        rows = [e["cell"][0] for e in entries if isinstance(e, dict) and e.get("cell")]
+        return {"row": max(rows), "entries": entries} if rows else None
 
     def slice_coverage(self) -> dict[str, dict]:
         """当前账号每一片的最近一次扫描：{片: {scanned_at, full_at（最近一次完整全读）, mode, complete, context, read, added, count}}。"""

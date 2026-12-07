@@ -2,7 +2,9 @@ package shell
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -186,11 +188,31 @@ func (a *App) homeLive(now time.Time) *HomeLive {
 		l.Phase, l.Progress = stepPhase(*step)
 		l.Detail, l.Source = step.Text, step.Source
 	case log != nil:
-		l.Phase = log.Text
+		l.Phase, l.Progress = logPhase(log.Text)
 	default:
 		l.Phase = "刚开始，等第一步"
 	}
 	return l
+}
+
+var (
+	// logLinePrefix 是 Python 日志行开头的「[时间] [INFO] [模块] 」（运行状态页的进度行同样去掉，cockpit.logPrefix）
+	logLinePrefix = regexp.MustCompile(`^\[[^\]]*\]\s*\[[A-Z]+\]\s*\[[^\]]*\]\s*`)
+	// sliceOf 是回忆按片扫描的进度行「回忆扫描 第 3 / 12 片（…）：…」（#454）
+	sliceOf = regexp.MustCompile(`^回忆扫描 第 (\d+) / (\d+) 片`)
+)
+
+// logPhase 是没有步骤的任务用最新一条日志当「跑到哪了」：去掉日志前缀；回忆按片扫描按第几片 / 共几片给进度（0..1），其余 -1（#454）。
+func logPhase(text string) (string, float64) {
+	t := strings.TrimSpace(logLinePrefix.ReplaceAllString(text, ""))
+	if g := sliceOf.FindStringSubmatch(t); g != nil {
+		n, _ := strconv.Atoi(g[1])
+		m, _ := strconv.Atoi(g[2])
+		if n >= 1 && n <= m {
+			return t, float64(n) / float64(m)
+		}
+	}
+	return t, -1
 }
 
 // stepPhase 是一步的「跑到哪了」：日程进度在 1 ≤ turn ≤ turns 时写「第 9 / 13 步 · 页面」和进度（0..1），

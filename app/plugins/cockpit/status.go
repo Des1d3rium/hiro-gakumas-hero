@@ -465,10 +465,40 @@ func progressParts(t string) (string, string) {
 	return strings.TrimSpace(t[:last[0]]), inner
 }
 
+// sliceRe 是回忆按片扫描的进度行（hiro.memory_scan / memory_picker）：「回忆扫描 第 3 / 12 片（ロジック · 初）：第 5 页，这片已读 33 张」。
+var sliceRe = regexp.MustCompile(`^回忆扫描 第 (\d+) / (\d+) 片（([^（）]+)）：(.*)$`)
+
+// sliceLine 把按片扫描的进度行拆成「回忆扫描 · 片名」、第几片 / 共几片、这片读到哪（#454）；不是这种行或片数不对返回 ok=false。
+func sliceLine(t string) (title string, n, m int, rest string, ok bool) {
+	g := sliceRe.FindStringSubmatch(t)
+	if g == nil {
+		return "", 0, 0, "", false
+	}
+	n, _ = strconv.Atoi(g[1])
+	m, _ = strconv.Atoi(g[2])
+	if n < 1 || n > m {
+		return "", 0, 0, "", false
+	}
+	return "回忆扫描 · " + g[3], n, m, g[4], true
+}
+
 func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 	block(c, "当前进度", func() {
 		if !plays(v) {
 			main, note := progressParts(progress(v))
+			// #454：按片扫描时每片之间要退出筛选弹窗、从头读，写清第几片 / 共几片，免得看着像出错重来
+			if title, n, m, rest, ok := sliceLine(main); ok {
+				ui.Text(c, title).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
+				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("第 %d / %d 片", n, m)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Shrink(0)
+					ui.Progress(c, float64(n)/float64(m)).Height(6).Grow(1)
+				})
+				ui.Text(c, rest).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
+				if note != "" {
+					ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
+				}
+				return
+			}
 			ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 			if note != "" {
 				ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()

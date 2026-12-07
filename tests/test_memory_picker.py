@@ -998,3 +998,107 @@ def test_read_selected_catches_picker_closed_even_when_reusing_frame():
     with pytest.raises(mp.PickerClosed):
         p.read_selected()
     assert clicks == [(360, 700)]  # 没点翻页箭头
+
+
+# ---- #454：大库存扫描（进度带片名、滑回顶部的上限、从断点接着读）----
+
+
+@pytest.mark.fixtures
+def test_to_top_reaches_top_of_a_long_list():
+    """#454：980 份回忆约 327 行。原来滑回顶部最多 80 次 × 3 行 = 240 行，从列表底部往回滑到不了顶，
+    扫描却从中间开始读、照样记 complete。现在滑到顶（画面不动）为止。"""
+    lst = ScrollList(copies=30)  # 360 行 ≈ 1080 份
+    lst.offset = lst.max_offset
+    mp.to_top(ListPicker(lst))
+    assert lst.offset == 0
+
+
+@pytest.mark.fixtures
+def test_scan_not_complete_when_top_not_reached(tmp_path, monkeypatch):
+    """滑满上限还没到顶（列表一直在动）：不能当成从头读完，complete=False、写明原因。"""
+    monkeypatch.setattr(mp, "TOP_MAX_SWIPES", 3)
+    lst = ScrollList(copies=3)
+    lst.offset = lst.max_offset
+    inv = run_scan(tmp_path, lst, monkeypatch)
+    assert not inv["complete"] and "顶" in (inv.get("aborted") or "")
+
+
+@pytest.mark.fixtures
+def test_page_progress_names_the_slice(tmp_path, monkeypatch, caplog):
+    """#454：按片扫描时，每页的进度行（驾驶舱显示的就是最新一行）写第几片、这片已读几张，片与片之间不像出错重来。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    caplog.set_level("INFO", logger=mp.logger.name)
+    mp.scan(ListPicker(ScrollList()), tmp_path / "inv.json", label="第 3 / 12 片（ロジック · 初）")
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("回忆扫描 第 3 / 12 片（ロジック · 初）：第 1 页，这片已读 ") for m in msgs), msgs
+    assert not any(m.startswith("回忆扫描：第 1 页") for m in msgs)
+
+
+def _budget_scan(tmp_path, lst, n, name="a.json"):
+    p = ListPicker(lst)
+    p.clock = lambda: len(lst.read)  # 每读一格过 1 秒
+    return mp.scan(p, tmp_path / name, deadline=n)
+
+
+def _resume_scan(tmp_path, lst, resume, name="b.json", **kw):
+    p = ListPicker(lst)
+    return mp.scan(p, tmp_path / name, resume=resume, **kw)
+
+
+@pytest.mark.fixtures
+def test_resume_skips_rows_read_last_time(tmp_path, monkeypatch):
+    """#454：上次读到第 13 行被预算打断，这次先读第 1 行核对列表没变，再滑过已读的行，从第 13 行（重读当重叠核对）接着读到底。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    first = ScrollList(copies=3)  # 36 行
+    inv1 = _budget_scan(tmp_path, first, 40)
+    assert inv1["stopped"] == "budget"
+    row = max(e["cell"][0] for e in inv1["entries"])
+    lst = ScrollList(copies=3)
+    inv = _resume_scan(tmp_path, lst, {"row": row, "entries": inv1["entries"]})
+    rows = sorted({r for r, _ in lst.read})
+    assert rows == [0, *range(row, len(lst.rows))], rows
+    assert inv["complete"] and inv["resumed_from"] == row
+    assert sorted({e["cell"][0] for e in inv["entries"]}) == rows
+
+
+@pytest.mark.fixtures
+def test_resume_stops_when_top_row_changed(tmp_path, monkeypatch):
+    """第 1 行和上次读到的不一样（期间入手了新回忆、列表整体往下挪）：不跳行，交回调用方从头全读。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    inv1 = _budget_scan(tmp_path, ScrollList(copies=3), 40)
+    prior = [dict(e, card={"card_id": "new"}) if e["cell"][0] == 0 else e for e in inv1["entries"]]
+    lst = ScrollList(copies=3)
+    inv = _resume_scan(tmp_path, lst, {"row": 13, "entries": prior})
+    assert inv["stopped"] == "resume_mismatch" and not inv["complete"]
+    assert {r for r, _ in lst.read} == {0}
+
+
+@pytest.mark.fixtures
+def test_resume_stops_when_overlap_row_changed(tmp_path, monkeypatch):
+    """接着读的那一行（上次最后读的一行）对不上（中间卖掉了回忆、后面的往上挪）：停下，交回调用方从头全读。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    inv1 = _budget_scan(tmp_path, ScrollList(copies=3), 40)
+    row = max(e["cell"][0] for e in inv1["entries"])
+    prior = [dict(e, card={"card_id": "x"}) if e["cell"][0] == row else e for e in inv1["entries"]]
+    lst = ScrollList(copies=3)
+    inv = _resume_scan(tmp_path, lst, {"row": row, "entries": prior})
+    assert inv["stopped"] == "resume_mismatch" and not inv["complete"]
+    assert {r for r, _ in lst.read} == {0, row}
+
+
+@pytest.mark.fixtures
+def test_scan_reports_each_page(tmp_path, monkeypatch):
+    """on_page：每页存盘后交出目前读到的（任务被停时，正在读的这一片也能入库、下次接着读）。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    pages = []
+    lst = ScrollList()
+    inv = mp.scan(ListPicker(lst), tmp_path / "inv.json", on_page=lambda i: pages.append(len(i["entries"])))
+    assert len(pages) >= 3 and pages == sorted(pages) and pages[-1] == len(inv["entries"])
+
+
+@pytest.mark.fixtures
+def test_scan_says_why_when_page_limit_hit(tmp_path, monkeypatch):
+    """翻满 max_pages 还没到底：原来不写原因、悄悄 complete=False（看着像扫一半自己退出），现在写明。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    inv = mp.scan(ListPicker(ScrollList(copies=3)), tmp_path / "inv.json", max_pages=2)
+    assert not inv["complete"] and "2 页" in (inv.get("aborted") or "")

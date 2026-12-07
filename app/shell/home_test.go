@@ -512,3 +512,22 @@ func TestChatHeaderBusyAndWelcomeRunning(t *testing.T) {
 		t.Errorf("在跑时第一张卡写原因：%q", t2.Texts())
 	}
 }
+
+// #454：首页「现在」和对话页顶栏用最新一条日志时去掉「[时间] [INFO] [模块]」前缀；回忆按片扫描的行按第几片 / 共几片画进度条。
+func TestLogPhase(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		prog     float64
+	}{
+		{"[2026-12-08 10:20:00,000] [INFO] [hiro.produce.memory_picker] 回忆扫描 第 3 / 12 片（センス · H.I.F）：第 22 页，这片已读 134 张", "回忆扫描 第 3 / 12 片（センス · H.I.F）：第 22 页，这片已读 134 张", 0.25},
+		{"回忆扫描 第 12 / 12 片（共通 · H.I.F）：读了 9 份", "回忆扫描 第 12 / 12 片（共通 · H.I.F）：读了 9 份", 1},
+		{"回忆扫描 第 13 / 12 片（共通 · H.I.F）：读了 9 份", "回忆扫描 第 13 / 12 片（共通 · H.I.F）：读了 9 份", -1},
+		{"[2026-12-08 10:20:00,000] [INFO] [hiro.produce.memory_picker] 回忆扫描：第 5 页，已读 33 格", "回忆扫描：第 5 页，已读 33 格", -1},
+		{"一键全收集：第 5/5 步 回忆", "一键全收集：第 5/5 步 回忆", -1},
+	} {
+		got, prog := logPhase(c.in)
+		if got != c.want || prog != c.prog {
+			t.Errorf("%q → %q %v，要 %q %v", c.in, got, prog, c.want, c.prog)
+		}
+	}
+}
