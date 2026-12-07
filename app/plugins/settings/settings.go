@@ -124,8 +124,6 @@ type Deps struct {
 	OnModelChanged func()
 	// OnWizardDone 在第一次使用的向导走完时调用（shell 自己扫一遍从没扫过的库存，R11）。
 	OnWizardDone func()
-	// PluginsPanel 画「管理插件」页（外部插件，见 extplugin）。
-	PluginsPanel func(c *ui.Context, h plugin.Host)
 	// RelaunchAdmin 以管理员身份重新打开初星助手（Windows：DMM 游戏是管理员运行时普通权限截不到画面，G3）；
 	// 先关后台服务再提权重开、关掉当前窗口。nil 表示这个系统不需要（Mac）。
 	RelaunchAdmin func() error
@@ -245,7 +243,6 @@ func (s *S) Plugin() *plugin.Plugin {
 		Name: "设置",
 		Icon: kit.IcSliders,
 		Nav: []plugin.NavItem{
-			{Label: "插件", Icon: kit.IcPuzzle, Route: "plugins"},
 			{Label: "存储空间", Icon: kit.IcDisk, Route: "storage"},
 			{Label: "设置", Icon: kit.IcSliders, Route: ""},
 		},
@@ -1369,14 +1366,6 @@ func (s *S) secretsSection(c *ui.Context, h plugin.Host) {
 // ---- 设置面板 ----
 
 func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
-	if route == "plugins" {
-		if s.d.PluginsPanel != nil {
-			s.d.PluginsPanel(c, h)
-		} else {
-			kit.Note(c, "尚未安装外部插件。")
-		}
-		return
-	}
 	if route == "storage" {
 		s.storagePanel(c, h)
 		return
@@ -1394,25 +1383,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 			s.tab = 0
 		}
 	}
-	tabs := [4]struct{ key, label string }{
-		{"general", "常规与培育"},
-		{"model", "AI 模型"},
-		{"game", "游戏与账号"},
-		{"env", "运行环境"},
-	}
-	ui.Row(c).Gap(kit.S2).Wrap().Padding(0, 0, kit.S1, 0).Children(func() {
-		for i, t := range tabs {
-			b := ui.Button(c, t.label).Key("settings-tab-"+t.key).FontSize(kit.FNote).Padding(kit.S1, kit.S4).Radius(99)
-			if i == s.tab {
-				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
-			} else {
-				b = b.Background(kit.CardBg).TextColor(kit.Ink2).Border(kit.Hair, kit.Line)
-			}
-			if b.Clicked() {
-				s.tab = i
-			}
-		}
-	})
+	kit.Tabs(c, "settings-tab", &s.tab, "常规与培育", "AI 模型", "游戏与账号", "运行环境")
 	if s.tab != 3 {
 		s.data.seen = false // 下次打开运行环境页再查一次游戏数据
 	}

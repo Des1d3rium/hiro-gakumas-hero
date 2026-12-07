@@ -69,26 +69,27 @@ func (m *Manager) run(h plugin.Host, key, label string, work func() (string, err
 	})
 }
 
-// Panel 是「管理插件」页。
+// Panel 是原来的「管理插件」页（官方清单 + 已安装）；插件 tab 的「已安装」栏用 installedBody。
 func (m *Manager) Panel(c *ui.Context, h plugin.Host) {
-	m.mu.Lock()
-	m.initLocked()
-	ids := make([]string, 0, len(m.installed))
-	for id := range m.installed {
-		ids = append(ids, id)
-	}
-	m.mu.Unlock()
-	sort.Strings(ids)
-	if m.ShowInList != nil {
-		ids = slices.DeleteFunc(ids, func(id string) bool { return !m.ShowInList(h, id) })
-	}
-	official := m.Official()
-	// 有局在跑（或马上要开）时，会换掉、删掉插件目录的按钮都禁用；点下去那一刻在界面线程上再看一次，
-	// 紧接着在界面线程上换目录，中间不留空（LiveJob 只能在界面线程读）
 	live := liveJob(h)
 	anyBusy := len(m.busy) > 0 // 后台在下载时，别的会改插件目录的按钮先禁用
-
 	ui.Text(c, "外部插件").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
+	m.noteBlock(c)
+	if live {
+		kit.Note(c, "正在打局，打完再安装、更新、退回或卸载插件。")
+	}
+	if official := m.Official(); len(official) > 0 {
+		kit.Section(c, "官方")
+		for _, o := range official {
+			m.officialCard(c, h, o)
+		}
+		kit.Section(c, "已安装")
+	}
+	m.installedBody(c, h, live, anyBusy)
+}
+
+// noteBlock 是页首的信任提示和装 / 更新 / 退回 / 卸载的结果。
+func (m *Manager) noteBlock(c *ui.Context) {
 	// 装第三方代码是风险最高的操作之一：这句放成页首的提示块，不再是最淡的一行灰字（11-30 critique）
 	kit.Callout(c, "plugin-trust", kit.CalloutWarn, "只装信得过的插件", PluginTrustNote, false)
 	// 装 / 更新 / 退回 / 卸载的结果画在页首（11-30 critique：原来在整页最底，点完「安装」看不到反应）
@@ -104,16 +105,21 @@ func (m *Manager) Panel(c *ui.Context, h plugin.Host) {
 		}
 		kit.Callout(c, "plugin-note", kind, title, m.note, false, kit.Act{Label: "知道了", Do: func() { m.note, m.noteBad = "", false }})
 	}
-	if live {
-		kit.Note(c, "正在打局，打完再安装、更新、退回或卸载插件。")
-	}
+}
 
-	if len(official) > 0 {
-		kit.Section(c, "官方")
-		for _, o := range official {
-			m.officialCard(c, h, o)
-		}
-		kit.Section(c, "已安装")
+// installedBody 是已装插件的卡片、出错的插件、从 GitHub / 文件夹安装（有局在跑时会改目录的按钮都禁用：
+// 点下去那一刻在界面线程上再看一次，紧接着在界面线程上换目录，中间不留空）。
+func (m *Manager) installedBody(c *ui.Context, h plugin.Host, live, anyBusy bool) {
+	m.mu.Lock()
+	m.initLocked()
+	ids := make([]string, 0, len(m.installed))
+	for id := range m.installed {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	sort.Strings(ids)
+	if m.ShowInList != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !m.ShowInList(h, id) })
 	}
 	if len(ids) == 0 {
 		kit.Note(c, "尚未安装外部插件。")
@@ -222,7 +228,11 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 			kit.KV(c, "对话上下文", "已启用")
 		}
 		github := ci.hasSrc && ci.src.Type == "github"
+		market := ci.hasSrc && ci.src.Type == SourceMarket
+		tracked := github || market // 查得了更新：能固定、能跳过
 		switch {
+		case market:
+			kit.KV(c, "来源", "插件市场")
 		case github:
 			from := "GitHub " + ci.src.Repo
 			if ci.src.Channel == ChannelPrerelease {
@@ -232,7 +242,10 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 		case ci.hasSrc && ci.src.Type == "local":
 			kit.KV(c, "来源", "本机文件夹")
 		}
-		if github && ci.src.Pinned {
+		if !market {
+			kit.KV(c, "市场", "未上架（不是从插件市场装的）")
+		}
+		if tracked && ci.src.Pinned {
 			kit.KV(c, "版本", "已固定在 "+man.Version+"，不提示更新")
 		}
 		if ci.blocked != "" {
@@ -241,7 +254,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 		if ci.checkErr != "" {
 			kit.Note(c, "上次检查更新没查到："+ci.checkErr)
 		}
-		if ci.hasUpd && github && !ci.src.Pinned {
+		if ci.hasUpd && tracked && !ci.src.Pinned {
 			m.updateBox(c, h, ci, live, locked)
 		}
 		if busy != "" {
@@ -266,7 +279,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 					m.setNote("已退回「"+got.Name+"」"+got.Version+"，之后不再提示 "+man.Version+"。", false)
 				}
 			}
-			if github && ci.src.Pinned && kit.Secondary(c, "取消固定").Key("unpin-"+id).Disabled(locked).Clicked() {
+			if tracked && ci.src.Pinned && kit.Secondary(c, "取消固定").Key("unpin-"+id).Disabled(locked).Clicked() {
 				if err := m.SetPinned(id, false); err != nil {
 					m.setNote(err.Error(), true)
 				}
@@ -539,6 +552,8 @@ func sourceLabel(s Source) string {
 		return "来自 GitHub " + s.Repo
 	case "local":
 		return "来自本机文件夹 " + s.Path
+	case SourceMarket:
+		return "来自插件市场"
 	}
 	return "来源没有记录"
 }

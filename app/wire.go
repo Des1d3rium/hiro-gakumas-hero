@@ -51,7 +51,6 @@ func buildApp(d appDeps) *shell.App {
 	var app *shell.App
 	sd := settingsDeps(d, cache)
 	station := setupStation(d, mgr, cache, &sd)
-	sd.PluginsPanel = mgr.Panel
 	sd.OnWizardDone = func() { // R11：第一次用，自己扫一遍从没扫过的库存
 		if app != nil {
 			app.FirstScan()
@@ -64,6 +63,7 @@ func buildApp(d appDeps) *shell.App {
 	reg.Add(library.New())
 	reg.Add(cockpit.New())
 	reg.Add(usage.New())
+	reg.Add(mgr.TabPlugin())
 	reg.Add(set.Plugin())
 	mgr.Load() // 同意过的外部插件排在内置插件后面
 	plugins = mgr

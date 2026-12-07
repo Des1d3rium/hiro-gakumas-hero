@@ -47,6 +47,17 @@ func (f *fakeMarketPkgs) put(t *testing.T, man map[string]any) {
 	f.entries = append(f.entries, e)
 }
 
+// edit 改目录里某一项（评分、tier 之类）
+func (f *fakeMarketPkgs) edit(id string, fn func(e *MarketEntry)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.entries {
+		if f.entries[i].ID == id {
+			fn(&f.entries[i])
+		}
+	}
+}
+
 func (f *fakeMarketPkgs) serve(t *testing.T) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +75,16 @@ func (f *fakeMarketPkgs) serve(t *testing.T) {
 			return
 		}
 		parts := strings.Split(strings.Trim(p, "/"), "/") // <id>/versions/<ver>/plugin.zip
+		if len(parts) == 1 {                              // 详情：目录项 + README + 审核过的版本
+			for _, e := range f.entries {
+				if e.ID == parts[0] {
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": e.ID, "name": e.Name, "version": e.Version,
+						"readme":   "# 用法\n\n" + e.Name + "的说明正文",
+						"versions": []any{map[string]any{"version": e.Version, "uploaded": "2026-12-07T10:00:00Z", "notes": "第一版", "status": "approved"}}})
+					return
+				}
+			}
+		}
 		if len(parts) == 4 && parts[1] == "versions" && parts[3] == "plugin.zip" {
 			if z, ok := f.zips[parts[0]+"@"+parts[2]]; ok {
 				_, _ = w.Write(z)

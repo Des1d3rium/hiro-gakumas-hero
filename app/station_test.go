@@ -139,7 +139,7 @@ func TestStationDesktopDiscoveryIsLocalAndOptIn(t *testing.T) {
 	if discoveries != 0 || probes != 0 || !tt.HasText("新对话") || len(a.ExtTools()) != 0 {
 		t.Fatal("startup touched station discovery/identity or changed the home screen")
 	}
-	app.OpenPanel("settings", "plugins")
+	app.OpenPanel("plugins", "installed")
 	draw()
 	if tt.HasText("Station fixture") || !tt.HasText("Ordinary fixture") {
 		t.Fatal("the manager should show only the ordinary package")
@@ -161,7 +161,7 @@ func TestStationDesktopDiscoveryIsLocalAndOptIn(t *testing.T) {
 	if tt.HasText("采集站") != (runtime.GOOS == "windows") || probes != 0 || len(a.ExtTools()) != 0 {
 		t.Fatal("detecting an installation should only expose the opt-in section on Windows")
 	}
-	app.OpenPanel("settings", "plugins")
+	app.OpenPanel("plugins", "installed")
 	draw()
 	if tt.HasText("Station fixture") != (runtime.GOOS == "windows") || !tt.HasText("Ordinary fixture") || probes != 0 {
 		t.Fatal("package visibility or disabled bridge activity was incorrect")

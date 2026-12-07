@@ -72,6 +72,7 @@ type Manager struct {
 	toasted   int
 	confirmRm string          // 正在问「要不要连数据一起删」的插件
 	confirmIn *installConfirm // 正在问「要不要覆盖已装的同 id 插件」
+	tab       tabState        // 插件 tab（tab.go）
 }
 
 func (m *Manager) dir() string { return filepath.Join(m.Home, "plugins") }

@@ -202,3 +202,37 @@ func (f fetcher) marketCatalog(ctx context.Context, rawURL, etag string) (c mark
 	c.ETag = resp.Header.Get("ETag")
 	return c, false, nil
 }
+
+// MarketVersion 是详情里一个审核通过的版本。
+type MarketVersion struct {
+	Version  string    `json:"version"`
+	Uploaded time.Time `json:"uploaded"`
+	Notes    string    `json:"notes,omitempty"`
+	Status   string    `json:"status,omitempty"`
+}
+
+// MarketDetail 是 GET /api/plugins/<id>：README 和审核通过的版本。
+type MarketDetail struct {
+	Readme   string          `json:"readme"`
+	Versions []MarketVersion `json:"versions"`
+}
+
+// MarketDetail 拉一个插件的详情（插件 tab 右栏「说明」「版本」用）。
+func (m *Manager) MarketDetail(ctx context.Context, id string) (MarketDetail, error) {
+	var d MarketDetail
+	b, err := m.fetcher().marketGet(ctx, marketAPI()+"/"+url.PathEscape(id), 4<<20)
+	if err != nil {
+		return d, err
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return d, fmt.Errorf("详情读不出来：%w", err)
+	}
+	vs := d.Versions[:0]
+	for _, v := range d.Versions {
+		if v.Status == "" || v.Status == "approved" {
+			vs = append(vs, v)
+		}
+	}
+	d.Versions = vs
+	return d, nil
+}
