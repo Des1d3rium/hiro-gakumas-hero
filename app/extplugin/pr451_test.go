@@ -2,10 +2,14 @@ package extplugin
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // PR #451 CodeRabbit：插件 tab 的内置 id 不能和旧版允许的外部插件 id 重名。
@@ -112,5 +116,80 @@ func TestStrategyOwnerFallbackAndTurnOff(t *testing.T) {
 	d2 := map[string]any{"produce.hif": map[string]any{"ACTION_SELECT": "a", "CONSULT": "b"}}
 	if got := ownerIn(d2, DecisionPoint{"produce_advisor", "hif", ""}); got != "" {
 		t.Fatalf("不同页面归不同插件时整模式不算归谁，得到 %q", got)
+	}
+}
+
+// PR #451 CodeRabbit：kit.Tabs 对读屏软件是分页，并说明哪一个选中。
+func TestTabsExposeSelectedTab(t *testing.T) {
+	m := &Manager{Home: t.TempDir(), Reg: (&pluginRegistry{}).r()}
+	m.Load()
+	t.Cleanup(m.Close)
+	tt := tabTester(m, newHost())
+	tt.Frame()
+	a, ok := tt.AccessByRole(ui.RoleTab, "市场")
+	if !ok || !a.Selected {
+		t.Fatalf("「市场」应是选中的分页：%+v %v", a, ok)
+	}
+	if b, ok := tt.AccessByRole(ui.RoleTab, "已安装 · 0"); !ok || b.Selected {
+		t.Fatalf("「已安装」应是没选中的分页：%+v %v", b, ok)
+	}
+}
+
+// PR #451 CodeRabbit：刷新失败时已经显示的详情留着；发请求之后目录换了代次，回来的旧详情丢掉。
+func TestTabRefreshKeepsDetailsAndDropsStaleOnes(t *testing.T) {
+	fail := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins" {
+			if fail {
+				http.Error(w, "坏了", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"plugins":[],"blocked":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"readme":"新说明","versions":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HIRO_MARKET_API", srv.URL+"/api/plugins")
+	m := &Manager{Home: t.TempDir(), Reg: (&pluginRegistry{}).r()}
+	m.Load()
+	t.Cleanup(m.Close)
+	h := newHost()
+	m.tab.sel = "x"
+	m.tab.details = map[string]*MarketDetail{"x": {Readme: "旧说明"}}
+	m.refresh(h)
+	if d := m.tab.details["x"]; d == nil || d.Readme != "旧说明" {
+		t.Fatalf("刷新失败时详情要留着：%+v", m.tab.details)
+	}
+	// 详情请求发出去以后目录刷新成功（代次变了）：旧请求回来要丢掉，由刷新重新拉
+	m.tab.details = nil
+	h.Hold = true
+	m.loadDetail(h, "x")
+	fail = false
+	gen := m.tab.gen
+	h.Hold = false
+	m.refresh(h) // 同步跑完：代次加一并重新拉 x
+	if m.tab.gen != gen+1 {
+		t.Fatalf("刷新成功要换代次：%d → %d", gen, m.tab.gen)
+	}
+	m.tab.details["x"] = &MarketDetail{Readme: "刷新后拉到的"}
+	h.Release() // 旧代次的请求这才回来
+	if d := m.tab.details["x"]; d == nil || d.Readme != "刷新后拉到的" {
+		t.Fatalf("旧代次的详情不能盖掉新的：%+v", d)
+	}
+}
+
+// PR #451 CodeRabbit：内置引擎卡的说明跟着「种子还原」走（开着时写明会提前知道抽牌）。
+func TestEngineCardFollowsSeedlockSetting(t *testing.T) {
+	home := t.TempDir()
+	m := &Manager{Home: home}
+	if d := m.engineEntry().Description; !strings.Contains(d, "只用画面上看得到") {
+		t.Fatalf("没开种子还原：%q", d)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"exam_engine_gakumas":true,"exam_engine_seedlock":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d := m.engineEntry().Description; !strings.Contains(d, "提前知道抽牌") || strings.Contains(d, "只用画面上看得到") {
+		t.Fatalf("开了种子还原要写明：%q", d)
 	}
 }

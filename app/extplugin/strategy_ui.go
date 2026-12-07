@@ -100,7 +100,7 @@ func (m *Manager) engineOverrides() []string {
 	}
 	var out []string
 	for _, md := range pluginRules.Modes {
-		if s, _ := d["exam."+md].(string); s != "" && s != "builtin" && s != EngineID {
+		if s := pluginOwner(effectiveExam(d, md)); s != "" && s != EngineID { // 含全局 exam 回退
 			out = append(out, labelOr(modeLabel, md)+" 由「"+s+"」接管")
 		}
 	}

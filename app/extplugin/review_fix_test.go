@@ -72,10 +72,17 @@ func TestMarketUpdateUsesCatalogPermissions(t *testing.T) {
 func TestTabShowsCatalogPermissionsBeforeInstall(t *testing.T) {
 	e := tabEntry{MarketEntry: MarketEntry{ID: "mk", Manifest: serverManifest(t,
 		`{"id":"mk","acts":["run start daily"],"command":["python","a.py"],"contributes":{"tools":[{"name":"x"}],"context":true}}`)}}
-	got := strings.Join(permLines(e, nil), "；")
-	for _, want := range []string{"run start daily", "AI 工具", "对话上下文", "python a.py"} {
+	man := e.Manifest.asManifest()
+	got := strings.Join(permLines(man), "；")
+	for _, want := range []string{"1 种游戏操作", "AI 助手加 1 个工具", "能读你和 AI 助手的对话", "运行它自己的程序"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("没装时也要按目录显示权限（缺 %q）：%s", want, got)
+		}
+	}
+	tech := strings.Join(techLines(e.ID, man), "；") // 原始的操作名和命令收在「技术详情」里
+	for _, want := range []string{"run start daily", "python a.py", "插件 id：mk"} {
+		if !strings.Contains(tech, want) {
+			t.Fatalf("技术详情缺 %q：%s", want, tech)
 		}
 	}
 }

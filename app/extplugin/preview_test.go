@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -61,32 +62,44 @@ func TestPreviewPluginTab(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 滚轮滚动要推进时钟才滑到位（Wheel 的说明）；找不到要滚到的字直接失败，不存一张没对准的图
 	scrollTo := func(text string) {
-		if r, ok := tt.Find(text); ok {
-			tt.Wheel(640, 400, 0, r.Y-200)
-			tt.Frame()
+		t.Helper()
+		r, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("预览找不到 %q：%q", text, tt.Texts())
+		}
+		tt.Wheel(640, 400, 0, r.Y-200)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%v；屏上：%q", err, tt.Texts())
 		}
 	}
 	scrollTo("接管")
 	shot("tab-installed-toggles")
-	_ = tt.Click("考试出牌 · H.I.F")
+	must(tt.Click("考试出牌 · H.I.F"))
 	tt.Frame()
 	scrollTo("接管")
 	shot("tab-confirm-takeover")
-	_ = plugintest.ClickButton(tt, "不换")
-	_ = tt.Click("考试出牌 · N.I.A")
+	must(plugintest.ClickButton(tt, "不换"))
+	must(tt.Click("考试出牌 · N.I.A"))
 	tt.Frame()
-	_ = plugintest.ClickButton(tt, "卸载")
+	must(plugintest.ClickButton(tt, "卸载"))
 	tt.Frame()
 	scrollTo("卸载并去掉设置")
 	shot("tab-uninstall-ask")
-	_ = plugintest.ClickButton(tt, "取消")
+	must(plugintest.ClickButton(tt, "取消"))
 	// 打局中：市场栏选中一个插件
 	route = "market"
 	h.Live = "j1"
 	tt.Frame()
-	_ = tt.Click("HIF 出牌")
+	must(tt.Click("HIF 出牌"))
 	tt.Wheel(640, 400, 0, -5000)
+	tt.Advance(time.Second)
 	shot("tab-live")
 	// 市场连不上：显示缓存
 	h.Live = ""

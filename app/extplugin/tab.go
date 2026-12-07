@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,6 +72,8 @@ type tabState struct {
 	loading    map[string]bool
 	refreshed  bool // 这次打开程序后自动刷新过了
 	refreshing bool
+	techOpen   bool           // 权限页「技术详情」展开着
+	gen        int            // 市场目录代次：刷新成功换了目录就加一，旧代次发出的详情请求回来时丢掉
 	confirm    *toggleConfirm // 等用户确认换接管
 }
 
@@ -127,9 +130,10 @@ func (m *Manager) Tab(c *ui.Context, h plugin.Host, route string) {
 		m.installedBody(c, h, live, anyBusy)
 		return
 	}
-	ui.Row(c).Key("market").Gap(kit.S6).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Key("market-list").Width(440).Shrink(0).Gap(kit.S3).Children(func() { m.marketList(c, h, st, live, anyBusy) })
-		ui.Column(c).Key("market-detail").Grow(1).Gap(kit.S3).Children(func() { m.marketDetail(c, h, st, live, anyBusy) })
+	// 宽的时候左右两栏；放不下（对话模式的右侧面板、窗口拉窄）就换行成上下排，详情不用横向滚动
+	ui.Row(c).Key("market").Gap(kit.S6).Wrap().AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Key("market-list").Width(440).Shrink(1).MinWidth(260).Gap(kit.S3).Children(func() { m.marketList(c, h, st, live, anyBusy) })
+		ui.Column(c).Key("market-detail").Basis(360).MinWidth(300).Grow(1).Gap(kit.S3).Children(func() { m.marketDetail(c, h, st, live, anyBusy) })
 	})
 	m.installConfirmBox(c, h, live, anyBusy)
 }
@@ -162,10 +166,17 @@ func (m *Manager) refresh(h plugin.Host) {
 	}
 	m.tab.refreshing = true
 	h.Go(func() func() {
-		_ = m.RefreshMarket(context.Background()) // 失败原因记在 marketErr，标题栏显示
+		err := m.RefreshMarket(context.Background()) // 失败原因记在 marketErr，标题栏显示
 		return func() {
 			m.tab.refreshing = false
-			m.tab.details = nil // 目录变了，详情重拉
+			if err != nil {
+				return // 没拿到新目录：已经显示的详情留着，不要变成「作者没写说明」「没读到版本」
+			}
+			m.tab.gen++ // 目录换了：详情重拉，还在路上的旧请求作废
+			m.tab.details, m.tab.detailErr, m.tab.loading = nil, nil, nil
+			if m.tab.sel != "" {
+				m.loadDetail(h, m.tab.sel)
+			}
 		}
 	})
 }
@@ -176,15 +187,31 @@ type tabEntry struct {
 	builtin bool
 }
 
-func engineEntry() tabEntry {
-	e := MarketEntry{ID: EngineID, Name: "考试出牌引擎", Author: "初星助手", Category: "exam", Tier: "official",
-		Description: "内置的考试出牌搜索（实验），只用画面上看得到的信息"}
+// engineSeedlock 是设置页里独立考试引擎和它的「种子还原」是不是都开着（HIRO_HOME/settings.json；读不到当关）。
+func (m *Manager) engineSeedlock() bool {
+	var st struct {
+		On   bool `json:"exam_engine_gakumas"`
+		Seed bool `json:"exam_engine_seedlock"`
+	}
+	if m.Home != "" {
+		readJSON(filepath.Join(m.Home, "settings.json"), &st)
+	}
+	return st.On && st.Seed
+}
+
+// engineEntry 是内置考试出牌引擎那张卡；说明跟着设置里的「种子还原」走。
+func (m *Manager) engineEntry() tabEntry {
+	desc := "内置的考试出牌搜索（实验），只用画面上看得到的信息"
+	if m.engineSeedlock() {
+		desc = "内置的考试出牌搜索（实验）。现在开着「种子还原」：会反推随机种子、提前知道抽牌，这类对局单独标记、不算进正常战绩"
+	}
+	e := MarketEntry{ID: EngineID, Name: "考试出牌引擎", Author: "初星助手", Category: "exam", Tier: "official", Description: desc}
 	e.Manifest.Contributes.Advisors = []AdvisorDecl{{Kind: "exam_advisor"}}
 	return tabEntry{MarketEntry: e, builtin: true}
 }
 
 func (m *Manager) tabEntries(st MarketState) []tabEntry {
-	out := []tabEntry{engineEntry()}
+	out := []tabEntry{m.engineEntry()}
 	for _, e := range st.Entries {
 		if _, blocked := st.Blocked[e.ID]; !blocked {
 			out = append(out, tabEntry{MarketEntry: e})
@@ -295,12 +322,24 @@ func (m *Manager) entryState(e tabEntry) entryState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := entryState{installed: m.installed[e.ID], src: m.sources[e.ID]}
-	if s.installed != nil && s.src.Type == SourceMarket {
+	if s.installed != nil && s.src.Type == SourceMarket && m.marketUpdateEligibleLocked(s.src, e) {
 		if cmp, ok := CompareVersions(e.Version, s.installed.Version); ok && cmp > 0 {
 			s.update = e.Version
 		}
 	}
 	return s
+}
+
+// marketUpdateEligibleLocked 是和「已安装」栏一样的更新资格：固定了版本、跳过了这个版本、本机初星助手版本不够的，
+// 都不显示「更新到 x」。
+func (m *Manager) marketUpdateEligibleLocked(src Source, e tabEntry) bool {
+	if src.Pinned || (src.Skip != "" && src.Skip == e.Version) {
+		return false
+	}
+	if u, ok := m.updates.Plugins[e.ID]; ok && u.Version == e.Version && u.Blocked != "" {
+		return false
+	}
+	return checkRequire(e.Manifest.Requires.Hiro, m.AppVersion) == nil
 }
 
 // actionButton 是卡片 / 详情的主按钮：安装 / 更新到 x / 已安装。
@@ -370,6 +409,11 @@ func (m *Manager) marketCard(c *ui.Context, h plugin.Host, e tabEntry, live, any
 func (m *Manager) selectEntry(h plugin.Host, id string) {
 	m.tab.sel = id
 	m.tab.detailTab = 0
+	m.loadDetail(h, id)
+}
+
+// loadDetail 后台拉一个市场插件的 README 和版本（已有或正在拉就不重复）。回来时目录代次变了就丢掉结果。
+func (m *Manager) loadDetail(h plugin.Host, id string) {
 	if id == EngineID || m.tab.loading[id] || m.tab.details[id] != nil {
 		return
 	}
@@ -377,9 +421,13 @@ func (m *Manager) selectEntry(h plugin.Host, id string) {
 		m.tab.loading = map[string]bool{}
 	}
 	m.tab.loading[id] = true
+	gen := m.tab.gen
 	h.Go(func() func() {
 		d, err := m.MarketDetail(context.Background(), id)
 		return func() {
+			if gen != m.tab.gen {
+				return // 发请求之后目录刷新过：这份详情可能是旧的，刷新那边会重新拉（loading 已一并清掉）
+			}
 			delete(m.tab.loading, id)
 			if m.tab.details == nil {
 				m.tab.details = map[string]*MarketDetail{}
@@ -441,11 +489,12 @@ func (m *Manager) marketDetail(c *ui.Context, h plugin.Host, st MarketState, liv
 		req := e.Manifest.Requires.Hiro
 		if req == "" {
 			req = "不限"
+		} else {
+			req = "初星助手 " + req
 		}
 		kit.KV(c, "版本", e.Version)
 		kit.KV(c, "分类", categoryLabel(e.Category))
-		kit.KV(c, "最低版本", req)
-		kit.KV(c, "插件 id", e.ID)
+		kit.KV(c, "需要版本", req)
 	}
 	kit.Tabs(c, "market-detail-tab", &m.tab.detailTab, "说明", "权限与接管", "版本")
 	switch m.tab.detailTab {
@@ -500,27 +549,38 @@ func httpsImage(raw string) (ui.ImageSource, error) {
 	return ui.DecodeBitmap(b)
 }
 
-// permLines 是要申请的权限（目录里的摘要；装上的再补上本机清单里的 AI 工具、上下文、命令、网页面板）。
-func permLines(e tabEntry, installed *Manifest) []string {
-	man := e.Manifest.asManifest() // 没装时按目录里的摘要，装了按本机清单（更准）
-	if installed != nil {
-		man = installed
-	}
+// permLines 是一份清单要申请的权限，写成玩家看得懂的话（原始的操作名、命令、面板路径放在「技术详情」里）。
+func permLines(man *Manifest) []string {
 	var out []string
+	if n := len(man.Acts); n > 0 {
+		out = append(out, fmt.Sprintf("代你发起 %d 种游戏操作（每次开始前都会先问你）", n))
+	}
+	if man.UsesHidden {
+		out = append(out, "使用画面上看不到的信息（用了的对局单独标记、不算进正常战绩）")
+	}
+	if n := len(man.Contributes.Tools); n > 0 {
+		out = append(out, fmt.Sprintf("给 AI 助手加 %d 个工具", n))
+	}
+	if man.Contributes.Context {
+		out = append(out, "能读你和 AI 助手的对话")
+	}
+	if len(man.Command) > 0 {
+		out = append(out, "在你的电脑上运行它自己的程序（以你本人的权限）")
+	}
+	if web := man.webPanels(); len(web) > 0 {
+		out = append(out, fmt.Sprintf("带 %d 个网页面板", len(web)))
+	}
+	return out
+}
+
+// techLines 是给想核对的人看的原始字段：插件 id、游戏操作名、启动命令、网页面板文件。
+func techLines(id string, man *Manifest) []string {
+	out := []string{"插件 id：" + id}
 	if len(man.Acts) > 0 {
 		out = append(out, "游戏操作："+strings.Join(man.Acts, "、"))
 	}
-	if man.UsesHidden {
-		out = append(out, "使用隐藏信息（用了的对局单独标记、不算进正常战绩）")
-	}
-	if n := len(man.Contributes.Tools); n > 0 {
-		out = append(out, fmt.Sprintf("AI 工具 %d 个", n))
-	}
-	if man.Contributes.Context {
-		out = append(out, "对话上下文")
-	}
 	if len(man.Command) > 0 {
-		out = append(out, "运行命令："+strings.Join(man.Command, " "))
+		out = append(out, "启动命令："+strings.Join(man.Command, " "))
 	}
 	if web := man.webPanels(); len(web) > 0 {
 		out = append(out, "网页面板："+strings.Join(web, "、"))
@@ -528,19 +588,36 @@ func permLines(e tabEntry, installed *Manifest) []string {
 	return out
 }
 
-// advisorLines 是能接管的决策点：「考试出牌 · H.I.F / N.I.A」。
-func advisorLines(e tabEntry) []string {
+// advisorLines 是一份清单能接管的决策点：「考试出牌 · H.I.F / N.I.A」。
+func advisorLines(man *Manifest) []string {
 	var out []string
-	for _, a := range e.Manifest.Contributes.Advisors {
+	for _, a := range man.Contributes.Advisors {
 		line := advisorText(a)
-		if a.Trust != "" {
-			line += "（读数当真值、压过画面：" + a.Trust + "）"
+		if a.Trust == "save" {
+			line += "（读数按存档级处理：和画面不一样时以插件为准）"
 		}
 		out = append(out, line)
 	}
 	return out
 }
 
+func permBlock(c *ui.Context, perms, adv []string) {
+	if len(perms) == 0 {
+		kit.Note(c, "不申请游戏操作和隐藏信息。")
+	}
+	for _, p := range perms {
+		ui.Text(c, p).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
+	}
+	if len(adv) > 0 {
+		ui.Text(c, "能接管的决策点：").FontSize(kit.FNote).TextColor(kit.Ink2)
+		for _, a := range adv {
+			ui.Text(c, a).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
+		}
+	}
+}
+
+// detailPerms：没装时是目录里这一版要申请的；装了以后以本机清单为准（开关也按本机清单），市场上有新版时
+// 另起一节写「更新到 x 会申请的」，不和已装版本的混在一起。
 func (m *Manager) detailPerms(c *ui.Context, h plugin.Host, e tabEntry, s entryState) {
 	if e.builtin {
 		ui.Text(c, "接管考试出牌（全部模式）。").FontSize(kit.FSmall).TextColor(kit.Ink)
@@ -553,26 +630,30 @@ func (m *Manager) detailPerms(c *ui.Context, h plugin.Host, e tabEntry, s entryS
 		}
 		return
 	}
-	kit.Section(c, "要申请的权限")
-	perms := permLines(e, s.installed)
-	if len(perms) == 0 {
-		kit.Note(c, "不申请游戏操作和隐藏信息。")
-	}
-	for _, p := range perms {
-		ui.Text(c, p).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
-	}
-	if adv := advisorLines(e); len(adv) > 0 {
-		kit.Section(c, "能接管的决策点")
-		for _, a := range adv {
-			ui.Text(c, a).FontSize(kit.FSmall).TextColor(kit.Ink)
-		}
-		if s.installed == nil {
+	catalog := e.Manifest.asManifest()
+	shown := catalog
+	if s.installed == nil {
+		kit.Section(c, "要申请的权限")
+		permBlock(c, permLines(catalog), advisorLines(catalog))
+		if len(catalog.Contributes.Advisors) > 0 {
 			kit.Note(c, "装上并同意后，才能在这里打开接管。")
 		}
-	}
-	if s.installed != nil {
+	} else {
+		shown = s.installed
+		kit.Section(c, "现在装的 "+s.installed.Version+" 的权限")
+		permBlock(c, permLines(s.installed), advisorLines(s.installed))
 		m.decisionToggles(c, h, s.installed, liveJob(h))
+		if s.update != "" {
+			kit.Section(c, "更新到 "+s.update+" 会申请的权限")
+			permBlock(c, permLines(catalog), advisorLines(catalog))
+			kit.Note(c, "更新后权限有变化的，要你重新同意才启用。")
+		}
 	}
+	kit.Disclosure(c, "perm-tech-"+e.ID, "技术详情", "", &m.tab.techOpen, func() {
+		for _, l := range techLines(e.ID, shown) {
+			ui.Text(c, l).FontSize(kit.FNote).TextColor(kit.Ink2).Font(kit.Mono).Wrap()
+		}
+	})
 }
 
 func (m *Manager) detailVersions(c *ui.Context, h plugin.Host, e tabEntry, s entryState, live, anyBusy bool) {

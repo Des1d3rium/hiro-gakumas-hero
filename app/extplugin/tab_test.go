@@ -72,7 +72,7 @@ func TestPluginTabListSearchDetail(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	for _, s := range []string{"matto", "HIF 出牌的说明正文", "去 gakumas.wiki 评分", "说明", "权限与接管", "版本", "插件 id", "hif-advisor"} {
+	for _, s := range []string{"matto", "HIF 出牌的说明正文", "去 gakumas.wiki 评分", "说明", "权限与接管", "版本", "需要版本"} {
 		if !tt.HasText(s) {
 			t.Fatalf("详情没画出 %q：%q", s, tt.Texts())
 		}
@@ -80,6 +80,10 @@ func TestPluginTabListSearchDetail(t *testing.T) {
 	click(t, tt, "权限与接管")
 	if !tt.HasText("考试出牌 · H.I.F") {
 		t.Fatalf("没列接管的决策点：%q", tt.Texts())
+	}
+	click(t, tt, "技术详情") // 插件 id、原始命令收在折叠里
+	if !tt.HasText("插件 id：hif-advisor") {
+		t.Fatalf("技术详情里没有插件 id：%q", tt.Texts())
 	}
 	click(t, tt, "版本")
 	if !tt.HasText("第一版") {

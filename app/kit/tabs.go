@@ -11,9 +11,11 @@ import (
 // 每个按钮的 Key 是 key-序号。
 func Tabs(c *ui.Context, key string, sel *int, labels ...string) bool {
 	changed := false
-	ui.Row(c).Key(key).Gap(S2).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key(key).Role(ui.RoleTabList).Gap(S2).Wrap().AlignItems(ui.Center).Children(func() {
 		for i, label := range labels {
-			b := ui.Button(c, label).Key(key+"-"+strconv.Itoa(i)).FontSize(FNote).Padding(S1, S4).Radius(99)
+			// 读屏软件读成「分页、选中」：配色只是看的，选中状态要另外告诉它
+			b := ui.Button(c, label).Key(key+"-"+strconv.Itoa(i)).Role(ui.RoleTab).AccessSelected(i == *sel).
+				FontSize(FNote).Padding(S1, S4).Radius(99)
 			if i == *sel {
 				b = b.Background(BrandT).TextColor(WarnInk).Border(Hair, Warn)
 			} else {
