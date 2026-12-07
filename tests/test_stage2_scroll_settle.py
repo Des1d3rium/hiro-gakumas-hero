@@ -33,13 +33,21 @@ def test_settle_already_still(monkeypatch):
     assert card_ops._settle_target("area", _card(T, 1100), read)["center"] == [434, 1100]
 
 
-def test_settle_gives_up_when_never_still(monkeypatch):
-    """一直在动 / 不见了：返回 None，调用方按没找到取消（计数，走兜底），不点一个靠不住的位置。"""
+def test_settle_never_still_uses_last_seen_position(monkeypatch):
+    """一直在动 / 时有时无（12-08 第三次续跑）：不放弃，用最后看到的位置点，点后详情栏核对和改点重试兜底。"""
     read = _env(monkeypatch, [[_card(T, 900)], [], [_card(T, 700)]])
-    assert card_ops._settle_target("area", _card(T, 1100), read) is None
+    assert card_ops._settle_target("area", _card(T, 1100), read)["center"] == [434, 700]
+
+
+def test_settle_never_seen_again_uses_found_position(monkeypatch):
+    read = _env(monkeypatch, [[], [], []])
+    assert card_ops._settle_target("area", _card(T, 1100), read)["center"] == [434, 1100]
 
 
 def test_settle_ignores_other_upgrade_of_same_card(monkeypatch):
     """同 card_id 另一份强化次数不同：不当成目标。"""
     read = _env(monkeypatch, [[_card(T, 992, up=0)], [_card(T, 992, up=0)], [_card(T, 992, up=0)]])
-    assert card_ops._settle_target("area", _card(T, 1100, up=1), read) is None
+    assert card_ops._settle_target("area", _card(T, 1100, up=1), read)["center"] == [
+        434,
+        1100,
+    ]  # 别的强化不算：用找到时的位置

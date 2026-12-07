@@ -388,12 +388,12 @@ def rank_by_target_art(img, cards: list[dict], card_id: str, exclude: set) -> li
     return sorted(out, key=lambda c: -c["art"])
 
 
-def _settle_target(area, target: dict, read_card_dialog) -> dict | None:
-    """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到它就点，列表到底回弹，
-    连着 3 次都选中了第一屏同位置的 落ち着きの基本、点キャンセル 绕回阶段 1，189 s 后看门狗停机）。
-    再看最多 SETTLE_TRIES 帧：同 card_id（和强化，知道时）的卡离上一帧位置不到 SETTLE_STILL_PX 就用它；目标这一帧不见了就接着看；
-    一直没停稳返回 None（调用方按「没找到」取消）。"""
-    prev = target
+def _settle_target(area, target: dict, read_card_dialog) -> dict:
+    """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到就点，列表到底回弹）。
+    再看最多 SETTLE_TRIES 帧：同 card_id（和强化，知道时）的卡离上一帧位置不到 SETTLE_STILL_PX 就用它。
+    一直没停稳时不放弃（12-08 第三次续跑：卡图识别时有时无，返回 None 让四次都在点之前就取消，#465 / #466 的改点重试一次没跑到），
+    用最后一次看到它的位置（没再看到过就用找到时的位置）：点了以后照样有详情栏核对和改点重试兜底。"""
+    prev, last = target, target
     for _ in range(SETTLE_TRIES):
         _sleep(CARD_OP_SCROLL_SETTLE)
         cards = read_card_dialog(device.screenshot(), area)["cards"]
@@ -402,12 +402,14 @@ def _settle_target(area, target: dict, read_card_dialog) -> dict | None:
         if not same:
             prev = None
             continue
-        pc = (prev or target)["center"]
+        pc = (prev or last)["center"]
         cur = min(same, key=lambda c: abs(c["center"][0] - pc[0]) + abs(c["center"][1] - pc[1]))
         if prev is not None and abs(cur["center"][0] - pc[0]) + abs(cur["center"][1] - pc[1]) <= SETTLE_STILL_PX:
             return {**target, **cur}
-        prev = cur
-    return None
+        prev = last = {**target, **cur}
+    logger.info("换卡阶段 2：翻屏找到的 %s 等 %d 帧没停稳 / 时有时无，按最后看到的位置 %s 点，点后详情栏核对", target.get("card_id"),
+                SETTLE_TRIES, last["center"])  # fmt: skip
+    return last
 
 
 _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2 因找不到那张而取消的次数
@@ -518,12 +520,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             run.snap(img, "stage2-scrolled")
             if target is not None:
                 settled = _settle_target(area, target, read_card_dialog)
-                if settled is None:
-                    why, target = f"{why}，但等列表停稳后位置一直在变 / 不见了", None
-                else:
-                    if settled["center"] != target["center"]:
-                        why += f"（停稳后位置 {target['center']} → {settled['center']}）"
-                    target = settled
+                if settled["center"] != target["center"]:
+                    why += f"（停稳后位置 {target['center']} → {settled['center']}）"
+                target = settled
     if target is None and not cancel and card_id:
         guess = guess_unread_target(img, dialog["cards"], card_id, remove_upgrade)
         if guess is not None:
