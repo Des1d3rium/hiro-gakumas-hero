@@ -18,8 +18,10 @@ from collections.abc import Callable
 from hiro.runtime.loop import DONE, STAY, Outcome
 
 EXAM_PAGES = ("HIF_EXAM", "EXAM")
+# 考试里的技能卡移动选卡页（N280，标题 / 按钮「移動」）：考试循环交回后主循环看到它，重进考试（考试循环先处理这一页）
+EXAM_OVERLAY_PAGES = ("EXAM_CARD_MOVE",)
 # 考试 / 初练习课本身：中途交回后重进它们时要沿用场次（core.exam_resume_label），不清
-RESUME_PAGES = (*EXAM_PAGES, "PRACTICE")
+RESUME_PAGES = (*EXAM_PAGES, *EXAM_OVERLAY_PAGES, "PRACTICE")
 ONGOING = "プロデュース中"  # 首页中间的按钮：有进行中的培育
 ONGOING_BOX = (179, 937, 551, 1091)  # Produce.BoxProduceOngoing 兜底区域（720x1280）
 ONGOING_PAD = 20
@@ -168,6 +170,6 @@ def make_handlers(core) -> dict[str, Callable]:
         # （Mac h11 11-15：原来没有处理器，回到这页 180 秒停机，少定制 2 张）
         "SPECIAL_GUIDANCE": page(core.on_special_guidance),
     }
-    for name in EXAM_PAGES:
+    for name in (*EXAM_PAGES, *EXAM_OVERLAY_PAGES):
         handlers[name] = exam
     return handlers
