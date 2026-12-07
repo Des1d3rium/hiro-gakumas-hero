@@ -271,6 +271,13 @@ class Session:
             self.check_counts[c.verdict] += 1
         self._checks.extend(checks)
 
+    def flush(self) -> None:
+        """会话结束前：缓冲里还有没写进 trace 的观察，就补写一步（不带决策）。N266（12-07 初 3 局）：最終試験的结算名次页
+        按惯例记进下一步的 observations_before，最終之后培育结束、没有下一步，这条观察随会话丢掉，报告的最終分退回
+        考试最后一步的画面分（24,619 Pt 报成 21,019）。"""
+        if self._buffer:
+            self.record(self._buffer[-1])
+
     def record(self, obs: Observation | None = None, *, decision: Decision | None = None, previews: list[Preview] | None = None,
                execution: ExecutionResult | None = None, timings_ms: dict[str, float] | None = None) -> Step:  # fmt: skip
         obs = obs or self.last
