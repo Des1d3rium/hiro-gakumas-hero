@@ -20,8 +20,9 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
-// TabID 是插件 tab 的内置插件 id。
-const TabID = "plugins"
+// TabID 是插件 tab 的内置插件 id。带点号：外部插件 id 只能是小写字母、数字和 -（idRe），
+// 不会和以前装的外部插件重名（原来用 "plugins"，旧版允许外部插件叫这个名字，升级后会被当成重名加载不了）。
+const TabID = "hiro.plugins"
 
 // EngineID 是内置考试出牌引擎在市场里占的 id（官方组一张「内置」卡）。
 const EngineID = "gakumas_engine"

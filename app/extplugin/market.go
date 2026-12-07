@@ -133,10 +133,20 @@ func (m *Manager) loadMarketLocked() {
 	m.market = c
 }
 
+// defaultBlockedReason 是服务器没写原因时的说明：命中屏蔽名单就一定要有非空原因，不然会被当成没屏蔽。
+const defaultBlockedReason = "已被插件市场屏蔽（没写原因）"
+
+func blockedReason(reason string) string {
+	if strings.TrimSpace(reason) == "" {
+		return defaultBlockedReason
+	}
+	return reason
+}
+
 func (m *Manager) marketBlockedLocked(id string) string {
 	for _, b := range m.market.Blocked {
 		if b.ID == id {
-			return b.Reason
+			return blockedReason(b.Reason)
 		}
 	}
 	return ""
@@ -149,13 +159,17 @@ func (m *Manager) Market() MarketState {
 	st := MarketState{Entries: append([]MarketEntry(nil), m.market.Plugins...), Blocked: map[string]string{},
 		FetchedAt: m.market.FetchedAt, Err: m.marketErr}
 	for _, b := range m.market.Blocked {
-		st.Blocked[b.ID] = b.Reason
+		st.Blocked[b.ID] = blockedReason(b.Reason)
 	}
 	return st
 }
 
 // RefreshMarket 拉一次市场目录（带 If-None-Match）；成功落盘，屏蔽名单变了就重新核一遍已装插件。失败时保留缓存、记下原因。
+// 整个「拉目录 → 发布」由 marketFetchMu 串起来（插件 tab 的刷新和每日检查更新可能同时调）：先发出的请求不会在后发的
+// 已经发布之后再把旧目录写回去。网络请求期间不持有 m.mu。
 func (m *Manager) RefreshMarket(ctx context.Context) error {
+	m.marketFetchMu.Lock()
+	defer m.marketFetchMu.Unlock()
 	m.mu.Lock()
 	etag := m.market.ETag
 	m.mu.Unlock()

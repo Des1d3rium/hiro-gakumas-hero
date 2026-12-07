@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import subprocess
 from pathlib import Path
 
@@ -107,10 +106,10 @@ def test_decisions_come_from_plugin(tmp_path):
 def test_killed_process_restarts_once_then_falls_back():
     picked, ga = advisor()
     assert step(ga).plugin
-    os.kill(picked.process._proc.pid, signal.SIGKILL)
+    picked.process._proc.kill()
     picked.process._proc.wait(timeout=5)
     assert step(ga).plugin  # 重起一次
-    os.kill(picked.process._proc.pid, signal.SIGKILL)
+    picked.process._proc.kill()
     picked.process._proc.wait(timeout=5)
     d = step(ga)
     assert d.reason == "原来的出招" and RECORD.points["exam.hif"]["errors"] == 1  # 起过两次，不再起

@@ -191,8 +191,20 @@ def test_inprocess_exam_plugin_respects_strategy_timeout(tmp_path, monkeypatch):
     t0 = time.monotonic()
     d = ga.decide(state(), None, None, LEGAL)
     assert d.reason == "内置" and time.monotonic() - t0 < 2 and RECORD.points["exam.hif"]["errors"] == 1
-    # 没写超时：照旧不限时（不改现有插件的行为）
-    strategy.reset()
+
+    # 没写超时：照旧不限时（不改现有插件的行为）——不套 call_with_timeout，直接调插件
+    class Fast(Slow):
+        id = "fast"
+
+        def decide(self, state, memory, previews, legal):
+            return Decision(action=legal[1], reason="快")
+
+    def boom(*a, **k):
+        raise AssertionError("没写超时时不该套线程计时")
+
+    monkeypatch.setattr("hiro.brain.plugin_gate.call_with_timeout", boom)
     monkeypatch.delenv("HIRO_STRATEGY_FILE")
     strategy.reset()
-    assert ga._decide is not None
+    fast = ex.GuardedAdvisor(Fast(), Fallback(), "fast@1", "exam.hif", plugin_id="fast", mode="hif")
+    d = fast.decide(state(), None, None, LEGAL)
+    assert d.reason == "快" and d.action == LEGAL[1]

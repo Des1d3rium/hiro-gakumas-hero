@@ -141,6 +141,8 @@ def produce_decide(
             eff_mode = mode or ctx.get("family")
             eff_idol = idol or ctx.get("idol")
             ctx["options"] = cfg.options_for(pid, mode=eff_mode, idol=eff_idol)
+            if (bind := getattr(plugin, "bind", None)) is not None:  # 外部插件代理：按偶像取超时、跳过没声明的模式
+                bind(mode=eff_mode, idol=eff_idol)
             plugin.begin(ctx)
         except Exception as e:  # noqa: BLE001
             _failed.add(pid)

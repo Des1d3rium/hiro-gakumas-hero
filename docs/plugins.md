@@ -318,7 +318,7 @@ jobs:
 ### 本地测
 
 「插件」页 →「已安装」→「从文件夹安装」填插件目录，同意后打开接管，开一局看 trace 目录的 `plugin-<id>.log` 和 `plugins.json`。
-改了程序不用重装（下一局起进程就用新的），改了 `plugin.json` 要重装。
+从文件夹安装会把插件复制到 `HIRO_HOME/plugins/<id>`：改原来那个文件夹里的程序，要从同一个文件夹重装、再同意一次才生效；直接改 `HIRO_HOME/plugins/<id>` 里的程序，下一局起进程就用新的（只适合临时调试）。改了 `plugin.json` 一律要重装。
 
 ### 上架到插件市场（gakumas.wiki）
 

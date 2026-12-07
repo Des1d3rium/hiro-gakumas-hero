@@ -87,6 +87,8 @@ class _ExternalProxy:
         pages = decl.get("pages")
         self.pages: frozenset[str] | None = frozenset(pages) if pages else None
         self.modes: frozenset[str] | None = frozenset(decl["modes"]) if decl.get("modes") else None
+        self._mode: str | None = None  # 这一段的模式 / 偶像（调用方 bind 告诉代理；用来按偶像取超时、跳过没声明的模式）
+        self._idol: str | None = None
         home = Path(entry.get("_home") or os.environ.get("HIRO_HOME") or entry.get("dir") or ".")
         self.process = ExternalProcess(
             self.id,
@@ -101,10 +103,18 @@ class _ExternalProxy:
     def label(self) -> str:
         return f"{self.id}@{self.version}"
 
+    def bind(self, *, mode: str | None, idol: str | None) -> None:
+        """调用方（GuardedAdvisor / plugin_gate / 数据来源）在开局回调前告诉代理这一段的模式和偶像。"""
+        self._mode, self._idol = mode, idol
+
+    def _skip_mode(self) -> bool:
+        """插件声明了 modes、这一段的模式不在里面：不问插件，交回内置（手改 strategy.json 用全局键时也不越界）。"""
+        return self.modes is not None and self._mode is not None and self._mode not in self.modes
+
     def _timeout(self, default: float) -> float:
         from hiro import strategy
 
-        t = strategy.current().explicit_timeout(self.id)
+        t = strategy.current().explicit_timeout(self.id, idol=self._idol)
         return default if t is None else t
 
     def _call(self, method: str, params: Any, default_timeout: float) -> Any:
@@ -154,6 +164,8 @@ class ExamProxy(_ExternalProxy):
         from hiro.contracts.decision import Decision
 
         self._last = None
+        if self._skip_mode():
+            return None
         params = {
             "state": _clean(state),
             "memory": _clean(memory),
@@ -206,6 +218,8 @@ class ProduceProxy(_ExternalProxy):
     def decide(self, page: str, state: Any, *, n_options: int | None, kw: dict[str, Any]) -> Any:
         from hiro.contracts.decision import Decision
 
+        if self._skip_mode():
+            return None
         params = {"page": page, "state": _clean(state), "n_options": n_options, "kw": _clean(kw)}
         res = self._call("produce.decide", params, PRODUCE_TIMEOUT_S)
         if res is None:

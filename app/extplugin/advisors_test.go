@@ -82,7 +82,7 @@ func TestApprovalCoversAdvisors(t *testing.T) {
 	check("去掉接管", map[string]any{}, true, "")
 	check("新增模式", advs(map[string]any{"kind": "exam_advisor", "modes": []string{"hif", "nia"}}), false, "新增接管：考试出牌 · N.I.A")
 	check("新增种类", advs(map[string]any{"kind": "exam_advisor", "modes": []string{"hif"}},
-		map[string]any{"kind": "produce_advisor", "modes": []string{"hif"}, "pages": []string{"CONSULT"}}), false, "新增接管：育成 · H.I.F · 相談")
+		map[string]any{"kind": "produce_advisor", "modes": []string{"hif"}, "pages": []string{"CONSULT"}}), false, "新增接管：育成 · H.I.F · 相谈")
 	check("开始用隐藏信息", map[string]any{"uses_hidden": true, "contributes": map[string]any{"advisors": []any{
 		map[string]any{"kind": "exam_advisor", "modes": []string{"hif"}}}}}, false, "开始使用隐藏信息")
 	// 老同意记录（没有 Advisors）对不接管的清单照样管得住

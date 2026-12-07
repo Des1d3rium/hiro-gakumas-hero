@@ -43,22 +43,23 @@ type Manager struct {
 	GOOS, GOARCH string
 	Now          func() time.Time
 
-	op        sync.Mutex // 装、更新、回退、卸载一次只做一个（锁顺序：op 在 mu 之前）
-	check     sync.Mutex // 检查更新一次只查一个（后台自动查和手动「检查更新」排队，锁顺序：check 在 mu 之前）
-	mu        sync.Mutex
-	installed map[string]*Manifest
-	broken    map[string]string // 目录名 → 读不了的原因
-	blocked   map[string]string // 插件 id → 不满足 requires.hiro 的原因（不启用）
-	approvals map[string]Approval
-	exts      map[string]*Ext
-	sources   map[string]Source
-	backups   map[string]string // 插件 id → 能退回的上一版版本号
-	updates   updateState
-	official  []Official
-	market    marketCache       // 插件市场目录（HIRO_HOME/plugins/market.json，market.go）
-	marketErr string            // 最近一次拉目录失败的原因（成功清空）
-	busy      map[string]string // 插件 id（或 "github"、"check"）→ 正在做的事（界面上禁用按钮）
-	stop      chan struct{}
+	op            sync.Mutex // 装、更新、回退、卸载一次只做一个（锁顺序：op 在 mu 之前）
+	check         sync.Mutex // 检查更新一次只查一个（后台自动查和手动「检查更新」排队，锁顺序：check 在 mu 之前）
+	mu            sync.Mutex
+	installed     map[string]*Manifest
+	broken        map[string]string // 目录名 → 读不了的原因
+	blocked       map[string]string // 插件 id → 不满足 requires.hiro 的原因（不启用）
+	approvals     map[string]Approval
+	exts          map[string]*Ext
+	sources       map[string]Source
+	backups       map[string]string // 插件 id → 能退回的上一版版本号
+	updates       updateState
+	official      []Official
+	market        marketCache       // 插件市场目录（HIRO_HOME/plugins/market.json，market.go）
+	marketErr     string            // 最近一次拉目录失败的原因（成功清空）
+	marketFetchMu sync.Mutex        // 串行化 RefreshMarket 的整个拉取和发布（不和 mu 嵌套在网络请求外面）
+	busy          map[string]string // 插件 id（或 "github"、"check"）→ 正在做的事（界面上禁用按钮）
+	stop          chan struct{}
 	// loaded 是载入过一次了：老同意记录的补记、换目录到一半的恢复只在程序启动后第一次载入时做。
 	loaded bool
 
@@ -179,6 +180,8 @@ func (m *Manager) Load() {
 			m.Reg.Remove(id)
 		}
 	}
+	// 清理之后再写一次：插件目录全删了（一个都没装）时上面的 reconcile 一次都不会跑，advisors.json 会留着旧项
+	m.writeAdvisorsLocked()
 }
 
 // Refresh applies the same gate as Load and Approve without rereading manifests.

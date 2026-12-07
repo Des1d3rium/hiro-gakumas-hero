@@ -88,7 +88,7 @@ var (
 )
 
 // builtinIDs 是内置插件的 ID，外部插件不能用。
-var builtinIDs = map[string]bool{"start": true, "plan": true, "library": true, "cockpit": true, "settings": true, TabID: true}
+var builtinIDs = map[string]bool{"start": true, "plan": true, "library": true, "cockpit": true, "settings": true}
 
 // LoadManifest 读并校验 dir/plugin.json。
 func LoadManifest(dir string) (*Manifest, error) {

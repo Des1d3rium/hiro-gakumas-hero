@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/matto49/hiro-gakumas-hero/app/labels"
 )
 
 //go:embed plugin_rules.json
@@ -31,7 +33,7 @@ var pluginRules = func() (r struct {
 
 // pageLabel 是育成页面写给人看的名字（权限、接管开关里用）；没列的照原样显示。
 var pageLabel = map[string]string{
-	"ACTION_SELECT": "选行动", "SELECT_CARD": "选技能卡", "SELECT_DRINK": "选饮料", "CONSULT": "相談", "STUDY": "授業",
+	"ACTION_SELECT": "选行动", "SELECT_CARD": "选技能卡", "SELECT_DRINK": "选饮料", "CONSULT": "相谈", "STUDY": "授業",
 	"OUTING": "外出", "HIF_ROUND_INTERVAL": "轮间", "SELECT_PITEM": "选 P 道具", "EVENT_CHOICE": "事件选项",
 	"EXAM_CARD_MOVE": "考试里移动卡", "PDRINK_MAX": "饮料满了", "SPECIAL_GUIDANCE": "特別指導", "FORMATION": "编成",
 	"TOWER_FORMATION": "偶像之路编成", "TOWER_RETRY": "偶像之路重打", "QUALIFY_MEMORY": "选拔回忆",
@@ -45,6 +47,15 @@ func labelOr(m map[string]string, k string) string {
 		return v
 	}
 	return k
+}
+
+// pageName 是页面写给人看的简体中文名：先用全程序共用的 labels.Page（和对话、运行状态里的叫法一致），
+// labels 没收的育成决策页再用 pageLabel，都没有才显示原名。
+func pageName(p string) string {
+	if v := labels.Page(p); v != "" && v != "—" && v != p { // labels 没收的原样返回
+		return v
+	}
+	return labelOr(pageLabel, p)
 }
 
 // validateAdvisors 核对 category 和 contributes.advisors（规则同服务器 validateManifest）。
@@ -119,7 +130,7 @@ func subsetAll(have, want []string) bool {
 	return true
 }
 
-// advisorChanges 是和同意过的比，新要的接管 / 隐藏信息（「新增接管：育成 · H.I.F · 相談」「开始使用隐藏信息」）。
+// advisorChanges 是和同意过的比，新要的接管 / 隐藏信息（「新增接管：育成 · H.I.F · 相谈」「开始使用隐藏信息」）。
 func advisorChanges(ap Approval, want []AdvisorDecl, usesHidden bool) []string {
 	var out []string
 	for _, w := range want {
@@ -133,7 +144,7 @@ func advisorChanges(ap Approval, want []AdvisorDecl, usesHidden bool) []string {
 			out = append(out, "新增接管："+kind+" · "+labelOr(modeLabel, md))
 		}
 		for _, p := range newItems(h.Pages, w.Pages) {
-			out = append(out, "新增接管："+kind+" · "+labelOr(pageLabel, p))
+			out = append(out, "新增接管："+kind+" · "+pageName(p))
 		}
 		if h.Trust != w.Trust {
 			out = append(out, fmt.Sprintf("%s的读数可信度从 %q 改成 %q", kind, h.Trust, w.Trust))
@@ -161,7 +172,7 @@ func newItems(have, want []string) []string {
 	return out
 }
 
-// advisorText 是一项接管写给人看：「育成 · H.I.F · 相談、选行动」。
+// advisorText 是一项接管写给人看：「育成 · H.I.F · 相谈、选行动」。
 func advisorText(a AdvisorDecl) string {
 	s := labelOr(kindLabel, a.Kind)
 	modes := "全部模式"
@@ -183,7 +194,7 @@ func advisorText(a AdvisorDecl) string {
 		} else {
 			s += "、"
 		}
-		s += labelOr(pageLabel, p)
+		s += pageName(p)
 	}
 	return s
 }

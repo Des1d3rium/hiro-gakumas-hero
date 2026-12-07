@@ -15,4 +15,4 @@
 2. 卡片上「接管」那一栏打开「考试出牌 · H.I.F」（或别的模式）。开关写进 `HIRO_HOME/strategy.json`（第一次写之前备份成 `strategy.json.bak`）。
 3. 开一局。这一局的 trace 目录里有 `plugin-example-advisor.log`（插件的 stderr）和 `plugins.json`（插件定了几步、出错几次）。
 
-改了 `advisor.py` 不用重装：下一局起进程时就用新的。改了 `plugin.json` 要从文件夹重装一次。
+从文件夹安装会把插件复制到 `HIRO_HOME/plugins/<id>`。改了这个目录里的 `advisor.py`，要从同一个文件夹重装、再同意一次才生效（临时调试可以直接改 `HIRO_HOME/plugins/<id>/advisor.py`，下一局起进程就用新的）。改了 `plugin.json` 一律要重装。

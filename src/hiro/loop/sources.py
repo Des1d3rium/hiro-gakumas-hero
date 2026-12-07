@@ -44,6 +44,8 @@ def ensure_started(sid: str, src: Any, lab: str, context: dict[str, Any]) -> str
     if sid in _failed:
         return ""
     try:
+        if (bind := getattr(src, "bind", None)) is not None:  # 外部插件代理：按偶像取超时
+            bind(mode=context.get("family"), idol=context.get("idol"))
         src.start(context)
     except Exception as e:  # noqa: BLE001
         _failed.add(sid)

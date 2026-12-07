@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/extplugin"
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/shell"
@@ -139,11 +140,11 @@ func polishScenes() []polishScene {
 		{name: "usage-1", do: func(p *polishCtx) { p.open("usage", "") }},
 		{name: "usage-2-empty", fx: polishFx{empty: true}, do: func(p *polishCtx) { p.open("usage", "") }},
 		{name: "storage-1", do: func(p *polishCtx) { p.open("settings", "storage") }},
-		{name: "plugins-1", do: func(p *polishCtx) { p.open("plugins", "installed") }},
-		{name: "plugins-2-market", do: func(p *polishCtx) { p.open("plugins", "market") }},
-		{name: "plugins-3-detail", do: func(p *polishCtx) { p.open("plugins", "market"); p.click("H.I.F 出牌顾问") }},
+		{name: "plugins-1", do: func(p *polishCtx) { p.open(extplugin.TabID, "installed") }},
+		{name: "plugins-2-market", do: func(p *polishCtx) { p.open(extplugin.TabID, "market") }},
+		{name: "plugins-3-detail", do: func(p *polishCtx) { p.open(extplugin.TabID, "market"); p.click("H.I.F 出牌顾问") }},
 		{name: "plugins-4-perms", do: func(p *polishCtx) {
-			p.open("plugins", "market")
+			p.open(extplugin.TabID, "market")
 			p.click("H.I.F 出牌顾问")
 			p.click("权限与接管")
 		}},

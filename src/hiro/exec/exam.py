@@ -1315,6 +1315,8 @@ class GuardedAdvisor:
             plugin_ctx = dict(context or {})
             eff_idol = self.idol or plugin_ctx.get("idol")
             plugin_ctx["options"] = _strategy.current().options_for(pid, mode=self.mode, idol=eff_idol)
+            if (bind := getattr(self.plugin, "bind", None)) is not None:  # 外部插件代理：按偶像取超时、跳过没声明的模式
+                bind(mode=self.mode, idol=eff_idol)
         self.broken = self._guard(lambda: self.plugin.on_round_start(round_no, plugin_ctx), "on_round_start")
         if self.fallback is not None:
             self.fallback.on_round_start(round_no, context)

@@ -31,6 +31,7 @@ from typing import Any
 PYTHON_VAR = "${HIRO_PYTHON}"
 INIT_TIMEOUT_S = 10.0
 DEFAULT_TIMEOUT_S = 30.0
+NOTIFY_TIMEOUT_S = 5.0  # 通知不等回复，但写进去也有期限
 MAX_STARTS = 2
 SECRET_WORDS = ("KEY", "SECRET", "TOKEN", "PASSWORD")
 
@@ -174,11 +175,15 @@ class ExternalProcess:
                 stderr.close()  # 子进程有自己的一份
         self._lines = queue.Queue()
         threading.Thread(target=self._reader, args=(self._proc, self._lines), daemon=True).start()
-        res = self._roundtrip(
-            "initialize",
-            {"role": self.role, "contracts": _contracts(), "hiro_version": self.hiro_version},
-            INIT_TIMEOUT_S,
-        )
+        try:
+            res = self._roundtrip(
+                "initialize",
+                {"role": self.role, "contracts": _contracts(), "hiro_version": self.hiro_version},
+                INIT_TIMEOUT_S,
+            )
+        except BaseException:
+            self._kill()  # 初始化回了错误也杀掉：不然进程活着，下次 call 会跳过 initialize 直接发业务请求
+            raise
         if not isinstance(res, dict) or not res.get("ok"):
             self._kill()
             raise ExternalError(f"插件 {self.id} 初始化没回 ok：{res!r}")
@@ -228,23 +233,40 @@ class ExternalProcess:
         with self._lock:
             if not self.wants(method) or not self.alive():
                 return
-            self._send({"jsonrpc": "2.0", "method": method, "params": params})
+            self._send({"jsonrpc": "2.0", "method": method, "params": params}, time.monotonic() + NOTIFY_TIMEOUT_S)
 
-    def _send(self, msg: dict[str, Any]) -> None:
-        assert self._proc is not None and self._proc.stdin is not None
-        try:
-            self._proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-            self._proc.stdin.flush()
-        except (OSError, ValueError) as e:
-            self.last_error = f"写不进去：{e}"
+    def _send(self, msg: dict[str, Any], deadline: float) -> None:
+        """写一行。插件不读 stdin、管道写满时 write 会一直卡住：写放在线程里，到期限还没写完就杀进程（管道一断写线程也就退了）。"""
+        proc = self._proc
+        assert proc is not None and proc.stdin is not None
+        stdin = proc.stdin
+        line = json.dumps(msg, ensure_ascii=False) + "\n"
+        err: list[BaseException] = []
+
+        def write() -> None:
+            try:
+                stdin.write(line)
+                stdin.flush()
+            except (OSError, ValueError) as e:
+                err.append(e)
+
+        t = threading.Thread(target=write, daemon=True)
+        t.start()
+        t.join(max(0.0, deadline - time.monotonic()))
+        if t.is_alive():
+            self.last_error = f"{msg.get('method')} 写不进去（插件没在读）"
             self._kill()
-            raise ExternalError(f"插件 {self.id} 已退出：{e}") from e
+            raise ExternalTimeout(f"插件 {self.id} 的 {msg.get('method')} 发不出去（插件没在读输入）")
+        if err:
+            self.last_error = f"写不进去：{err[0]}"
+            self._kill()
+            raise ExternalError(f"插件 {self.id} 已退出：{err[0]}") from err[0]
 
     def _roundtrip(self, method: str, params: Any, timeout: float) -> Any:
         self._next += 1
         mid = self._next
-        self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + timeout  # 发和收共用一个期限
+        self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}, deadline)
         while True:
             left = deadline - time.monotonic()
             if left <= 0:

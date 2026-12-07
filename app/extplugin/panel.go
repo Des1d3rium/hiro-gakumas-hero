@@ -265,6 +265,9 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 			m.confirmRemove(c, h, man, locked || live)
 			return
 		}
+		if ci.blocked == "" && (!ci.approved || !ci.ap.Covers(man)) {
+			hiddenConsentNotes(c, man) // 同意之前说清隐藏信息和「读数压过画面」
+		}
 		ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
 			if ci.blocked == "" && (!ci.approved || !ci.ap.Covers(man)) &&
 				kit.Secondary(c, ci.approveLabel).Key("approve-"+id).Disabled(locked).Clicked() { // 卡里不用橙色主按钮：几张卡同时等同意 / 有更新时一屏会有好几个（改后 critique P1）
@@ -456,7 +459,7 @@ func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, loc
 		kit.Note(c, "「"+man.Name+"」在 plugin-data/"+id+" 里存了自己的数据。要一起删掉吗？")
 	}
 	if keys > 0 {
-		kit.Note(c, fmt.Sprintf("「%s」在 strategy.json 里接管着 %d 处决策点。卸载后这些设置不再生效（开局用内置），要一起去掉吗？", man.Name, keys))
+		kit.Note(c, fmt.Sprintf("「%s」接管着 %d 处决策点。卸载后这些接管设置不再生效（开局用内置），要一起去掉吗？", man.Name, keys))
 	}
 	uninstall := func(withData, dropStrategy bool) {
 		if liveJob(h) {
@@ -464,14 +467,27 @@ func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, loc
 			return
 		}
 		m.confirmRm = ""
-		if err := m.Uninstall(id, withData); err != nil {
-			m.setNote(err.Error(), true)
+		err := m.Uninstall(id, withData)
+		if installed, _, _ := m.State(id); installed {
+			// 插件目录没删掉：插件还在，接管设置也留着
+			if err != nil {
+				m.setNote(err.Error(), true)
+			}
 			return
+		}
+		// 插件已经卸了：数据、备份这些清理出错也照样按用户的选择去掉接管设置，最后一起报
+		var problems []string
+		if err != nil {
+			problems = append(problems, "已卸载，但有些清理没做完："+err.Error())
 		}
 		if dropStrategy {
 			if _, err := m.RemoveStrategyKeys(id); err != nil {
-				m.setNote("已卸载，但 strategy.json 里的设置没去掉："+err.Error(), true)
+				problems = append(problems, "接管设置没去掉（"+err.Error()+"）。这些设置已经不生效，开局会用内置；"+
+					"想清干净可以在设置里打开数据目录，删掉 strategy.json 里写着这个插件 id 的项")
 			}
+		}
+		if len(problems) > 0 {
+			m.setNote(strings.Join(problems, "；"), true)
 		}
 	}
 	ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
@@ -734,4 +750,18 @@ func (m *Manager) installConfirmBox(c *ui.Context, h plugin.Host, live, busy boo
 			}
 		})
 	})
+}
+
+// hiddenConsentNotes：点「同意」之前写明这个插件会用隐藏信息（对局单独标记、不算进正常战绩），
+// 以及声明了 trust=save 的数据来源读数会压过画面。
+func hiddenConsentNotes(c *ui.Context, man *Manifest) {
+	if man.UsesHidden {
+		kit.Note(c, "这个插件会用画面上看不到的信息（比如存档、种子）。用了它的对局会单独标记，不算进正常战绩。")
+	}
+	for _, a := range man.Contributes.Advisors {
+		if a.Kind == "observation_source" && a.Trust == "save" {
+			kit.Note(c, "它提供的读数按「存档级」处理：和画面读到的不一样时，以插件为准。")
+			break
+		}
+	}
 }

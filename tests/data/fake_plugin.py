@@ -12,7 +12,8 @@ import os
 import sys
 import time
 
-# 参数：starts=<文件>（每次启动追加一行）、mode=<null|oob|hidden|sleep>、notes=<文件>（记通知）。
+# 参数：starts=<文件>（每次启动追加一行）、mode=<null|oob|hidden|sleep|init_error|noread>、notes=<文件>（记通知）。
+# init_error：initialize 回 JSON-RPC 错误；noread：回完 initialize 就不再读输入（测写满管道时的期限）。
 # 不用环境变量传：插件进程的环境只带允许列表里的系统变量。
 ARGS = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
 MODE = ARGS.get("mode", "")
@@ -25,7 +26,13 @@ for line in sys.stdin:
     method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
     result = None
     if method == "initialize":
+        if MODE == "init_error":
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -1, "message": "不行"}}), flush=True)
+            continue
         result = {"ok": True, "notify": ["exam.executed"]}
+        if MODE == "noread":
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": result}), flush=True)
+            time.sleep(60)
     elif method == "echo":
         result = params
     elif method == "env":

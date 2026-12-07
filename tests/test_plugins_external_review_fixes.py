@@ -140,3 +140,69 @@ def test_produce_gate_does_not_double_time_self_timing_plugins(tmp_path, monkeyp
     monkeypatch.setattr(plugin_gate, "call_with_timeout", boom)
     d, why = plugin_gate.produce_decide("STUDY", {}, 2, {}, context=dict, invalid=lambda *a: None)
     assert why is None and d is not None
+
+
+# ---- 12-07 PR #451 CodeRabbit 复核 ----
+
+
+def _proc(tmp_path: Path, *args: str) -> ExternalProcess:
+    return ExternalProcess("ext", dir=str(tmp_path), command=["${HIRO_PYTHON}", FAKE, *args], home=tmp_path)
+
+
+def test_initialize_error_kills_process_and_next_call_reinitializes(tmp_path):
+    """initialize 回 JSON-RPC 错误：进程要杀掉，不能留着让下次 call 跳过初始化直接发业务请求。"""
+    starts = tmp_path / "starts.txt"
+    p = _proc(tmp_path, "mode=init_error", f"starts={starts}")
+    try:
+        with pytest.raises(plugins_external.ExternalError):
+            p.call("echo", {"a": 1}, timeout=5)
+        assert not p.alive()
+        with pytest.raises(plugins_external.ExternalError):
+            p.call("echo", {"a": 1}, timeout=5)  # 第二次又重新起、重新初始化（又失败）
+        assert starts.read_text().count("start") == 2
+    finally:
+        p.close()
+
+
+def test_send_is_bounded_when_plugin_stops_reading(tmp_path):
+    """插件不读输入、管道写满：写也受这一步的期限约束，到期杀进程，调用方拿到超时去用内置。"""
+    p = _proc(tmp_path, "mode=noread")
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(plugins_external.ExternalTimeout):
+            p.call("echo", {"blob": "x" * (4 << 20)}, timeout=1.0)  # 4 MB 远大于管道缓冲
+        assert time.monotonic() - t0 < 8 and not p.alive()
+    finally:
+        p.close()
+
+
+def test_proxy_skips_modes_it_did_not_declare(tmp_path, monkeypatch):
+    """插件只声明了 hif：手改 strategy.json 用全局 exam 键时，初的考试也不问它，交回内置。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path))
+    e = {"id": "ext", "version": "1", "dir": str(tmp_path), "command": ["${HIRO_PYTHON}", FAKE],
+         "advisors": [{"kind": "exam_advisor", "modes": ["hif"]}], "source": "local"}  # fmt: skip
+    px = make_proxy("exam_advisor", e)
+    legal = [Action.play_card(0), Action.skip()]
+    try:
+        px.bind(mode="hajime", idol=None)
+        assert px.decide({}, None, None, legal) is None and not px.process.alive()  # 没起进程
+        px.bind(mode="hif", idol=None)
+        d = px.decide({}, None, None, legal)
+        assert isinstance(d, Decision) and d.action == legal[-1]
+    finally:
+        px.close()
+
+
+def test_proxy_timeout_follows_idol_override(tmp_path, monkeypatch):
+    """strategy.json 按偶像给插件写的超时，代理要认（原来只看全局）。"""
+    cfg = tmp_path / "s.json"
+    cfg.write_text(json.dumps({"version": 1, "timeouts": {"ext": 9}, "idols": {"shro": {"timeouts": {"ext": 0.5}}}}))
+    monkeypatch.setenv("HIRO_STRATEGY_FILE", str(cfg))
+    strategy.reset()
+    e = {"id": "ext", "version": "1", "dir": str(tmp_path), "command": ["${HIRO_PYTHON}", FAKE],
+         "advisors": [{"kind": "exam_advisor"}], "source": "local"}  # fmt: skip
+    px = make_proxy("exam_advisor", e)
+    px.bind(mode="hif", idol="shro")
+    assert px._timeout(30.0) == 0.5
+    px.bind(mode="hif", idol="fktn")
+    assert px._timeout(30.0) == 9

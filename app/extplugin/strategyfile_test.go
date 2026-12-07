@@ -147,7 +147,7 @@ func TestPluginTabDecisionToggles(t *testing.T) {
 		ui.Scroll(c).Fill().Padding(16, 20).Children(func() { p.Page(c, h, "installed") })
 	}, 1280, 2400)
 	tt.Frame()
-	for _, s := range []string{"考试出牌 · N.I.A", "考试出牌 · H.I.F", "育成 · H.I.F · 相談", "数据来源"} {
+	for _, s := range []string{"考试出牌 · N.I.A", "考试出牌 · H.I.F", "育成 · H.I.F · 相谈", "数据来源"} {
 		if !tt.HasText(s) {
 			t.Fatalf("没有开关 %q：%q", s, tt.Texts())
 		}
@@ -176,8 +176,8 @@ func TestPluginTabDecisionToggles(t *testing.T) {
 	}
 	// 卸载：问要不要一起去掉 strategy.json 里的设置
 	click(t, tt, "卸载")
-	if !hasPrefix(tt.Texts(), "「出牌」在 strategy.json 里接管着") {
-		t.Fatalf("卸载没问 strategy.json：%q", tt.Texts())
+	if !hasPrefix(tt.Texts(), "「出牌」接管着 ") {
+		t.Fatalf("卸载没问要不要去掉接管设置：%q", tt.Texts())
 	}
 	click(t, tt, "卸载并去掉设置")
 	if m.StrategyKeys("adv") != 0 {

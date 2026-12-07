@@ -24,14 +24,14 @@ type DecisionPoint struct {
 	Kind, Mode, Page string
 }
 
-// Label 是写给人看的名字（「育成 · H.I.F · 相談」）。
+// Label 是写给人看的名字（「育成 · H.I.F · 相谈」）。
 func (d DecisionPoint) Label() string {
 	s := labelOr(kindLabel, d.Kind)
 	if d.Mode != "" {
 		s += " · " + labelOr(modeLabel, d.Mode)
 	}
 	if d.Page != "" {
-		s += " · " + labelOr(pageLabel, d.Page)
+		s += " · " + pageName(d.Page)
 	}
 	return s
 }
@@ -78,7 +78,9 @@ func (m *Manager) readStrategy() (map[string]any, []byte, error) {
 		return nil, nil, fmt.Errorf("读不了 strategy.json：%w", err)
 	}
 	var d map[string]any
-	if err := json.Unmarshal(b, &d); err != nil || d == nil {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber() // 别的键里的大整数（options 里的预算、种子之类）原样写回，不变成 float64
+	if err := dec.Decode(&d); err != nil || d == nil {
 		return nil, b, fmt.Errorf("strategy.json 不是合法的 JSON 对象，开关先不能用（请先改好或删掉这个文件）")
 	}
 	return d, b, nil
@@ -100,19 +102,49 @@ func (d DecisionPoint) pages() []string {
 	return pluginRules.ProducePages
 }
 
-// ownerIn 是 d（strategy.json 的一层）里这个决策点归谁（没写为 ""）；数据来源返回 sources 里有没有 id。
+// builtinMark 是 strategy.json 里「这一层退回内置」的写法（hiro.strategy._id_or_builtin 认的值）。
+const builtinMark = "builtin"
+
+// effectiveExam / effectiveProduce 是全局层里这个模式（这一页）实际生效的值：按模式的键写了就用它（含 "builtin"），
+// 没写才回退到全局 exam / produce[页面]，和 hiro.strategy 的查找顺序一致。
+func effectiveExam(d map[string]any, mode string) string {
+	if s, ok := d["exam."+mode].(string); ok {
+		return s
+	}
+	s, _ := d["exam"].(string)
+	return s
+}
+
+func effectiveProduce(d map[string]any, mode, page string) string {
+	if pm, _ := d["produce."+mode].(map[string]any); pm != nil {
+		if s, ok := pm[page].(string); ok {
+			return s
+		}
+	}
+	pm, _ := d["produce"].(map[string]any)
+	s, _ := pm[page].(string)
+	return s
+}
+
+func pluginOwner(s string) string {
+	if s == builtinMark {
+		return ""
+	}
+	return s
+}
+
+// ownerIn 是 d（strategy.json 的全局层）里这个决策点实际归谁（没写、写 builtin 为 ""）；
+// 育成整模式开关要每一页都归同一个插件才算，有页面没写或归不同插件时为 ""（打开时照旧先问）。
 func ownerIn(d map[string]any, dp DecisionPoint) string {
 	switch dp.Kind {
 	case "exam_advisor":
-		s, _ := d["exam."+dp.Mode].(string)
-		return s
+		return pluginOwner(effectiveExam(d, dp.Mode))
 	case "produce_advisor":
-		pm, _ := d["produce."+dp.Mode].(map[string]any)
 		owner := ""
-		for _, p := range dp.pages() {
-			s, _ := pm[p].(string)
-			if s == "" || owner != "" && s != owner {
-				return s // 有页面没写、或不同页面归不同插件：不算整体归谁
+		for i, p := range dp.pages() {
+			s := pluginOwner(effectiveProduce(d, dp.Mode, p))
+			if s == "" || i > 0 && s != owner {
+				return ""
 			}
 			owner = s
 		}
@@ -121,18 +153,17 @@ func ownerIn(d map[string]any, dp DecisionPoint) string {
 	return ""
 }
 
-// otherOwner 是这个决策点里归别的插件（不是 id）的那一个：考试看 exam.<模式>，育成看这个开关对应的每一页
-// （整模式开关里只要有一页归别人就算）；没有为 ""。打开前用它决定要不要先问「现在由 X 接管」。
+// otherOwner 是这个决策点里实际归别的插件（不是 id）的那一个（含全局 exam / produce 回退）：育成整模式开关里
+// 只要有一页归别人就算；没有为 ""。打开前用它决定要不要先问「现在由 X 接管」。
 func otherOwner(d map[string]any, dp DecisionPoint, id string) string {
 	switch dp.Kind {
 	case "exam_advisor":
-		if s, _ := d["exam."+dp.Mode].(string); s != "" && s != id {
+		if s := pluginOwner(effectiveExam(d, dp.Mode)); s != "" && s != id {
 			return s
 		}
 	case "produce_advisor":
-		pm, _ := d["produce."+dp.Mode].(map[string]any)
 		for _, p := range dp.pages() {
-			if s, _ := pm[p].(string); s != "" && s != id {
+			if s := pluginOwner(effectiveProduce(d, dp.Mode, p)); s != "" && s != id {
 				return s
 			}
 		}
@@ -227,6 +258,9 @@ func (m *Manager) SetDecisionPoint(id, kind, mode, page string, on bool) error {
 		} else if s, _ := d[key].(string); s == id {
 			delete(d, key)
 		}
+		if !on && effectiveExam(d, mode) == id {
+			d[key] = builtinMark // 全局 exam 也写着它：只删模式键会回退到全局、照样由它接管，这一模式明确退回内置
+		}
 	case "produce_advisor":
 		key := "produce." + mode
 		pm, _ := d[key].(map[string]any)
@@ -238,6 +272,15 @@ func (m *Manager) SetDecisionPoint(id, kind, mode, page string, on bool) error {
 				pm[p] = id
 			} else if s, _ := pm[p].(string); s == id {
 				delete(pm, p)
+			}
+			if !on {
+				if g, _ := d["produce"].(map[string]any); g != nil {
+					if s, _ := g[p].(string); s == id {
+						if _, set := pm[p]; !set {
+							pm[p] = builtinMark // 全局 produce 这一页也归它：明确退回内置
+						}
+					}
+				}
 			}
 		}
 		if len(pm) == 0 {
