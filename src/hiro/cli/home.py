@@ -53,10 +53,7 @@ def write_pointer(home: Path) -> None:
 
 
 def clear_pointer() -> None:
-    try:
-        pointer_path().unlink()
-    except FileNotFoundError:
-        pass
+    pointer_path().unlink(missing_ok=True)
 
 
 def has_data(p: Path) -> bool:

@@ -383,3 +383,129 @@ def prune(home: Path, now: float | None = None) -> dict:
             total -= got
             freed += got
     return {"freed": freed}
+
+
+# ------------------------------------------------------------------ 换数据目录（设计稿 2026-12-07-data-dir-setting-design.md 2.2）
+
+MOVE_SUBDIR = "初星助手数据"  # 选的文件夹不是空的：放进它下面的这个子文件夹
+MOVE_SPARE = 200 * MB  # 目标盘复制完还要剩这么多
+
+
+def _tree_size(root: Path) -> tuple[int, int]:
+    files = size = 0
+    for p in root.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            files += 1
+            size += p.stat().st_size
+    return files, size
+
+
+def _inside(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _move_target(home: Path, picked: Path) -> Path:
+    """选的文件夹不存在或是空的：直接用；不是空的：用它下面的「初星助手数据」（也得是空的或不存在）。"""
+    from hiro.cli.home import has_data
+
+    picked = Path(picked)
+    if _inside(picked, home):
+        raise CliError("bad_target", "新位置在现在的数据目录里面", "换一个数据目录外面的文件夹", exit_code=2)
+    if not picked.exists() or (picked.is_dir() and not any(picked.iterdir())):
+        return picked
+    if not picked.is_dir():
+        raise CliError("bad_target", f"{picked} 不是文件夹", "选一个文件夹", exit_code=2)
+    if has_data(picked):
+        raise CliError(
+            "bad_target", f"{picked} 里已经有初星助手的数据", "换一个空文件夹，或者先把那份数据挪走", exit_code=2
+        )
+    sub = picked / MOVE_SUBDIR
+    if sub.exists() and (not sub.is_dir() or any(sub.iterdir())):
+        raise CliError("bad_target", f"{sub} 已经存在而且不是空的", "换一个空文件夹", exit_code=2)
+    return sub
+
+
+def _fix_venv_paths(dest: Path, old: Path) -> int:
+    """运行环境（src/.venv）是可编辑安装：site-packages 里的 .pth、direct_url.json 记着源码的绝对路径，换成新位置。返回改了几个文件。"""
+    venv = dest / "src" / ".venv"
+    if not venv.is_dir():
+        return 0
+    # file:// 网址先换（里面含着路径本身，先换路径会把网址换成没编码的中文 / 空格）
+    pairs = [(old.as_uri(), dest.as_uri()), (str(old), str(dest)), (old.as_posix(), dest.as_posix())]
+    changed = 0
+    for p in list(venv.rglob("*.pth")) + list(venv.rglob("direct_url.json")):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        new = text
+        for a, b in pairs:
+            new = new.replace(a, b)
+        if new != text:
+            p.write_text(new, encoding="utf-8")
+            changed += 1
+    return changed
+
+
+def _clear_dir(root: Path, keep: set[str]) -> None:
+    for p in root.iterdir():
+        if p.name in keep:
+            continue
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+
+
+def move_home(home: Path, picked: Path, *, write_pointer: bool, delete_old: bool) -> dict:
+    """把整个数据目录复制到新位置、逐个文件核对大小、改写运行环境里的源码路径；write_pointer 时记下新位置（下次启动用它），
+    delete_old 时删掉旧目录（旧目录是系统目录时留着 location.json）。任何一步失败：删掉复制了一半的新目录，旧目录和指向文件不动。
+    有任务在跑时不搬（数据库、截图还在写）。调用方负责先停掉后台服务、搬完重启。"""
+    from hiro.cli import home as home_mod
+
+    home = Path(home)
+    if any(j.running for j in _jobs(home)):
+        raise CliError("busy", "有任务在跑，不能换数据目录", "等任务结束（或停掉）再换", exit_code=2)
+    dest = _move_target(home, picked)
+    files, size = _tree_size(home)
+    probe = dest
+    while not probe.exists():
+        probe = probe.parent
+    free = shutil.disk_usage(probe).free
+    if free < size + MOVE_SPARE:
+        raise CliError(
+            "no_space",
+            f"新位置所在的盘只剩 {free / GB:.1f} GB，数据有 {size / GB:.1f} GB",
+            "换一个空间够的盘，或者先在存储空间里删些截图",
+            exit_code=2,
+        )
+    created = not dest.exists()
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(home, dest, symlinks=True, dirs_exist_ok=True, copy_function=shutil.copy2,
+                        ignore=shutil.ignore_patterns(home_mod.POINTER) if home == home_mod.system_dir() else None)  # fmt: skip
+        for p in home.rglob("*"):
+            if not p.is_file() or p.is_symlink() or (p.parent == home and p.name == home_mod.POINTER):
+                continue
+            q = dest / p.relative_to(home)
+            if not q.is_file() or q.stat().st_size != p.stat().st_size:
+                raise OSError(f"核对不上：{p.relative_to(home)}")
+        fixed = _fix_venv_paths(dest, home)
+    except (OSError, shutil.Error) as e:
+        if created:
+            shutil.rmtree(dest, ignore_errors=True)
+        else:
+            _clear_dir(dest, set())
+        raise CliError("move_failed", f"复制数据没成功：{e}", "旧的数据目录没动，可以换个位置再试") from None
+    if write_pointer:
+        home_mod.write_pointer(dest)
+    if delete_old:
+        _clear_dir(home, {home_mod.POINTER} if home == home_mod.system_dir() else set())
+        if home != home_mod.system_dir():
+            shutil.rmtree(home, ignore_errors=True)
+    return {"from": str(home), "to": str(dest), "files": files, "bytes": size, "venv_paths_fixed": fixed,
+            "pointer": write_pointer, "deleted_old": delete_old}  # fmt: skip
