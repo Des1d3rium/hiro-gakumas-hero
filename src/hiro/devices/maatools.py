@@ -209,8 +209,8 @@ FULLSCREEN_HINT = (
 def _game_windows() -> list[dict]:
     """学マス 主窗口的 {w, h, onscreen}（Quartz 窗口列表；拿不到返回 []）。"""
     try:
-        import Quartz
-        from AppKit import NSRunningApplication  # pyright: ignore[reportAttributeAccessIssue]  pyobjc 没有类型存根
+        import Quartz  # pyright: ignore[reportMissingImports]  pyobjc 只在 macOS 上有、没有类型存根（CI 是 Linux）
+        from AppKit import NSRunningApplication  # pyright: ignore[reportMissingImports, reportAttributeAccessIssue]  同上
 
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(GAME_BUNDLE)
         if not apps:
