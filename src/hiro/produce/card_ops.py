@@ -357,6 +357,14 @@ STAGE2_MAX_CANCELS = 2
 SETTLE_TRIES, SETTLE_STILL_PX = 3, 12  # 翻屏找到目标后最多再看几帧等列表停稳；两帧目标位置差不到这么多像素算停稳
 
 
+def twin_of(cards: list[dict], chosen: str | None, selected: int | None, tapped: int | None) -> dict | None:
+    """点了一格、详情栏说选中的是 chosen：同屏另一格（不是选中的 / 点的那格）卡图也认作 chosen，返回它（多半两格认反了）。"""
+    if not chosen:
+        return None
+    return next((c for c in cards if c.get("card_id") == chosen and c.get("center") and c.get("index") not in (selected, tapped)),
+                None)  # fmt: skip
+
+
 def _settle_target(area, target: dict, read_card_dialog) -> dict | None:
     """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到它就点，列表到底回弹，
     连着 3 次都选中了第一屏同位置的 落ち着きの基本、点キャンセル 绕回阶段 1，189 s 后看门狗停机）。
@@ -542,10 +550,31 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         if not layout["event"]:
             device.click(*CHANGE_CANCEL_TAP)
         return False
-    if chosen and (
-        chosen != target["card_id"]
-        or (target.get("upgrade") is not None and chosen_up is not None and chosen_up != target["upgrade"])
-    ):
+
+    want_id, want_up = target["card_id"], target.get("upgrade")
+
+    def _wrong(cid, up) -> bool:
+        return bool(cid) and (cid != want_id or (want_up is not None and up is not None and up != want_up))
+
+    if _wrong(chosen, chosen_up) and not target.get("guessed"):
+        # 12-08 Windows DMM H.I.F：同屏两张卡面一样的精神系卡（落ち着きの基本+ / 気合十分！）卡图认反了，点「要换的」那格
+        # 详情栏是另一张，连着 3 次绕回阶段 1、看门狗停机。同屏另一格被认成了详情栏这张时，多半就是认反的那格：改点它，
+        # 详情栏核对是要换的才往下换，不是照旧取消
+        twin = twin_of(picked.get("cards") or dialog["cards"], chosen, picked.get("selected"), target.get("index"))
+        if twin is not None:
+            device.click(*twin["center"])
+            _sleep(CHANGE_POLL)
+            again = read_card_dialog(device.screenshot(), area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            sel2 = again.get("selected_card") or {}
+            if again.get("agree") is False:
+                sel2 = again.get("detail") or {"card_id": "?"}
+            logger.info("换卡阶段 2：选中 %s 不是要换的，改点卡图认作 %s 的格子 %s，详情栏读到 %s", chosen, chosen, twin.get("index"),
+                        sel2.get("card_id"))  # fmt: skip
+            if sel2.get("card_id") and not _wrong(sel2.get("card_id"), sel2.get("upgrade")):
+                why = f"{why}；格子 {target.get('index')} 和 {twin.get('index')} 卡图认反了，改点 {twin.get('index')}"
+                target = {**target, "center": twin["center"], "index": twin.get("index")}
+                chosen, chosen_up = sel2.get("card_id"), sel2.get("upgrade")
+    if _wrong(chosen, chosen_up):
         logger.warning("换卡阶段 2：选中的是 %s（强化 %s），不是要换的 %s（强化 %s），点「キャンセル」", chosen, chosen_up, target["card_id"],
                        target.get("upgrade"))  # fmt: skip
         if (
