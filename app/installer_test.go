@@ -20,7 +20,7 @@ func TestInstallerAsksToKeepData(t *testing.T) {
 	for _, want := range []string{
 		"!macro customUnInstall",
 		`IfFileExists "$INSTDIR\data\*.*"`,
-		"/SD IDYES",                 // 静默卸载（/S）缺省保留
+		"/SD IDYES",                // 静默卸载（/S）缺省保留
 		`StrCpy $R0 "$INSTDIR-数据"`, // 挪到安装目录旁边
 		`Rename "$INSTDIR\data" "$R0"`,
 		`$APPDATA\hiro-console\location.json`, // 指向文件：重装后接着用
