@@ -233,7 +233,13 @@ class ScrcpyDevice:
     @staticmethod
     def _subprocess(argv: list[str], timeout: float) -> tuple[int, bytes, bytes]:
         try:
-            p = subprocess.run(argv, capture_output=True, timeout=timeout, check=False)
+            p = subprocess.run(
+                argv,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         except FileNotFoundError as exc:
             raise DeviceUnavailable(f"找不到 adb：{argv[0]}（装 platform-tools，或设 HIRO_ADB_PATH）") from exc
         except subprocess.TimeoutExpired as exc:

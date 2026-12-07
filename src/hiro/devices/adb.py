@@ -67,7 +67,13 @@ class AdbDevice:
     @staticmethod
     def _subprocess(argv, timeout):
         try:
-            p = subprocess.run(argv, capture_output=True, timeout=timeout, check=False)
+            p = subprocess.run(
+                argv,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         except FileNotFoundError as e:
             raise DeviceUnavailable(f"找不到 adb：{argv[0]}（装 platform-tools，或设 HIRO_ADB_PATH）") from e
         except subprocess.TimeoutExpired as e:
