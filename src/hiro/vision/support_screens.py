@@ -40,6 +40,9 @@ ATTR_HUE = (
     ("Da", 90, 120),
     ("Vo", 150, 180),
 )  # 实测 Vi 19–20、Da 104、Vo 165；绿色叶子 = 体力（支援）
+# 没读到标记时抹掉右上角的兜底：还要领先第二名这么多（全量帧里错位的半张卡被配成偏白的 1-0011，领先只有 0.03–0.04；
+# 真的带标记的卡 2-0007 领先 0.108、3-0017 领先 0.289）
+BADGE_FALLBACK_MARGIN = 0.08
 BADGE_BLANK = (0.55, 0.4)  # 列表页卡片右上「編成中」标记：插画上半宽 55% 以右、高 40% 以上不比（N258 实测 0.51 → 0.94）
 TYPE_ATTR = {
     "SupportCardType_Vocal": "Vo",
@@ -128,13 +131,27 @@ def _attr_icon(img: MatLike, x: int, y: int) -> str | None:
     return next((a for a, lo, hi in ATTR_HUE if lo <= hue <= hi), None)
 
 
-def read_tile(img: MatLike, x: int, y: int, w: int = TILE_W, anchored: bool = False, badge: bool = False) -> dict:
+def read_tile(
+    img: MatLike,
+    x: int,
+    y: int,
+    w: int = TILE_W,
+    anchored: bool = False,
+    badge: bool = False,
+    badge_fallback: bool = False,
+) -> dict:
     """一张支援卡卡片（左上角大致位置）→ {support_card_id, name, type, attr, rarity, level, breaks, attr_icon, score, margin, rect, center}。
     attr 以素材库类型为准（attr_icon 是右下圆标的颜色，作核对）；素材库认不出（分数 < 0.7）时 support_card_id / name 为 None。"""
     from hiro.vision.support import MIN_SCORE, _library
 
     _, _, index = _library()
     score, margin, key, (cx, cy) = _match(img, x, y, w, BADGE_BLANK if badge else None)
+    if badge_fallback and not badge and score < MIN_SCORE:
+        # N272（12-07 Windows 账号 1）：「編成中」标记靠 OCR 找，这一帧没读到时带标记的卡退回 0.5 左右认不出（2-0007 一次 158、一次 157 张）。
+        # 没过线就不管 OCR，抹掉右上角再比一次；过线才用（列表页才开，素材库门槛不变）
+        got = _match(img, x, y, w, BADGE_BLANK)
+        if got[0] >= MIN_SCORE and got[1] >= BADGE_FALLBACK_MARGIN:
+            score, margin, key, (cx, cy) = got
     if anchored:
         cx, cy = (
             x,
@@ -378,7 +395,8 @@ def support_list_cards(img: MatLike, texts=None) -> list[dict]:
                     "level": _level(img, x, y, one), "breaks": _breaks(img, x, y, one), "attr_icon": _attr_icon(img, x, y),
                     "score": None, "margin": None, "rect": [x, y, TILE_W, 118], "center": [x + TILE_W // 2, y + 59]}  # fmt: skip
         else:
-            tile = read_tile(img, x, y, anchored=True, badge=badge)
+            # 兜底只给按圆标找到的格（那里一定有卡）：按行补建的格可能是列表末尾的空格，抹掉右上角后会误配上别的卡（N272 全量帧）
+            tile = read_tile(img, x, y, anchored=True, badge=badge, badge_fallback=not filled)
         ty = tile["rect"][1]
         covered = col in LIST_COVER_TOP and ty + COVER_DY > LIST_COVER_TOP[col]
         if covered:
