@@ -110,6 +110,7 @@ def _list_fixture(monkeypatch, views, *, pages=1, max_screens=40):
         info = meta(img)
         return {**info, "cards": cards(img)} if info else None
 
+    monkeypatch.setattr(ss, "support_list_texts", lambda img: [])  # 替身不读文字：别跑真实 OCR（CodeRabbit #440）
     monkeypatch.setattr(ss, "support_list_meta", meta)
     monkeypatch.setattr(ss, "support_list_cards", cards)
     monkeypatch.setattr(ss, "read_support_list", read)
