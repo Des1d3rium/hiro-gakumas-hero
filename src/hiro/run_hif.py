@@ -161,6 +161,10 @@ def main():
     try:
         return play.run(args, session)
     finally:
+        try:
+            session.flush()  # N266：最終結算页等还在缓冲里的观察补写进 trace（报告取结算分）
+        except Exception as e:  # noqa: BLE001 补写失败不能挡住关 trace、写报告
+            logger.warning("结束前补写观察失败：%s", e)
         trace.close()
         _write_report(trace, name)
 
