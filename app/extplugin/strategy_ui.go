@@ -46,8 +46,8 @@ func (m *Manager) decisionToggles(c *ui.Context, h plugin.Host, man *Manifest, l
 		c.Key("dp-" + id + "-" + dp.Kind + "-" + dp.Mode + "-" + dp.Page)
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 			ui.Checkbox(c, &val, dp.Label()).Disabled(off)
-			if !on && owner != "" && dp.Kind != "observation_source" {
-				ui.Text(c, "现由「"+owner+"」接管").FontSize(kit.FTag).TextColor(kit.Ink3)
+			if other := otherOwner(d, dp, id); !on && other != "" {
+				ui.Text(c, "现由「"+other+"」接管").FontSize(kit.FTag).TextColor(kit.Ink3)
 			}
 			if d != nil && idolOverrideIn(d, dp) {
 				ui.Text(c, "部分偶像另有设置").FontSize(kit.FTag).TextColor(kit.Ink3)
@@ -56,8 +56,8 @@ func (m *Manager) decisionToggles(c *ui.Context, h plugin.Host, man *Manifest, l
 		if val == on || off {
 			continue
 		}
-		if val && owner != "" && owner != id && dp.Kind != "observation_source" {
-			m.tab.confirm = &toggleConfirm{id: id, owner: owner, dp: dp}
+		if other := otherOwner(d, dp, id); val && other != "" {
+			m.tab.confirm = &toggleConfirm{id: id, owner: other, dp: dp}
 			continue
 		}
 		if err := m.SetDecisionPoint(id, dp.Kind, dp.Mode, dp.Page, val); err != nil {

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,10 @@ _DROP = object()
 
 
 def jsonable(x: Any) -> Any:
-    """转成 JSON 能表示的样子：契约 / 有 to_dict 的用它，dataclass 展开，dict / list 递归；转不了的值丢掉（字典里那一项不传）。"""
+    """转成 JSON 能表示的样子：契约 / 有 to_dict 的用它，dataclass 展开，dict / list 递归。转不了的：字典里那一项不传，
+    列表里放 None 占位（不改下标）；NaN / inf 写成 None。"""
+    if isinstance(x, float) and not math.isfinite(x):
+        return None  # NaN / inf：严格的 JSON 解析器（Go / JS）读不了
     if x is None or isinstance(x, (bool, int, float, str)):
         return x
     if hasattr(x, "to_dict") and callable(x.to_dict):
@@ -46,7 +50,9 @@ def jsonable(x: Any) -> Any:
                 out[str(k)] = j
         return out
     if isinstance(x, (list, tuple, set, frozenset)):
-        return [j for j in (jsonable(v) for v in x) if j is not _DROP]
+        return [
+            None if j is _DROP else j for j in (jsonable(v) for v in x)
+        ]  # 占位不丢：下标（exam.decide 的 pick）不能错位
     if isinstance(x, enum.Enum):
         return jsonable(x.value)
     return _DROP
@@ -67,7 +73,9 @@ class _ExternalProxy:
     """三种代理共用：id、版本、来源、声明；进程懒启动。"""
 
     origin = "external"
-    enforces_timeout = True  # 按 strategy.json timeouts 自己限时、超时杀进程（GuardedAdvisor 不再另起线程计时）
+    enforces_timeout = (
+        True  # 按 strategy.json timeouts 自己限时、超时杀进程（考试 / 育成 / 数据来源的调用方不再另起线程计时）
+    )
 
     def __init__(self, entry: dict[str, Any], decl: dict[str, Any]) -> None:
         self.id: str = entry["id"]
@@ -79,7 +87,7 @@ class _ExternalProxy:
         pages = decl.get("pages")
         self.pages: frozenset[str] | None = frozenset(pages) if pages else None
         self.modes: frozenset[str] | None = frozenset(decl["modes"]) if decl.get("modes") else None
-        home = Path(os.environ.get("HIRO_HOME") or entry.get("dir") or ".")
+        home = Path(entry.get("_home") or os.environ.get("HIRO_HOME") or entry.get("dir") or ".")
         self.process = ExternalProcess(
             self.id,
             dir=entry.get("dir") or ".",
@@ -139,6 +147,7 @@ class ExamProxy(_ExternalProxy):
         self._last: tuple[list[Any], int, set[str]] | None = None  # (legal, pick, hidden 字段名)：等 executed
 
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
+        self.process.reset_budget()  # 每场考试重新给两次启动机会
         self._call("exam.round_start", {"round_no": round_no, "context": _clean(context)}, EXAM_TIMEOUT_S)
 
     def decide(self, state: Any, memory: Any, previews: Any, legal: list[Any]) -> Any:
@@ -185,9 +194,13 @@ class ProduceProxy(_ExternalProxy):
 
     def __init__(self, entry: dict[str, Any], decl: dict[str, Any]) -> None:
         super().__init__(entry, decl)
-        self.pages = self.pages or frozenset()
+        if self.pages is None:  # 不写 pages = 这个模式的全部育成页面（和初星助手的整模式开关一致）
+            from hiro.strategy import PRODUCE_PAGES
+
+            self.pages = frozenset(PRODUCE_PAGES)
 
     def begin(self, context: dict[str, Any]) -> None:
+        self.process.reset_budget()
         self._call("produce.begin", {"context": _clean(context)}, PRODUCE_TIMEOUT_S)
 
     def decide(self, page: str, state: Any, *, n_options: int | None, kw: dict[str, Any]) -> Any:
@@ -219,6 +232,7 @@ class SourceProxy(_ExternalProxy):
         self.trust: str = str(decl.get("trust") or "screen")
 
     def start(self, context: dict[str, Any]) -> None:
+        self.process.reset_budget()
         self._call("source.start", {"context": _clean(context)}, PRODUCE_TIMEOUT_S)
 
     def read(self, page: str, frame_t: float, state: Any) -> Any:

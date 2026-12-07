@@ -121,6 +121,25 @@ func ownerIn(d map[string]any, dp DecisionPoint) string {
 	return ""
 }
 
+// otherOwner 是这个决策点里归别的插件（不是 id）的那一个：考试看 exam.<模式>，育成看这个开关对应的每一页
+// （整模式开关里只要有一页归别人就算）；没有为 ""。打开前用它决定要不要先问「现在由 X 接管」。
+func otherOwner(d map[string]any, dp DecisionPoint, id string) string {
+	switch dp.Kind {
+	case "exam_advisor":
+		if s, _ := d["exam."+dp.Mode].(string); s != "" && s != id {
+			return s
+		}
+	case "produce_advisor":
+		pm, _ := d["produce."+dp.Mode].(map[string]any)
+		for _, p := range dp.pages() {
+			if s, _ := pm[p].(string); s != "" && s != id {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
 // DecisionOwner 是这个决策点现在在 strategy.json 里归哪个插件（全局层；没写为 ""）。
 func (m *Manager) DecisionOwner(kind, mode, page string) (string, error) {
 	d, _, err := m.readStrategy()

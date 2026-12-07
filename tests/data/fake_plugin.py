@@ -30,6 +30,12 @@ for line in sys.stdin:
         result = params
     elif method == "env":
         result = sorted(os.environ)
+    elif method == "spawn":  # 起一个睡着的子进程，回它的 pid（测超时连子进程一起杀）
+        import subprocess
+
+        result = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]).pid
+    elif method == "pgid":
+        result = os.getpgid(0) if hasattr(os, "getpgid") else None
     elif method == "sleep":
         time.sleep(float(params.get("s", 5)))
         result = "woke"

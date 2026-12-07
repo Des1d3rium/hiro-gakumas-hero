@@ -61,12 +61,26 @@ type MarketManifest struct {
 	Category    string   `json:"category,omitempty"`
 	UsesHidden  bool     `json:"uses_hidden,omitempty"`
 	Acts        []string `json:"acts,omitempty"`
+	Command     []string `json:"command,omitempty"`
 	Requires    struct {
 		Hiro string `json:"hiro,omitempty"`
 	} `json:"requires"`
 	Contributes struct {
-		Advisors []AdvisorDecl `json:"advisors,omitempty"`
+		Advisors []AdvisorDecl     `json:"advisors,omitempty"`
+		Tools    []json.RawMessage `json:"tools,omitempty"`
+		Context  bool              `json:"context,omitempty"`
+		Panels   []Panel           `json:"panels,omitempty"`
 	} `json:"contributes"`
+}
+
+// asManifest 把目录里的权限摘要拼成一份 Manifest（只用来比权限：acts、AI 工具、上下文、启动命令、网页面板、接管、隐藏信息）
+func (mm MarketManifest) asManifest() *Manifest {
+	m := &Manifest{ID: mm.ID, Name: mm.Name, Version: mm.Version, Command: mm.Command, Acts: mm.Acts, UsesHidden: mm.UsesHidden}
+	m.Contributes.Tools = make([]Tool, len(mm.Contributes.Tools))
+	m.Contributes.Context = mm.Contributes.Context
+	m.Contributes.Panels = mm.Contributes.Panels
+	m.Contributes.Advisors = mm.Contributes.Advisors
+	return m
 }
 
 // MarketEntry 是市场目录里的一项（服务器 server/plugins_public.go 的 catalogEntry）。

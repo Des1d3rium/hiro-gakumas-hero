@@ -35,4 +35,4 @@ jobs:
           [ -f plugin/README.md ] && readme_args=(-F "readme=<plugin/README.md")
           curl --fail-with-body -sS -X POST "https://gakumas.wiki/api/plugins/$id/versions" \
             -H "Authorization: Bearer $TOKEN" \
-            -F "package=@dist/plugin.zip" -F "notes=$notes" "${readme_args[@]}"
+            -F "package=@dist/plugin.zip" --form-string "notes=$notes" "${readme_args[@]}"

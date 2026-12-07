@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import os
@@ -22,6 +23,8 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +72,34 @@ def plugin_env(id: str, home: Path, role: str) -> dict[str, str]:
     return env
 
 
+_LIVE: weakref.WeakSet[ExternalProcess] = weakref.WeakSet()  # 起过进程的，退出时一起关（close_all）
+
+
+def close_all() -> None:
+    """关掉这个 hiro 进程起过的所有插件进程（进程退出时 atexit 调；插件不会变成孤儿）。"""
+    for p in list(_LIVE):
+        with contextlib.suppress(Exception):
+            p.close()
+
+
+atexit.register(close_all)
+
+
+def _descendants(pid: int) -> list[int]:
+    """pid 的子孙进程（POSIX，pgrep -P 一层层找；找不到 pgrep 就只有空表）。"""
+    out, todo = [], [pid]
+    while todo:
+        cur = todo.pop()
+        try:
+            r = subprocess.run(["pgrep", "-P", str(cur)], capture_output=True, text=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        kids = [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+        out += kids
+        todo += kids
+    return out
+
+
 class ExternalProcess:
     """一个外部插件进程（懒启动、线程安全地一问一答）。"""
 
@@ -97,6 +128,11 @@ class ExternalProcess:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._next = 0
         self._lock = threading.Lock()
+        _LIVE.add(self)
+
+    def reset_budget(self) -> None:
+        """新的一段对局（考试一场开始、育成开始、数据来源开始）：重新给 MAX_STARTS 次启动机会。"""
+        self.starts = 0
 
     # ---- 进程 ----
 
@@ -116,8 +152,7 @@ class ExternalProcess:
         kw: dict[str, Any] = {}
         if sys.platform == "win32":
             kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
-        else:
-            kw["start_new_session"] = True  # 自己一个进程组：超时连子进程一起杀
+        # POSIX 上不另开会话：插件留在任务的进程组里，服务停任务（killpg）时一起带走；超时只杀插件和它的子孙（_kill）
         try:
             self._proc = subprocess.Popen(
                 self.argv,
@@ -160,12 +195,16 @@ class ExternalProcess:
         p, self._proc = self._proc, None
         if p is None or p.poll() is not None:
             return
-        try:
-            if sys.platform == "win32":
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, check=False)
-            else:
-                os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
+        if sys.platform == "win32":
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # taskkill 偶尔卡住：别让持锁的调用跟着卡
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, check=False, timeout=10
+                )
+        else:
+            for pid in reversed(_descendants(p.pid)):  # 先杀子孙再杀插件，免得子孙被过继给 init 后找不到
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
             p.kill()
         with contextlib.suppress(subprocess.TimeoutExpired):
             p.wait(timeout=5)
@@ -259,13 +298,28 @@ def advisors_path(home: Path | str) -> Path:
     return Path(home) / "plugins" / "advisors.json"
 
 
+_home_override: Path | None = None
+
+
+@contextlib.contextmanager
+def use_home(home: Path | str) -> Iterator[None]:
+    """这段代码里按 home 找 advisors.json（服务进程用缺省数据目录、没设 HIRO_HOME 时：开局检查、plugins list、doctor）。"""
+    global _home_override
+    old, _home_override = _home_override, Path(home)
+    try:
+        yield
+    finally:
+        _home_override = old
+
+
 def external_plugins(home: Path | str | None = None) -> list[dict[str, Any]]:
-    """advisors.json 里的插件（读不到 / 读不懂 = 没有）。home 不给时只在设了 HIRO_HOME 时读（测试、命令行不碰默认目录）。"""
+    """advisors.json 里的插件（读不到 / 读不懂 = 没有）。home 不给时按 HIRO_HOME，再按 use_home 指明的目录；
+    都没有就不读（测试、没指明目录的命令行不碰缺省数据目录）。每项加 _home（插件进程的 HIRO_HOME）。"""
     if home is None:
         env = os.environ.get("HIRO_HOME")
-        if not env:
+        home = env or _home_override
+        if home is None:
             return []
-        home = env
     try:
         data = json.loads(advisors_path(home).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -273,7 +327,7 @@ def external_plugins(home: Path | str | None = None) -> list[dict[str, Any]]:
     out = []
     for e in data.get("plugins") or [] if isinstance(data, dict) else []:
         if isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("command"), list) and e["command"]:
-            out.append(e)
+            out.append({**e, "_home": str(home)})
     return out
 
 

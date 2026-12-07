@@ -326,7 +326,7 @@ jobs:
 2. 上传版本：网页上传 `plugin.zip`（根上是 `plugin.json`，最大 50 MB），可以附更新说明和 README；或者在「我的」页（`/me`）建一个令牌，命令行上传：
    ```bash
    curl -X POST https://gakumas.wiki/api/plugins/<id>/versions -H "Authorization: Bearer $TOKEN" \
-     -F package=@plugin.zip -F "notes=这一版改了什么" -F "readme=<README.md"
+     -F package=@plugin.zip --form-string "notes=这一版改了什么" -F "readme=<README.md"
    ```
    推标签自动上传的工作流见 [examples/advisor-plugin/release.yml](../examples/advisor-plugin/release.yml)。
 3. 审核：新版本进待审队列，管理员看过包里的代码和权限变化（新增的接管、开始用隐藏信息）才上架；没审过的版本不进目录、不能下载。

@@ -501,27 +501,28 @@ func httpsImage(raw string) (ui.ImageSource, error) {
 
 // permLines 是要申请的权限（目录里的摘要；装上的再补上本机清单里的 AI 工具、上下文、命令、网页面板）。
 func permLines(e tabEntry, installed *Manifest) []string {
-	var out []string
-	mf := e.Manifest
-	if len(mf.Acts) > 0 {
-		out = append(out, "游戏操作："+strings.Join(mf.Acts, "、"))
+	man := e.Manifest.asManifest() // 没装时按目录里的摘要，装了按本机清单（更准）
+	if installed != nil {
+		man = installed
 	}
-	if mf.UsesHidden {
+	var out []string
+	if len(man.Acts) > 0 {
+		out = append(out, "游戏操作："+strings.Join(man.Acts, "、"))
+	}
+	if man.UsesHidden {
 		out = append(out, "使用隐藏信息（用了的对局单独标记、不算进正常战绩）")
 	}
-	if installed != nil {
-		if n := len(installed.Contributes.Tools); n > 0 {
-			out = append(out, fmt.Sprintf("AI 工具 %d 个", n))
-		}
-		if installed.Contributes.Context {
-			out = append(out, "对话上下文")
-		}
-		if len(installed.Command) > 0 {
-			out = append(out, "运行命令："+strings.Join(installed.Command, " "))
-		}
-		if web := installed.webPanels(); len(web) > 0 {
-			out = append(out, "网页面板："+strings.Join(web, "、"))
-		}
+	if n := len(man.Contributes.Tools); n > 0 {
+		out = append(out, fmt.Sprintf("AI 工具 %d 个", n))
+	}
+	if man.Contributes.Context {
+		out = append(out, "对话上下文")
+	}
+	if len(man.Command) > 0 {
+		out = append(out, "运行命令："+strings.Join(man.Command, " "))
+	}
+	if web := man.webPanels(); len(web) > 0 {
+		out = append(out, "网页面板："+strings.Join(web, "、"))
 	}
 	return out
 }

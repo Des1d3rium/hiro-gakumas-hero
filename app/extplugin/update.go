@@ -354,32 +354,8 @@ func (f fetcher) check(ctx context.Context, src Source, cur *Manifest, ap *Appro
 	if err := checkRequire(next.Requires.Hiro, appVersion); err != nil {
 		u.Blocked = err.Error()
 	}
-	// 权限变化和同意过的比；没同意过就和装着的清单比
-	base := approvalFor(cur)
-	if ap != nil {
-		base = *ap
-	}
-	for _, a := range next.Acts {
-		if !slices.Contains(base.Acts, a) {
-			u.AddActs = append(u.AddActs, a)
-		}
-	}
-	for _, a := range base.Acts {
-		if !slices.Contains(next.Acts, a) {
-			u.DropActs = append(u.DropActs, a)
-		}
-	}
-	u.NewTools = len(next.Contributes.Tools) > 0 && !base.Tools
-	u.NewContext = next.Contributes.Context && !base.Context
 	_, platform, _ := f.pickPackage(rel)
-	if !base.legacy() {
-		// 按平台的包里 command 和单独那份可以不同，下载前看不出来，等更新时按包里的比
-		u.NewCommand = !platform && !slices.Equal(base.Command, next.Command)
-		u.NewWeb = !slices.Equal(base.Web, next.webPanels())
-	}
-	u.Advisors = advisorChanges(base, next.Contributes.Advisors, next.UsesHidden)
-	// 没同意过的插件本来就要同意，不算「权限有变化」
-	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0 || u.NewTools || u.NewContext || u.NewCommand || u.NewWeb || len(u.Advisors) > 0)
+	diffPerms(&u, cur, ap, next, !platform) // 按平台的包里 command 和单独那份可以不同，下载前看不出来，等更新时按包里的比
 	return u, true, nil
 }
 
@@ -768,4 +744,32 @@ func renameDir(from, to string) error {
 		err = osRename(from, to)
 	}
 	return err
+}
+
+// diffPerms 把 next 要的权限和同意过的（没同意过就和装着的清单 cur）比，填进 u：新增 / 去掉的游戏操作、新开的 AI 工具 /
+// 对话上下文、换了启动命令（compareCommand 时）/ 网页面板、新增的接管和隐藏信息；同意过且有变化时 Reapprove。
+func diffPerms(u *UpdateInfo, cur *Manifest, ap *Approval, next *Manifest, compareCommand bool) {
+	base := approvalFor(cur)
+	if ap != nil {
+		base = *ap
+	}
+	for _, a := range next.Acts {
+		if !slices.Contains(base.Acts, a) {
+			u.AddActs = append(u.AddActs, a)
+		}
+	}
+	for _, a := range base.Acts {
+		if !slices.Contains(next.Acts, a) {
+			u.DropActs = append(u.DropActs, a)
+		}
+	}
+	u.NewTools = len(next.Contributes.Tools) > 0 && !base.Tools
+	u.NewContext = next.Contributes.Context && !base.Context
+	if !base.legacy() {
+		u.NewCommand = compareCommand && !slices.Equal(base.Command, next.Command)
+		u.NewWeb = !slices.Equal(base.Web, next.webPanels())
+	}
+	u.Advisors = advisorChanges(base, next.Contributes.Advisors, next.UsesHidden)
+	// 没同意过的插件本来就要同意，不算「权限有变化」
+	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0 || u.NewTools || u.NewContext || u.NewCommand || u.NewWeb || len(u.Advisors) > 0)
 }

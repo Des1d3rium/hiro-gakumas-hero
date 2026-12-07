@@ -132,7 +132,7 @@ func expandCommand(command []string, home string) []string {
 // pluginEnv 是插件进程的环境：只带起程序要的系统变量和 HIRO_HOME / HIRO_PLUGIN_ID / HIRO_PLUGIN_DATA；模型 Key 之类一概不带。
 // HIRO_PLUGIN_DATA（HIRO_HOME/plugin-data/<id>）是插件放自己数据的地方，更新、回退都不动。
 func pluginEnv(home, id string) []string {
-	env := []string{"HIRO_HOME=" + home, "HIRO_PLUGIN_ID=" + id, "HIRO_PLUGIN_DATA=" + dataDir(home, id), "PYTHONUTF8=1"}
+	env := []string{"HIRO_HOME=" + home, "HIRO_PLUGIN_ID=" + id, "HIRO_PLUGIN_DATA=" + dataDir(home, id), "HIRO_PLUGIN_ROLE=ui", "PYTHONUTF8=1"}
 	for _, k := range []string{"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "EXTPLUGIN_FAKE",
 		"SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
 		if v, ok := os.LookupEnv(k); ok {
