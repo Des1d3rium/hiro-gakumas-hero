@@ -1004,9 +1004,10 @@ def test_read_selected_catches_picker_closed_even_when_reusing_frame():
 
 
 @pytest.mark.fixtures
-def test_to_top_reaches_top_of_a_long_list():
+def test_to_top_reaches_top_of_a_long_list(monkeypatch):
     """#454：980 份回忆约 327 行。原来滑回顶部最多 80 次 × 3 行 = 240 行，从列表底部往回滑到不了顶，
     扫描却从中间开始读、照样记 complete。现在滑到顶（画面不动）为止。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     lst = ScrollList(copies=30)  # 360 行 ≈ 1080 份
     lst.offset = lst.max_offset
     mp.to_top(ListPicker(lst))
@@ -1016,6 +1017,7 @@ def test_to_top_reaches_top_of_a_long_list():
 @pytest.mark.fixtures
 def test_scan_not_complete_when_top_not_reached(tmp_path, monkeypatch):
     """滑满上限还没到顶（列表一直在动）：不能当成从头读完，complete=False、写明原因。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     monkeypatch.setattr(mp, "TOP_MAX_SWIPES", 3)
     lst = ScrollList(copies=3)
     lst.offset = lst.max_offset
@@ -1026,6 +1028,7 @@ def test_scan_not_complete_when_top_not_reached(tmp_path, monkeypatch):
 @pytest.mark.fixtures
 def test_page_progress_names_the_slice(tmp_path, monkeypatch, caplog):
     """#454：按片扫描时，每页的进度行（驾驶舱显示的就是最新一行）写第几片、这片已读几张，片与片之间不像出错重来。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
     caplog.set_level("INFO", logger=mp.logger.name)
     mp.scan(ListPicker(ScrollList()), tmp_path / "inv.json", label="第 3 / 12 片（ロジック · 初）")
@@ -1089,6 +1092,7 @@ def test_resume_stops_when_overlap_row_changed(tmp_path, monkeypatch):
 @pytest.mark.fixtures
 def test_scan_reports_each_page(tmp_path, monkeypatch):
     """on_page：每页存盘后交出目前读到的（任务被停时，正在读的这一片也能入库、下次接着读）。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
     pages = []
     lst = ScrollList()
@@ -1099,6 +1103,7 @@ def test_scan_reports_each_page(tmp_path, monkeypatch):
 @pytest.mark.fixtures
 def test_scan_says_why_when_page_limit_hit(tmp_path, monkeypatch):
     """翻满 max_pages 还没到底：原来不写原因、悄悄 complete=False（看着像扫一半自己退出），现在写明。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
     inv = mp.scan(ListPicker(ScrollList(copies=3)), tmp_path / "inv.json", max_pages=2)
     assert not inv["complete"] and "2 页" in (inv.get("aborted") or "")
