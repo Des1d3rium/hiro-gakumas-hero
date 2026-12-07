@@ -28,12 +28,16 @@ type Approval struct {
 	// 程序启动第一次载入时按当时的清单补上，不额外弹同意（插件更新设计 §6 第 5 步）；之后的载入不补。
 	Command []string `json:"command,omitempty"`
 	Web     []string `json:"web,omitempty"`
+	// Advisors / UsesHidden 是同意过的接管范围和隐藏信息（设计稿第 6 节）；老记录没有，等于没同意过接管。
+	Advisors   []AdvisorDecl `json:"advisors,omitempty"`
+	UsesHidden bool          `json:"uses_hidden,omitempty"`
 }
 
 // approvalFor 是按清单现在要的写一份同意。
 func approvalFor(m *Manifest) Approval {
 	return Approval{Version: m.Version, Acts: append([]string{}, m.Acts...), Tools: len(m.Contributes.Tools) > 0,
-		Context: m.Contributes.Context, Command: append([]string{}, m.Command...), Web: m.webPanels()}
+		Context: m.Contributes.Context, Command: append([]string{}, m.Command...), Web: m.webPanels(),
+		Advisors: append([]AdvisorDecl(nil), m.Contributes.Advisors...), UsesHidden: m.UsesHidden}
 }
 
 // legacy 是没记启动命令的老同意记录。
@@ -60,7 +64,10 @@ func (a Approval) coversGrants(m *Manifest) bool {
 	if m.Contributes.Context && !a.Context {
 		return false
 	}
-	return true
+	if m.UsesHidden && !a.UsesHidden {
+		return false
+	}
+	return advisorsCovered(a.Advisors, m.Contributes.Advisors)
 }
 
 // screen 是一个面板页或一张卡上插件画的东西。

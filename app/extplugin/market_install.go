@@ -169,7 +169,7 @@ func (m *Manager) prepareMarketInstall(ctx context.Context, id string) (*prepare
 }
 
 // marketUpdate 按市场目录看 cur 有没有新版本（ok=false：没有、跳过了、目录里没有它）。
-// 目录里的清单只是摘要：这里只比游戏操作（acts）；AI 工具、启动命令、网页面板的变化更新时按包里的清单核，
+// 目录里的清单只是摘要：这里只比游戏操作（acts）、接管、隐藏信息；AI 工具、启动命令、网页面板的变化更新时按包里的清单核，
 // 同意范围盖不住就停用等重新同意。
 func (m *Manager) marketUpdate(src Source, cur *Manifest, ap *Approval, appVersion string) (UpdateInfo, bool) {
 	e, err := m.marketEntry(cur.ID)
@@ -200,7 +200,8 @@ func (m *Manager) marketUpdate(src Source, cur *Manifest, ap *Approval, appVersi
 			u.DropActs = append(u.DropActs, a)
 		}
 	}
-	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0)
+	u.Advisors = advisorChanges(base, e.Manifest.Contributes.Advisors, e.Manifest.UsesHidden)
+	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0 || len(u.Advisors) > 0)
 	return u, true
 }
 

@@ -525,26 +525,15 @@ func permLines(e tabEntry, installed *Manifest) []string {
 	return out
 }
 
-// advisorLines 是能接管的决策点：「考试出牌 · H.I.F」。
+// advisorLines 是能接管的决策点：「考试出牌 · H.I.F / N.I.A」。
 func advisorLines(e tabEntry) []string {
 	var out []string
 	for _, a := range e.Manifest.Contributes.Advisors {
-		kind := kindLabel[a.Kind]
-		if kind == "" {
-			kind = a.Kind
+		line := advisorText(a)
+		if a.Trust != "" {
+			line += "（读数当真值、压过画面：" + a.Trust + "）"
 		}
-		if len(a.Modes) == 0 {
-			out = append(out, kind+" · 全部模式")
-		}
-		for _, md := range a.Modes {
-			if l := modeLabel[md]; l != "" {
-				md = l
-			}
-			out = append(out, kind+" · "+md)
-		}
-		for _, p := range a.Pages {
-			out = append(out, kind+" · 页面 "+p)
-		}
+		out = append(out, line)
 	}
 	return out
 }

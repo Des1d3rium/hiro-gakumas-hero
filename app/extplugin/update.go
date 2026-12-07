@@ -377,8 +377,9 @@ func (f fetcher) check(ctx context.Context, src Source, cur *Manifest, ap *Appro
 		u.NewCommand = !platform && !slices.Equal(base.Command, next.Command)
 		u.NewWeb = !slices.Equal(base.Web, next.webPanels())
 	}
+	u.Advisors = advisorChanges(base, next.Contributes.Advisors, next.UsesHidden)
 	// 没同意过的插件本来就要同意，不算「权限有变化」
-	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0 || u.NewTools || u.NewContext || u.NewCommand || u.NewWeb)
+	u.Reapprove = ap != nil && (len(u.AddActs) > 0 || len(u.DropActs) > 0 || u.NewTools || u.NewContext || u.NewCommand || u.NewWeb || len(u.Advisors) > 0)
 	return u, true, nil
 }
 

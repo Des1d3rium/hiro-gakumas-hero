@@ -429,7 +429,7 @@ func permChanges(u UpdateInfo) []string {
 	if u.NewWeb {
 		out = append(out, "换了网页面板")
 	}
-	return out
+	return append(out, u.Advisors...)
 }
 
 // shortNotes 是更新说明（Release 正文，当纯文字画），太长截断。

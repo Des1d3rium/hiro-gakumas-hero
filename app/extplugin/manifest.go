@@ -51,12 +51,17 @@ type Chip struct {
 
 // Manifest 是 plugin.json。
 type Manifest struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Icon        string   `json:"icon"`
-	Command     []string `json:"command"`
-	Acts        []string `json:"acts"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Version string   `json:"version"`
+	Icon    string   `json:"icon"`
+	Command []string `json:"command"`
+	Acts    []string `json:"acts"`
+	// Description / Author / Category 是市场展示用（变了不用重新同意）；UsesHidden 是会用画面上看不到的信息（要同意）。
+	Description string `json:"description,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Category    string `json:"category,omitempty"`
+	UsesHidden  bool   `json:"uses_hidden,omitempty"`
 	Contributes struct {
 		Tools    []Tool    `json:"tools"`
 		Commands []Command `json:"commands"`
@@ -65,6 +70,8 @@ type Manifest struct {
 		Panels   []Panel   `json:"panels"`
 		Settings bool      `json:"settings"`
 		Context  bool      `json:"context"`
+		// Advisors 是策略插件能接管的决策点（新增种类或决策点要重新同意）。
+		Advisors []AdvisorDecl `json:"advisors,omitempty"`
 	} `json:"contributes"`
 	// Requires.Hiro 是要求的初星助手版本（如 ">=0.1.1"），本机不满足时不装、不启用。
 	Requires struct {
@@ -119,6 +126,9 @@ func LoadManifest(dir string) (*Manifest, error) {
 		}
 	}
 	if _, err := parseRequire(m.Requires.Hiro); err != nil {
+		return nil, err
+	}
+	if err := validateAdvisors(&m); err != nil {
 		return nil, err
 	}
 	abs, err := filepath.Abs(dir)
