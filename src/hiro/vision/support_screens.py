@@ -315,6 +315,9 @@ def read_rental_list(img: MatLike, boxes=None) -> dict | None:
 # 网格会上下滚动，行的位置不固定：用每列右下属性圆标（饱和色小圆，x = 列左缘 + 192）定行，卡片左上角 = 圆标中心 − (192, 89)。
 LIST_COLS = (33, 255, 476)
 LIST_TOP = 555  # 分页栏下缘：卡片顶在它上面 = 插画被挡（partial，不认卡，留给上一屏）
+# N274（12-07 Windows capscan f011）：卡片顶在分页栏下缘往下 10 px 内也被白色底带盖住一截（y=558 那行），插画顶有人物头部的
+# 3-0033 只有 0.56、记成 unknown（前一屏已认出，重复计数）。这一行在上一屏一定完整出现过（每次滑 2 行），当 partial 不认
+LIST_TOP_COVER = 10
 LIST_BOTTOM = 1060  # 底部按钮区（編成詳細 / 筛选 / キャンセル / 決定）以下不读
 ICON_DX, ICON_DY = 192, 89
 # 底部白按钮的上缘（N258）：第 1 列压在「編成詳細」（x 29–211）、第 3 列压在筛选 / 排序（x 456–691）上；第 2 列下面没有按钮。
@@ -388,7 +391,7 @@ def support_list_cards(img: MatLike, texts=None) -> list[dict]:
 
     def add(col: int, x: int, y: int, *, filled: bool = False) -> dict:
         badge = any(x + TILE_W // 2 <= bx <= x + TILE_W + 8 and y - 12 <= by <= y + 36 for bx, by in badges)
-        partial = y < LIST_TOP - 4
+        partial = y < LIST_TOP + LIST_TOP_COVER
         if partial:
             one = _one_digit(img, x, y)
             tile = {"support_card_id": None, "name": None, "type": None, "attr": _attr_icon(img, x, y), "rarity": None,
