@@ -7,7 +7,6 @@ package extplugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -182,15 +181,7 @@ func (f fetcher) marketCatalog(ctx context.Context, rawURL, etag string) (c mark
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	client := f.httpClient()
-	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !trustedMarketURL(r.URL.String()) {
-			return errors.New("市场地址跳到了别处，不用")
-		}
-		return nil
-	}
-	client.Timeout = 30 * time.Second
-	resp, err := client.Do(req)
+	resp, err := f.marketClient(30 * time.Second).Do(req)
 	if err != nil {
 		return c, false, fmt.Errorf("连不上插件市场：%w", err)
 	}

@@ -53,6 +53,11 @@ func (m *Manager) InstallFromGitHub(ctx context.Context, repo, channel string) (
 	if err != nil {
 		return nil, err
 	}
+	return m.installPrepared(p)
+}
+
+// installPrepared 装下载好的插件；已经装着 id 一样的插件时不装（要覆盖得在管理插件页确认）。
+func (m *Manager) installPrepared(p *preparedInstall) (*Manifest, error) {
 	if p.replaces != nil {
 		_ = os.RemoveAll(p.stage)
 		return nil, fmt.Errorf("已经装着 id 一样的插件「%s」%s，要覆盖请在管理插件页确认", p.replaces.Name, p.replaces.Version)
@@ -201,7 +206,7 @@ func (m *Manager) CheckUpdates(ctx context.Context, force bool) (int, error) {
 	channel := map[string]string{} // 插件 id → 这次按哪个渠道查的
 	for id, src := range m.sources {
 		cur := m.installed[id]
-		if src.Type != "github" || src.Pinned || cur == nil {
+		if src.Type != "github" && src.Type != SourceMarket || src.Pinned || cur == nil {
 			continue
 		}
 		j := job{id: id, src: src, cur: cur}
@@ -217,7 +222,19 @@ func (m *Manager) CheckUpdates(ctx context.Context, force bool) (int, error) {
 	f := m.fetcher()
 	found := map[string]UpdateInfo{}
 	errs := map[string]string{}
+	var marketErr error
+	if slices.ContainsFunc(jobs, func(j job) bool { return j.src.Type == SourceMarket }) {
+		marketErr = m.RefreshMarket(ctx) // 市场装的插件按目录查：先刷新一次目录
+	}
 	for _, j := range jobs {
+		if j.src.Type == SourceMarket {
+			if marketErr != nil {
+				errs[j.id] = marketErr.Error()
+			} else if u, ok := m.marketUpdate(j.src, j.cur, j.ap, appVersion); ok {
+				found[j.id] = u
+			}
+			continue
+		}
 		u, ok, err := f.check(ctx, j.src, j.cur, j.ap, appVersion)
 		switch {
 		case err != nil:
@@ -235,10 +252,10 @@ func (m *Manager) CheckUpdates(ctx context.Context, force bool) (int, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// checkable 是插件此刻还该查：还装着、从 GitHub 装、没固定（查的时候用户可能固定了、卸载了）
+	// checkable 是插件此刻还该查：还装着、从 GitHub 或插件市场装、没固定（查的时候用户可能固定了、卸载了）
 	checkable := func(id string) bool {
 		src, ok := m.sources[id]
-		return ok && m.installed[id] != nil && src.Type == "github" && !src.Pinned
+		return ok && m.installed[id] != nil && (src.Type == "github" || src.Type == SourceMarket) && !src.Pinned
 	}
 	// stale 是查的时候换了渠道的插件：这次是按旧渠道查的，结果（查到的、没查到的）都不算，
 	// 也不算查过（CheckedAt 不动），下一次自动检查按新渠道补查
@@ -449,8 +466,11 @@ func (m *Manager) prepareUpdate(ctx context.Context, id, want string) (*prepared
 	if cur == nil {
 		return nil, fmt.Errorf("没装 %s", id)
 	}
+	if src.Type == SourceMarket {
+		return m.prepareMarketUpdate(ctx, id, want, cur, appVersion)
+	}
 	if src.Type != "github" {
-		return nil, errors.New("这个插件不是从 GitHub 装的，查不了更新")
+		return nil, errors.New("这个插件不是从 GitHub 或插件市场装的，查不了更新")
 	}
 	f := m.fetcher()
 	rel, err := f.latest(ctx, src.Repo, src.Channel)
@@ -701,8 +721,8 @@ func (m *Manager) editSource(id string, edit func(*Source)) error {
 	defer m.mu.Unlock()
 	m.initLocked()
 	s, ok := m.sources[id]
-	if !ok || s.Type != "github" {
-		return errors.New("这个插件不是从 GitHub 装的")
+	if !ok || s.Type != "github" && s.Type != SourceMarket {
+		return errors.New("这个插件不是从 GitHub 或插件市场装的")
 	}
 	old := s
 	oldUpdates := m.updates.Plugins
