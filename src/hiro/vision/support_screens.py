@@ -341,6 +341,12 @@ def read_support_list(img: MatLike, boxes=None) -> dict | None:
     return {**meta, "cards": support_list_cards(img, texts)}
 
 
+def support_list_texts(img: MatLike) -> list:
+    """列表这一帧的 OCR（[(文字, 框)]）：support_list_meta / support_list_cards 共用一次（N272：批量扫描原来不交给认卡那边，
+    「編成中」标记看不到）。"""
+    return _texts(_norm_list_img(img), None)
+
+
 def support_list_meta(img: MatLike, boxes=None) -> dict | None:
     """确认还在支援卡列表并读取选中卡详情页码和按钮，不做卡面识别。"""
     img = _norm_list_img(img)

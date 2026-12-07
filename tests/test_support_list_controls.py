@@ -97,12 +97,12 @@ def _list_fixture(monkeypatch, views, *, pages=1, max_screens=40):
     frames = [np.full((1280, 720), i * 12, dtype=np.uint8) for i in range(len(views))]
     monkeypatch.setattr(dev, "screenshot", lambda: frames[min(dev.swipes, len(frames) - 1)])
 
-    def meta(img):
+    def meta(img, texts=None):
         if views[int(img[0, 0]) // 12] is None:
             return None
         return {"page": 1, "pages": pages, "controls": CTRL}
 
-    def cards(img):
+    def cards(img, texts=None):
         ids = views[int(img[0, 0]) // 12]
         return [{**tile, "col": i, "row_y": 710} for i, tile in enumerate(page(ids)["cards"])]
 
@@ -110,6 +110,7 @@ def _list_fixture(monkeypatch, views, *, pages=1, max_screens=40):
         info = meta(img)
         return {**info, "cards": cards(img)} if info else None
 
+    monkeypatch.setattr(ss, "support_list_texts", lambda img: [])  # 替身不读文字：别跑真实 OCR（CodeRabbit #440）
     monkeypatch.setattr(ss, "support_list_meta", meta)
     monkeypatch.setattr(ss, "support_list_cards", cards)
     monkeypatch.setattr(ss, "read_support_list", read)
