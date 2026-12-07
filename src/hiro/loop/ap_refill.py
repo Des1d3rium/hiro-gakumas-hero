@@ -183,14 +183,27 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
             sleep(0.3)
         t = look()
         n = use_count(t)
-    if not any("APドリンクを消費" in s for s, _, _ in t) or any(JEWEL in s for s, _, _ in t):
-        return fail("确认框不是「APドリンクを消費」或出现ジュエル", t)
-    if n is not None and n > max_drinks:
-        return fail(f"使用数读到 {n}，超过上限 {max_drinks}", t)
+
+    def unsafe(t, n) -> str | None:
+        """点「回復する」之前对这一帧核：是 APドリンク 确认框、没有ジュエル、使用数不超上限。不行返回原因。"""
+        if not any("APドリンクを消費" in s for s, _, _ in t) or any(JEWEL in s for s, _, _ in t):
+            return "确认框不是「APドリンクを消費」或出现ジュエル"
+        if n is not None and n > max_drinks:
+            return f"使用数读到 {n}，超过上限 {max_drinks}"
+        return None
+
+    if why := unsafe(t, n):
+        return fail(why, t)
     btn = _lowest(t, "回復する", min_y=BUTTON_MIN_Y)
     if btn is None:
         t = wait_for(confirm_ready)  # 按「＋」后框可能还在重排
-        btn = _lowest(t, "回復する", min_y=BUTTON_MIN_Y) if t is not None else None
+        if t is None:
+            return fail("确认框没有「回復する」")
+        # 重等出来的这一帧同样要核（#449 review：原来没核ジュエル / 使用数就点）
+        n = use_count(t) if use_count(t) is not None else n
+        if why := unsafe(t, n):
+            return fail(why, t)
+        btn = _lowest(t, "回復する", min_y=BUTTON_MIN_Y)
         if btn is None:
             return fail("确认框没有「回復する」", t)
     click(*btn)

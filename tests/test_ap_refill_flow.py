@@ -66,3 +66,19 @@ def test_never_settles_fails_without_tapping_faded_box():
     out, clicks = _run([SHORT, LIST, SLIDING])
     assert not out["ok"] and "回復する" in (out["error"] or "")
     assert (211, 174) not in clicks and (522, 174) not in clicks
+
+
+def test_rewaited_frame_is_rechecked_for_jewel():
+    """#449 review：按「＋」后那帧找不到「回復する」、重等出来的帧没再核ジュエル / 使用数就点了。重等的帧出现ジュエル → 不点、取消。"""
+    no_btn = [
+        *LIST,
+        _box("APドリンクを消費して、APを回復しますか？", 360, 600),
+        _box("使用数", 160, 830),
+        _box("1", 520, 830),
+    ]
+    jewel = [*LIST, _box("ジュエルを消費して、APを回復しますか？", 360, 560),
+             _box("APドリンクを消費して、APを回復しますか？", 360, 600), _box("使用数", 160, 830), _box("1", 520, 830),
+             _box("キャンセル", 211, 1158), _box("回復する", 522, 1158)]  # fmt: skip
+    out, clicks = _run([SHORT, LIST, SETTLED, no_btn, jewel, jewel, jewel])
+    assert not out["ok"], out
+    assert clicks.count((522, 1158)) == 1  # 只有一开始 AP不足 框的「回復する」，确认框的没点
