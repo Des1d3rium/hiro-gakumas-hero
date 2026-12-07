@@ -660,6 +660,26 @@ def _settle_icons(dev: Device, tries: int = 12, *, read_icons=None):
                         tries=tries, gap=WAIT_GAP, sleep=dev.sleep) or []  # fmt: skip
 
 
+def _confirm_by_title(dev: Device, plan: dict, reads: list[dict]) -> list[dict]:
+    """写完回读：图标认不准、又不是空格的格子，拿格子上方印的卡名对方案要写的卡（slot_title_matches，精确比对卡名），
+    对上了就算那张卡（N279 / CodeRabbit #450：卡面库缺图时 verify_slot 已按卡名放行，最后回读还按图标认会照样停机）。
+    图标明确认成别的卡、空格不动。"""
+    from hiro.vision.memory_icons import card_key
+
+    keys = {card_key(c["card_id"]) for c in (plan.get("memory") or {}).get("chosen") or [] if c.get("card_id")}
+    want = sorted(k for k in keys if k)
+    pending = [i for i, r in enumerate(reads) if not r.get("known") and not r.get("empty")]
+    if not want or not pending:
+        return reads
+    img = dev.shoot()
+    out = list(reads)
+    for i in pending:
+        if (hit := next((k for k in want if slot_title_matches(img, i, k)), None)) is not None:
+            out[i] = {**reads[i], "card": hit, "known": True, "by_title": True}
+            logger.info("回忆第 %d 格写完回读：图标认不准，上方卡名是 %s，算写对", i + 1, hit)
+    return out
+
+
 def memory_diff(plan: dict, reads: list[dict]) -> list[tuple[int, str]]:
     """方案的回忆卡 vs 菜单上排大图标 → 要改的 [(格子, 卡键)]（formation_writer.fix_plan）。"""
     from hiro.vision.memory_icons import card_key
@@ -709,7 +729,7 @@ def write_memory(
     """当前停在方案编成号的回忆页：和方案不一致的格子逐个改（fix_memory，格子用 MEMORY_TILES，认卡用上排大图标），
     写完整页回读，四格都要是方案的卡。dry_run 只报差异。blank_only：要改的时候这一页必须全空，否则停下不写（#134 review）。
     on_write()：真要动这一页之前调一次（记「这个编成号初星助手写过」，N63：写到一半停下，重试时别把自己写的当成玩家的）。"""
-    reads = _settle_icons(dev)
+    reads = _confirm_by_title(dev, plan, _settle_icons(dev))  # 重开时已写对、卡面缺图的格子也认（不再选一次）
     moves = memory_diff(plan, reads)
     logger.info("回忆页现状 %s；要改 %s", [r.get("card") if r.get("known") else None for r in reads], moves)
     if blank_only and moves and not dry_run and _filled("memory", reads):
@@ -727,7 +747,7 @@ def write_memory(
             _undo_if_unchanged(undo, before, lambda: _cards("memory", _settle_icons(dev)))
             raise
     if not dry_run:
-        left = memory_diff(plan, _settle_icons(dev))
+        left = memory_diff(plan, _confirm_by_title(dev, plan, _settle_icons(dev)))
         if left:
             raise FormationWriteError(f"回忆写完回读还差 {left}")
     return done if not dry_run else [{"slot": s, "to": k, "dry_run": True} for s, k in moves]
