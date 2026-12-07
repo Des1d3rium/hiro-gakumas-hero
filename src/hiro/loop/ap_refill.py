@@ -23,6 +23,10 @@ AP_PER_DRINK = 20
 MAX_DRINKS = 3  # 一次最多喝几瓶（整局 40 AP = 2 瓶；多给 1 瓶余量）
 PLUS_TAP = (584, 1033)  # 确认框滑条右端「＋」（参考图 3）
 STEP_TIMEOUT = 6.0
+# 当前这层弹窗的按钮行（キャンセル / 回復する / 閉じる y≈1158）；上面叠着的旧框按钮（淡出中 y≈174）不点
+BUTTON_MIN_Y = 1000
+# 失败时取消只点画面下半的キャンセル / 閉じる（N276：原来点到了顶上正在淡出那个框的キャンセル）
+CANCEL_MIN_Y = 600
 POLL = 0.5
 JEWEL = "ジュエル"
 
@@ -132,7 +136,7 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
     def fail(why, texts=None):
         out["error"] = why
         texts = texts or look()
-        btn = _lowest(texts, "キャンセル") or _lowest(texts, "閉じる")
+        btn = _lowest(texts, "キャンセル", min_y=CANCEL_MIN_Y) or _lowest(texts, "閉じる", min_y=CANCEL_MIN_Y)
         if btn:
             click(*btn)
         log(f"AP 补充失败：{why}，已取消")
@@ -158,9 +162,16 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
     click(*drink_use_button(t))
 
     # 3. 确认框：加到 need 瓶，核对文字，无ジュエル才回復
-    t = wait_for(lambda t: any("APドリンクを消費" in s for s, _, _ in t))
+    # N276（12-07 Windows 第 51 张）：确认框和「AP回復」列表叠着往上滑，文字先出现、按钮还在屏幕外——要看到下方的「回復する」才算停稳
+    def confirm_ready(t):
+        return any("APドリンクを消費" in s for s, _, _ in t) and _lowest(t, "回復する", min_y=BUTTON_MIN_Y) is not None
+
+    t = wait_for(confirm_ready)
     if t is None:
-        return fail("没看到「APドリンクを消費して…」确认框")
+        last = look()
+        if any("APドリンクを消費" in s for s, _, _ in last):
+            return fail("确认框没有「回復する」", last)
+        return fail("没看到「APドリンクを消費して…」确认框", last)
     for _ in range(need - 1):
         click(*PLUS_TAP)
         sleep(0.3)
@@ -172,13 +183,29 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
             sleep(0.3)
         t = look()
         n = use_count(t)
-    if not any("APドリンクを消費" in s for s, _, _ in t) or any(JEWEL in s for s, _, _ in t):
-        return fail("确认框不是「APドリンクを消費」或出现ジュエル", t)
-    if n is not None and n > max_drinks:
-        return fail(f"使用数读到 {n}，超过上限 {max_drinks}", t)
-    btn = _lowest(t, "回復する", min_y=1000)
+
+    def unsafe(t, n) -> str | None:
+        """点「回復する」之前对这一帧核：是 APドリンク 确认框、没有ジュエル、使用数不超上限。不行返回原因。"""
+        if not any("APドリンクを消費" in s for s, _, _ in t) or any(JEWEL in s for s, _, _ in t):
+            return "确认框不是「APドリンクを消費」或出现ジュエル"
+        if n is not None and n > max_drinks:
+            return f"使用数读到 {n}，超过上限 {max_drinks}"
+        return None
+
+    if why := unsafe(t, n):
+        return fail(why, t)
+    btn = _lowest(t, "回復する", min_y=BUTTON_MIN_Y)
     if btn is None:
-        return fail("确认框没有「回復する」", t)
+        t = wait_for(confirm_ready)  # 按「＋」后框可能还在重排
+        if t is None:
+            return fail("确认框没有「回復する」")
+        # 重等出来的这一帧同样要核（#449 review：原来没核ジュエル / 使用数就点）
+        n = use_count(t) if use_count(t) is not None else n
+        if why := unsafe(t, n):
+            return fail(why, t)
+        btn = _lowest(t, "回復する", min_y=BUTTON_MIN_Y)
+        if btn is None:
+            return fail("确认框没有「回復する」", t)
     click(*btn)
     out["drinks"] = n if n is not None else need
 
