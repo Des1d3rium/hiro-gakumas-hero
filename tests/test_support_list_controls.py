@@ -97,12 +97,12 @@ def _list_fixture(monkeypatch, views, *, pages=1, max_screens=40):
     frames = [np.full((1280, 720), i * 12, dtype=np.uint8) for i in range(len(views))]
     monkeypatch.setattr(dev, "screenshot", lambda: frames[min(dev.swipes, len(frames) - 1)])
 
-    def meta(img):
+    def meta(img, texts=None):
         if views[int(img[0, 0]) // 12] is None:
             return None
         return {"page": 1, "pages": pages, "controls": CTRL}
 
-    def cards(img):
+    def cards(img, texts=None):
         ids = views[int(img[0, 0]) // 12]
         return [{**tile, "col": i, "row_y": 710} for i, tile in enumerate(page(ids)["cards"])]
 

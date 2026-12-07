@@ -160,15 +160,25 @@ def _list_batched(d, *, _status: dict | None = None) -> list[dict]:
     from hiro.produce.ops import roi_diff
     from hiro.produce.scan_pipeline import ScanQueue
     from hiro.tool_device import LIST_HOLD_S
-    from hiro.vision.support_screens import LIST_BOTTOM, LIST_TOP, support_list_cards, support_list_meta
+    from hiro.vision.support_screens import (
+        LIST_BOTTOM,
+        LIST_TOP,
+        support_list_cards,
+        support_list_meta,
+        support_list_texts,
+    )
 
     grid_roi = (42, LIST_TOP, 636, LIST_BOTTOM - LIST_TOP)
     entries = []
+    texts: list = []
 
     def capture():
+        nonlocal texts
         for _ in range(CONTROL_RETRIES + 1):
             img = d.screenshot()
-            meta = support_list_meta(img)
+            # 只 OCR 一次：页面判据和认卡时找「編成中」标记共用（N272：原来认卡那边不给文字，带标记的卡认不出）
+            texts = support_list_texts(img)
+            meta = support_list_meta(img, texts)
             if meta:
                 return img, meta
             time.sleep(0.4)
@@ -187,7 +197,7 @@ def _list_batched(d, *, _status: dict | None = None) -> list[dict]:
                 repeats += 1
                 if repeats >= 2:
                     break
-            job = None if still else queue.submit(support_list_cards, img)
+            job = None if still else queue.submit(support_list_cards, img, texts)
             # 识别当前屏时先做下一次滑动；上限是采集屏数，最后一屏不再滑出范围。
             if n + 1 < LIST_MAX_SCREENS:
                 d.swipe(*LIST_SWIPE, duration=1.0, hold=LIST_HOLD_S)
