@@ -246,8 +246,12 @@ def usage(home: Path) -> dict:
         {"id": "record", "bytes": record_total},
         {"id": "other", "bytes": other},
     ]
+    try:
+        free = shutil.disk_usage(home).free  # 「数据目录」一节写所在盘还剩多少（设计 2026-12-07 2.2）
+    except OSError:
+        free = 0
     return {"home": str(home), "total": sum(c["bytes"] for c in cats), "categories": cats, "jobs": rows,
-            "prefs": prefs(home)}  # fmt: skip
+            "prefs": prefs(home), "free": free}  # fmt: skip
 
 
 # ---------------------------------------------------------------- 删
@@ -503,9 +507,15 @@ def move_home(home: Path, picked: Path, *, write_pointer: bool, delete_old: bool
         raise CliError("move_failed", f"复制数据没成功：{e}", "旧的数据目录没动，可以换个位置再试") from None
     if write_pointer:
         home_mod.write_pointer(dest)
+    deleted, left = False, ""
     if delete_old:
-        _clear_dir(home, {home_mod.POINTER} if home == home_mod.system_dir() else set())
-        if home != home_mod.system_dir():
-            shutil.rmtree(home, ignore_errors=True)
+        # 新目录已经可用：旧目录删不干净（Windows 上界面进程开着 app.log 之类）只记一句，不算搬家失败
+        try:
+            _clear_dir(home, {home_mod.POINTER} if home == home_mod.system_dir() else set())
+            if home != home_mod.system_dir():
+                shutil.rmtree(home)
+            deleted = True
+        except OSError as e:
+            left = f"旧目录 {home} 没删干净（{e}），可以关掉初星助手后手动删"
     return {"from": str(home), "to": str(dest), "files": files, "bytes": size, "venv_paths_fixed": fixed,
-            "pointer": write_pointer, "deleted_old": delete_old}  # fmt: skip
+            "pointer": write_pointer, "deleted_old": deleted, "old_left": left}  # fmt: skip

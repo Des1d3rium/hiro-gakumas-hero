@@ -271,5 +271,22 @@ func settingsDeps(d appDeps, cache *settingsCache) settings.Deps {
 		Runtime:            runtimeInfo(d.Home),
 		MarkRuntimeUpgrade: markRuntimeUpgrade(d.Home),
 		TakeRuntimeUpgrade: takeRuntimeUpgrade(d.Home),
+		PickFolder:         pickFolderFor(d),
+		MoveHome:           moveHomeFor(d),
 	}
+}
+
+// pickFolderFor / moveHomeFor：没有运行环境（测试里的 appDeps）时为 nil，存储空间页只写数据目录在哪。
+func pickFolderFor(d appDeps) func() (string, error) {
+	if d.Hiro == nil {
+		return nil
+	}
+	return pickFolder
+}
+
+func moveHomeFor(d appDeps) func(ctx context.Context, dest string, deleteOld bool) error {
+	if d.Hiro == nil {
+		return nil
+	}
+	return newHomeMover(d.Home, d.Hiro).Move
 }

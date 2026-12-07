@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"context"
+	"errors"
 	"image/color"
 	"strings"
 	"testing"
@@ -258,4 +260,110 @@ func TestStorageBarShowsSegments(t *testing.T) {
 		}
 	}
 	t.Error("占比条右段没有日志的颜色")
+}
+
+// 数据目录可配置（设计稿 2026-12-07-data-dir-setting-design.md 2.2）：存储空间页「数据目录 · 更改…」。
+
+type moveFake struct {
+	picked    string
+	pickErr   error
+	moveErr   error
+	movedTo   string
+	deleteOld bool
+	moves     int
+}
+
+func moveTester(t *testing.T, live string, mf *moveFake) (*plugintest.Host, *ui.Tester) {
+	t.Helper()
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	d := f.deps()
+	d.PickFolder = func() (string, error) { return mf.picked, mf.pickErr }
+	d.MoveHome = func(_ context.Context, dest string, deleteOld bool) error {
+		mf.moves++
+		mf.movedTo, mf.deleteOld = dest, deleteOld
+		return mf.moveErr
+	}
+	p := New(d).Plugin()
+	h := plugintest.New(map[string]string{"storage usage": strings.Replace(storageJSON, `"total"`, `"free": 52000000000, "total"`, 1)})
+	h.Live = live
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "storage") }), 820, 4000)
+	tt.Frame()
+	tt.Frame()
+	return h, tt
+}
+
+func TestStorageShowsDataDirAndFreeSpace(t *testing.T) {
+	_, tt := moveTester(t, "", &moveFake{})
+	for _, s := range []string{"数据目录", "C:/hiro", "所在盘还剩 52.00 GB"} {
+		if !tt.HasText(s) {
+			t.Errorf("没有 %q", s)
+		}
+	}
+	if a, ok := tt.AccessByRole(ui.RoleButton, "更改数据目录…"); !ok || a.Disabled {
+		t.Fatal("没有可点的「更改数据目录…」")
+	}
+}
+
+func TestStorageMoveDisabledWhileJobRuns(t *testing.T) {
+	_, tt := moveTester(t, "20261207-1", &moveFake{})
+	if a, ok := tt.AccessByRole(ui.RoleButton, "更改数据目录…"); !ok || !a.Disabled {
+		t.Fatal("有任务在跑时要灰掉")
+	}
+	if !tt.HasText("有任务在跑，结束后才能换") {
+		t.Fatal("要写为什么不能点")
+	}
+}
+
+func TestStorageMoveAsksThenMoves(t *testing.T) {
+	mf := &moveFake{picked: "D:/Games/初星助手数据"}
+	_, tt := moveTester(t, "", mf)
+	if err := plugintest.ClickButton(tt, "更改数据目录…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if mf.moves != 0 || !tt.HasText("把数据搬到 D:/Games/初星助手数据？") || !tt.HasText("要复制 1.10 GB") {
+		t.Fatalf("选完文件夹要先问：%q", tt.Texts())
+	}
+	a, ok := tt.AccessByRole(ui.RoleCheckBox, "搬完删除旧目录")
+	if !ok {
+		t.Fatal("没有「搬完删除旧目录」勾选")
+	}
+	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "搬过去并重启"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if mf.moves != 1 || mf.movedTo != "D:/Games/初星助手数据" || !mf.deleteOld {
+		t.Fatalf("搬家参数不对：%+v", mf)
+	}
+}
+
+func TestStorageMoveFailureShowsReason(t *testing.T) {
+	mf := &moveFake{picked: "D:/x", moveErr: errors.New("新位置所在的盘只剩 0.1 GB")}
+	_, tt := moveTester(t, "", mf)
+	_ = plugintest.ClickButton(tt, "更改数据目录…")
+	tt.Frame()
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "搬过去并重启"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("没搬成") || !tt.HasText("新位置所在的盘只剩 0.1 GB") {
+		t.Fatalf("要写原因：%q", tt.Texts())
+	}
+}
+
+func TestStorageMoveCancelledPickDoesNothing(t *testing.T) {
+	mf := &moveFake{picked: ""}
+	_, tt := moveTester(t, "", mf)
+	_ = plugintest.ClickButton(tt, "更改数据目录…")
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("搬过去并重启") || mf.moves != 0 {
+		t.Fatal("取消选文件夹：什么都不做")
+	}
 }

@@ -124,3 +124,20 @@ def test_cli_registered():
     c = COMMANDS["storage move-home"]
     assert not c.agent and "storage move-home" in AGENT_READONLY_DENY
     assert {a.dest for a in c.args} == {"dest", "write_pointer", "delete_old"}
+
+
+def test_old_dir_left_behind_is_not_a_failure(old, tmp_path, monkeypatch):
+    """Windows 上界面进程开着旧目录里的 app.log：删不干净只记一句，搬家照样算成。"""
+    dest = tmp_path / "D" / "data"
+
+    def locked(p, *a, **k):
+        raise PermissionError("另一个程序正在使用此文件")
+
+    monkeypatch.setattr(storage.shutil, "rmtree", locked)
+    out = storage.move_home(old, dest, write_pointer=True, delete_old=True)
+    assert out["to"] == str(dest) and home_mod.read_pointer() == dest
+    assert out["deleted_old"] is False and "另一个程序" in out["old_left"]
+
+
+def test_usage_reports_free_space(old):
+    assert storage.usage(old)["free"] > 0
