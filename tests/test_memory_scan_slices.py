@@ -543,3 +543,21 @@ def test_picker_gone_while_setting_filter_stops_and_touches_nothing(fakes, tmp_p
         and out["complete"] is False
         and "选择页已经关了" in out["filter_error"]
     )
+
+
+def test_progress_says_which_slice_of_how_many(fakes, tmp_path, monkeypatch, capsys):
+    """#454：大库存每片一百多张、片与片之间会重设筛选，看着像「扫了一百多张退出又重来」。进度写清第几片 / 共几片、片名、读了多少。"""
+    from hiro.produce import memory_filter
+
+    def apply(pk, k):
+        pk.log.append(f"apply {k}")
+        if k == "anomaly:hif":
+            raise memory_filter.EmptySlice("没有")
+
+    monkeypatch.setattr(memory_filter, "apply_slice", apply)
+    memory_scan.scan_slices(fakes, ["sense:hif", "anomaly:hif", "logic:hajime"], tmp_path, known_for=lambda k: None,
+                            plan_of=lambda cid: None)  # fmt: skip
+    out = capsys.readouterr().out
+    assert "回忆扫描 第 1 / 3 片（センス · H.I.F）：开始从头读" in out
+    assert "回忆扫描 第 2 / 3 片（アノマリー · H.I.F）：这一片没有回忆" in out
+    assert "回忆扫描 第 3 / 3 片（ロジック · 初）：读了" in out

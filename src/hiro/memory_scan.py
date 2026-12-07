@@ -222,6 +222,17 @@ _PLAN_CODES = {"sense": "ProducePlanType_Plan1", "logic": "ProducePlanType_Plan2
                "common": "ProducePlanType_Common"}  # fmt: skip
 
 
+_PRODUCE_NAMES = {"hajime": "初", "nia": "N.I.A", "hif": "H.I.F"}
+
+
+def slice_label(key: str) -> str:
+    """「logic:hajime」→「ロジック · 初」（扫描进度里给玩家看的片名）。"""
+    from hiro.state.memory_slices import PLAN_LABELS
+
+    plan, _, produce = key.partition(":")
+    return f"{PLAN_LABELS.get(plan, plan)} · {_PRODUCE_NAMES.get(produce, produce)}"
+
+
 def _card_plan(card_id: str) -> str | None:
     try:
         from hiro import master
@@ -267,9 +278,10 @@ def scan_slices(
     filter_error = None
     left: str | None = None  # 进了回忆详情页退不回的原因（LeftPicker）
     try:
-        for key in keys:
+        for idx, key in enumerate(keys, 1):
             if deadline is not None and picker.clock() >= deadline:
                 break
+            head = f"回忆扫描 第 {idx} / {len(keys)} 片（{slice_label(key)}）"
             try:
                 memory_filter.apply_slice(picker, key)
             except memory_filter.EmptySlice:  # 这一片没有回忆（弹窗还开着，下一片接着设）：记成全读 0 份
@@ -286,6 +298,7 @@ def scan_slices(
                 if on_slice:
                     on_slice(rec)
                 pending.remove(key)
+                print(f"{head}：这一片没有回忆", flush=True)
                 continue
             except memory_filter.PickerGone as e:
                 # 选择页已经关了、画面在编成页（编成可能被改）：按「选择页被关」处理，finally 里不再恢复排序 / 点キャンセル
@@ -305,6 +318,8 @@ def scan_slices(
                 key,
                 "全量读取（建立完整基线）" if known is None else "增量补扫（连续 3 格已知后停止）",
             )
+            # #454：每片都会设一次筛选、从头读到底，大库存一片就一百多张；写清第几片，免得片与片之间看着像出错重来
+            print(f"{head}：开始{'从头读' if known is None else '补扫新入手的'}", flush=True)
             slice_out = out_dir / f"slice-{key.replace(':', '-')}.json"
             # 这一片开扫前的文件状态：出事时只认这次扫描写过的（同名旧文件不能当成这次读到的，CodeRabbit #255）
             before = slice_out.stat().st_mtime_ns if slice_out.exists() else None
@@ -367,6 +382,10 @@ def scan_slices(
             done.append(rec)
             if on_slice:
                 on_slice(rec)
+            if not bad:
+                n_new = f"，新的 {rec['new']} 份" if known is not None and rec.get("new") is not None else ""
+                print(f"{head}：读了 {len(rec['entries'])} 份{n_new}{'' if rec['complete'] else '（没读完，下次接着补）'}",
+                      flush=True)  # fmt: skip
             if rec["complete"] and not bad:  # 没读完（预算到了）的片留在待补里（终审 I3）
                 pending.remove(key)
             if bad or inv.get("stopped") == "budget":
