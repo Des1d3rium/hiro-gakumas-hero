@@ -430,6 +430,9 @@ _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2
 LAST_CHANGED: dict | None = (
     None  # 最近一次阶段 2 实际换出的卡 {card_id, upgrade}（成功时写，开始时清空）：给记账取实际强化次数
 )
+LAST_MISSING: str | None = (
+    None  # 最近一次阶段 2 因「卡格里找不到 / 详情栏核对不是它」取消的 card_id（开始时清空）：调用方据此不再选它
+)
 CHANGE_GUESS_ART_MIN = (
     0.40  # 同 deck.GRID_AGREE_MIN：已知要找哪张卡时，卡图相关第一是它、分数够就当候选（还要详情栏卡名核对）
 )
@@ -477,8 +480,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     from hiro.vision.deck import read_card_dialog
     from hiro.vision.ui_templates import tpl
 
-    global LAST_CHANGED
-    LAST_CHANGED = None
+    global LAST_CHANGED, LAST_MISSING
+    LAST_CHANGED = LAST_MISSING = None
     if not _poll(lambda img: tpl("InProduce.DialogCardChange2.Title").exists(img), CHANGE_STAGE_TIMEOUT):
         logger.warning("换卡阶段 2：画面不在阶段 2（阶段 1 未完成？），交回主循环")
         return False
@@ -564,6 +567,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     if target is None:
         if card_id and not cancel:
             _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
+            if not any(c.get("card_id") == card_id for c in dialog["cards"]):
+                # 只在卡格里根本没有这张时记：同名卡在、只是强化次数对不上的，留给上面「改换强化最低的那张」兜底（12-08 review）
+                LAST_MISSING = card_id
         if layout["event"]:
             # 事件样式没有「キャンセル」：点那里是空白，只会绕回同一个决策（11-29 N.I.A 连转 3 次停机）。不点，写清楚交回主循环
             logger.warning(
@@ -594,6 +600,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         sel = picked.get("detail") or {"card_id": "?"}
     chosen, chosen_up = sel.get("card_id"), sel.get("upgrade")
     if target.get("guessed") and chosen != target["card_id"]:
+        LAST_MISSING = target["card_id"]
         logger.warning(
             "换卡阶段 2：猜的格子 %s 详情栏读到 %s，不是要换的 %s，点「キャンセル」",
             target["index"],
@@ -649,6 +656,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             card_id and not cancel
         ):  # 选错也算一次取消：同一张连着选错就走上面「改换强化最低的那张」的兜底，不无限绕（12-08 H.I.F）
             _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
+            if chosen != want_id:  # 卡名都不对才记找不到；只差强化次数的走强化最低兜底（12-08 review）
+                LAST_MISSING = card_id
         if not layout["event"]:
             device.click(*CHANGE_CANCEL_TAP)
         return False

@@ -32,7 +32,7 @@ def test_target_not_in_grid_probes_unread_cell(monkeypatch):
     monkeypatch.setattr("hiro.vision.deck.dialog_scroll", lambda img, area: {"scrollable": False})
     assert card_ops.change_stage2(None, 0, card_id=T) is True
     assert clicks[:2] == [(580, 888), (580, 888)] and card_ops.CHANGE_CANCEL_TAP not in clicks
-    assert card_ops.LAST_CHANGED == {"card_id": T, "upgrade": 1}
+    assert card_ops.LAST_CHANGED == {"card_id": T, "upgrade": 1} and card_ops.LAST_MISSING is None
 
 
 def test_target_not_in_grid_probes_all_wrong_cancels(monkeypatch):
@@ -45,6 +45,7 @@ def test_target_not_in_grid_probes_all_wrong_cancels(monkeypatch):
     assert card_ops.change_stage2(None, 0, card_id=T) is False
     assert clicks == [(580, 888), (580, 300), card_ops.CHANGE_CANCEL_TAP]
     assert card_ops._STAGE2_CANCELS[(T, None)] == 1
+    assert card_ops.LAST_MISSING == T  # 调用方（hif）据此不再选它
 
 
 def test_wrong_pick_without_twin_or_art_probes_unread(monkeypatch):
@@ -59,3 +60,18 @@ def test_wrong_pick_without_twin_or_art_probes_unread(monkeypatch):
     monkeypatch.setattr(card_ops, "rank_by_target_art", lambda *a, **k: [])
     assert card_ops.change_stage2(None, 0, card_id=T) is True
     assert clicks[:2] == [(434, 888), (580, 888)] and card_ops.CHANGE_CANCEL_TAP not in clicks
+
+
+def test_upgrade_only_mismatch_not_marked_missing(monkeypatch):
+    """12-08 review：同名卡在屏上、只是没有要的强化次数（或详情栏只差强化）——不记 LAST_MISSING，留给「改换强化最低的那张」兜底。"""
+    cards = [{"index": 0, "card_id": X, "upgrade": 1, "name": "落ち着きの基本", "center": [141, 888]},
+             {"index": 1, "card_id": X, "upgrade": 1, "name": "落ち着きの基本", "center": [434, 888]}]  # fmt: skip
+    clicks = _rig(monkeypatch, [{"cards": cards}])
+    assert card_ops.change_stage2(None, 0, card_id=X, remove_upgrade=0) is False
+    assert clicks == [card_ops.CHANGE_CANCEL_TAP] and card_ops.LAST_MISSING is None
+    first = {"cards": cards}
+    picked = {"cards": cards, "selected": 0, "selected_card": {"card_id": X, "upgrade": 0}, "agree": True}
+    clicks = _rig(monkeypatch, [first, picked])
+    monkeypatch.setattr(card_ops, "rank_by_target_art", lambda *a, **k: [])
+    assert card_ops.change_stage2(None, 0, card_id=X, remove_index=0, remove_upgrade=1) is False
+    assert card_ops.LAST_MISSING is None

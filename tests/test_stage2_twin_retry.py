@@ -59,6 +59,7 @@ def test_twin_also_wrong_still_cancels(monkeypatch):
     clicks = _rig(monkeypatch, [first, picked, again])
     assert card_ops.change_stage2(None, 0, card_id=T) is False
     assert clicks[-1] == card_ops.CHANGE_CANCEL_TAP and card_ops._STAGE2_CANCELS[(T, None)] == 1
+    assert card_ops.LAST_MISSING == T  # 选错、改点也不对：记成找不到
 
 
 @pytest.mark.parametrize("twin_card", [None, "p_card-99-xxx"])
