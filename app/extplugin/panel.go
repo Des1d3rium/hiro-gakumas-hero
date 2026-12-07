@@ -257,6 +257,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 		if ci.hasUpd && tracked && !ci.src.Pinned {
 			m.updateBox(c, h, ci, live, locked)
 		}
+		m.decisionToggles(c, h, man, live)
 		if busy != "" {
 			kit.Note(c, busy)
 		}
@@ -299,7 +300,7 @@ func (m *Manager) pluginCard(c *ui.Context, h plugin.Host, ci cardInfo, live, an
 				switch {
 				case liveJob(h):
 					m.setNote(errLiveChange.Error(), true)
-				case hasData(m.Home, id):
+				case hasData(m.Home, id) || m.StrategyKeys(id) > 0:
 					m.confirmRm = id
 				default:
 					if err := m.Remove(id); err != nil {
@@ -450,8 +451,14 @@ func hasData(home, id string) bool {
 // confirmRemove 是卸载时问一句要不要连插件数据一起删。locked 是后台在下载（拿不到 op 时界面线程会卡住）或有局在跑。
 func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, locked bool) {
 	id := man.ID
-	kit.Note(c, "「"+man.Name+"」在 plugin-data/"+id+" 里存了自己的数据。要一起删掉吗？")
-	uninstall := func(withData bool) {
+	data, keys := hasData(m.Home, id), m.StrategyKeys(id)
+	if data {
+		kit.Note(c, "「"+man.Name+"」在 plugin-data/"+id+" 里存了自己的数据。要一起删掉吗？")
+	}
+	if keys > 0 {
+		kit.Note(c, fmt.Sprintf("「%s」在 strategy.json 里接管着 %d 处决策点。卸载后这些设置不再生效（开局用内置），要一起去掉吗？", man.Name, keys))
+	}
+	uninstall := func(withData, dropStrategy bool) {
 		if liveJob(h) {
 			m.setNote(errLiveChange.Error(), true)
 			return
@@ -459,14 +466,37 @@ func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, loc
 		m.confirmRm = ""
 		if err := m.Uninstall(id, withData); err != nil {
 			m.setNote(err.Error(), true)
+			return
+		}
+		if dropStrategy {
+			if _, err := m.RemoveStrategyKeys(id); err != nil {
+				m.setNote("已卸载，但 strategy.json 里的设置没去掉："+err.Error(), true)
+			}
 		}
 	}
 	ui.Row(c).Gap(kit.S3).Wrap().Children(func() {
-		if kit.Secondary(c, "卸载并删除数据").Key("remove-data-" + id).Disabled(locked).Clicked() {
-			uninstall(true)
-		}
-		if kit.Secondary(c, "卸载，保留数据").Key("remove-keep-" + id).Disabled(locked).Clicked() {
-			uninstall(false)
+		switch {
+		case data && keys > 0:
+			if kit.Secondary(c, "卸载并删除数据和设置").Key("remove-all-" + id).Disabled(locked).Clicked() {
+				uninstall(true, true)
+			}
+			if kit.Secondary(c, "卸载，保留数据和设置").Key("remove-keep-" + id).Disabled(locked).Clicked() {
+				uninstall(false, false)
+			}
+		case data:
+			if kit.Secondary(c, "卸载并删除数据").Key("remove-data-" + id).Disabled(locked).Clicked() {
+				uninstall(true, false)
+			}
+			if kit.Secondary(c, "卸载，保留数据").Key("remove-keep-" + id).Disabled(locked).Clicked() {
+				uninstall(false, false)
+			}
+		default:
+			if kit.Secondary(c, "卸载并去掉设置").Key("remove-strategy-" + id).Disabled(locked).Clicked() {
+				uninstall(false, true)
+			}
+			if kit.Secondary(c, "卸载，保留设置").Key("remove-keep-" + id).Disabled(locked).Clicked() {
+				uninstall(false, false)
+			}
 		}
 		if kit.Ghost(c, "取消").Key("remove-cancel-" + id).Clicked() {
 			m.confirmRm = ""

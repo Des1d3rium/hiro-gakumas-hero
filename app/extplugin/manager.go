@@ -223,6 +223,12 @@ func (m *Manager) initLocked() {
 }
 
 func (m *Manager) reconcileLocked(id string) bool {
+	on := m.reconcileOneLocked(id)
+	m.writeAdvisorsLocked()
+	return on
+}
+
+func (m *Manager) reconcileOneLocked(id string) bool {
 	man := m.installed[id]
 	m.initLocked()
 	ap, approved := m.approvals[id]
@@ -516,6 +522,7 @@ func (m *Manager) Uninstall(id string, withData bool) error {
 		errs = append(errs, m.saveUpdatesLocked())
 	}
 	errs = append(errs, backupErr)
+	m.writeAdvisorsLocked()
 	if withData && idRe.MatchString(id) {
 		if err := os.RemoveAll(dataDir(m.Home, id)); err != nil {
 			errs = append(errs, fmt.Errorf("删不掉插件数据：%w", err))

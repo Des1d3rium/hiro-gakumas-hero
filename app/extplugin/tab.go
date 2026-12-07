@@ -70,6 +70,7 @@ type tabState struct {
 	loading    map[string]bool
 	refreshed  bool // 这次打开程序后自动刷新过了
 	refreshing bool
+	confirm    *toggleConfirm // 等用户确认换接管
 }
 
 // TabPlugin 是内置的「插件」页（侧栏「页面」组一项）。
@@ -542,6 +543,9 @@ func (m *Manager) detailPerms(c *ui.Context, h plugin.Host, e tabEntry, s entryS
 	if e.builtin {
 		ui.Text(c, "接管考试出牌（全部模式）。").FontSize(kit.FSmall).TextColor(kit.Ink)
 		kit.Note(c, "开关在「设置 → 常规与培育 → 考试出牌」。它不参与插件的接管开关。")
+		for _, o := range m.engineOverrides() {
+			ui.Text(c, o+"，这个模式不用内置引擎。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
+		}
 		if kit.Secondary(c, "去设置").Key("engine-settings").Clicked() {
 			h.OpenPanel("settings", "general")
 		}
@@ -563,6 +567,9 @@ func (m *Manager) detailPerms(c *ui.Context, h plugin.Host, e tabEntry, s entryS
 		if s.installed == nil {
 			kit.Note(c, "装上并同意后，才能在这里打开接管。")
 		}
+	}
+	if s.installed != nil {
+		m.decisionToggles(c, h, s.installed, liveJob(h))
 	}
 }
 
