@@ -43,3 +43,14 @@ def test_batched_scan_reads_badge_cards(monkeypatch):
     inv = m.aggregate_list(m._list_batched(dev))
     assert {"s_card-2-0007", "s_card-3-0017"} <= set(inv["cards"])  # 两张带「編成中」的卡
     assert not [u for u in inv["unknown"] if u["level"] == 50]
+
+
+def test_badge_card_read_without_ocr_texts():
+    """OCR 这一帧没读到「編成中」（texts 为空）时，带标记的卡也要认得出（首次没过线就抹掉右上角再比）。"""
+    cv2 = pytest.importorskip("cv2")
+    if not FIX.is_file():
+        pytest.skip(f"需要实机截图 {FIX}")
+    from hiro.vision.support_screens import support_list_cards
+
+    ids = {c["support_card_id"] for c in support_list_cards(cv2.imread(str(FIX)), texts=[]) if not c["partial"]}
+    assert {"s_card-2-0007", "s_card-3-0017"} <= ids

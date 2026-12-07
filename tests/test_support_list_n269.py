@@ -46,7 +46,7 @@ def test_filled_cell_needs_recognized_id(monkeypatch):
 
     monkeypatch.setattr(ss, "_icon_rows", lambda hsv, x: [700] if x == ss.LIST_COLS[0] else [])
 
-    def tile(img, x, y, w=ss.TILE_W, anchored=False, badge=False):
+    def tile(img, x, y, w=ss.TILE_W, anchored=False, badge=False, badge_fallback=False):
         ok = x == ss.LIST_COLS[0]
         return {"support_card_id": "s_card-1-0001" if ok else None, "name": None, "type": None, "attr": None,
                 "rarity": None, "level": 1, "breaks": 0, "attr_icon": None, "score": 0.9 if ok else 0.7,
