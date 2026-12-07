@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -60,26 +59,11 @@ func ResolveHiroCommand() []string {
 	return []string{"hiro"}
 }
 
-// HiroHome 和 hiro.cli.home.hiro_home 一致：HIRO_HOME 优先，否则系统的应用数据目录下的 hiro-console。
+// HiroHome 和 hiro.cli.home.hiro_home 一致：HIRO_HOME → 指向文件 → 系统目录里的老数据 → 新装默认（Windows 安装目录下 data），
+// 见 home_location.go。main 启动时把结果写回 HIRO_HOME，之后的调用和子进程都直接用它。
 func HiroHome() string {
-	if v := os.Getenv("HIRO_HOME"); v != "" {
-		return v
-	}
-	home, _ := os.UserHomeDir()
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", "hiro-console")
-	case "windows":
-		if a := os.Getenv("APPDATA"); a != "" {
-			return filepath.Join(a, "hiro-console")
-		}
-		return filepath.Join(home, "AppData", "Roaming", "hiro-console")
-	default:
-		if x := os.Getenv("XDG_DATA_HOME"); x != "" {
-			return filepath.Join(x, "hiro-console")
-		}
-		return filepath.Join(home, ".local", "share", "hiro-console")
-	}
+	return pickHome(homeEnv{Env: os.Getenv("HIRO_HOME"), SysDir: systemHomeDir(), ExeDir: exeDir(), GOOS: runtime.GOOS},
+		func(p string) error { return os.MkdirAll(p, 0o755) })
 }
 
 func (h *Hiro) command() []string {

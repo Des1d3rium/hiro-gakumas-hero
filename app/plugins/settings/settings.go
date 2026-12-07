@@ -137,6 +137,10 @@ type Deps struct {
 	// 取到了且运行环境和界面不一致，就自动「更新运行环境」。
 	MarkRuntimeUpgrade func()
 	TakeRuntimeUpgrade func() bool
+	// PickFolder 弹选文件夹的系统对话框（后台线程调）；取消返回 ""。MoveHome 停后台服务、把数据目录搬到 dest、成功后重启初星助手
+	// （不返回），失败返回原因、旧目录不动（设计 2026-12-07 2.2）。任一为 nil 时存储空间页只写数据目录在哪。
+	PickFolder func() (string, error)
+	MoveHome   func(ctx context.Context, dest string, deleteOld bool) error
 }
 
 var providerName = map[string]string{
