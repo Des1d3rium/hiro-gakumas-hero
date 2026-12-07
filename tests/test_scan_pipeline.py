@@ -694,3 +694,34 @@ def test_pipeline_verifies_picker_open_before_swiping_next_page(monkeypatch, tmp
     inv = mp.scan(SwipeGuardPicker(), out)
     assert swipes == []
     assert inv["formation_may_have_changed"] is True
+
+
+def test_pipeline_on_by_default(monkeypatch):
+    """12-08 用户定：截图和识别并行缺省开；HIRO_SCAN_PIPELINE=0 关（排查问题时用）。"""
+    from hiro.produce import scan_pipeline
+
+    monkeypatch.delenv("HIRO_SCAN_PIPELINE", raising=False)
+    assert scan_pipeline.enabled()
+    for off in ("0", "off", "false", " 0 "):
+        monkeypatch.setenv("HIRO_SCAN_PIPELINE", off)
+        assert not scan_pipeline.enabled(), off
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    assert scan_pipeline.enabled()
+
+
+def test_memory_records_survive_cancelled_and_failed_reads():
+    """#469 review（流水线缺省开后这条路是默认）：records() 原来直接 job.result()，某一格识别出错（或任务被取消）就整次回忆扫描抛出、
+    读完的格子跟着丢。现在：取消的跳过，出错的那格当没读到（suspect=detail_capture_incomplete，留给补读）。"""
+    from concurrent.futures import Future
+
+    reads = MemoryReads.__new__(MemoryReads)
+    reads.queue = SimpleNamespace(close=lambda **kw: None)
+    ok, bad, cancelled = Future(), Future(), Future()
+    ok.set_result({"card": {"card_id": "p_card-02-men-2_001"}})
+    bad.set_exception(RuntimeError("ocr failed"))
+    cancelled.cancel()
+    reads.pending = {0: ({}, {"slot": 0}, ok), 1: ({}, {"slot": 1}, bad), 2: ({}, {"slot": 2}, cancelled)}
+    for drain in (False, True):
+        out = reads.records(drain=drain)
+        assert [r["slot"] for r in out] == [0, 1]
+        assert "suspect" not in out[0] and out[1]["suspect"] == "detail_capture_incomplete"

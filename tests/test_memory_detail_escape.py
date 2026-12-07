@@ -93,7 +93,7 @@ def test_grid_still_ignores_card_animation_but_not_scroll(monkeypatch):
     img, animated = animated_grid()
     roi = (mp.GRID_X[0], mp.GRID_Y[0], mp.GRID_X[1] - mp.GRID_X[0], mp.GRID_Y[1] - mp.GRID_Y[0])
     assert mp.roi_diff(img, animated, roi) > 2.0  # 旧像素判断会把静止的 SSR 闪光当成滚动
-    monkeypatch.delenv("HIRO_SCAN_PIPELINE", raising=False)
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
     assert not mp.grid_still(img, animated)
     monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
     assert mp.grid_still(img, animated)
