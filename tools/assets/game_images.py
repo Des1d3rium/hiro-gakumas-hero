@@ -90,14 +90,15 @@ def _resolve_bundled_pack(root: Path = ROOT) -> Path | None:
         p = Path(raw)
         return p if p.is_dir() else None
     p = root / "assets" / "pack"
-    if p.is_dir():
+    if p.is_dir() and any(p.iterdir()):
         return p
     ptr = root / ".hiro-assets-pack"
     if ptr.is_file():
-        target = Path(ptr.read_text(encoding="utf-8").strip())
+        # PowerShell 5.1 写的指针带 BOM（同 hiro.defaults.assets）
+        target = Path(ptr.read_text(encoding="utf-8-sig").strip())
         if target.is_dir():
             return target
-    return None
+    return p if p.is_dir() else None
 
 
 def hydrate_delta_pack(game_data: Path, pack_dir: Path | None = None) -> int:
