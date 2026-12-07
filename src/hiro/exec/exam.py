@@ -715,6 +715,10 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
     """处理出牌过程中会弹出的对话框（读最近一次截图 img）。返回是否处理了什么。
     处理后等弹窗区域变化 / 画面稳定再返回，不固定睡 2s。"""
     img = img if img is not None else device.screenshot()
+    if _comm_error_dialog(img):
+        # 12-08 Mac 偶像之路：考试最后一回合弹「通信エラー / 別の端末でログイン…」，考试循环不认识，原来等 EXAM_STALL_S（180 s）
+        # 才交回主循环；现在立刻交回，由中断层（hiro.runtime.interrupts.comm）重试 / 停机写明原因
+        raise HandBack("考试里弹了「通信エラー」：交回主循环处理", kind="comm_error", category="comm_error")
     if _deck_list_open(img):
         return True
     if tpl("InProduce.IconTitleSkillCardMove").exists(img):  # noqa: SIM102
@@ -731,6 +735,16 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
             ops.wait_change(before, roi=btn.rect.xywh, timeout=DIALOG_SETTLE, use_signature=False)
             return True
     return False
+
+
+def _comm_error_dialog(img) -> bool:
+    """画面上开着「通信エラー」框（网络错误 / 被别的设备挤下线 / 令牌过期）。先用像素判有没有弹窗标题条（约 20 ms，正常出牌画面没有），
+    有才读标题字，不给每一步多加 OCR。"""
+    from hiro.vision import pages
+
+    if getattr(img, "shape", None) is None or pages.dialog_header(img) is None:  # 不是截图（测试替身等）就不判
+        return False
+    return (pages.read_dialog(img) or {}).get("kind") == "comm_error"
 
 
 DECK_LIST_CLOSE_BAND = Box(
