@@ -1,0 +1,298 @@
+"""外部策略插件（插件市场设计稿 docs/ryugi/specs/2026-12-07-plugin-market-design.md 第 8 节）。
+
+初星助手（Go）把能用的（装了、同意了、没被屏蔽的）策略插件写进 HIRO_HOME/plugins/advisors.json；这里读它，
+给每个插件声明的每种 kind 生成一个代理（hiro.plugins 的第三个来源 external）。代理创建时只记配置、不起进程，
+第一次真用到才起。
+
+进程：stdin / stdout 一行一条 JSON-RPC 2.0（带请求 id），HIRO_PLUGIN_ROLE=advisor。
+- 环境：系统的环境去掉名字含 KEY / SECRET / TOKEN / PASSWORD 的变量和别的 HIRO_*，只带 HIRO_HOME、HIRO_PLUGIN_ID、
+  HIRO_PLUGIN_DATA、HIRO_PLUGIN_ROLE；工作目录是插件目录；stderr 写到日志文件。
+- command 里的 ${HIRO_PYTHON} 换成 hiro 自己的 Python（插件不能往这个环境里装东西）。
+- 超时杀进程（连子进程一起），这一步算失败；一段对局里最多起两次，再挂就放弃（ExternalGaveUp）。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+PYTHON_VAR = "${HIRO_PYTHON}"
+INIT_TIMEOUT_S = 10.0
+DEFAULT_TIMEOUT_S = 30.0
+MAX_STARTS = 2
+SECRET_WORDS = ("KEY", "SECRET", "TOKEN", "PASSWORD")
+PASS_HIRO = ("HIRO_HOME", "HIRO_PLUGIN_ID", "HIRO_PLUGIN_DATA", "HIRO_PLUGIN_ROLE")
+
+
+class ExternalError(RuntimeError):
+    """插件这一步没给出结果：进程起不来、崩了、回了错误。"""
+
+
+class ExternalTimeout(ExternalError):
+    """插件超时没回（进程已杀掉）。"""
+
+
+class ExternalGaveUp(ExternalError):
+    """这段对局里插件已经起过两次又挂了，不再用。"""
+
+
+def expand_command(command: list[str]) -> list[str]:
+    """${HIRO_PYTHON} 换成正在跑的 hiro 的 Python。"""
+    return [a.replace(PYTHON_VAR, sys.executable) for a in command]
+
+
+def plugin_env(id: str, home: Path, role: str) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not any(w in k.upper() for w in SECRET_WORDS)
+        and not (k.upper().startswith("HIRO_") and k.upper() not in PASS_HIRO)
+    }
+    env.update(
+        {
+            "HIRO_HOME": str(home),
+            "HIRO_PLUGIN_ID": id,
+            "HIRO_PLUGIN_DATA": str(Path(home) / "plugin-data" / id),
+            "HIRO_PLUGIN_ROLE": role,
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    return env
+
+
+class ExternalProcess:
+    """一个外部插件进程（懒启动、线程安全地一问一答）。"""
+
+    def __init__(
+        self,
+        id: str,
+        *,
+        dir: Path | str,
+        command: list[str],
+        home: Path | str,
+        role: str = "advisor",
+        log: Path | str | None = None,
+        hiro_version: str = "",
+    ) -> None:
+        self.id = id
+        self.dir = Path(dir)
+        self.argv = expand_command(list(command))
+        self.home = Path(home)
+        self.role = role
+        self.log = Path(log) if log else None
+        self.hiro_version = hiro_version
+        self.starts = 0
+        self.last_error: str | None = None
+        self._notify: set[str] = set()
+        self._proc: subprocess.Popen[str] | None = None
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._next = 0
+        self._lock = threading.Lock()
+
+    # ---- 进程 ----
+
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _start(self) -> None:
+        if self.starts >= MAX_STARTS:
+            raise ExternalGaveUp(
+                f"插件 {self.id} 这段对局里已经起过 {MAX_STARTS} 次又挂了，不再用（{self.last_error or ''}）"
+            )
+        self.starts += 1
+        stderr: Any = subprocess.DEVNULL
+        if self.log is not None:
+            self.log.parent.mkdir(parents=True, exist_ok=True)
+            stderr = open(self.log, "a", encoding="utf-8")  # noqa: SIM115  子进程持有，close() 时关
+        kw: dict[str, Any] = {}
+        if sys.platform == "win32":
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        else:
+            kw["start_new_session"] = True  # 自己一个进程组：超时连子进程一起杀
+        try:
+            self._proc = subprocess.Popen(
+                self.argv,
+                cwd=self.dir,
+                env=plugin_env(self.id, self.home, self.role),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+                **kw,
+            )
+        except OSError as e:
+            self.last_error = f"起不来：{e}"
+            raise ExternalError(f"插件 {self.id} 起不来：{e}") from e
+        finally:
+            if stderr is not subprocess.DEVNULL:
+                stderr.close()  # 子进程有自己的一份
+        self._lines = queue.Queue()
+        threading.Thread(target=self._reader, args=(self._proc, self._lines), daemon=True).start()
+        res = self._roundtrip(
+            "initialize",
+            {"role": self.role, "contracts": _contracts(), "hiro_version": self.hiro_version},
+            INIT_TIMEOUT_S,
+        )
+        if not isinstance(res, dict) or not res.get("ok"):
+            self._kill()
+            raise ExternalError(f"插件 {self.id} 初始化没回 ok：{res!r}")
+        self._notify = {str(x) for x in res.get("notify") or []}
+
+    @staticmethod
+    def _reader(proc: subprocess.Popen[str], out: queue.Queue[str | None]) -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            out.put(line)
+        out.put(None)  # 进程的 stdout 关了
+
+    def _kill(self) -> None:
+        p, self._proc = self._proc, None
+        if p is None or p.poll() is not None:
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, check=False)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            p.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(timeout=5)
+
+    # ---- 一问一答 ----
+
+    def wants(self, method: str) -> bool:
+        """插件在 initialize 里声明了要这个通知。"""
+        return method in self._notify
+
+    def call(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
+        """发请求等回复。超时 / 崩了 / 回了错误都抛 ExternalError（超时和崩了会杀进程，下次用时再起一次）。"""
+        with self._lock:
+            if not self.alive():
+                self._kill()
+                self._start()
+            return self._roundtrip(method, params, DEFAULT_TIMEOUT_S if timeout is None else timeout)
+
+    def notify(self, method: str, params: Any = None) -> None:
+        """发通知（不等回复）；插件没声明要、或进程不在就不发。"""
+        with self._lock:
+            if not self.wants(method) or not self.alive():
+                return
+            self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _send(self, msg: dict[str, Any]) -> None:
+        assert self._proc is not None and self._proc.stdin is not None
+        try:
+            self._proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            self._proc.stdin.flush()
+        except (OSError, ValueError) as e:
+            self.last_error = f"写不进去：{e}"
+            self._kill()
+            raise ExternalError(f"插件 {self.id} 已退出：{e}") from e
+
+    def _roundtrip(self, method: str, params: Any, timeout: float) -> Any:
+        self._next += 1
+        mid = self._next
+        self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                self.last_error = f"{method} 超时（{timeout:g} 秒）"
+                self._kill()
+                raise ExternalTimeout(f"插件 {self.id} 的 {method} {timeout:g} 秒没回")
+            try:
+                line = self._lines.get(timeout=left)
+            except queue.Empty:
+                continue
+            if line is None:
+                code = self._proc.poll() if self._proc else None
+                self.last_error = f"{method} 时进程退出（{code}）"
+                self._kill()
+                raise ExternalError(f"插件 {self.id} 在 {method} 时退出了（退出码 {code}）")
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # 插件往 stdout 打了别的东西：跳过
+            if not isinstance(msg, dict) or msg.get("id") != mid:
+                continue
+            if msg.get("error") is not None:
+                err = msg["error"]
+                text = err.get("message") if isinstance(err, dict) else str(err)
+                raise ExternalError(f"插件 {self.id} 的 {method} 出错：{text}")
+            return msg.get("result")
+
+    def close(self) -> None:
+        """发 shutdown，2 秒不退就杀。"""
+        with self._lock:
+            p = self._proc
+            if p is not None and p.poll() is None:
+                try:
+                    self._roundtrip("shutdown", None, 2.0)
+                    p.wait(timeout=2)
+                except (ExternalError, subprocess.TimeoutExpired):
+                    pass
+            self._kill()
+
+
+def _contracts() -> str:
+    from hiro.contracts import VERSION
+
+    return VERSION
+
+
+# ---- 发现 ----
+
+
+def advisors_path(home: Path | str) -> Path:
+    return Path(home) / "plugins" / "advisors.json"
+
+
+def external_plugins(home: Path | str | None = None) -> list[dict[str, Any]]:
+    """advisors.json 里的插件（读不到 / 读不懂 = 没有）。home 不给时只在设了 HIRO_HOME 时读（测试、命令行不碰默认目录）。"""
+    if home is None:
+        env = os.environ.get("HIRO_HOME")
+        if not env:
+            return []
+        home = env
+    try:
+        data = json.loads(advisors_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in data.get("plugins") or [] if isinstance(data, dict) else []:
+        if isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("command"), list) and e["command"]:
+            out.append(e)
+    return out
+
+
+def declared(entry: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    """插件这一项里 kind 的声明（没有为 None）。"""
+    for a in entry.get("advisors") or []:
+        if isinstance(a, dict) and a.get("kind") == kind:
+            return a
+    return None
+
+
+def external_ids(kind: str) -> dict[str, dict[str, Any]]:
+    """这一种的外部插件：id → advisors.json 那一项。"""
+    return {e["id"]: e for e in external_plugins() if declared(e, kind) is not None}
+
+
+def make_proxy(kind: str, entry: dict[str, Any]) -> Any:
+    """按种类生成代理（不起进程）。"""
+    from hiro import plugins_external_proxies as px
+
+    cls = {"exam_advisor": px.ExamProxy, "produce_advisor": px.ProduceProxy, "observation_source": px.SourceProxy}[kind]
+    return cls(entry, declared(entry, kind) or {})

@@ -215,6 +215,7 @@ class PluginInfo:
     error: str | None = None
     pages: list[str] | None = None
     trust: str | None = None
+    warning: str | None = None  # 同 id 的外部插件（advisors.json）被盖掉之类
 
 
 def register(kind: str, factory: Callable[[], Any], id: str | None = None) -> None:
@@ -283,6 +284,14 @@ def label(obj: Any) -> str:
     return f"{getattr(obj, 'id', type(obj).__name__)}@{getattr(obj, 'version', '?')}"
 
 
+def _external_ids(kind: str) -> dict[str, Any]:
+    if kind not in BY_ID and kind != "exam_advisor":
+        return {}
+    from hiro.plugins_external import external_ids
+
+    return external_ids(kind)
+
+
 def get_by_id(kind: str, id: str) -> Any | None:
     """按 id 取插件实例（进程内单例）。builtin、没装、加载失败、契约不符都返回 None，原因见 available()。"""
     if kind not in KINDS:
@@ -298,12 +307,18 @@ def get_by_id(kind: str, id: str) -> Any | None:
     if factory is None:
         ep = _id_entry_points(kind).get(id)
         if ep is None:
-            return None
-        try:
-            factory = ep.load()
-        except Exception as e:  # noqa: BLE001  装坏的插件只记原因
-            _errors[key] = f"加载失败：{type(e).__name__}: {e}"
-            return None
+            ext = _external_ids(kind).get(id)  # 第三个来源：初星助手装的外部插件（advisors.json）
+            if ext is None:
+                return None
+            from hiro.plugins_external import make_proxy
+
+            factory = lambda: make_proxy(kind, ext)  # noqa: E731  代理不起进程
+        else:
+            try:
+                factory = ep.load()
+            except Exception as e:  # noqa: BLE001  装坏的插件只记原因
+                _errors[key] = f"加载失败：{type(e).__name__}: {e}"
+                return None
     try:
         obj = factory()
     except Exception as e:  # noqa: BLE001
@@ -327,6 +342,10 @@ def available(kind: str) -> list[PluginInfo]:
             ids[i] = "register"
     for i in _id_entry_points(kind):
         ids.setdefault(i, "entry_point")
+    external = _external_ids(kind)
+    shadowed = {i for i in external if i in ids}  # 同 id：代码注册 / 入口点优先
+    for i in external:
+        ids.setdefault(i, "external")
     out = []
     for i, origin in sorted(ids.items()):
         obj = get_by_id(kind, i)
@@ -341,6 +360,7 @@ def available(kind: str) -> list[PluginInfo]:
                 error=None if obj is not None else _errors.get((kind, i), "没装"),
                 pages=sorted(pages) if pages else None,
                 trust=getattr(obj, "trust", None),
+                warning=f"advisors.json 里有同 id 的外部插件，用的是 {origin} 这一个" if i in shadowed else None,
             )
         )
     return out
