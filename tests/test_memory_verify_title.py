@@ -147,3 +147,30 @@ def test_verify_real_frame_title_confirms_target():
     assert fm.slot_title_matches(img, 1, "act-1_042") and not fm.slot_title_matches(img, 1, "act-1_022")
     reads = [{}, {"card": "act-1_022", "known": False, "score": 40.4, "margin": 1.73}]
     assert fw.verify_slot(img, reads, 1, "act-1_042") is None
+
+
+def test_write_memory_final_readback_accepts_title_confirmed_slot(monkeypatch):
+    """CodeRabbit #450：verify_slot 按卡名放行后，write_memory 的最后回读还是按图标认，那格仍是 known=False，
+    memory_diff 当成缺卡、照样「回读还差」停机。最后回读对认不准、非空的格子同样拿卡名对方案要写的卡；明确错卡照旧停。"""
+    chosen = [{"card_id": f"p_card-02-men-2_00{i}", "cell": [i, 0], "key": "k"} for i in range(1, 5)]
+    plan = {"memory": {"set": 20, "chosen": chosen}}
+
+    def reads(cards):
+        return [{"slot": i, "card": c, "known": c is not None and not c.startswith("?"), "empty": False}
+                for i, c in enumerate(cards)]  # fmt: skip
+
+    before = reads(["men-2_001", None, "men-2_003", "men-2_004"])
+    after = reads(["men-2_001", "?act-1_022", "men-2_003", "men-2_004"])  # 第 2 格写好了但图标认不准
+    it = iter([before] * 2 + [after] * 4)
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
+    monkeypatch.setattr(fm, "fix_memory", lambda dev, plan, **kw: [{"slot": 1}])
+    monkeypatch.setattr(fm, "slot_title_matches", lambda img, slot, key: slot == 1 and key == "men-2_002")
+    dev = fm.Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
+    assert fm.write_memory(dev, plan, make_picker=None) == [{"slot": 1}]
+
+    # 卡名也对不上方案的卡：照旧停
+    it = iter([before] * 2 + [after] * 4)
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
+    monkeypatch.setattr(fm, "slot_title_matches", lambda img, slot, key: False)
+    with pytest.raises(fm.FormationWriteError, match="回读还差"):
+        fm.write_memory(dev, plan, make_picker=None)
