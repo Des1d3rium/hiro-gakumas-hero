@@ -127,3 +127,20 @@ func TestReadHomePointerUTF16(t *testing.T) {
 }
 
 func utf16Encode(s string) []uint16 { return utf16.Encode([]rune(s)) }
+
+// 终审 Important 5：指向的盘暂时没挂上（移动硬盘、网络盘）时不能当成新装、覆盖指向文件，下次插回来就找不到了。
+func TestPointerOnMissingVolumeIsNotFresh(t *testing.T) {
+	root := t.TempDir()
+	sys := filepath.Join(root, "hiro-console")
+	if err := writeHomePointer(sys, `E:\HiroData`); err != nil {
+		t.Fatal(err)
+	}
+	e := homeEnv{SysDir: sys, ExeDir: filepath.Join(root, "app"), GOOS: "windows", VolumeOK: func(string) bool { return false }}
+	if got, fresh := resolveHome(e); got != sys || fresh {
+		t.Fatalf("盘不在：%q %v", got, fresh)
+	}
+	e.VolumeOK = func(string) bool { return true } // 盘在、目录没了（卸载时选了不保留）：按新装
+	if got, fresh := resolveHome(e); got != filepath.Join(root, "app", "data") || !fresh {
+		t.Fatalf("盘在：%q %v", got, fresh)
+	}
+}

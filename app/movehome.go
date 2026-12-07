@@ -6,7 +6,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -21,6 +25,10 @@ type homeMover struct {
 	// Hold 挡住 / 放开别的 hiro 调用（搬的途中不能把后台服务又拉起来）
 	Hold     func(on bool)
 	Shutdown func()
+	// WaitGone 等后台服务真的退出（service.lock 放开）；nil = 不等。等不到就不搬（终审 Important 6）
+	WaitGone func() bool
+	// AppDir 是 Windows 安装目录：交给命令行，数据只许放在它下面的 data（别处卸载时会被删，终审 Important 4）
+	AppDir   string
 	Run      func(ctx context.Context, args []string) hiroapi.Result
 	Relaunch func(newHome string)
 }
@@ -33,8 +41,15 @@ func (m homeMover) Move(ctx context.Context, dest string, deleteOld bool) error 
 	if deleteOld {
 		args = append(args, "--delete-old")
 	}
+	if m.AppDir != "" {
+		args = append(args, "--app-dir", m.AppDir)
+	}
 	m.Hold(true)
 	m.Shutdown()
+	if m.WaitGone != nil && !m.WaitGone() {
+		m.Hold(false)
+		return errors.New("后台服务没停下来，没有搬（数据目录没动）。稍等一会儿再试，或者重启初星助手后再换")
+	}
 	var out struct {
 		To string `json:"to"`
 	}
@@ -52,11 +67,17 @@ func (m homeMover) Move(ctx context.Context, dest string, deleteOld bool) error 
 // newHomeMover 接上真的服务、命令行和重启。
 func newHomeMover(home string, h *Hiro) homeMover {
 	def, _ := resolveHome(homeEnv{SysDir: systemHomeDir(), ExeDir: exeDir(), GOOS: runtime.GOOS})
+	app := ""
+	if runtime.GOOS == "windows" {
+		app = exeDir()
+	}
 	return homeMover{
 		Home:     home,
 		Default:  def,
+		AppDir:   app,
 		Hold:     func(on bool) { h.upgrading.Store(on) },
 		Shutdown: func() { shutdownService(10 * time.Second) },
+		WaitGone: func() bool { return waitServiceGone(home, 15*time.Second) },
 		Run:      func(ctx context.Context, args []string) hiroapi.Result { return h.run(ctx, args, nil) },
 		Relaunch: func(newHome string) {
 			_ = os.Setenv("HIRO_HOME", newHome) // relaunchArgs 带 --hiro-home=新目录
@@ -72,4 +93,59 @@ func pickFolder() (string, error) {
 		return "", err
 	}
 	return paths[0], nil
+}
+
+// 搬家时勾了「搬完删除旧目录」：命令行在新目录留待删标记（当场删不掉：界面开着旧目录的日志、跑命令的 python 也在旧 .venv 里，
+// 终审 Important 2），新进程启动时在这里删。删不掉就留一句提示（存储空间页显示），不挡启动。
+const (
+	pendingDeleteFile = ".pending-delete-old.json" // 同 hiro.cli.storage.PENDING_DELETE
+	moveNoteFile      = "move-old-left.txt"        // 存储空间页读它（plugins/settings/storage.go）
+)
+
+// finishRetryWait：旧进程刚退出时文件可能还没放开，删不掉隔一会儿再试（测试里换成 0）。
+var finishRetryWait = time.Second
+
+func finishHomeMove(home string, removeAll func(string) error) {
+	markPath := filepath.Join(home, pendingDeleteFile)
+	raw, err := os.ReadFile(markPath)
+	if err != nil {
+		return
+	}
+	_ = os.Remove(markPath)
+	var mark struct {
+		Old         string `json:"old"`
+		KeepPointer bool   `json:"keep_pointer"`
+	}
+	if json.Unmarshal(raw, &mark) != nil || mark.Old == "" || filepath.Clean(mark.Old) == filepath.Clean(home) {
+		return
+	}
+	del := func() error {
+		if !mark.KeepPointer {
+			return removeAll(mark.Old)
+		}
+		entries, err := os.ReadDir(mark.Old) // 旧目录是系统目录：指向文件 location.json 留着
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.Name() == homePointerFile {
+				continue
+			}
+			if err := removeAll(filepath.Join(mark.Old, e.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for i := 0; ; i++ {
+		if err = del(); err == nil {
+			return
+		}
+		if i >= 4 {
+			break
+		}
+		time.Sleep(finishRetryWait)
+	}
+	note := fmt.Sprintf("旧的数据目录 %s 没删干净（%v）。数据已经在新位置了，可以关掉初星助手后手动删掉它。", mark.Old, err)
+	_ = os.WriteFile(filepath.Join(home, moveNoteFile), []byte(note), 0o644)
 }

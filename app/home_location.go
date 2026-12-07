@@ -26,6 +26,18 @@ type homeEnv struct {
 	SysDir string // systemHomeDir()
 	ExeDir string // 初星助手.exe 所在目录；拿不到时空
 	GOOS   string
+	// VolumeOK 是路径所在的盘在不在（移动硬盘、网络盘没挂上时为 false）；nil 用 volumeAvailable。
+	VolumeOK func(path string) bool
+}
+
+// volumeAvailable 看路径所在的盘（D:\、\\server\share）在不在；没有盘符的系统一律算在。
+func volumeAvailable(p string) bool {
+	v := filepath.VolumeName(p)
+	if v == "" {
+		return true
+	}
+	_, err := os.Stat(v + string(filepath.Separator))
+	return err == nil
 }
 
 // systemHomeDir 是原来固定的数据目录（老用户的数据、指向文件都在这里）。
@@ -106,8 +118,17 @@ func resolveHome(e homeEnv) (home string, fresh bool) {
 		return e.Env, false
 	}
 	if p, err := readHomePointer(e.SysDir); err == nil && p != "" {
-		if st, err := os.Stat(filepath.FromSlash(p)); err == nil && st.IsDir() {
-			return filepath.FromSlash(p), false
+		target := filepath.FromSlash(p)
+		if st, err := os.Stat(target); err == nil && st.IsDir() {
+			return target, false
+		}
+		volumeOK := e.VolumeOK
+		if volumeOK == nil {
+			volumeOK = volumeAvailable
+		}
+		if !volumeOK(target) && !homeHasData(e.SysDir) {
+			// 指向的盘暂时没挂上（移动硬盘、网络盘）：这次先用系统目录，不当新装、不覆盖指向文件，盘回来就接着用（终审 Important 5）
+			return e.SysDir, false
 		}
 	}
 	if homeHasData(e.SysDir) {

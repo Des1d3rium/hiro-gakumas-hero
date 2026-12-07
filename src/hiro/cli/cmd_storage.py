@@ -58,7 +58,8 @@ def _prune(a: dict) -> dict:
     args=(
         Arg("dest", "新位置：空文件夹或不存在的路径；选的文件夹不是空的就放进它下面的「初星助手数据」"),
         Arg("--write-pointer", "记下新位置，下次启动用它（自定义 HIRO_HOME 的环境不要带）", type="bool"),
-        Arg("--delete-old", "搬完删掉旧目录", type="bool"),
+        Arg("--delete-old", "搬完删掉旧目录（初星助手下次启动时删）", type="bool"),
+        Arg("--app-dir", "初星助手的安装目录（Windows）：数据只许放在它下面的 data，别处卸载时会被删"),
     ),
     agent=False,
 )

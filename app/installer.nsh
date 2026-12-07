@@ -65,6 +65,11 @@ FunctionEnd
 !macro customUnInstall
   IfFileExists "$INSTDIR\data\*.*" 0 hiro_keep_done
   MessageBox MB_YESNO|MB_ICONQUESTION "要保留初星助手的数据吗？$\r$\n$\r$\n资料库、对局记录、截图和设置都在：$\r$\n$INSTDIR\data$\r$\n$\r$\n选「是」：挪到 $INSTDIR-数据，以后重新安装会接着用。$\r$\n选「否」：和程序一起删掉，不能恢复。" /SD IDYES IDNO hiro_keep_done
+  ; 搬家后留下的旧副本（设置里换过数据目录、旧目录没删掉，hiro storage move-home 写了「已搬走.txt」）：
+  ; 保留也只挪出来，不改指向文件，免得重装后读到这份旧的、真正在用的那份没人指（终审 Important 3）
+  StrCpy $R4 0
+  IfFileExists "$INSTDIR\data\已搬走.txt" 0 +2
+    StrCpy $R4 1
   StrCpy $R0 "$INSTDIR-数据"
   StrCpy $R1 1
   hiro_keep_name:
@@ -76,6 +81,7 @@ FunctionEnd
   ClearErrors
   Rename "$INSTDIR\data" "$R0"
   IfErrors hiro_keep_fail
+  StrCmp $R4 1 hiro_keep_noted
   Push $R0
   Call un.HiroSlashes
   Pop $R2

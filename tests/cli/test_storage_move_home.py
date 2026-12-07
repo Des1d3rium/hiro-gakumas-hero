@@ -51,12 +51,15 @@ def test_move_copies_everything_and_fixes_venv_paths(old, tmp_path):
     assert (old / "hiro.db").exists()  # 缺省不删旧目录
 
 
-def test_delete_old_keeps_pointer_file_in_system_dir(old, tmp_path):
+def test_delete_old_is_deferred_to_next_start(old, tmp_path):
+    """Windows 上界面开着旧目录的 app.log、搬家的 python.exe 本身也在旧 .venv 里：当场删不掉（终审 Important 2）。
+    搬家只留待删标记，新进程启动时（初星助手 finishHomeMove）再删。"""
     dest = tmp_path / "D" / "data"
-    storage.move_home(old, dest, write_pointer=True, delete_old=True)
-    assert not (old / "hiro.db").exists() and not (old / "src").exists()
-    assert home_mod.pointer_path().exists()  # 旧目录就是系统目录：指向文件留着
-    assert home_mod.hiro_home() == dest
+    out = storage.move_home(old, dest, write_pointer=True, delete_old=True)
+    assert out["deleted_old"] == "pending"
+    mark = json.loads((dest / storage.PENDING_DELETE).read_text(encoding="utf-8"))
+    assert mark == {"old": str(old), "keep_pointer": True}  # 旧目录是系统目录：删的时候留着 location.json
+    assert (old / "hiro.db").exists()
 
 
 def test_non_empty_folder_gets_subfolder(old, tmp_path):
@@ -123,21 +126,75 @@ def test_cli_registered():
 
     c = COMMANDS["storage move-home"]
     assert not c.agent and "storage move-home" in AGENT_READONLY_DENY
-    assert {a.dest for a in c.args} == {"dest", "write_pointer", "delete_old"}
-
-
-def test_old_dir_left_behind_is_not_a_failure(old, tmp_path, monkeypatch):
-    """Windows 上界面进程开着旧目录里的 app.log：删不干净只记一句，搬家照样算成。"""
-    dest = tmp_path / "D" / "data"
-
-    def locked(p, *a, **k):
-        raise PermissionError("另一个程序正在使用此文件")
-
-    monkeypatch.setattr(storage.shutil, "rmtree", locked)
-    out = storage.move_home(old, dest, write_pointer=True, delete_old=True)
-    assert out["to"] == str(dest) and home_mod.read_pointer() == dest
-    assert out["deleted_old"] is False and "另一个程序" in out["old_left"]
+    assert {a.dest for a in c.args} == {"dest", "write_pointer", "delete_old", "app_dir"}
 
 
 def test_usage_reports_free_space(old):
     assert storage.usage(old)["free"] > 0
+
+
+def test_old_copy_marked_as_moved(old, tmp_path):
+    """旧目录留着时写「已搬走」标记：卸载程序看到它就不把这份旧副本当成数据、不改指向文件（终审 Important 3）。"""
+    dest = tmp_path / "D" / "data"
+    storage.move_home(old, dest, write_pointer=True, delete_old=False)
+    assert (old / storage.MOVED_MARK).read_text(encoding="utf-8").strip() == str(dest)
+    assert not (dest / storage.MOVED_MARK).exists()
+
+
+def test_assets_pack_pointer_and_link_follow(old, tmp_path):
+    """分离式发布的素材包在 HIRO_HOME/shared/assets-pack/<tag>，src/.hiro-assets-pack 和 Mac 上的 src/assets/pack 链接记着旧绝对路径（终审 Critical 1）。"""
+    pack = old / "shared" / "assets-pack" / "assets-pack-abc"
+    pack.mkdir(parents=True)
+    (pack / "templates.json").write_text("{}", encoding="utf-8")
+    (old / "src" / ".hiro-assets-pack").write_text(str(pack) + "\n", encoding="utf-8")
+    (old / "src" / "assets").mkdir()
+    (old / "src" / "assets" / "pack").symlink_to(pack)
+    dest = tmp_path / "D" / "data"
+    storage.move_home(old, dest, write_pointer=True, delete_old=False)
+    new_pack = dest / "shared" / "assets-pack" / "assets-pack-abc"
+    assert (dest / "src" / ".hiro-assets-pack").read_text(encoding="utf-8").strip() == str(new_pack)
+    link = dest / "src" / "assets" / "pack"
+    assert link.is_symlink() and link.resolve() == new_pack.resolve()
+
+
+def test_refuses_target_inside_install_dir(old, tmp_path):
+    """数据放进安装目录里别的位置（不是 <安装目录>/data）：卸载 RMDir /r 会不问就删掉（终审 Important 4）。"""
+    app = tmp_path / "Programs" / "初星助手"
+    (app / "data").mkdir(parents=True)
+    with pytest.raises(CliError, match="安装目录"):
+        storage.move_home(old, app, write_pointer=True, delete_old=False, app_dir=app)
+    (app / "data").rmdir()
+    out = storage.move_home(old, app / "data", write_pointer=True, delete_old=False, app_dir=app)
+    assert out["to"] == str(app / "data")
+
+
+def test_growing_log_is_not_a_mismatch_and_service_files_skipped(old, tmp_path, monkeypatch):
+    """搬家途中界面还在往 app.log 写（终审 Important 6）：日志变长不算核对失败；service.json / *.lock 不复制。"""
+    (old / "app.log").write_text("a\n", encoding="utf-8")
+    (old / "service.json").write_text('{"port": 1}', encoding="utf-8")
+    (old / "service.lock").write_text("", encoding="utf-8")
+    real = shutil.copy2
+
+    def copy_then_grow(src, dst, *a, **k):
+        r = real(src, dst, *a, **k)
+        if str(src).endswith("app.log"):
+            with open(src, "a", encoding="utf-8") as f:
+                f.write("later\n")
+        return r
+
+    monkeypatch.setattr(storage.shutil, "copy2", copy_then_grow)
+    dest = tmp_path / "D" / "data"
+    storage.move_home(old, dest, write_pointer=True, delete_old=False)
+    assert (dest / "app.log").exists() and not (dest / "service.json").exists() and not (dest / "service.lock").exists()
+
+
+def test_venv_still_imports_old_src_rolls_back(old, tmp_path):
+    """改完 .pth 用新目录的 python 试 import hiro：还指着旧目录（路径大小写 / 短名没换到）就回滚（终审 Important 7）。"""
+    py = old / "src" / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text("#!/bin/sh\necho " + str(old / "src" / "src" / "hiro" / "__init__.py") + "\n", encoding="utf-8")
+    py.chmod(0o755)
+    dest = tmp_path / "D" / "data"
+    with pytest.raises(CliError, match="运行环境"):
+        storage.move_home(old, dest, write_pointer=True, delete_old=False)
+    assert not dest.exists() and home_mod.read_pointer() is None

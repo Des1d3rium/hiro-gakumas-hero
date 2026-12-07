@@ -6,6 +6,8 @@ package settings
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -232,10 +234,21 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, "资料库、扫描结果、设置、编成方案不在这里删。")
 }
 
+// moveNoteFile 是主程序 finishHomeMove 写的「旧目录没删干净」提示（同 app/movehome.go 的 moveNoteFile）。
+const moveNoteFile = "move-old-left.txt"
+
 // storageHome 是「数据目录」一节：在哪、所在盘还剩多少、更改…（选文件夹 → 确认卡 → 停后台服务、搬、重启）。
 func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 	st := &s.storage
 	kit.Section(c, "数据目录")
+	// 上次换目录时旧目录没删干净（主程序 finishHomeMove 写的，终审 Important 2）
+	if h.Home() != "" {
+		notePath := filepath.Join(h.Home(), moveNoteFile)
+		if raw, err := os.ReadFile(notePath); err == nil && len(raw) > 0 {
+			kit.Callout(c, "storage-move-left", kit.CalloutWarn, "旧目录还在", string(raw), false,
+				kit.Act{Label: "知道了", Do: func() { _ = os.Remove(notePath) }})
+		}
+	}
 	if s.d.MoveHome == nil || s.d.PickFolder == nil {
 		ui.Text(c, d.Home).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Selectable()
 		return

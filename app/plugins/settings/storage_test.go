@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"image/color"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -365,5 +367,28 @@ func TestStorageMoveCancelledPickDoesNothing(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("搬过去并重启") || mf.moves != 0 {
 		t.Fatal("取消选文件夹：什么都不做")
+	}
+}
+
+// 终审 Important 2：旧目录要等重启后才删，删不掉时初星助手写 move-old-left.txt，这里要让人看到。
+func TestStorageShowsOldDirLeftNote(t *testing.T) {
+	h, tt := moveTester(t, "", &moveFake{})
+	dir := t.TempDir()
+	note := filepath.Join(dir, "move-old-left.txt")
+	if err := os.WriteFile(note, []byte("旧的数据目录 C:/old 没删干净（被占用）。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.HomeDir = dir
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("旧目录还在") || !tt.HasText("旧的数据目录 C:/old 没删干净（被占用）。") {
+		t.Fatalf("要显示提示：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "知道了"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(note); err == nil {
+		t.Fatal("点了知道了要去掉提示文件")
 	}
 }

@@ -25,7 +25,8 @@ func TestInstallerAsksToKeepData(t *testing.T) {
 		`Rename "$INSTDIR\data" "$R0"`,
 		`$APPDATA\hiro-console\location.json`, // 指向文件：重装后接着用
 		"FileWriteUTF16LE /BOM",
-		"Abort", // 挪不出来就不卸载，数据不能跟着 RMDir 走
+		"Abort",                                // 挪不出来就不卸载，数据不能跟着 RMDir 走
+		`IfFileExists "$INSTDIR\data\已搬走.txt"`, // 搬家留下的旧副本：保留也不改指向文件（终审 Important 3）
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("installer.nsh 少了 %q", want)
