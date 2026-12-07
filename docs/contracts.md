@@ -98,6 +98,15 @@ HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底�
 `Preview.from_slots(slot_previews(...))` 把 `hiro.sim.preview` 的结果按槽位转成契约。
 考试预演带可观测字段（都可空）：`worlds`（这个动作实际算了几个世界）、`preview_ms`（这一步预演总耗时）、`worlds_planned` / `worlds_done`（计划 / 实际算完的世界数，截止时间到了会少于计划）、`eliminated`（没算或中途淘汰的原因，剪枝二期起用）。汇总：`python tools/preview_stats.py traces/<run>…`。
 
+## BattleState（给外部策略插件的考试局面）
+
+`hiro.brain.state.BattleState` 不是契约对象，但外部策略插件（初星助手插件市场装的、`HIRO_HOME/plugins/advisors.json` 里的插件）
+在 `exam.decide` 里收到它的 `to_dict()`：dataclass 的全部字段，**去掉 `hidden`**（数据来源插件给的、画面上看不到的信息）；
+`trend` 是三元列表；读不到的字段为 `null`（不是 0）。主要字段：`exam` `turn` `remaining_turns` `hp` `max_hp` `genki`
+`hand[]`（`CardView`）`drinks[]` `score` `target_score` `buffs` `statuses[]` `attr` `multiplier_permil` `npc_scores`
+`my_rank_index` `piles`（存档 / 模拟器来源才有）`source`（save / screen）。同一次请求里另有 `memory`（`ExamMemory.to_dict()`）、
+`previews`（`Preview` 契约列表或 `null`）、`legal`（`Action` 契约列表）；插件回 `{pick: legal 的下标}`。
+
 ## ExecutionResult
 
 `action` `ok` `taps[[x, y]]`（720x1280）`waited_s` `page_before` `page_after` `expected_transition` `retries` `error` `seconds`。

@@ -1331,13 +1331,29 @@ class GuardedAdvisor:
                 self._guard(lambda hook=hook: hook(action, why), "not_executed")
 
     def executed(self, action) -> None:
-        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」。"""
+        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」，插件有 executed 钩子时告诉它。"""
         if not self._pending:
             return
         from hiro.plugin_record import RECORD
 
         self._pending = False
         RECORD.decided(self.point, self.label)
+        if (hook := getattr(self.plugin, "executed", None)) is not None:
+            self._guard(lambda: hook(action), "executed")
+
+    def _decide(self, state, memory, previews, legal):
+        """调插件的 decide；strategy.json 的 timeouts 给这个插件写了单步超时时按它限时（设计稿 8.2：原来考试路径不看 timeouts）。"""
+        pid = self.plugin_id or getattr(self.plugin, "id", None)
+        limit = None
+        if pid:
+            from hiro import strategy as _strategy
+
+            limit = _strategy.current().explicit_timeout(pid, idol=self.idol)
+        if limit is None or getattr(self.plugin, "enforces_timeout", False):  # 外部插件代理自己限时并杀进程
+            return self.plugin.decide(state, memory, previews, legal)
+        from hiro.brain.plugin_gate import call_with_timeout
+
+        return call_with_timeout(lambda: self.plugin.decide(state, memory, previews, legal), limit, key=f"exam:{pid}")
 
     def _guard(self, fn, what: str) -> str | None:
         """调插件的钩子；出错时记一次错并返回原因，没出错返回 None。"""
@@ -1362,7 +1378,12 @@ class GuardedAdvisor:
             why = "开局回调出错，这一场不再用它"
         else:
             try:
-                d = self.plugin.decide(state, memory, previews, legal)
+                d = self._decide(state, memory, previews, legal)
+                if d is None:  # 插件这一步不管：交回原来的出招，不算出错
+                    RECORD.deferred(self.point, self.label)
+                    if self.fallback is None:
+                        raise RuntimeError(f"出招插件 {self.label} 这一步不管，也没有原来的出招可交")
+                    return self.fallback.decide(state, memory, previews, legal)
                 if not isinstance(d, DecisionContract):
                     why = f"返回的不是契约 Decision（{type(d).__name__}）"
                 elif not any(d.action == a for a in legal):

@@ -280,6 +280,15 @@ class BattleState:
         default_factory=dict
     )  # 2026-11-25 插件架构：数据来源插件给的、画面上看不到的信息（牌库顺序、种子…）；用过的对局打 uses_hidden
 
+    def to_dict(self) -> dict:
+        """只含公开字段的字典（外部策略插件收到的考试局面，docs/contracts.md「BattleState」）：去掉 hidden
+        （数据来源插件给的、画面上看不到的信息）。值都是 JSON 能表示的类型。"""
+        d = asdict(self)
+        d.pop("hidden", None)
+        if isinstance(d.get("trend"), tuple):
+            d["trend"] = list(d["trend"])
+        return d
+
     def gives_action(self, card: CardView) -> bool:
         """打出这张牌后行动数不减：自带使用数追加，或会触发固有道具（えいえいおー，HP≥50% 且有剩余次数）。"""
         if card.tags.extra_actions:
