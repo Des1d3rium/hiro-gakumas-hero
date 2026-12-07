@@ -792,3 +792,37 @@ def test_finish_line_says_how_many_slices_and_what_is_left():
         "complete": True,
     }
     assert memory_scan.finish_line(done, total=1) == "回忆扫描结束：1 片全部读完，这次读了 0 张"
+
+
+def test_resume_mismatch_progress_is_not_merged_with_old_rows(fakes, tmp_path, monkeypatch):
+    """对不上改从头读之后，每页交出去的就是这次从头读的，不再拼上次的行（拼了会把挪过位置的旧行当成这次的）。"""
+
+    def result(k, resume, on_page):
+        if resume:
+            return {"entries": _rows(0, 1), "complete": False, "new": 3, "stopped": "resume_mismatch"}
+        on_page({"entries": _rows(0, 2, tag="n")})
+        return _done(_rows(0, 6, tag="n"))
+
+    _capture(monkeypatch, result)
+    got = []
+    memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                            resume_for=lambda k: {"row": 4, "entries": _rows(0, 5)}, on_progress=got.append)  # fmt: skip
+    assert [len(r["entries"]) for r in got] == [6]
+
+
+def test_left_picker_during_resume_keeps_old_rows(fakes, tmp_path, monkeypatch):
+    """续读中进了回忆详情页退不回（LeftPicker）：交出去的这一片要拼上上次读的行，不然下次续读会缺中间那几行。"""
+    from hiro.produce import memory_picker
+
+    def fake_scan(pk, out, *, resume=None, **kw):
+        pk.left_picker = True
+        out.write_text(json.dumps({"entries": _rows(0, 1) + _rows(4, 6)}), encoding="utf-8")
+        raise memory_picker.LeftPicker("进了详情页")
+
+    monkeypatch.setattr(memory_picker, "scan", fake_scan)
+    got = []
+    out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                                  resume_for=lambda k: {"row": 4, "entries": _rows(0, 5)}, on_slice=got.append)  # fmt: skip
+    assert out["left_picker"] and [tuple(e["cell"]) for e in got[0]["entries"]] == [
+        (r, c) for r in range(6) for c in range(3)
+    ]

@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -262,6 +263,22 @@ def _fresh_for(keys: list[str], empty: bool) -> dict[str, str]:
     return fresh_slices(open_store(), keys, empty=empty)
 
 
+def _pager(on_progress, key: str, mode: str, resume: dict | None) -> Callable[[dict], None] | None:
+    """正在读的这一片每页交给 on_progress 一次（标没读完；续读时拼好上次读的行，#454）；没有 on_progress 时返回 None。"""
+    if on_progress is None:
+        return None
+
+    def page(cur: dict) -> None:
+        part = cur.get("entries") or []
+        if resume:
+            part = _merge_resumed(resume["entries"], part, resume["row"])
+        on_progress(
+            {"key": key, "mode": mode, "complete": False, "entries": part, "new": None, "stopped": "interrupted"}
+        )
+
+    return page
+
+
 def _back_to_set(d, where: dict) -> None:
     """扫完（选择页已经キャンセル）把编成页切回进来时的模式和编成号；切不回只记日志，不影响扫描结果。"""
     if not where.get("used") or not where.get("set"):
@@ -447,23 +464,14 @@ def scan_slices(
             before = slice_out.stat().st_mtime_ns if slice_out.exists() else None
             mode = "full" if known is None else "incremental"
 
-            def page(inv, key=key, mode=mode, resume=resume):
-                if on_progress is None:
-                    return
-                part = inv.get("entries") or []
-                if resume:
-                    part = _merge_resumed(resume["entries"], part, resume["row"])
-                on_progress({"key": key, "mode": mode, "complete": False, "entries": part, "new": None,
-                             "stopped": "interrupted"})  # fmt: skip
-
             try:
                 inv = memory_picker.scan(picker, slice_out, known=known, deadline=deadline, close=False, label=where,
-                                         resume=resume, on_page=page if on_progress else None)  # fmt: skip
+                                         resume=resume, on_page=_pager(on_progress, key, mode, resume))  # fmt: skip
                 if resume and inv.get("stopped") == "resume_mismatch":
                     print(f"{head}：回忆有增减，和上次读到的对不上，改从头读", flush=True)
                     resume = None
                     inv = memory_picker.scan(picker, slice_out, known=known, deadline=deadline, close=False, label=where,
-                                             on_page=page if on_progress else None)  # fmt: skip
+                                             on_page=_pager(on_progress, key, mode, None))  # fmt: skip
             except memory_picker.LeftPicker as e:
                 # 进了回忆详情页退不回（N123，#255）：这一片已读的照样交出去（标没读完），然后停，收尾什么都不点
                 left = str(e)
@@ -473,6 +481,8 @@ def scan_slices(
                         part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
                     except (OSError, ValueError):
                         part = []
+                if resume:  # 续读中：拼上上次读的行，下次续读才不缺中间几行（#454）
+                    part = _merge_resumed(resume["entries"], part, resume["row"])
                 rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": False,
                        "entries": part, "new": None, "stopped": "left_picker"}  # fmt: skip
                 done.append(rec)
