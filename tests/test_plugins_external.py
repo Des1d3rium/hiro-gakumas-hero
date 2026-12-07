@@ -57,7 +57,7 @@ def test_timeout_kills_process(tmp_path: Path) -> None:
 
 def test_crash_restarts_once_then_gives_up(tmp_path: Path) -> None:
     starts = tmp_path / "starts.txt"
-    p = proc(tmp_path, str(starts))
+    p = proc(tmp_path, f"starts={starts}")
     try:
         with pytest.raises(ExternalError):
             p.call("die")
@@ -83,7 +83,7 @@ def test_env_filtered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         p.close()
     assert not [n for n in names if any(w in n.upper() for w in ("KEY", "SECRET", "TOKEN", "PASSWORD"))]
     assert {"HIRO_HOME", "HIRO_PLUGIN_ID", "HIRO_PLUGIN_DATA", "HIRO_PLUGIN_ROLE"} <= set(names)
-    assert "HIRO_LLM" not in names  # 别的 HIRO_* 不带
+    assert "HIRO_LLM" not in names  # 别的 HIRO_* 不带（允许列表，和 Go 的 pluginEnv 同一份）
     assert "PATH" in names
 
 
@@ -94,7 +94,7 @@ def _advisors_json(home: Path, starts: Path, id: str = "ext-adv") -> None:
         "name": "外部出牌",
         "version": "1.0.0",
         "dir": str(home),
-        "command": ["${HIRO_PYTHON}", FAKE, str(starts)],
+        "command": ["${HIRO_PYTHON}", FAKE, f"starts={starts}"],
         "advisors": [
             {"kind": "exam_advisor", "modes": ["hif"]},
             {"kind": "observation_source", "trust": "save", "pages": ["HIF_EXAM"]},

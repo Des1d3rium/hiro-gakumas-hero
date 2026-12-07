@@ -35,8 +35,8 @@ def _clean(monkeypatch, tmp_path):
     RECORD.reset()
 
 
-def entry(tmp_path: Path, kind: str, *, uses_hidden: bool = False, **decl) -> dict:
-    return {"id": "ext", "name": "外部", "version": "1.0.0", "dir": str(tmp_path), "command": ["${HIRO_PYTHON}", FAKE],
+def entry(tmp_path: Path, kind: str, *, uses_hidden: bool = False, args: tuple[str, ...] = (), **decl) -> dict:
+    return {"id": "ext", "name": "外部", "version": "1.0.0", "dir": str(tmp_path), "command": ["${HIRO_PYTHON}", FAKE, *args],
             "advisors": [{"kind": kind, **decl}], "uses_hidden": uses_hidden, "source": "market-community"}  # fmt: skip
 
 
@@ -52,8 +52,8 @@ class Fallback:
         return Decision(action=legal[0], reason="内置")
 
 
-def guarded(tmp_path, **kw):
-    p = make_proxy("exam_advisor", entry(tmp_path, "exam_advisor", modes=["hif"], **kw))
+def guarded(tmp_path, *args: str, **kw):
+    p = make_proxy("exam_advisor", entry(tmp_path, "exam_advisor", modes=["hif"], args=args, **kw))
     return p, ex.GuardedAdvisor(p, Fallback(), plugins.label(p), "exam.hif", plugin_id="ext", mode="hif")
 
 
@@ -65,8 +65,7 @@ def test_battle_state_to_dict_public_only():
 
 def test_exam_proxy_returns_legal_action_and_notifies(tmp_path, monkeypatch):
     notes = tmp_path / "notes.jsonl"
-    monkeypatch.setenv("FAKE_NOTES", str(notes))
-    p, ga = guarded(tmp_path)
+    p, ga = guarded(tmp_path, f"notes={notes}")
     try:
         ga.on_round_start(1, {"exam": "r1", "not_json": object()})  # context 里不能序列化的跳过
         d = ga.decide(state(), None, None, LEGAL)
@@ -80,8 +79,7 @@ def test_exam_proxy_returns_legal_action_and_notifies(tmp_path, monkeypatch):
 
 
 def test_exam_proxy_null_defers_to_builtin(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "null")
-    p, ga = guarded(tmp_path)
+    p, ga = guarded(tmp_path, "mode=null")
     try:
         d = ga.decide(state(), None, None, LEGAL)
         assert (
@@ -94,8 +92,7 @@ def test_exam_proxy_null_defers_to_builtin(tmp_path, monkeypatch):
 
 
 def test_exam_proxy_out_of_range_is_invalid(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "oob")
-    p, ga = guarded(tmp_path)
+    p, ga = guarded(tmp_path, "mode=oob")
     try:
         d = ga.decide(state(), None, None, LEGAL)
         assert d.reason == "内置" and RECORD.points["exam.hif"]["errors"] == 1
@@ -104,12 +101,11 @@ def test_exam_proxy_out_of_range_is_invalid(tmp_path, monkeypatch):
 
 
 def test_exam_timeout_from_strategy_falls_back(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "sleep")
     cfg = tmp_path / "s.json"
     cfg.write_text(json.dumps({"version": 1, "exam.hif": "ext", "timeouts": {"ext": 0.5}}))
     monkeypatch.setenv("HIRO_STRATEGY_FILE", str(cfg))
     strategy.reset()
-    p, ga = guarded(tmp_path)
+    p, ga = guarded(tmp_path, "mode=sleep")
     try:
         t0 = time.monotonic()
         d = ga.decide(state(), None, None, LEGAL)
@@ -120,8 +116,7 @@ def test_exam_timeout_from_strategy_falls_back(tmp_path, monkeypatch):
 
 
 def test_undeclared_hidden_is_marked_and_warned(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "hidden")
-    p, ga = guarded(tmp_path)
+    p, ga = guarded(tmp_path, "mode=hidden")
     try:
         d = ga.decide(state(), None, None, LEGAL)
         ga.executed(d.action)
@@ -164,10 +159,12 @@ def test_source_proxy_reads(tmp_path, monkeypatch):
             and r.fields == {"score": 1234}
             and r.hidden == {"deck_order": ["a"]}
         )
-        monkeypatch.setenv("FAKE_MODE", "null")
         p.close()
-        p.process.starts = 0
-        assert p.read("HIF_EXAM", 1.0, None) is None
+        q = make_proxy("observation_source", entry(tmp_path, "observation_source", trust="save", args=("mode=null",)))
+        try:
+            assert q.read("HIF_EXAM", 1.0, None) is None
+        finally:
+            q.close()
         assert p.trust == "save"
     finally:
         p.close()

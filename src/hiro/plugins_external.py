@@ -5,8 +5,8 @@
 第一次真用到才起。
 
 进程：stdin / stdout 一行一条 JSON-RPC 2.0（带请求 id），HIRO_PLUGIN_ROLE=advisor。
-- 环境：系统的环境去掉名字含 KEY / SECRET / TOKEN / PASSWORD 的变量和别的 HIRO_*，只带 HIRO_HOME、HIRO_PLUGIN_ID、
-  HIRO_PLUGIN_DATA、HIRO_PLUGIN_ROLE；工作目录是插件目录；stderr 写到日志文件。
+- 环境：和初星助手（Go 的 pluginEnv）同一份允许列表，只带起程序要的系统变量（PATH、HOME、TEMP…）和 HIRO_HOME、
+  HIRO_PLUGIN_ID、HIRO_PLUGIN_DATA、HIRO_PLUGIN_ROLE；模型 Key、别的 HIRO_* 一概不带。工作目录是插件目录；stderr 写到日志文件。
 - command 里的 ${HIRO_PYTHON} 换成 hiro 自己的 Python（插件不能往这个环境里装东西）。
 - 超时杀进程（连子进程一起），这一步算失败；一段对局里最多起两次，再挂就放弃（ExternalGaveUp）。
 """
@@ -30,7 +30,6 @@ INIT_TIMEOUT_S = 10.0
 DEFAULT_TIMEOUT_S = 30.0
 MAX_STARTS = 2
 SECRET_WORDS = ("KEY", "SECRET", "TOKEN", "PASSWORD")
-PASS_HIRO = ("HIRO_HOME", "HIRO_PLUGIN_ID", "HIRO_PLUGIN_DATA", "HIRO_PLUGIN_ROLE")
 
 
 class ExternalError(RuntimeError):
@@ -50,19 +49,20 @@ def expand_command(command: list[str]) -> list[str]:
     return [a.replace(PYTHON_VAR, sys.executable) for a in command]
 
 
+# 和初星助手 app/extplugin/ext.go 的 pluginEnv 同一份允许列表：只带起程序要的系统变量（模型 Key、HIRO_* 等一概不带）
+PASS_SYSTEM = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+               "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA")  # fmt: skip
+
+
 def plugin_env(id: str, home: Path, role: str) -> dict[str, str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not any(w in k.upper() for w in SECRET_WORDS)
-        and not (k.upper().startswith("HIRO_") and k.upper() not in PASS_HIRO)
-    }
+    env = {k: os.environ[k] for k in PASS_SYSTEM if k in os.environ and not any(w in k.upper() for w in SECRET_WORDS)}
     env.update(
         {
             "HIRO_HOME": str(home),
             "HIRO_PLUGIN_ID": id,
             "HIRO_PLUGIN_DATA": str(Path(home) / "plugin-data" / id),
             "HIRO_PLUGIN_ROLE": role,
+            "PYTHONUTF8": "1",
             "PYTHONUNBUFFERED": "1",
         }
     )

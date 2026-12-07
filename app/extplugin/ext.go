@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -108,9 +110,23 @@ func newExt(m *Manifest, ap Approval, home string, env []string) *Ext {
 	if home != "" && idRe.MatchString(m.ID) {
 		_ = os.MkdirAll(dataDir(home, m.ID), 0o755)
 	}
-	argv := append([]string{}, m.Command...)
+	argv := expandCommand(m.Command, home)
 	e.c = newClient(m.Dir, argv, append(pluginEnv(home, m.ID), e.env...), e.serve)
 	return e
+}
+
+// expandCommand 把 command 里的 ${HIRO_PYTHON} 换成 hiro 自己的 Python（HIRO_HOME/src/.venv 那个，和 hiro 端
+// hiro.plugins_external.expand_command 同一套）。插件不能往这个环境里装东西。
+func expandCommand(command []string, home string) []string {
+	py := filepath.Join(home, "src", ".venv", "bin", "python")
+	if runtime.GOOS == "windows" {
+		py = filepath.Join(home, "src", ".venv", "Scripts", "python.exe")
+	}
+	out := make([]string, len(command))
+	for i, a := range command {
+		out[i] = strings.ReplaceAll(a, "${HIRO_PYTHON}", py)
+	}
+	return out
 }
 
 // pluginEnv 是插件进程的环境：只带起程序要的系统变量和 HIRO_HOME / HIRO_PLUGIN_ID / HIRO_PLUGIN_DATA；模型 Key 之类一概不带。

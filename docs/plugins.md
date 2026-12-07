@@ -142,7 +142,7 @@ class Hook:
 
 上面四节说的是 Python 插件（跟着 `.venv` 走）。初星助手还有一种**外部插件**：一个目录，根上一份 `plugin.json`，
 程序用任何语言写，初星助手按 `command` 起它，走 stdin / stdout 的 JSON-RPC（协议见 `docs/ryugi/specs/2026-11-24-hiro-console-native-chat-first-design.md` §5.4）。
-用户在设置 →「管理插件」里装：填本机文件夹，或者填 GitHub 仓库 `owner/repo`。从 GitHub 装的插件，初星助手每天查一次有没有新版本，
+用户在「插件」页的「已安装」栏里装：填本机文件夹，或者填 GitHub 仓库 `owner/repo`；上架到插件市场的插件在「市场」栏一键装（见第 6 节）。从 GitHub 装的插件，初星助手每天查一次有没有新版本，
 有就在管理插件页提示，用户点了才更新（不自动装）。
 
 ### 清单里和发布有关的字段
@@ -249,3 +249,88 @@ jobs:
 - 来源记录在 `HIRO_HOME/plugins/sources.json`，检查结果和上次检查时间在 `HIRO_HOME/plugins/updates.json`。
 - 本地测试发布流程时，可以把环境变量 `HIRO_GITHUB_API` 指到自己起的假服务（缺省 `https://api.github.com`），下载地址用 Release 资源里给的 `browser_download_url`。
 - 官方插件清单在仓库的 `plugins/official.json`（现在是空的，空的时候管理插件页不出「官方」一组）。
+
+## 6. 外部策略插件与插件市场
+
+外部插件除了画面板、给 AI 工具，还能当**策略插件**：接管考试出牌、育成某几页、或者当数据来源，和第 1–3 节的 Python 插件一样按
+`strategy.json` 选用，只是代码跑在单独的进程里、可以从插件市场一键装。完整的例子在 [examples/advisor-plugin](../examples/advisor-plugin/)。
+
+### 清单
+
+```json
+{
+  "id": "my-advisor",
+  "name": "我的出牌插件",
+  "version": "1.0.0",
+  "description": "一句话简介（市场卡片上显示）",
+  "author": "显示的作者名",
+  "category": "exam",
+  "command": ["${HIRO_PYTHON}", "advisor.py"],
+  "uses_hidden": false,
+  "contributes": {
+    "advisors": [
+      {"kind": "exam_advisor", "modes": ["hif", "hajime", "nia"]},
+      {"kind": "produce_advisor", "modes": ["hif"], "pages": ["ACTION_SELECT", "SELECT_CARD"]},
+      {"kind": "observation_source", "trust": "save", "pages": ["HIF_EXAM"]}
+    ]
+  }
+}
+```
+
+- `category`：`exam` / `produce` / `source` / `tools`，市场按它分类。`description` / `author` / `category` 变了不用重新同意。
+- `contributes.advisors`：每种 `kind` 最多一项。`modes` 取 `hif` / `hajime` / `nia` / `tower`，不写 = 全部；育成的 `pages` 必须在
+  `hiro.strategy.PRODUCE_PAGES` 里，数据来源的 `pages` 必须在 `FIELD_CATALOG` 里（允许列表见 `app/extplugin/plugin_rules.json`，
+  市场上传时用同一份校验）。数据来源的 `trust` 写 `save` / `screen` / `infer`：`save` 表示读数当真值、压过画面。
+- `uses_hidden`：会用画面上看不到的信息（存档、种子、牌库顺序）时写 `true`。用它定过一步的对局打 `uses_hidden` 标记、战绩单列。
+  没声明却在回复里带了 `hidden`，照样打标记，`plugins.json` 里另记一条警告。
+- 新增接管的种类 / 模式 / 页面、改 `trust`、开始用隐藏信息，都要用户重新同意；去掉接管不用。
+- `command` 里的 `${HIRO_PYTHON}` 是初星助手自己的 Python（`HIRO_HOME/src/.venv`），只能用标准库和 hiro 已经带的包，**不能往这个环境里装东西**。
+  要第三方库就自己打包成可执行文件，或者用自己的运行环境。
+
+### 用户怎么打开接管
+
+装上、同意后，「插件」页的卡片（市场详情的「权限与接管」或已安装卡）上每个决策点一个开关：「考试出牌 · H.I.F」「育成 · H.I.F · 相談」「数据来源」。
+打开就写进 `HIRO_HOME/strategy.json`（考试写 `exam.<模式>`，育成写 `produce.<模式>` 里的页面，数据来源加进 `sources`），
+关上只删值是这个插件 id 的键。已经由别的插件接管的，打开前会问。按偶像覆盖（`idols`）不进界面，开关旁写「部分偶像另有设置」。
+
+### 进程和协议
+
+初星助手把能用的（装了、同意了、没被市场屏蔽）策略插件写进 `HIRO_HOME/plugins/advisors.json`，hiro 按它生成代理（`hiro plugins list` 里来源写 `external`）。
+代码注册或入口点有同 id 的插件时用那一个。**第一次真用到时才起进程**；stdin / stdout 一行一条 JSON-RPC 2.0（带请求 `id`），
+工作目录是插件目录，环境只带起程序要的系统变量（`PATH`、`HOME`、`TEMP`…）和 `HIRO_HOME`、`HIRO_PLUGIN_ID`、`HIRO_PLUGIN_DATA`、
+`HIRO_PLUGIN_ROLE=advisor`，模型 Key 之类一概不带。stderr 写到这段对局 trace 目录的 `plugin-<id>.log`；stdout 只能写回复。
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `initialize` | `{role, contracts, hiro_version}` | `{ok: true, notify?: [...]}`；10 秒内不回算启动失败 |
+| `exam.round_start` / `exam.decide` / `exam.round_end` | `{round_no, context}` / `{state, memory, previews, legal}` / `{result}` | `exam.decide` 回 `{pick, reason?, hidden?}`（`pick` 是 `legal` 的下标）或 `null` |
+| `exam.executed` / `exam.not_executed`（通知） | `{pick}` / `{pick, reason}` | 不回；`initialize` 里 `notify` 声明了才发 |
+| `produce.begin` / `produce.decide` / `produce.end` | `{context}` / `{page, state, n_options, kw}` / `{result}` | `produce.decide` 回 `Decision` 字典（可带 `hidden`）或 `null` |
+| `source.start` / `source.read` / `source.stop` | `{context}` / `{page, frame_t, state}` / 无 | `source.read` 回 `{t, fields, meta, hidden}` 或 `null` |
+| `shutdown` | 无 | 之后 2 秒不退就杀 |
+
+- `null` = 这一步不管，交回内置；出错就回 JSON-RPC `error`，同样交回内置并记一次错。
+- 考试回下标而不是动作本身：JSON 往返后动作参数的类型会变。越界算不合法。`state` 是 `BattleState` 的公开字段（见 `docs/contracts.md`）。
+- 单步超时：考试 30 秒、育成 60 秒、数据来源 1 秒；`strategy.json` 的 `timeouts` 按插件 id 能改。超时杀进程（连子进程），这一步交回内置。
+- 一段对局里最多起两次进程，再挂就整段不用它、全交回内置。
+- 安全检查和 Python 插件一样：出招只能在合法动作里选，育成的输出过页面允许的动作种类和合法性检查，数据来源过 0.5 秒新鲜度、字段允许列表和画面互验。
+
+### 本地测
+
+「插件」页 →「已安装」→「从文件夹安装」填插件目录，同意后打开接管，开一局看 trace 目录的 `plugin-<id>.log` 和 `plugins.json`。
+改了程序不用重装（下一局起进程就用新的），改了 `plugin.json` 要重装。
+
+### 上架到插件市场（gakumas.wiki）
+
+1. 用 GitHub 登录 gakumas.wiki，在「我的插件」（`/me/plugins`）新建插件：id（3–40 个小写字母、数字、`-`，和 `plugin.json` 的 `id` 一样）、名字、简介、分类。
+2. 上传版本：网页上传 `plugin.zip`（根上是 `plugin.json`，最大 50 MB），可以附更新说明和 README；或者在「我的」页（`/me`）建一个令牌，命令行上传：
+   ```bash
+   curl -X POST https://gakumas.wiki/api/plugins/<id>/versions -H "Authorization: Bearer $TOKEN" \
+     -F package=@plugin.zip -F "notes=这一版改了什么" -F "readme=<README.md"
+   ```
+   推标签自动上传的工作流见 [examples/advisor-plugin/release.yml](../examples/advisor-plugin/release.yml)。
+3. 审核：新版本进待审队列，管理员看过包里的代码和权限变化（新增的接管、开始用隐藏信息）才上架；没审过的版本不进目录、不能下载。
+   同一个版本号审过以后不能再传。
+4. 上架后：用户在初星助手「插件」页的「市场」栏看到它，装的时候按目录里的 sha256 核对包；评分在网页上（要登录），下载量按来源去重计。
+   查更新看市场目录里的最新审核版，不看 GitHub Release。违规的插件会被屏蔽：从目录拿掉，已经装了的停用（不自动删）。
+
