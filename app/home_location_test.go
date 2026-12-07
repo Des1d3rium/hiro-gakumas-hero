@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 // 数据目录可配置（设计稿 2026-12-07-data-dir-setting-design.md 2.1）：和 Python hiro.cli.home 同一套顺序。
@@ -107,3 +108,22 @@ func TestPickHomeFallsBackWhenInstallDirReadOnly(t *testing.T) {
 		t.Fatalf("pointer %q", p)
 	}
 }
+
+// 卸载时保留数据（installer.nsh）写的指向文件是 UTF-16LE 带 BOM（NSIS 的 FileWrite 会转成本机 ANSI，中文会坏）。
+func TestReadHomePointerUTF16(t *testing.T) {
+	sys := t.TempDir()
+	text := `{"home":"D:/Games/初星助手-数据"}`
+	var b []byte
+	b = append(b, 0xff, 0xfe)
+	for _, r := range utf16Encode(text) {
+		b = append(b, byte(r), byte(r>>8))
+	}
+	if err := os.WriteFile(filepath.Join(sys, "location.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := readHomePointer(sys); err != nil || p != "D:/Games/初星助手-数据" {
+		t.Fatalf("%q %v", p, err)
+	}
+}
+
+func utf16Encode(s string) []uint16 { return utf16.Encode([]rune(s)) }

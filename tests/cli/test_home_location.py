@@ -59,3 +59,14 @@ def test_clear_pointer(sysdir, tmp_path):
     home.clear_pointer()
     assert home.read_pointer() is None
     home.clear_pointer()  # 没有也不报错
+
+
+def test_pointer_written_by_uninstaller_utf16(sysdir, tmp_path):
+    """卸载时保留数据（installer.nsh）：NSIS 只能可靠地写 UTF-16LE（带 BOM），中文路径也要读得出来。"""
+    target = tmp_path / "D" / "初星助手-数据"
+    target.mkdir(parents=True)
+    sysdir.mkdir(parents=True)
+    home.pointer_path().write_bytes(
+        b"\xff\xfe" + json.dumps({"home": target.as_posix()}, ensure_ascii=False).encode("utf-16-le")
+    )
+    assert home.hiro_home() == target

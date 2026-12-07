@@ -36,7 +36,10 @@ def pointer_path() -> Path:
 def read_pointer() -> Path | None:
     """指向文件里记的数据目录；没有文件、读不了或格式不对时 None（不管目标在不在）。"""
     try:
-        raw = json.loads(pointer_path().read_text(encoding="utf-8-sig"))
+        data = pointer_path().read_bytes()
+        # 卸载时保留数据（installer.nsh）写的是 UTF-16LE 带 BOM：NSIS 的 FileWrite 会转成本机 ANSI，中文路径会坏
+        text = data.decode("utf-16") if data.startswith((b"\xff\xfe", b"\xfe\xff")) else data.decode("utf-8-sig")
+        raw = json.loads(text)
     except (OSError, ValueError):
         return None
     home = raw.get("home") if isinstance(raw, dict) else None

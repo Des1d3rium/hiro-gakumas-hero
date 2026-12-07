@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf16"
 )
 
 const homePointerFile = "location.json"
@@ -61,8 +62,16 @@ func readHomePointer(sysDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(raw) >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf {
+	switch {
+	case len(raw) >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf:
 		raw = raw[3:]
+	case len(raw) >= 2 && raw[0] == 0xff && raw[1] == 0xfe:
+		// 卸载时保留数据（installer.nsh）写的是 UTF-16LE 带 BOM：NSIS 的 FileWrite 会转成本机 ANSI，中文路径会坏
+		u := make([]uint16, 0, len(raw)/2)
+		for i := 2; i+1 < len(raw); i += 2 {
+			u = append(u, uint16(raw[i])|uint16(raw[i+1])<<8)
+		}
+		raw = []byte(string(utf16.Decode(u)))
 	}
 	var v struct {
 		Home string `json:"home"`
