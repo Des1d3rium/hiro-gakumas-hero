@@ -55,6 +55,8 @@ type Manager struct {
 	backups   map[string]string // 插件 id → 能退回的上一版版本号
 	updates   updateState
 	official  []Official
+	market    marketCache       // 插件市场目录（HIRO_HOME/plugins/market.json，market.go）
+	marketErr string            // 最近一次拉目录失败的原因（成功清空）
 	busy      map[string]string // 插件 id（或 "github"、"check"）→ 正在做的事（界面上禁用按钮）
 	stop      chan struct{}
 	// loaded 是载入过一次了：老同意记录的补记、换目录到一半的恢复只在程序启动后第一次载入时做。
@@ -115,6 +117,7 @@ func (m *Manager) Load() {
 	}
 	readJSON(m.sourcesPath(), &m.sources)
 	readJSON(m.updatesPath(), &m.updates)
+	m.loadMarketLocked()
 	if m.sources == nil {
 		m.sources = map[string]Source{}
 	}
@@ -227,6 +230,9 @@ func (m *Manager) reconcileLocked(id string) bool {
 		if err := checkRequire(man.Requires.Hiro, m.AppVersion); err != nil {
 			m.blocked[id] = err.Error()
 			man = nil // 版本不够：不启用
+		} else if why := m.marketBlockedLocked(id); why != "" {
+			m.blocked[id] = "已被插件市场屏蔽：" + why
+			man = nil // 被屏蔽：停用（不自动删，卡上提示卸载）
 		}
 	}
 	if man != nil && approved && ap.Covers(man) {

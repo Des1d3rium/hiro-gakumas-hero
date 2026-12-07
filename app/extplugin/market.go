@@ -1,0 +1,213 @@
+package extplugin
+
+// 插件市场的目录（设计稿 docs/ryugi/specs/2026-12-07-plugin-market-design.md 第 4、5 节）：从 gakumas.wiki 的
+// /api/plugins 拿已上架的插件（审核过的版本、评分、下载量）和屏蔽名单，带 ETag 条件请求，缓存到
+// HIRO_HOME/plugins/market.json；连不上时用缓存。屏蔽名单里的已装插件停用（不自动删）。
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const defaultMarketAPI = "https://gakumas.wiki/api/plugins"
+
+// marketAPI 是市场目录地址：环境变量 HIRO_MARKET_API 可换（测试用本机假服务）。
+func marketAPI() string {
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("HIRO_MARKET_API")), "/"); v != "" {
+		return v
+	}
+	return defaultMarketAPI
+}
+
+// trustedMarketURL：能不能从这个地址拿市场的目录 / 包——https 的 gakumas.wiki；HIRO_MARKET_API 换了地址时同协议同主机的也认。
+func trustedMarketURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" && strings.EqualFold(u.Hostname(), "gakumas.wiki") && (u.Port() == "" || u.Port() == "443") {
+		return true
+	}
+	if v := strings.TrimSpace(os.Getenv("HIRO_MARKET_API")); v != "" {
+		if base, err := url.Parse(v); err == nil && base.Host != "" && base.Scheme == u.Scheme && base.Host == u.Host {
+			return true
+		}
+	}
+	return false
+}
+
+// AdvisorDecl 是策略插件在 plugin.json 里声明能接管的决策点（第 6 节）。
+type AdvisorDecl struct {
+	Kind  string   `json:"kind"`
+	Modes []string `json:"modes,omitempty"`
+	Pages []string `json:"pages,omitempty"`
+	Trust string   `json:"trust,omitempty"`
+}
+
+// MarketManifest 是目录里带的最新版清单摘要（只读展示：权限、决策点、要求的版本）。
+type MarketManifest struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Description string   `json:"description,omitempty"`
+	Category    string   `json:"category,omitempty"`
+	UsesHidden  bool     `json:"uses_hidden,omitempty"`
+	Acts        []string `json:"acts,omitempty"`
+	Requires    struct {
+		Hiro string `json:"hiro,omitempty"`
+	} `json:"requires"`
+	Contributes struct {
+		Advisors []AdvisorDecl `json:"advisors,omitempty"`
+	} `json:"contributes"`
+}
+
+// MarketEntry 是市场目录里的一项（服务器 server/plugins_public.go 的 catalogEntry）。
+type MarketEntry struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Author      string         `json:"author"`
+	Category    string         `json:"category"`
+	Tier        string         `json:"tier"` // official | community
+	Homepage    string         `json:"homepage,omitempty"`
+	Repo        string         `json:"repo,omitempty"`
+	Version     string         `json:"version"`
+	Updated     time.Time      `json:"updated"`
+	SHA256      string         `json:"sha256"`
+	Size        int64          `json:"size"`
+	Manifest    MarketManifest `json:"manifest"`
+	Rating      struct {
+		Avg   float64 `json:"avg"`
+		Count int     `json:"count"`
+	} `json:"rating"`
+	Downloads int `json:"downloads"`
+}
+
+// MarketState 是界面看到的市场目录：Err 不空 = 这次没拿到新的，显示的是 FetchedAt 那次的。
+type MarketState struct {
+	Entries   []MarketEntry
+	Blocked   map[string]string // 插件 id → 屏蔽原因
+	FetchedAt time.Time
+	Err       string
+}
+
+// marketCache 是 HIRO_HOME/plugins/market.json
+type marketCache struct {
+	ETag      string        `json:"etag,omitempty"`
+	FetchedAt time.Time     `json:"fetched_at"`
+	Plugins   []MarketEntry `json:"plugins"`
+	Blocked   []struct {
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	} `json:"blocked"`
+}
+
+func (m *Manager) marketPath() string { return filepath.Join(m.dir(), "market.json") }
+
+// loadMarketLocked：启动时读缓存（读不出就当没有）
+func (m *Manager) loadMarketLocked() {
+	var c marketCache
+	readJSON(m.marketPath(), &c)
+	m.market = c
+}
+
+func (m *Manager) marketBlockedLocked(id string) string {
+	for _, b := range m.market.Blocked {
+		if b.ID == id {
+			return b.Reason
+		}
+	}
+	return ""
+}
+
+// Market 是当前的市场目录（可能是缓存）。
+func (m *Manager) Market() MarketState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := MarketState{Entries: append([]MarketEntry(nil), m.market.Plugins...), Blocked: map[string]string{},
+		FetchedAt: m.market.FetchedAt, Err: m.marketErr}
+	for _, b := range m.market.Blocked {
+		st.Blocked[b.ID] = b.Reason
+	}
+	return st
+}
+
+// RefreshMarket 拉一次市场目录（带 If-None-Match）；成功落盘，屏蔽名单变了就重新核一遍已装插件。失败时保留缓存、记下原因。
+func (m *Manager) RefreshMarket(ctx context.Context) error {
+	m.mu.Lock()
+	etag := m.market.ETag
+	m.mu.Unlock()
+	c, notModified, err := m.fetcher().marketCatalog(ctx, marketAPI(), etag)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.marketErr = err.Error()
+		return err
+	}
+	m.marketErr = ""
+	if notModified {
+		m.market.FetchedAt = m.now()
+	} else {
+		c.FetchedAt = m.now()
+		m.market = c
+	}
+	_ = writeJSON(m.marketPath(), m.market)
+	m.initLocked()
+	for id := range m.installed {
+		m.reconcileLocked(id)
+	}
+	return nil
+}
+
+// marketCatalog：GET 目录；带 etag 时服务回 304 → notModified
+func (f fetcher) marketCatalog(ctx context.Context, rawURL, etag string) (c marketCache, notModified bool, err error) {
+	if !trustedMarketURL(rawURL) {
+		return c, false, fmt.Errorf("市场地址 %q 不是 gakumas.wiki 的 https 地址", rawURL)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return c, false, err
+	}
+	req.Header.Set("User-Agent", "hiro-console")
+	req.Header.Set("Accept", "application/json")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	client := f.httpClient()
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || !trustedMarketURL(r.URL.String()) {
+			return errors.New("市场地址跳到了别处，不用")
+		}
+		return nil
+	}
+	client.Timeout = 30 * time.Second
+	resp, err := client.Do(req)
+	if err != nil {
+		return c, false, fmt.Errorf("连不上插件市场：%w", err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotModified:
+		return c, true, nil
+	case resp.StatusCode/100 != 2:
+		return c, false, fmt.Errorf("插件市场返回 %s", resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return c, false, fmt.Errorf("目录下载中断：%w", err)
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, false, fmt.Errorf("目录读不出来：%w", err)
+	}
+	c.ETag = resp.Header.Get("ETag")
+	return c, false, nil
+}
