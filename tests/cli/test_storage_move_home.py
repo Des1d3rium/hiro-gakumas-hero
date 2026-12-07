@@ -198,3 +198,19 @@ def test_venv_still_imports_old_src_rolls_back(old, tmp_path):
     with pytest.raises(CliError, match="运行环境"):
         storage.move_home(old, dest, write_pointer=True, delete_old=False)
     assert not dest.exists() and home_mod.read_pointer() is None
+
+
+def test_cli_passes_app_dir_so_only_install_data_is_allowed(old, tmp_path):
+    """#452 review：命令层原来没把 --app-dir 传给 storage.move_home，「只许 <安装目录>/data」的保护在真实调用里不生效——
+    搬到安装目录里别的文件夹会成功，卸载时 RMDir /r 不问就删掉。走命令层核对接线。"""
+    import hiro.cli.cmd_storage  # noqa: F401
+    from hiro.cli.registry import COMMANDS
+
+    run = COMMANDS["storage move-home"].handler
+    app = tmp_path / "Programs" / "hiro-console"
+    app.mkdir(parents=True)
+    with pytest.raises(CliError) as e:
+        run({"dest": str(app / "other"), "app_dir": str(app), "write_pointer": False, "delete_old": False})
+    assert e.value.code == "bad_target" and not (app / "other").exists()
+    out = run({"dest": str(app / "data"), "app_dir": str(app), "write_pointer": False, "delete_old": False})
+    assert out["to"] == str(app / "data") and (app / "data" / "hiro.db").exists()

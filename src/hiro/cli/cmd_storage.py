@@ -67,5 +67,10 @@ def _move_home(a: dict) -> dict:
     from pathlib import Path
 
     return storage.move_home(
-        ensure_home(), Path(a["dest"]), write_pointer=bool(a.get("write_pointer")), delete_old=bool(a.get("delete_old"))
+        ensure_home(),
+        Path(a["dest"]),
+        write_pointer=bool(a.get("write_pointer")),
+        delete_old=bool(a.get("delete_old")),
+        # 不传的话「只许安装目录下 data」不生效（#452 review）
+        app_dir=Path(a["app_dir"]) if a.get("app_dir") else None,
     )
