@@ -388,6 +388,18 @@ def rank_by_target_art(img, cards: list[dict], card_id: str, exclude: set) -> li
     return sorted(out, key=lambda c: -c["art"])
 
 
+UNREAD_PROBE_MAX = 3  # 卡图也认不出要换的那张时，认不出的格子最多点这么多格看详情栏
+
+
+def unread_cells(cards: list[dict], exclude: set, near=None) -> list[dict]:
+    """认不出（card_id 为 None）的格子，离 near（点过的那格中心）近的在前；没有 near 按格子顺序。排除 exclude 里的格子。
+    12-08 Windows DMM 0cfd：気合十分！ 那格卡图认不出、相似度也够不上 CHANGE_GUESS_ART_MIN，只能点了看详情栏。"""
+    out = [c for c in cards if c.get("card_id") is None and c.get("center") and c.get("index") not in exclude]
+    if near is not None:
+        out.sort(key=lambda c: abs(c["center"][0] - near[0]) + abs(c["center"][1] - near[1]))
+    return out
+
+
 def _settle_target(area, target: dict, read_card_dialog) -> dict:
     """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到就点，列表到底回弹）。
     再看最多 SETTLE_TRIES 帧：同 card_id（和强化，知道时）的卡离上一帧位置不到 SETTLE_STILL_PX 就用它。
@@ -530,6 +542,25 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                 guess,
                 f"{why}；认不出的格子 {guess['index']} 卡图最像它（{guess['art']}），点后按详情栏卡名核对",
             )
+    if target is None and not cancel and card_id:
+        # 12-08 0cfd：卡图猜也猜不出（相似度不够）。认不出的格子挨个点，详情栏核对是要换的那张才往下（点格子只是选中）
+        from hiro.vision.deck import CHANGE2_DETAIL_BOX
+
+        for c in unread_cells(dialog["cards"], exclude=set())[:UNREAD_PROBE_MAX]:
+            device.click(*c["center"])
+            _sleep(CHANGE_POLL)
+            got = read_card_dialog(device.screenshot(), area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            sel = got.get("selected_card") or {}
+            if got.get("agree") is False:
+                sel = got.get("detail") or {}
+            cid, up = sel.get("card_id"), sel.get("upgrade")
+            logger.info(
+                "换卡阶段 2：卡格里没认出要换的 %s，点认不出的格子 %s，详情栏读到 %s", card_id, c.get("index"), cid
+            )
+            if cid == card_id and (remove_upgrade is None or up is None or up == remove_upgrade):
+                target = {**c, "card_id": cid, "upgrade": up, "name": sel.get("name") or c.get("name")}
+                why = f"{why}；认不出的格子 {c.get('index')} 点了看详情栏就是它"
+                break
     if target is None:
         if card_id and not cancel:
             _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
@@ -594,6 +625,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             if len(tries) >= ART_RETRY_MAX:
                 break
             tries.append(c)
+        # 12-08 0cfd：卡图也排不出格子（要换的那格认不出、相似度够不上）。认不出的格子按离点过那格的远近再试几格
+        tried |= {t.get("index") for t in tries}
+        tries += unread_cells(cards_now, exclude=tried, near=target.get("center"))[:UNREAD_PROBE_MAX]
         for alt in tries:
             device.click(*alt["center"])
             _sleep(CHANGE_POLL)
@@ -602,7 +636,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             if again.get("agree") is False:
                 sel2 = again.get("detail") or {"card_id": "?"}
             logger.info("换卡阶段 2：选中 %s 不是要换的，改点格子 %s（%s），详情栏读到 %s", chosen, alt.get("index"),
-                        "卡图认作详情栏那张" if alt is twin else f"卡图像要换的 {alt.get('art')}", sel2.get("card_id"))  # fmt: skip
+                        "卡图认作详情栏那张" if alt is twin else f"卡图像要换的 {alt.get('art')}" if alt.get("art") else "认不出的格子", sel2.get("card_id"))  # fmt: skip
             if sel2.get("card_id") and not _wrong(sel2.get("card_id"), sel2.get("upgrade")):
                 why = f"{why}；格子 {target.get('index')} 认错了，改点 {alt.get('index')} 核对是要换的"
                 target = {**target, "center": alt["center"], "index": alt.get("index")}

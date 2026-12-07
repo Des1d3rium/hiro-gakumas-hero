@@ -69,7 +69,9 @@ def test_no_twin_cancels_like_before(monkeypatch, twin_card):
     picked = {"cards": cards, "selected": 6, "selected_card": {"card_id": X, "upgrade": 1}, "agree": True}
     clicks = _rig(monkeypatch, [first, picked])
     assert card_ops.change_stage2(None, 0, card_id=T) is False
-    assert clicks == [(434, 888), card_ops.CHANGE_CANCEL_TAP]
+    # 那格认不出（None）时 12-08 0cfd 起会点它看一次详情栏（还是 X）再取消；认成别的卡就不点
+    probed = [(580, 888)] if twin_card is None else []
+    assert clicks == [(434, 888), *probed, card_ops.CHANGE_CANCEL_TAP]
 
 
 def test_no_twin_tries_cells_most_like_target(monkeypatch):
