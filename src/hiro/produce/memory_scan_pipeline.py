@@ -91,7 +91,13 @@ class MemoryReads:
         for _, meta, job in self.pending.values():
             if not drain and (job is None or not job.done()):
                 continue
-            read = job.result() if job is not None else {}
+            if job is not None and job.cancelled():
+                continue  # 选择页关了取消掉的：没读，不记（#469 review）
+            try:
+                read = job.result() if job is not None else {}
+            except Exception as e:  # noqa: BLE001  一格识别出错不能拖垮整次扫描：当没读到，标可疑留给补读（#469 review）
+                logger.warning("回忆扫描：第 %s 格识别出错，当没读到：%s", meta.get("slot"), e)
+                read = {}
             problem = self._problem(read)
             out.append({**read, **meta, **({"suspect": problem} if problem else {})})
         return out

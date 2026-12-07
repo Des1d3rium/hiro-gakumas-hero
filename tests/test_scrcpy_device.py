@@ -5,12 +5,13 @@ from __future__ import annotations
 import contextlib
 import socket
 import struct
+import subprocess
 import threading
 import time
 from fractions import Fraction
 from pathlib import Path
 
-from hiro.devices import Device, DeviceError, DeviceGone, DeviceUnavailable, open_device
+from hiro.devices import Device, DeviceError, DeviceGone, DeviceUnavailable, open_device, scrcpy_session
 from hiro.devices.scrcpy import (
     CODEC_H264,
     CODEC_H265,
@@ -33,6 +34,27 @@ import pytest
 _PACKET_FLAG_SESSION = 1 << 63
 _PACKET_FLAG_CONFIG = 1 << 62
 _PACKET_FLAG_KEY_FRAME = 1 << 61
+
+
+def test_windows_scrcpy_hub_launch_does_not_disable_no_window(monkeypatch):
+    monkeypatch.setattr(scrcpy_session.sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200, raising=False)
+    assert scrcpy_session._hub_popen_kwargs()["creationflags"] == 0x08000200
+
+
+@pytest.mark.parametrize("backend", ["scrcpy", "adb", "mumu", "leidian"])
+def test_windows_android_backends_run_adb_without_a_console(monkeypatch, backend):
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    argv = ["adb", "-s", "test-device", "get-state"]
+
+    def run(args, *, creationflags, capture_output, timeout, check):
+        assert args == argv and creationflags == 0x08000000
+        assert capture_output and timeout == 10 and not check
+        return subprocess.CompletedProcess(args, 0, b"device\n", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert open_device(backend)._subprocess(argv, 10) == (0, b"device\n", b"")
 
 
 def _encode_frame(width: int, height: int, bgr_color: tuple[int, int, int], codec: str) -> bytes:

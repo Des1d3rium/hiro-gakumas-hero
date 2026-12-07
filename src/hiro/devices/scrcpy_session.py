@@ -422,10 +422,9 @@ def _hub_popen_kwargs() -> dict:
         "stderr": subprocess.STDOUT,
     }
     if sys.platform == "win32":
-        DETACHED_PROCESS = 0x00000008
-        CREATE_NEW_PROCESS_GROUP = 0x00000200
-        CREATE_NO_WINDOW = 0x08000000
-        kw["creationflags"] = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        # DETACHED_PROCESS cancels CREATE_NO_WINDOW; the venv Python launcher
+        # needs a hidden console for the interpreter it starts to inherit.
+        kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         kw["start_new_session"] = True
     return kw

@@ -198,10 +198,15 @@ class Strategy:
         return out
 
     def timeout_for(self, plugin_id: str, idol: str | None = None) -> float:
+        t = self.explicit_timeout(plugin_id, idol)
+        return DEFAULT_TIMEOUT_S if t is None else t
+
+    def explicit_timeout(self, plugin_id: str, idol: str | None = None) -> float | None:
+        """timeouts 里明确给这个插件写的单步超时（没写为 None；调用方用各自的缺省）。"""
         for scope in self._scopes(idol):
             if plugin_id in scope.timeouts:
                 return float(scope.timeouts[plugin_id])
-        return DEFAULT_TIMEOUT_S
+        return None
 
     def source_timeout_for(self, plugin_id: str, idol: str | None = None) -> float:
         for scope in self._scopes(idol):

@@ -275,10 +275,13 @@ def _plugins() -> dict | None:
     cfg = load(path)
     want = cfg.referenced_plugins()
     bad = []
-    for kind, pid in want:
-        if plugins.get_by_id(kind, pid) is None:
-            why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
-            bad.append(f"{pid}（{why}）")
+    from hiro.plugins_external import use_home
+
+    with use_home(path.parent):  # 外部插件（advisors.json）按这个数据目录找
+        for kind, pid in want:
+            if plugins.get_by_id(kind, pid) is None:
+                why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
+                bad.append(f"{pid}（{why}）")
     problems = bad + list(cfg.warnings)
     if problems:
         return _item(

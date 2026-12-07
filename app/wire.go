@@ -51,7 +51,6 @@ func buildApp(d appDeps) *shell.App {
 	var app *shell.App
 	sd := settingsDeps(d, cache)
 	station := setupStation(d, mgr, cache, &sd)
-	sd.PluginsPanel = mgr.Panel
 	sd.OnWizardDone = func() { // R11：第一次用，自己扫一遍从没扫过的库存
 		if app != nil {
 			app.FirstScan()
@@ -64,6 +63,7 @@ func buildApp(d appDeps) *shell.App {
 	reg.Add(library.New())
 	reg.Add(cockpit.New())
 	reg.Add(usage.New())
+	reg.Add(mgr.TabPlugin())
 	reg.Add(set.Plugin())
 	mgr.Load() // 同意过的外部插件排在内置插件后面
 	plugins = mgr
@@ -271,5 +271,22 @@ func settingsDeps(d appDeps, cache *settingsCache) settings.Deps {
 		Runtime:            runtimeInfo(d.Home),
 		MarkRuntimeUpgrade: markRuntimeUpgrade(d.Home),
 		TakeRuntimeUpgrade: takeRuntimeUpgrade(d.Home),
+		PickFolder:         pickFolderFor(d),
+		MoveHome:           moveHomeFor(d),
 	}
+}
+
+// pickFolderFor / moveHomeFor：没有运行环境（测试里的 appDeps）时为 nil，存储空间页只写数据目录在哪。
+func pickFolderFor(d appDeps) func() (string, error) {
+	if d.Hiro == nil {
+		return nil
+	}
+	return pickFolder
+}
+
+func moveHomeFor(d appDeps) func(ctx context.Context, dest string, deleteOld bool) error {
+	if d.Hiro == nil {
+		return nil
+	}
+	return newHomeMover(d.Home, d.Hiro).Move
 }

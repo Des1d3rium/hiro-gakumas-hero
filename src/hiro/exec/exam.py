@@ -721,6 +721,10 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
     """处理出牌过程中会弹出的对话框（读最近一次截图 img）。返回是否处理了什么。
     处理后等弹窗区域变化 / 画面稳定再返回，不固定睡 2s。"""
     img = img if img is not None else device.screenshot()
+    if _comm_error_dialog(img):
+        # 12-08 Mac 偶像之路：考试最后一回合弹「通信エラー / 別の端末でログイン…」，考试循环不认识，原来等 EXAM_STALL_S（180 s）
+        # 才交回主循环；现在立刻交回，由中断层（hiro.runtime.interrupts.comm）重试 / 停机写明原因
+        raise HandBack("考试里弹了「通信エラー」：交回主循环处理", kind="comm_error", category="comm_error")
     if _deck_list_open(img):
         return True
     if _card_move_page(img):
@@ -854,6 +858,16 @@ def _card_move_page(img) -> bool:
     _RUN["move_src"] = None
     ops.wait_stable(timeout=DIALOG_SETTLE)
     return True
+
+
+def _comm_error_dialog(img) -> bool:
+    """画面上开着「通信エラー」框（网络错误 / 被别的设备挤下线 / 令牌过期）。先用像素判有没有弹窗标题条（约 20 ms，正常出牌画面没有），
+    有才读标题字，不给每一步多加 OCR。"""
+    from hiro.vision import pages
+
+    if getattr(img, "shape", None) is None or pages.dialog_header(img) is None:  # 不是截图（测试替身等）就不判
+        return False
+    return (pages.read_dialog(img) or {}).get("kind") == "comm_error"
 
 
 DECK_LIST_CLOSE_BAND = Box(
@@ -1438,6 +1452,8 @@ class GuardedAdvisor:
             plugin_ctx = dict(context or {})
             eff_idol = self.idol or plugin_ctx.get("idol")
             plugin_ctx["options"] = _strategy.current().options_for(pid, mode=self.mode, idol=eff_idol)
+            if (bind := getattr(self.plugin, "bind", None)) is not None:  # 外部插件代理：按偶像取超时、跳过没声明的模式
+                bind(mode=self.mode, idol=eff_idol)
         self.broken = self._guard(lambda: self.plugin.on_round_start(round_no, plugin_ctx), "on_round_start")
         if self.fallback is not None:
             self.fallback.on_round_start(round_no, context)
@@ -1454,13 +1470,29 @@ class GuardedAdvisor:
                 self._guard(lambda hook=hook: hook(action, why), "not_executed")
 
     def executed(self, action) -> None:
-        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」。"""
+        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」，插件有 executed 钩子时告诉它。"""
         if not self._pending:
             return
         from hiro.plugin_record import RECORD
 
         self._pending = False
         RECORD.decided(self.point, self.label)
+        if (hook := getattr(self.plugin, "executed", None)) is not None:
+            self._guard(lambda: hook(action), "executed")
+
+    def _decide(self, state, memory, previews, legal):
+        """调插件的 decide；strategy.json 的 timeouts 给这个插件写了单步超时时按它限时（设计稿 8.2：原来考试路径不看 timeouts）。"""
+        pid = self.plugin_id or getattr(self.plugin, "id", None)
+        limit = None
+        if pid:
+            from hiro import strategy as _strategy
+
+            limit = _strategy.current().explicit_timeout(pid, idol=self.idol)
+        if limit is None or getattr(self.plugin, "enforces_timeout", False):  # 外部插件代理自己限时并杀进程
+            return self.plugin.decide(state, memory, previews, legal)
+        from hiro.brain.plugin_gate import call_with_timeout
+
+        return call_with_timeout(lambda: self.plugin.decide(state, memory, previews, legal), limit, key=f"exam:{pid}")
 
     def _guard(self, fn, what: str) -> str | None:
         """调插件的钩子；出错时记一次错并返回原因，没出错返回 None。"""
@@ -1485,7 +1517,12 @@ class GuardedAdvisor:
             why = "开局回调出错，这一场不再用它"
         else:
             try:
-                d = self.plugin.decide(state, memory, previews, legal)
+                d = self._decide(state, memory, previews, legal)
+                if d is None:  # 插件这一步不管：交回原来的出招，不算出错
+                    RECORD.deferred(self.point, self.label)
+                    if self.fallback is None:
+                        raise RuntimeError(f"出招插件 {self.label} 这一步不管，也没有原来的出招可交")
+                    return self.fallback.decide(state, memory, previews, legal)
                 if not isinstance(d, DecisionContract):
                     why = f"返回的不是契约 Decision（{type(d).__name__}）"
                 elif not any(d.action == a for a in legal):

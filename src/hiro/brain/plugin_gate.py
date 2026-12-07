@@ -141,6 +141,8 @@ def produce_decide(
             eff_mode = mode or ctx.get("family")
             eff_idol = idol or ctx.get("idol")
             ctx["options"] = cfg.options_for(pid, mode=eff_mode, idol=eff_idol)
+            if (bind := getattr(plugin, "bind", None)) is not None:  # 外部插件代理：按偶像取超时、跳过没声明的模式
+                bind(mode=eff_mode, idol=eff_idol)
             plugin.begin(ctx)
         except Exception as e:  # noqa: BLE001
             _failed.add(pid)
@@ -152,11 +154,11 @@ def produce_decide(
 
     view = copy.deepcopy(state)  # 插件拿副本：超时后它的线程还在跑，也碰不到主循环的状态
     try:
-        d = call_with_timeout(
-            lambda: plugin.decide(page, view, n_options=n_options, kw=copy.deepcopy(dict(kw))),
-            cfg.timeout_for(pid, idol=idol),
-            key=f"produce:{pid}",
-        )
+        call = lambda: plugin.decide(page, view, n_options=n_options, kw=copy.deepcopy(dict(kw)))  # noqa: E731
+        if getattr(plugin, "enforces_timeout", False):  # 外部插件代理自己限时并杀进程，再套一层线程计时会抢跑
+            d = call()
+        else:
+            d = call_with_timeout(call, cfg.timeout_for(pid, idol=idol), key=f"produce:{pid}")
     except PluginTimeout as e:
         why = f"插件 {lab} {e}，交回内置决策器"
         RECORD.error(point, lab, why)

@@ -199,6 +199,43 @@ EMPTY_MAX_S = (
 )
 
 
+GAME_BUNDLE = "jp.co.bandainamcoent.BNEI0421"
+FULLSCREEN_HINT = (
+    "学マス 的窗口在全屏里（另一个桌面空间，不在当前画面上），初星助手截不到画面："
+    "在游戏菜单「显示 → 退出全屏幕」退回竖屏窗口后再试"
+)
+
+
+def _game_windows() -> list[dict]:
+    """学マス 主窗口的 {w, h, onscreen}（Quartz 窗口列表；拿不到返回 []）。"""
+    try:
+        import Quartz  # pyright: ignore[reportMissingImports]  pyobjc 只在 macOS 上有、没有类型存根（CI 是 Linux）
+        from AppKit import NSRunningApplication  # pyright: ignore[reportMissingImports, reportAttributeAccessIssue]  同上
+
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(GAME_BUNDLE)
+        if not apps:
+            return []
+        pid = int(apps[0].processIdentifier())
+        out = []
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []:  # pyright: ignore[reportAttributeAccessIssue]
+            if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer", 0) != 0:
+                continue
+            b = w.get("kCGWindowBounds") or {}
+            out.append({"w": float(b.get("Width", 0)), "h": float(b.get("Height", 0)),
+                        "onscreen": bool(w.get("kCGWindowIsOnscreen", False))})  # fmt: skip
+        return out
+    except Exception:  # noqa: BLE001  只是为了把原因写清楚，查不到就当不知道
+        return []
+
+
+def fullscreen_hidden(windows: list[dict]) -> bool:
+    """游戏的大窗口是横向（全屏后宽 > 高）且不在当前画面上：PlayCover 把游戏恢复成全屏、放在另一个桌面空间
+    （12-08 Mac 重启后 1470x923 onscreen=False，MaaTools 一直空帧）。竖屏窗口或在画面上的都不算。"""
+    # 只看面积最大的那个：同一进程还有 1470x33 的标题条 / 菜单条（横向、不在画面上），不能拿它们算（12-08 真机核对）
+    main = max(windows, key=lambda w: w["w"] * w["h"], default=None)
+    return bool(main and main["h"] >= 200 and main["w"] > main["h"] and not main["onscreen"])
+
+
 class MaaToolsDevice:
     """设备统一接口：Mac + PlayCover（MaaTools）。"""
 
@@ -262,6 +299,8 @@ class MaaToolsDevice:
                 break
             self._sleep(EMPTY_RETRY_GAP_S)
         if self._last_shape is None:
+            if fullscreen_hidden(_game_windows()):  # 12-08：原来只写「空帧」，看不出是游戏窗口在全屏空间里
+                raise DeviceUnavailable(FULLSCREEN_HINT)
             raise DeviceUnavailable("MaaTools 返回空帧（还没截到过画面）")
         return np.zeros(self._last_shape, np.uint8)  # 这一拍当没截到：黑帧
 

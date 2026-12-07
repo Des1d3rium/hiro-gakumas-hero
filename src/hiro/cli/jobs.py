@@ -1017,10 +1017,13 @@ class Job:
         cfg = strategy.from_dict(strategy.merge(base, over))
         texts = list(cfg.warnings)
         want = cfg.referenced_plugins()
-        for kind, pid in want:
-            if plugins.get_by_id(kind, pid) is None:
-                why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
-                texts.append(f"插件 {pid!r} 用不了（{why}），相关决策点用内置逻辑")
+        from hiro.plugins_external import use_home
+
+        with use_home(self.work.parent):  # 服务进程可能没设 HIRO_HOME：外部插件（advisors.json）按任务的数据目录找
+            for kind, pid in want:
+                if plugins.get_by_id(kind, pid) is None:
+                    why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
+                    texts.append(f"插件 {pid!r} 用不了（{why}），相关决策点用内置逻辑")
         for t in texts:
             self.emit("log", f"插件配置：{t}")
 

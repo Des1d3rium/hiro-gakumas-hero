@@ -5,6 +5,9 @@ from hiro.produce import formation_survey as m
 
 
 def test_survey_reads_every_set(monkeypatch):
+    monkeypatch.setenv(
+        "HIRO_SCAN_PIPELINE", "0"
+    )  # 假 _settled_step2 不带编成号；流水线那条路见 tests/test_scan_pipeline.py::test_formation_recalls_unread_and_empty_sets
     seen = []
     monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: None)
     monkeypatch.setattr(fm.Menu, "open", lambda self: seen.append("open"))

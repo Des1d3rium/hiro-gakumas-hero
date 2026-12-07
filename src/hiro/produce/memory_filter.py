@@ -54,6 +54,35 @@ class EmptySlice(MemoryFilterError):
     """这一片没有回忆：点「決定」后游戏提示「条件に当てはまるメモリーがありません」，弹窗不关（11-26 实机）。"""
 
 
+class PickerGone(MemoryFilterError):
+    """画面已经回到编成页（底部同时有「サポート編成」「メモリー編成」页签）：回忆选择页关了，编成可能被改，什么都别再点。
+    12-04 Mac 账号 3：选择页关了以后还在编成页上找「プラン」滑了 10 次，报成「没找到那一组」，收尾又对着编成页点了两次排序按钮的位置。"""
+
+
+PICKER_GONE = "回忆选择页已经关了（画面回到了编成页），编成可能被改了；已停下、没再点任何东西，请到游戏里看一下这个编成"
+FORMATION_TABS = (
+    "サポート編成",
+    "メモリー編成",
+)  # 编成页底部的两个页签；回忆选择页和筛选弹窗上没有（761 帧 OCR 缓存核对过）
+FORMATION_TAB_Y = (1000, 1160)
+
+
+def on_formation_page(boxes) -> bool:
+    """boxes 是 _boxes 的 (规整过的文字, 框)：底部同时有两个编成页签，并且筛选弹窗没开。"""
+
+    def at(word: str) -> bool:
+        w = fold(word)
+        return any(t == w and FORMATION_TAB_Y[0] <= _center(b)[1] <= FORMATION_TAB_Y[1] for t, b in boxes)
+
+    return all(at(w) for w in FORMATION_TABS) and not _popup_open(boxes)
+
+
+def _check_not_gone(p, boxes) -> None:
+    """这一帧像编成页就重截一帧核对，两帧都是就抛 PickerGone（一帧读错不算）。"""
+    if on_formation_page(boxes) and on_formation_page(_boxes(p)):
+        raise PickerGone(PICKER_GONE)
+
+
 BLANK_SCREEN = "读不到游戏画面（一个字都没认出来）：电脑是不是锁屏了，或者游戏窗口被挡住 / 最小化了？解锁、把游戏窗口露出来后点「再试一次」"
 
 
@@ -103,6 +132,7 @@ def _open(p) -> bool:
         seen_text |= bool(boxes)
         if _popup_open(boxes):
             return attempt == 0
+        _check_not_gone(p, boxes)  # 已经回到编成页：别按缺省位置盲点排序按钮（会点在编成页的页签 / 圆点上）
         pill = next((b for t, b in boxes if 1030 <= _center(b)[1] <= 1075 and _sort_of(t)), None)
         p.click(*(_center(pill) if pill else PILL))
         p.sleep(1.5)
@@ -230,6 +260,7 @@ def _section(p, header: str, labels: tuple[str, ...], stop: str | None):
                 _tab(p, "フィルタ")
             if _on_sort(boxes):
                 continue
+            _check_not_gone(p, boxes)  # 选择页已经关了：别在编成页上滑着找筛选项
             h = _header(boxes, header, y_min=140, y_max=930)
             if h is not None:
                 end = _header(boxes, stop, y_min=h[3]) if stop else None
