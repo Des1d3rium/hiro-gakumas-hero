@@ -729,7 +729,7 @@ def write_memory(
     """当前停在方案编成号的回忆页：和方案不一致的格子逐个改（fix_memory，格子用 MEMORY_TILES，认卡用上排大图标），
     写完整页回读，四格都要是方案的卡。dry_run 只报差异。blank_only：要改的时候这一页必须全空，否则停下不写（#134 review）。
     on_write()：真要动这一页之前调一次（记「这个编成号初星助手写过」，N63：写到一半停下，重试时别把自己写的当成玩家的）。"""
-    reads = _settle_icons(dev)
+    reads = _confirm_by_title(dev, plan, _settle_icons(dev))  # 重开时已写对、卡面缺图的格子也认（不再选一次）
     moves = memory_diff(plan, reads)
     logger.info("回忆页现状 %s；要改 %s", [r.get("card") if r.get("known") else None for r in reads], moves)
     if blank_only and moves and not dry_run and _filled("memory", reads):

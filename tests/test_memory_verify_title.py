@@ -160,6 +160,7 @@ def test_write_memory_final_readback_accepts_title_confirmed_slot(monkeypatch):
                 for i, c in enumerate(cards)]  # fmt: skip
 
     before = reads(["men-2_001", None, "men-2_003", "men-2_004"])
+    before[1]["empty"] = True  # 写之前第 2 格是空的
     after = reads(["men-2_001", "?act-1_022", "men-2_003", "men-2_004"])  # 第 2 格写好了但图标认不准
     it = iter([before] * 2 + [after] * 4)
     monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
@@ -174,3 +175,17 @@ def test_write_memory_final_readback_accepts_title_confirmed_slot(monkeypatch):
     monkeypatch.setattr(fm, "slot_title_matches", lambda img, slot, key: False)
     with pytest.raises(fm.FormationWriteError, match="回读还差"):
         fm.write_memory(dev, plan, make_picker=None)
+
+
+def test_write_memory_initial_read_confirms_title_so_correct_slot_is_not_rewritten(monkeypatch):
+    """90c9da8 / 9580c0c（#450）：重开时读现状也要按卡名认——卡面缺图的那格其实已经写对，不认的话会当缺卡再选一次。"""
+    chosen = [{"card_id": f"p_card-02-men-2_00{i}", "cell": [i, 0], "key": "k"} for i in range(1, 5)]
+    plan = {"memory": {"set": 20, "chosen": chosen}}
+    page = [{"slot": i, "card": c, "known": i != 1, "empty": False}
+            for i, c in enumerate(["men-2_001", "act-1_022", "men-2_003", "men-2_004"])]  # fmt: skip
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: page)
+    calls = []
+    monkeypatch.setattr(fm, "fix_memory", lambda dev, plan, **kw: calls.append(1) or [{"slot": 1}])
+    monkeypatch.setattr(fm, "slot_title_matches", lambda img, slot, key: slot == 1 and key == "men-2_002")
+    dev = fm.Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
+    assert fm.write_memory(dev, plan, make_picker=None) == [] and calls == []  # 已经都对：不动
