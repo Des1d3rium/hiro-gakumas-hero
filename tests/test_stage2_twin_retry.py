@@ -70,3 +70,35 @@ def test_no_twin_cancels_like_before(monkeypatch, twin_card):
     clicks = _rig(monkeypatch, [first, picked])
     assert card_ops.change_stage2(None, 0, card_id=T) is False
     assert clicks == [(434, 888), card_ops.CHANGE_CANCEL_TAP]
+
+
+def test_no_twin_tries_cells_most_like_target(monkeypatch):
+    """12-08 第二次续跑：同屏没有另一格认作详情栏那张。按卡图像要换的那张排，试第一格，详情栏核对对了就换。"""
+    cards = _cards()
+    cards[1]["card_id"] = None  # 真正的 気合十分！ 那格认不出
+    first = {"cards": cards}
+    picked = {"cards": cards, "selected": 6, "selected_card": {"card_id": X, "upgrade": 1}, "agree": True}
+    again = {"cards": cards, "selected": 7, "selected_card": {"card_id": T, "upgrade": 1}, "agree": True}
+    clicks = _rig(monkeypatch, [first, picked, again])
+    seen = []
+    monkeypatch.setattr(card_ops, "rank_by_target_art",
+                        lambda img, cs, cid, exclude: seen.append((cid, set(exclude))) or [{**cs[1], "art": 0.61}])  # fmt: skip
+    assert card_ops.change_stage2(None, 0, card_id=T) is True
+    assert clicks[:2] == [(434, 888), (580, 888)] and card_ops.CHANGE_CANCEL_TAP not in clicks
+    assert seen and seen[0][0] == T and 6 in seen[0][1]  # 已经点过的那格不再试
+
+
+def test_ranked_cells_all_wrong_then_cancel(monkeypatch):
+    cards = _cards()
+    cards[1]["card_id"] = None
+    wrong = {"cards": cards, "selected": 7, "selected_card": {"card_id": X, "upgrade": 1}, "agree": True}
+    first = {"cards": cards}
+    picked = {"cards": cards, "selected": 6, "selected_card": {"card_id": X, "upgrade": 1}, "agree": True}
+    clicks = _rig(monkeypatch, [first, picked, wrong, wrong, wrong])
+    monkeypatch.setattr(
+        card_ops,
+        "rank_by_target_art",
+        lambda img, cs, cid, exclude: [{**cs[1], "art": 0.6}, {**cs[2], "art": 0.5}, {**cs[0], "art": 0.4}],
+    )
+    assert card_ops.change_stage2(None, 0, card_id=T) is False
+    assert clicks == [(434, 888), (580, 888), (141, 1034), card_ops.CHANGE_CANCEL_TAP]  # 最多再试 ART_RETRY_MAX 格

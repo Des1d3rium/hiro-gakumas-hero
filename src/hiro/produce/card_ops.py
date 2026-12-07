@@ -365,6 +365,29 @@ def twin_of(cards: list[dict], chosen: str | None, selected: int | None, tapped:
                 None)  # fmt: skip
 
 
+ART_RETRY_MAX = 2  # 选错后除了「认反的那格」，再按卡图像要换的那张排，最多再试这么多格
+
+
+def rank_by_target_art(img, cards: list[dict], card_id: str, exclude: set) -> list[dict]:
+    """同屏格子按「卡图像 card_id 的程度」从高到低排（排除 exclude 里的格子；分数低于 CHANGE_GUESS_ART_MIN 的不要）。
+    只在选错之后用来挑下一格试，点了还要详情栏核对。"""
+    from hiro import master
+    from hiro.vision.deck import grid_art_scores
+
+    out = []
+    for c in cards:
+        if c.get("index") in exclude or not c.get("rect") or not c.get("center"):
+            continue
+        x, y, w, h = c["rect"]
+        for asset, score in grid_art_scores(img[y : y + h, x : x + w]) or []:
+            card = master.card_by_asset(asset)
+            if card is not None and card._id == card_id:
+                if score >= CHANGE_GUESS_ART_MIN:
+                    out.append({**c, "art": round(score, 3)})
+                break
+    return sorted(out, key=lambda c: -c["art"])
+
+
 def _settle_target(area, target: dict, read_card_dialog) -> dict | None:
     """翻屏找到目标后先等列表停稳再点（12-08 Windows DMM H.I.F：要换 気合十分！，翻屏那帧找到它就点，列表到底回弹，
     连着 3 次都选中了第一屏同位置的 落ち着きの基本、点キャンセル 绕回阶段 1，189 s 后看门狗停机）。
@@ -560,20 +583,32 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         # 12-08 Windows DMM H.I.F：同屏两张卡面一样的精神系卡（落ち着きの基本+ / 気合十分！）卡图认反了，点「要换的」那格
         # 详情栏是另一张，连着 3 次绕回阶段 1、看门狗停机。同屏另一格被认成了详情栏这张时，多半就是认反的那格：改点它，
         # 详情栏核对是要换的才往下换，不是照旧取消
-        twin = twin_of(picked.get("cards") or dialog["cards"], chosen, picked.get("selected"), target.get("index"))
-        if twin is not None:
-            device.click(*twin["center"])
+        cards_now = picked.get("cards") or dialog["cards"]
+        twin = twin_of(cards_now, chosen, picked.get("selected"), target.get("index"))
+        # 12-08 第二次续跑：同屏没有另一格认作详情栏那张（真正要换的那格认成了别的 / 认不出）。再按卡图和要换的那张最像的
+        # 格子排，最多再试 ART_RETRY_MAX 格；每格都按详情栏核对，对了才往下换（阶段 2 点格子只是选中，「チェンジ」前不生效）
+        tries = [twin] if twin is not None else []
+        tried = {target.get("index"), picked.get("selected")}
+        for c in rank_by_target_art(
+            device.screenshot(), cards_now, want_id, exclude=tried | {t.get("index") for t in tries}
+        ):
+            if len(tries) >= ART_RETRY_MAX:
+                break
+            tries.append(c)
+        for alt in tries:
+            device.click(*alt["center"])
             _sleep(CHANGE_POLL)
             again = read_card_dialog(device.screenshot(), area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
             sel2 = again.get("selected_card") or {}
             if again.get("agree") is False:
                 sel2 = again.get("detail") or {"card_id": "?"}
-            logger.info("换卡阶段 2：选中 %s 不是要换的，改点卡图认作 %s 的格子 %s，详情栏读到 %s", chosen, chosen, twin.get("index"),
-                        sel2.get("card_id"))  # fmt: skip
+            logger.info("换卡阶段 2：选中 %s 不是要换的，改点格子 %s（%s），详情栏读到 %s", chosen, alt.get("index"),
+                        "卡图认作详情栏那张" if alt is twin else f"卡图像要换的 {alt.get('art')}", sel2.get("card_id"))  # fmt: skip
             if sel2.get("card_id") and not _wrong(sel2.get("card_id"), sel2.get("upgrade")):
-                why = f"{why}；格子 {target.get('index')} 和 {twin.get('index')} 卡图认反了，改点 {twin.get('index')}"
-                target = {**target, "center": twin["center"], "index": twin.get("index")}
+                why = f"{why}；格子 {target.get('index')} 认错了，改点 {alt.get('index')} 核对是要换的"
+                target = {**target, "center": alt["center"], "index": alt.get("index")}
                 chosen, chosen_up = sel2.get("card_id"), sel2.get("upgrade")
+                break
     if _wrong(chosen, chosen_up):
         logger.warning("换卡阶段 2：选中的是 %s（强化 %s），不是要换的 %s（强化 %s），点「キャンセル」", chosen, chosen_up, target["card_id"],
                        target.get("upgrade"))  # fmt: skip
