@@ -90,14 +90,14 @@ def _resolve_bundled_pack(root: Path = ROOT) -> Path | None:
         p = Path(raw)
         return p if p.is_dir() else None
     p = root / "assets" / "pack"
-    if p.is_dir() and any(p.iterdir()):
+    if p.is_dir() and any(f.is_file() for f in p.rglob("*")):  # 只剩空子目录不算（同 hiro.defaults.assets.has_files）
         return p
     ptr = root / ".hiro-assets-pack"
     if ptr.is_file():
-        # PowerShell 5.1 写的指针带 BOM（同 hiro.defaults.assets）
-        target = Path(ptr.read_text(encoding="utf-8-sig").strip())
-        if target.is_dir():
-            return target
+        # PowerShell 5.1 写的指针带 BOM（同 hiro.defaults.assets）；内容为空时 Path("") 是当前目录，不能当素材包
+        raw = ptr.read_text(encoding="utf-8-sig").strip()
+        if raw and Path(raw).is_dir():
+            return Path(raw)
     return p if p.is_dir() else None
 
 

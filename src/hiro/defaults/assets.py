@@ -42,11 +42,16 @@ def repo_pack_dir(repo_root: Path | None = None) -> Path | None:
     不看 HIRO_BUNDLED_ASSETS：界面模板等程序自己的素材任何时候都要用。"""
     root = repo_root or Path(__file__).resolve().parents[3]
     p = root / "assets" / "pack"
-    if p.is_dir() and any(p.iterdir()):
+    if has_files(p):
         return p
     if (target := read_pack_pointer(root)) is not None:
         return target
     return p if p.is_dir() else None
+
+
+def has_files(p: Path) -> bool:
+    """目录里有没有文件（只剩空子目录不算：换包时留下的 support/、ui/ 空目录）。真素材包找到第一个文件就返回。"""
+    return p.is_dir() and any(f.is_file() for f in p.rglob("*"))
 
 
 def read_pack_pointer(root: Path) -> Path | None:
