@@ -784,3 +784,140 @@ def test_memory_records_survive_cancelled_and_failed_reads():
         out = reads.records(drain=drain)
         assert [r["slot"] for r in out] == [0, 1]
         assert "suspect" not in out[0] and out[1]["suspect"] == "detail_capture_incomplete"
+
+
+# ---------------------------------------------------------------- 编成位：空编成用像素确认（12-09 一键全收集提速）
+
+
+def _formation_frame(name):
+    import os
+    from pathlib import Path
+
+    import cv2
+
+    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "formation_menu" / name
+    if not p.exists():
+        pytest.skip(f"需要实机截图 formation_menu/{name}")
+    return cv2.resize(cv2.imread(str(p)), (720, 1280))
+
+
+def _patch_menu(monkeypatch, moves, cur):
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))
+    monkeypatch.setattr(fm.Menu, "open", lambda self: None)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, _: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, _: None)
+
+    def move(_, number):
+        cur["n"] = number
+        moves.append(number)
+
+    monkeypatch.setattr(fm.Menu, "ensure_set", move)
+
+
+@pytest.mark.fixtures
+def test_empty_support_sets_confirmed_by_pixels_without_going_back(monkeypatch):
+    """B2（12-08 Mac 账号 3）：空支援卡编成约 17.5 s / 号——识别队列读出 0 格后要翻回去、连读 4 次整屏 OCR 才信。
+    实机连拍（formation-burst，12-09）：翻号后约 0.6 s 内格子滑完，之后不再变；没有「先显示＋、过一会儿冒出卡」。
+    现在翻到号后隔一下再截一帧，两帧 5 格都是「＋」、格区不动就当空编成，不再翻回去补读。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    empty, full = _formation_frame("hajime-support13-acct3.jpg"), _formation_frame("hajime-support1.jpg")
+    moves, cur = [], {"n": 0}
+    _patch_menu(monkeypatch, moves, cur)
+    settled = []
+    monkeypatch.setattr("hiro.produce.formation_writer._settled_step2", lambda *a, **k: settled.append(cur["n"]))
+    slot = {"support_card_id": "s_card", "level": 1}
+
+    frames = {n: (empty if n in (2, 3) else full).copy() for n in (1, 2, 3, 4)}  # 每号一张：识别队列异步读，按画面认号
+
+    def read_formation(img):
+        n = next(k for k, v in frames.items() if v is img)
+        return {"view": "formation", "number": n, "slots": [] if n in (2, 3) else [slot] * 5}
+
+    dev = SimpleNamespace(shoot=lambda: frames[cur["n"]], sleep=lambda _: None)
+    out = formation_survey.survey(dev, "nia", kinds=("support",), sets=(1, 2, 3, 4), read_formation=read_formation)
+    assert moves == [1, 2, 3, 4] and settled == []  # 没翻回去、没做稳定读
+    assert out["complete"] and [r["filled"] for r in out["sets"]] == [5, 0, 0, 5]
+    assert [r["cards"] for r in out["sets"]][1] == [None] * 5
+
+
+@pytest.mark.fixtures
+def test_empty_looking_frame_that_turns_into_cards_is_not_confirmed(monkeypatch):
+    """第一帧 5 格都是「＋」，隔一下再截已经有卡（还在过场）：不当空编成，照旧送识别、读出几格算几格。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    empty, full = _formation_frame("hajime-support13-acct3.jpg"), _formation_frame("hajime-support1.jpg")
+    moves, cur = [], {"n": 0}
+    _patch_menu(monkeypatch, moves, cur)
+    shots = {"n": 0}
+
+    def shoot():
+        shots["n"] += 1
+        return empty if (cur["n"] == 2 and shots["n"] == 2) else full  # 2 号翻过去的第一帧还是空格
+
+    slot = {"support_card_id": "s_card", "level": 1}
+
+    def read_formation(img):
+        return {"view": "formation", "number": cur["n"], "slots": [] if img is empty else [slot] * 5}
+
+    dev = SimpleNamespace(shoot=shoot, sleep=lambda _: None)
+    out = formation_survey.survey(dev, "nia", kinds=("support",), sets=(1, 2), read_formation=read_formation)
+    assert [r["filled"] for r in out["sets"]] == [5, 5]
+
+
+@pytest.mark.fixtures
+def test_empty_memory_sets_confirmed_by_pixels_without_going_back(monkeypatch):
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    frame = _formation_frame("nia-memory17-empty-dmm-20261208.jpg")
+    moves, cur = [], {"n": 0}
+    _patch_menu(monkeypatch, moves, cur)
+    settled = []
+    monkeypatch.setattr(fm, "_settle_icons", lambda *a, **k: settled.append(cur["n"]) or [])
+
+    frames = {n: frame.copy() for n in (1, 2, 3)}  # 每号一张：识别队列异步读，按画面认号
+
+    def icons(img):
+        n = next(k for k, v in frames.items() if v is img)
+        return [{"slot": i, "card": None, "known": False, "empty": True} for i in range(4)] if n != 1 else \
+            [{"slot": i, "card": f"m{i}", "known": True, "empty": False} for i in range(4)]  # fmt: skip
+
+    dev = SimpleNamespace(shoot=lambda: frames[cur["n"]], sleep=lambda _: None)
+    out = formation_survey.survey(dev, "nia", kinds=("memory",), sets=(1, 2, 3), read_icons=icons)
+    assert moves == [1, 2, 3] and settled == []
+    assert out["complete"] and [r["filled"] for r in out["sets"]] == [4, 0, 0]
+
+
+@pytest.mark.fixtures
+@pytest.mark.parametrize(
+    ("kind", "name"), [("support", "hajime-support13-acct3.jpg"), ("memory", "nia-memory17-empty-dmm-20261208.jpg")]
+)
+def test_empty_looking_frames_that_differ_are_not_confirmed(kind, name):
+    """复核（12-09）：两帧都像空编成、但格区在变（过场 / 贴图晚到）：不确认。回忆原来核对的 y 范围写成了图标的 x（222–352），看不到图标。"""
+    img = _formation_frame(name)
+    y1, y2 = {"support": (640, 930), "memory": (345, 475)}[kind]  # 只动格子 / 大图标那一条（别的地方不变）
+    moved = img.copy()
+    moved[y1:y2] = np.roll(img[y1:y2], 6, axis=1)  # 格子横移 6 像素：仍像空的，但格区两帧差很大
+    dev = SimpleNamespace(shoot=lambda: moved, sleep=lambda _: None)
+    assert formation_survey._looks_empty(kind, moved, None) is not None
+    assert formation_survey._confirmed_empty(dev, kind, img, None) is None
+
+
+def test_black_frames_are_not_an_empty_memory_set():
+    """复核（12-09）：Mac 锁屏时截图拿全黑帧顶上：回忆 4 个图标标准差都是 0，原来算全空，两帧 0.4 s 就确认成空编成。"""
+    black = np.zeros((1280, 720, 3), np.uint8)
+    dev = SimpleNamespace(shoot=lambda: black, sleep=lambda _: None)
+    assert formation_survey._confirmed_empty(dev, "memory", black, None) is None
+    white = np.full((1280, 720, 3), 255, np.uint8)
+    assert formation_survey._looks_empty("memory", white, None) is None
+
+
+@pytest.mark.fixtures
+def test_memory_empty_check_is_pixels_only(monkeypatch):
+    """复核（12-09）：判空只看 4 个图标灰度，不跑整套图标识别（有卡的号原来每号在主线程多识别一遍，约 0.14 s）。"""
+
+    def boom(img):
+        raise AssertionError("判空不该调识别")
+
+    monkeypatch.setattr(fm, "read_memory_icons", boom)
+    empty = _formation_frame("nia-memory17-empty-dmm-20261208.jpg")
+    full = _formation_frame("hif-memory1.jpg")
+    assert formation_survey._looks_empty("memory", empty, None) == [None] * 4
+    assert formation_survey._looks_empty("memory", full, None) is None

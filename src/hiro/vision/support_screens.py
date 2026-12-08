@@ -175,6 +175,35 @@ FORMATION_TILES = (
     (143, 806),
     (367, 806),
 )  # 「サポートカード編成 N」页 5 格（上 3 下 2）
+EMPTY_TILE_V_MAX = 100  # 空格深灰底：亮度中位数（实机 47–58；有卡的格 ≥ 159）
+EMPTY_TILE_P90_MAX = 110  # 空格 90% 像素都暗（实机 50–61；有卡格有白框 / 白字，≥ 250）
+EMPTY_PLUS = (0.10, 0.50)  # 格子正中（41×40）里白色「＋」的占比（实机 0.24–0.26）
+EMPTY_WHITE_OUTSIDE_MAX = 0.02  # 正中以外的白像素占比上限（空格只有「＋」是白的）
+
+
+def _tile_empty(img: MatLike, x: int, y: int) -> bool:
+    # asarray 收窄类型：cvtColor 的 MatLike 带 floating，np.median / percentile 的重载不认（CI basedpyright）
+    v = np.asarray(cv2.cvtColor(img[y : y + 118, x : x + TILE_W], cv2.COLOR_BGR2HSV)[:, :, 2], dtype=np.uint8)
+    if v.shape != (118, TILE_W) or np.median(v) >= EMPTY_TILE_V_MAX or np.percentile(v, 90) >= EMPTY_TILE_P90_MAX:
+        return False
+    white = v > 200
+    cx, cy = TILE_W // 2, 59
+    center = white[cy - 20 : cy + 20, cx - 20 : cx + 21]
+    outside = white.sum() - center.sum()
+    return (
+        EMPTY_PLUS[0] <= center.mean() <= EMPTY_PLUS[1]
+        and outside / (white.size - center.size) <= EMPTY_WHITE_OUTSIDE_MAX
+    )
+
+
+def formation_tiles_empty(img: MatLike) -> bool:
+    """「サポートカード編成 N」页 5 格都是空格（深灰底 + 白「＋」）：像素判，不做 OCR。黑帧 / 白帧（没有「＋」）不算。
+    12-09：一键全收集读空编成原来要连读 4 次整屏 OCR（约 17.5 s / 号）。"""
+    if img is None or getattr(img, "shape", (0, 0))[:2] != (1280, 720):
+        return False
+    return all(_tile_empty(img, x, y) for x, y in FORMATION_TILES)
+
+
 STEP2_TILES = ((29, 715), (254, 713), (481, 715), (29, 847), (256, 847))  # 开局「2.サポート選択」5 格
 STEP2_RENTAL = (483, 847)  # 第 6 格：レンタル枠（空时「レンタルのみ +」）
 ARROWS = {"formation": {"prev": [40, 635], "next": [680, 635]}, "step2": {"prev": [20, 833], "next": [700, 833]}}
