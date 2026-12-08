@@ -533,6 +533,28 @@ def kenshu_guide(frame, rt) -> str | None:
     return "研修案内：点「キャンセル」，不去研修、继续培育"
 
 
+TURN_END_NO = (240, 1160)  # 「ターン終了」框的「いいえ」读不到时点的位置（实机帧 turn-end-dialog-resume-dmm-20261209）
+
+
+def turn_end_confirm(frame, rt) -> str | None:
+    """考试里「ターン終了」确认框（还有牌可打时跳过回合：「本当にターン終了しますか？」いいえ / はい）出现在主循环里：点「いいえ」。
+    N290（12-09 DMM H.I.F 本战 2d0e → 续跑 7c14）：停下时框还开着，续跑一进来判成 DIALOG（kind=turn_end），考试循环里的
+    HIF_DIALOGS 会点「はい」，但续跑时还没进考试循环，没有处理器，180 秒停机。不知道之前是不是真要跳过，点「いいえ」回考试画面，
+    考试处理器按局面重新决定（要跳的话它自己点跳过、在考试循环里确认）。中断层只在主循环跑，进了考试循环不插手。"""
+    if not frame.has_dialog:
+        return None
+    d = frame.dialog or {}
+    title = str(d.get("title") or "")
+    if d.get("kind") != "turn_end" and "ターン終了" not in title and "ーン終了" not in title:
+        return None
+    if _recently(rt, "turn_end_confirm"):
+        return "ターン終了：刚点过「いいえ」，等框关"
+    btn = next((t for t in frame.texts if t.text.replace(" ", "").strip() == "いいえ" and t.rect.center.y > 1000), None)
+    rt.device.tap(*(btn.rect.center if btn is not None else TURN_END_NO))
+    _tapped(rt, "turn_end_confirm")
+    return "ターン終了 框在主循环里（续跑时框还开着）：点「いいえ」回考试画面，交给考试处理器重新决定"
+
+
 def _decline(rt, option: str) -> None:
     """记进局面 produce.declined_options = {options, step}：reduce 在同一周的选行动页放进 page_fields，换周丢掉；选行动执行完清掉。"""
     session = getattr(rt, "session", None)
@@ -774,6 +796,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     drink_detail,
     rest_confirm,
     kenshu_guide,
+    turn_end_confirm,
     lesson_param_cap,
     decision_confirm,
     support_event_effect,
