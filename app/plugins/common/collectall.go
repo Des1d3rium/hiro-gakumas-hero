@@ -14,7 +14,7 @@ var collectAllSteps = []string{"account", "idols", "supports", "formations", "me
 var reCollectStep = regexp.MustCompile(`一键全收集：第 (\d+)/\d+ 步`)
 
 // 按步隔离后（低等级账号设计）一步失败照样往下做：失败的步写「第 N 步（…）运行出错」，保留现场停下的写「第 N 步（…）要保留现场」
-var reCollectFailed = regexp.MustCompile(`一键全收集：第 (\d+) 步（[^）]*）(运行出错|要保留现场)`)
+var reCollectFailed = regexp.MustCompile(`一键全收集：第 (\d+) 步（[^）]*）(运行出错|要保留现场|中断)`) // 中断：回忆读到一半掉线（N289），重试接着读
 
 // ResumeCollectAll：一键全收集出错后「再试一次」从出错的那一步接着做，前面做完、已入库的几步不再重扫
 // （N41，G2 11-26：第 3 步支援卡出错，重试又从首页数值、偶像卡做起，白扫 8 分钟）。读不出第几步时原样返回。

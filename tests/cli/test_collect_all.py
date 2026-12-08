@@ -358,3 +358,34 @@ def test_memory_step_with_pending_slices_is_not_complete(tmp_path, capsys):
     rc = collect_all.run(tmp_path, ["memories"], runner=runner, importer=lambda k, inv, source: {"count": 1})
     out = capsys.readouterr().out
     assert rc != 0 and "logic:hajime" in out and "运行出错" in out and "失败 1 步（回忆）" in out
+
+
+def test_memory_step_interrupted_after_partial_read_is_not_called_failed(tmp_path, capsys):
+    """N289（12-08 MuMu e6ea）：回忆读到一半设备掉线（adb 超时重试后仍超时）退出码非 0，但读到的 293 份已按片入库、
+    下次接着读：汇总写「中断（已读 N 份…接着读）」，不算进「失败」。任务照旧以非 0 结束（没做完）。"""
+
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"slices": [{"key": "sense:hajime", "complete": True, "entries": [{}, {}]},
+                                  {"key": "sense:nia", "complete": False, "entries": [{}]}]}, f)  # fmt: skip
+        return R(1)
+
+    rc = collect_all.run(tmp_path, ["memories"], runner=runner, importer=lambda k, inv, source: {"count": 3})
+    out = capsys.readouterr().out
+    assert rc != 0
+    assert "中断 1 步（回忆：已读 3 份，1 片读完，下次接着读）" in out
+    assert "失败 1 步" not in out
+
+
+def test_memory_step_failing_before_reading_anything_is_still_failed(tmp_path, capsys):
+    """一份都没读到就出错：照旧算失败。"""
+
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"slices": []}, f)
+        return R(1)
+
+    collect_all.run(tmp_path, ["memories"], runner=runner, importer=lambda k, inv, source: {"count": 0})
+    assert "失败 1 步（回忆）" in capsys.readouterr().out

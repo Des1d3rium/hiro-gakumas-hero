@@ -32,11 +32,11 @@ DEFAULT_SERIAL = "127.0.0.1:5555"
 GONE_WORDS = ("offline", "not found", "no devices", "unauthorized", "closed", "cannot connect", "failed to connect")
 
 
-SCREENCAP_TIMEOUT = 8.0  # 截图平时约 0.2 秒（MuMu 实测）；卡住时别等满 15 秒（N???）
+SCREENCAP_TIMEOUT = 8.0  # 截图平时约 0.2 秒（MuMu 实测）；卡住时别等满 15 秒（N289）
 
 
 class AdbTimeout(DeviceGone):
-    """adb 命令超时（N???，12-08 MuMu：exec-out screencap 偶发卡满 15 秒）。是 DeviceGone：重试一次还超时就照旧交给上层。"""
+    """adb 命令超时（N289，12-08 MuMu：exec-out screencap 偶发卡满 15 秒）。是 DeviceGone：重试一次还超时就照旧交给上层。"""
 
 
 def focus_package(text: str) -> str | None:
@@ -104,7 +104,7 @@ class AdbDevice:
             try:
                 code, out, err = self._run(argv, timeout)
             except AdbTimeout:
-                # N???（12-08 MuMu e6ea）：偶发卡死，原来直接抛、整步失败；先重连（ip:port）再试一次，还超时才交上层
+                # N289（12-08 MuMu e6ea）：偶发卡死，原来直接抛、整步失败；先重连（ip:port）再试一次，还超时才交上层
                 if attempt == 0:
                     logger.warning(
                         "adb %s 超时，%s再试一次", " ".join(args)[:40], "重连后" if self._networked() else ""

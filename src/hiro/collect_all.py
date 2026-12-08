@@ -46,6 +46,7 @@ def _run_steps(
     runner = runner or (lambda argv, env=None: subprocess.run(argv, env=env, check=False))
     steps = [s for s in STEPS if not only or s[0] in only]
     done, failed, skipped, first, menu_gone = 0, [], [], 0, False
+    interrupted: list[str] = []
     for i, (kind, job_kind, label) in enumerate(STEPS, 1):
         if (kind, job_kind, label) not in steps:
             continue
@@ -75,14 +76,37 @@ def _run_steps(
         if rc == KEEP_SCENE_EXIT:
             print(f"一键全收集：第 {i} 步（{label}）要保留现场，后面的步骤不做了", flush=True)
             break
+        if kind == "memories" and (part := _partial_memories(job_dir / f"{i}-{kind}" / "out.json")):
+            # N289（12-08 MuMu e6ea）：读到一半设备掉线（adb 超时重试后仍超时）——读到的已按片入库、下次接着读（#454 续扫），
+            # 写「中断、已读 N 份」，不算进「失败」；任务照旧以非 0 结束（没做完）
+            failed.pop()
+            interrupted.append(f"{label}：{part}")
+            print(f"一键全收集：第 {i} 步（{label}）中断（退出码 {rc}）：{part}，接着做下一步", flush=True)
+            continue
         print(f"一键全收集：第 {i} 步（{label}）运行出错（退出码 {rc}），已入库的照样保留，接着做下一步", flush=True)
     parts = [f"完成 {done} 步"]
     if skipped:
         parts.append(f"跳过 {len(skipped)} 项（{'；'.join(skipped)}）")
+    if interrupted:
+        parts.append(f"中断 {len(interrupted)} 步（{'；'.join(interrupted)}）")
     if failed:
         parts.append(f"失败 {len(failed)} 步（{'、'.join(failed)}）")
     print("一键全收集：" + "，".join(parts), flush=True)
     return first
+
+
+def _partial_memories(out: Path) -> str | None:
+    """回忆这一步出错时已经按片读到的：「已读 N 份，M 片读完，下次接着读」；一份都没读到 / 读不出返回 None。"""
+    try:
+        inv = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    slices = [s for s in (inv.get("slices") or []) if isinstance(s, dict)]
+    n = sum(len(s.get("entries") or []) for s in slices)
+    if not n:
+        return None
+    full = sum(1 for s in slices if s.get("complete"))
+    return f"已读 {n} 份，{full} 片读完，下次接着读"
 
 
 def _skipped(kind: str, out: Path) -> list[str]:

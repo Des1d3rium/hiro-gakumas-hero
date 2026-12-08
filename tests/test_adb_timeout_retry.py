@@ -1,4 +1,4 @@
-"""N???（12-08 Windows MuMu 一键全收集 e6ea）：`adb exec-out screencap` 偶发卡满 15 秒（23:47:55、00:07:30 两次），
+"""N289（12-08 Windows MuMu 一键全收集 e6ea）：`adb exec-out screencap` 偶发卡满 15 秒（23:47:55、00:07:30 两次），
 AdbDevice 把超时直接当 DeviceGone 抛出，不重连也不重试，整步失败（回忆已读 293 份照样记失败）。
 平时一帧约 214 ms（对照实验每组 60 帧 0 次超时），偶发卡死原因未明。现在：截图超时 8 秒，超时先 adb connect 再试一次，
 还超时才抛 DeviceGone（照旧交给上层）。"""

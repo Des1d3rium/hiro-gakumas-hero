@@ -875,3 +875,16 @@ func TestCollectAllRetryAlsoRedoesStepsLeftUnfinished(t *testing.T) {
 		t.Errorf("原来只做几步时取交集：%v", got)
 	}
 }
+
+// N289：回忆读到一半设备掉线（adb 超时重试后仍超时），一键全收集记「中断」不记「失败」；重试照样要把回忆这步带上（接着读）。
+// 偶像卡同时失败：有汇总行时只重做出错的几步——「中断」不认的话回忆会被漏掉。
+func TestCollectAllRetryRedoesInterruptedMemories(t *testing.T) {
+	ev := []plugin.JobEvent{{Type: "log", Text: "一键全收集：第 1/5 步 首页数值"}, {Type: "log", Text: "一键全收集：第 2/5 步 偶像卡"},
+		{Type: "log", Text: "一键全收集：第 2 步（偶像卡）运行出错（退出码 3），已入库的照样保留，接着做下一步"},
+		{Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
+		{Type: "log", Text: "一键全收集：第 5 步（回忆）中断（退出码 1）：已读 293 份，3 片读完，下次接着读，接着做下一步"},
+		{Type: "log", Text: "一键全收集：完成 3 步，中断 1 步（回忆：已读 293 份，3 片读完，下次接着读），失败 1 步（偶像卡）"}}
+	if got := resumeCollectAll(map[string]any{}, ev); got["only"] != "account,idols,memories" {
+		t.Errorf("失败的偶像卡和中断的回忆都要重做（带首页数值核账号）：%v", got)
+	}
+}
