@@ -729,10 +729,12 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
         return True
     if _card_move_page(img):
         return True
-    if tpl("InProduce.IconTitleSkillCardMove").exists(img):  # noqa: SIM102
-        if _skill_card_move():
-            ops.wait_stable(timeout=DIALOG_SETTLE)
+    if tpl("InProduce.IconTitleSkillCardMove").exists(img):
+        # 移动框模板命中、但上面 _card_move_page 没认出（标题 / 按钮的「移動」漏读）：重读一次；还认不出就停下交给人。
+        # 原来接 KAA 的 _skill_card_move——双击找到的最后一张、点 ✔，盲选不经决策，和「推不出就停、不乱选」相反（CodeRabbit #473）
+        if _card_move_page(device.screenshot()):
             return True
+        raise ResumeBlocked("考试里出现了技能卡移动框，但没读到「移動」、认不出是哪种移动：停下交给人，不盲选")
     if _exam_dialogs(img, slow=slow, select=select):
         return True
     if tpl("InProduce.DialogSkillCardUseConfirm.Title").exists(img):

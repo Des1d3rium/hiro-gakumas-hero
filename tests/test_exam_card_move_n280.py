@@ -299,3 +299,22 @@ def test_ledger_ignores_move_page():
         "execution": {"ok": True},
     }
     assert owned_cards([step], memory_cards=[a])[a] == 1
+
+
+def test_move_dialog_template_without_readable_move_stops_not_blind(monkeypatch):
+    """CodeRabbit #473：is_card_move 要标题和按钮都读到「移動」，读漏一处就返回 False；原来接着按 IconTitleSkillCardMove 模板
+    走 KAA 的 _skill_card_move——双击找到的最后一张、点 ✔，盲选不经决策。现在模板命中但认不出是哪种移动页：重读一次，
+    还认不出就停下交给人，不调 _skill_card_move。"""
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    monkeypatch.setattr(ex, "_comm_error_dialog", lambda img: False)
+    monkeypatch.setattr(ex, "_deck_list_open", lambda img: False)
+    monkeypatch.setattr(ex, "_card_move_page", lambda img: False)
+    monkeypatch.setattr(ex, "tpl", lambda name: NS(exists=lambda img: name == "InProduce.IconTitleSkillCardMove"))
+    monkeypatch.setattr(ex.device, "screenshot", lambda: img, raising=False)
+    blind = []
+    monkeypatch.setattr(ex, "_skill_card_move", lambda: blind.append(1) or True)
+    with pytest.raises(ResumeBlocked, match="移動"):
+        ex._handle_dialogs(img)
+    assert blind == []
