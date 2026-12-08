@@ -48,8 +48,22 @@ def _drive(monkeypatch, frames):
 def test_idol_list_taps_back_not_decide(monkeypatch):
     home, taps = _drive(monkeypatch, [NS(texts=IDOL_LIST, img=None), NS(texts=HOME, img=None)])
     assert home.texts[0].text == "ホーム"
-    assert taps == [nav.IDOL_LIST_BACK]
-    assert all(abs(y - 1102) > 60 for _, y in taps)  # 没点「決定」
+    assert taps == [nav.IDOL_LIST_BACK]  # 左下「≪」(85,1210)，不是底部中间的「決定」(360,1102)
+
+
+def test_real_pidol_detail_frame_goes_by_home_button():
+    """实机帧：手动点「≪」后到的 Pアイドル 详情页（12-08 DMM 截屏裁出、缩到 720x1280）——有「おすすめ効果」没有「現在状態」，
+    左下是 ⌂：home_button 认得出，不当成一览页。"""
+    p = FIX / "pages" / "pidol-detail-dmm-20261208.png"
+    if not p.exists():
+        pytest.skip(f"没有 {p.name}")
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    f = Frame(cv2.imread(str(p)), 0.0)
+    assert nav.home_button(f) is not None
+    assert nav._idol_list_back(f) is None
 
 
 def test_detail_page_without_current_state_is_not_idol_list():

@@ -141,7 +141,9 @@ IDOL_LIST_BACK = (85, 1210)  # 偶像卡一览页左下「≪」（同 hiro.prod
 
 def _idol_list_back(f):
     """偶像卡一览页（顶部选中卡详情的「おすすめ効果」+「現在状態」，下面卡片网格和「決定」）：左下只有「≪」、没有 ⌂。
-    Pアイドル 详情页也有「おすすめ効果」但没有「現在状態」（它左下是 ⌂，先由 home_button 接）。不是这一页返回 None。"""
+    Pアイドル 详情页也有「おすすめ効果」但没有「現在状態」（它左下是 ⌂，先由 home_button 接）。
+    开局第 1 步「アイドル選択」点开的偶像一览也是这个样子、也会认成这一页：那里 (85,1210) 同样是「≪」，只是取消一览回第 1 步，
+    不会提交选卡；第 1 步页面左下是 ⌂，照样一路回首页（#497 review）。不是这一页返回 None。"""
     texts = [t.text for t in f.texts]
     if any("現在状態" in t for t in texts) and any("おすすめ効果" in t for t in texts):
         return IDOL_LIST_BACK
