@@ -103,8 +103,10 @@
    | `leidian` | 雷电模拟器 | `adb` / `uiautomator2` | 未实机验证 |
    | `dmm` | Windows DMM 版 | `windows_background`（缺省：PrintWindow 截图 + SendMessage 点击，窗口不用在前台）/ `windows_native` | 作者实机开局验证（2026-11-10，见下） |
 
-   - `HIRO_ADB=ip:port` 指 adb 地址（`adb` / `leidian` 用，缺省 `127.0.0.1:5555`；`mumu` 不设时由 MuMu SDK 自动取）；
-     `HIRO_EMULATOR_INSTANCE` 指 MuMu / 雷电的实例 ID（MuMu 缺省 `0`，多开时指定）。
+   - `HIRO_ADB=ip:port` 指 adb 地址（`adb` / `leidian` 缺省 `127.0.0.1:5555`）；`HIRO_EMULATOR_INSTANCE` 指 MuMu / 雷电的实例 ID
+     （MuMu 多开器里的编号，缺省 `0`）。`mumu` 不设 `HIRO_ADB` / `HIRO_ADB_PATH` 时自己找（`hiro.devices.mumu`，N287）：
+     adb 用 MuMu 自带的 `adb.exe`（`HIRO_MUMU_DIR` → 注册表 → `Netease\MuMu\nx_main`、`Netease\MuMuPlayer\nx_main` 等常见目录），
+     地址问 `MuMuManager info -v <实例>`，问不到按 `127.0.0.1:(16384 + 32·实例号)`。
      MuMu 缺省开后台模式（按游戏包名截它所在的显示；MuMu 6 把应用放在单独的显示里，不开时截到的是模拟器桌面），
      `HIRO_MUMU_BACKGROUND=0` 关掉。
    - 非 PlayCover 后端不做 PlayCover 专用的退路（横屏 LIVE 黑屏时切全屏、MaaTools 点了没反应时用真实鼠标再点）。
