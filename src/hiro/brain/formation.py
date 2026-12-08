@@ -645,7 +645,8 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
             empty["manual_only"] = manual_only
         return empty
     best_total, best, best_notes = plans[0]
-    cutoff = min(scored[id(m)]["weight"] + scored[id(m)]["quality"] for m in best)
+    # 最优方案一份回忆都没选上（都被排除 / 没有可用的）时按 0 算，和上面库存为空的分支一致（#492 后 main 上 min() 空序列报错）
+    cutoff = min((scored[id(m)]["weight"] + scored[id(m)]["quality"] for m in best), default=0.0)
     manual_only = _rank_manual(manual, scored_manual, round(cutoff, 1), profile)
     best_ids = {m["card_id"] for m in best}
     runner = next((p for p in plans[1:] if {m["card_id"] for m in p[1]} != best_ids), None)
