@@ -128,8 +128,12 @@ def test_scan_records_keep_cell_path():
     assert "locate" not in formation._inventory_position(raw)
 
 
-def test_select_memories_marks_imported_for_content_search():
+def test_select_memories_marks_imported_for_content_search(monkeypatch):
     from hiro.brain.formation import select_memories
+    from hiro.state import memory_slices
+
+    # CI 没有模拟器主数据：技能卡的プラン按卡号前缀给（p_card-01 = センス）
+    monkeypatch.setattr(memory_slices, "_card_plan", lambda cid: "ProducePlanType_Plan1" if "-01-" in cid else None)
 
     rows = [_imp(cid, up=1, timing="start", produce="hajime", shotTime=str(1700000000000 + i))
             for i, cid in enumerate(["p_card-01-men-2_037", "p_card-01-act-3_185", "p_card-01-act-2_001", "p_card-01-men-2_104"])]  # fmt: skip
