@@ -69,11 +69,59 @@ def test_list_scrolls_then_taps(tmp_path, monkeypatch):
     assert p.on_list(rt, None, later) is DONE and taps == [(358, 700)]
 
 
+def _rt(swipes, taps=None):
+    def swipe(*a, **k):
+        swipes.append(a)
+
+    return NS(
+        device=NS(tap=lambda x, y: (taps if taps is not None else []).append((x, y)), swipe=swipe), sleep=lambda s: None
+    )
+
+
 def test_list_gives_up_after_max_scrolls(tmp_path, monkeypatch):
+    """往下滑满还没有：先回到顶从头再找一遍（N283），第二遍也滑满才停。"""
     p = _play(tmp_path, monkeypatch)
-    rt = NS(device=NS(tap=lambda x, y: None, swipe=lambda *a, **k: None), sleep=lambda s: None)
+    swipes = []
+    rt = _rt(swipes)
     page = NS(fields={"idols": [{"name": "花海咲季", "center": [134, 874]}]})
-    for _ in range(tp.LIST_SCROLL_MAX):
+    calls = tp.LIST_SCROLL_MAX + tp.LIST_REWIND_SWIPES + tp.LIST_SCROLL_MAX
+    for _ in range(calls):
         assert p.on_list(rt, None, page) is STAY
-    with pytest.raises(ResumeBlocked, match="往下滑了"):
+    with pytest.raises(ResumeBlocked, match="回到顶又找了一遍"):
         p.on_list(rt, None, page)
+    assert swipes.count(tp.LIST_SWIPE_UP) == tp.LIST_REWIND_SWIPES
+
+
+def test_list_rewinds_to_top_then_finds(tmp_path, monkeypatch):
+    """N283（12-08 Mac 28df，十王星南 3 层）：进「アイドルへの道」时弹新内容公告，列表在公告下面被滑了两次，
+    LLM 兜底关掉公告时已经滑过第一行的十王星南 → 原来滑满 3 次就报「列表里没找到」。现在先往回滑到顶再找。"""
+    p = _play(tmp_path, monkeypatch)
+    p.idol_name = "十王星南"
+    swipes, taps = [], []
+    rt = _rt(swipes, taps)
+    past = NS(fields={"idols": [{"name": "雨夜燕", "center": [134, 700]}, {"name": "篠澤広", "center": [584, 1100]}]})
+    for _ in range(tp.LIST_SCROLL_MAX + tp.LIST_REWIND_SWIPES):
+        assert p.on_list(rt, None, past) is STAY
+    assert swipes == [tp.LIST_SWIPE] * tp.LIST_SCROLL_MAX + [tp.LIST_SWIPE_UP] * tp.LIST_REWIND_SWIPES
+    top = NS(fields={"idols": [{"name": "十王星南", "center": [358, 760]}]})
+    assert p.on_list(rt, None, top) is DONE and taps == [(358, 760)]
+
+
+def test_real_scrolled_past_frame_rewinds_instead_of_failing(tmp_path, monkeypatch):
+    """实机帧（28df 停下时那一屏：公告关掉后列表已在第二、三排）真跑 rapidocr：滑满后接着往回滑，不报错。"""
+    from hiro.runtime.tower_play import tower_classify
+
+    import cv2
+
+    path = FIX / "list-jsna-scrolled-past-mac-20261208.png"
+    if not path.exists():
+        pytest.skip(f"需要实机截图 {path.name}")
+    hit = tower_classify(cv2.imread(str(path)))
+    assert hit.name == "TOWER_LIST" and tp.find_idol(hit.fields.get("idols") or [], "十王星南") is None
+    p = _play(tmp_path, monkeypatch)
+    p.idol_name = "十王星南"
+    swipes = []
+    rt = _rt(swipes)
+    for _ in range(tp.LIST_SCROLL_MAX + 1):
+        assert p.on_list(rt, None, hit) is STAY
+    assert swipes[-1] == tp.LIST_SWIPE_UP

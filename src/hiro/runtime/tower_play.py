@@ -145,6 +145,8 @@ def loadout(fields: dict, tower_id: str | None, layer: int | None) -> dict:
 CONTEST_TAB = (496, 1177)  # 首页底栏「コンテスト」（OCR 读不到时的位置，实机帧）
 LIST_SCROLL_MAX = 3  # 路线列表往下滑找偶像的次数上限（N170）
 LIST_SWIPE = (360, 1050, 360, 560)  # 往下滑一屏左右（手指从下往上拖）
+LIST_SWIPE_UP = (360, 560, 360, 1050)  # 往回滑一屏（N283：回到列表顶重找）
+LIST_REWIND_SWIPES = LIST_SCROLL_MAX + 1  # 回到顶往回滑几次（比往下滑的次数多一次，保证到顶）
 ROAD_BUTTON = (148, 925)  # コンテスト页左下圆形按钮「アイドル / への道」（两行字，OCR 认不成一个词；协调实机给的位置）
 IDLE_STOP_S = 60.0  # 偶像之路：任何页面 60 秒没有任何操作就写日志停机（g5 11-17：停在首页 4 分钟静默空转）
 
@@ -290,21 +292,42 @@ class TowerPlay:
         idols = hit.fields.get("idols") or []
         idol = find_idol(idols, self.idol_name)
         if idol is None:
+            from hiro.tool_device import LIST_HOLD_S
+
             # N170（12-03 Mac 篠澤広）：路线列表一屏只露出前两排，后面的偶像要往下滑才看得到；原来第一屏没有就停
             n = getattr(self, "_list_scrolls", 0)
+            rewinding = getattr(self, "_list_rewinding", 0)
+            if rewinding:
+                # N283（12-08 Mac 28df）：进列表时弹新内容公告，列表在公告下面被滑了两次，公告关掉时已经滑过第一行的目标。
+                # 往下滑满还没有：先往回滑到顶，从头再找一遍（拖到终点停一下再松手，同往下滑）
+                self._list_rewinding = rewinding - 1
+                logger.info(
+                    "偶像之路：回到列表顶重找「%s」（往回滑第 %d 次）",
+                    self.idol_name,
+                    LIST_REWIND_SWIPES - rewinding + 1,
+                )
+                rt.device.swipe(*LIST_SWIPE_UP, hold=LIST_HOLD_S)
+                return STAY
             if n < LIST_SCROLL_MAX:
                 self._list_scrolls = n + 1
                 logger.info("偶像之路：列表这一屏没有「%s」，往下滑（第 %d 次）", self.idol_name, n + 1)
-                from hiro.tool_device import LIST_HOLD_S
-
                 rt.device.swipe(
                     *LIST_SWIPE, hold=LIST_HOLD_S
                 )  # 拖到终点停一下再松手：不带惯性，下一拍截到的是停稳的列表
                 return STAY
+            if not getattr(self, "_list_rewound", False):
+                self._list_rewound = True
+                self._list_scrolls = 0
+                self._list_rewinding = LIST_REWIND_SWIPES - 1
+                logger.info("偶像之路：往下滑了 %d 次没找到「%s」，回到列表顶从头再找一遍", n, self.idol_name)
+                rt.device.swipe(*LIST_SWIPE_UP, hold=LIST_HOLD_S)
+                return STAY
             raise ResumeBlocked(
-                f"偶像之路列表里没找到「{self.idol_name}」（往下滑了 {n} 次，最后读到 {[i.get('name') for i in idols]}）"
+                f"偶像之路列表里没找到「{self.idol_name}」（往下滑了 {n} 次，回到顶又找了一遍，最后读到 {[i.get('name') for i in idols]}）"
             )
         self._list_scrolls = 0
+        self._list_rewinding = 0
+        self._list_rewound = False
         rt.device.tap(*idol["center"])
         return DONE
 
