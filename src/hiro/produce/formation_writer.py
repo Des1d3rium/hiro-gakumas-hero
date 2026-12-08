@@ -343,25 +343,39 @@ def _key_numbers(key: str):
         return None
 
 
+def rival_gap(got_key: str, want_key: str, rivals) -> tuple[int, int | None] | None:
+    """读到的这份和方案那份、和同片另几份（rivals）的能力数字差（多重集对称差）：(和方案, 和最近一份另几份 / 没有另几份 None)。
+    数字读不出或 rivals 是 None（旧方案）返回 None。"""
+    from collections import Counter
+
+    from hiro.produce.memory_sig import _diff
+
+    if rivals is None:
+        return None
+    got, want = _key_numbers(got_key), _key_numbers(want_key)
+    if got is None or want is None:
+        return None
+    return _diff(got, want), min((_diff(got, Counter(r)) for r in rivals), default=None)
+
+
 def closer_than_rivals(got_key: str, want_key: str, rivals) -> bool:
     """N284 / N285：读到的这份数字和方案那份不完全一样时，它是不是方案那份（OCR 多读 / 少读一个数字）。
     rivals = 方案记的同一片里卡 / 强化 / 时机一样的另几份的能力数字（formation._slice_rivals）：同片没有别的（空列表）就是它；
     有的话，和方案那份的多重集差 ≤ NEAR_MAX_DIFF（读错一个数字 = 少一个、多一个，算 2）、并且比和同片每一份都严格更近，才认：
     要被同片另一份冒充，它得读错两处以上。rivals 是 None（旧方案）返回 False。
     账号 1 库存 837 份：223 份同片没有三项一样的；其余到最近一份的数字差大多 ≥ 2（差 0 / 1 的 6 份，严格更近挡得住）。"""
-    from collections import Counter
-
-    from hiro.produce.memory_sig import _diff
-
-    if rivals is None:
+    gap = rival_gap(got_key, want_key, rivals)
+    if gap is None:
         return False
-    got, want = _key_numbers(got_key), _key_numbers(want_key)
-    if got is None or want is None:
-        return False
-    if not rivals:
-        return True
-    d = _diff(got, want)
-    return d <= NEAR_MAX_DIFF and all(d < _diff(got, Counter(r)) for r in rivals)
+    d, r = gap
+    return r is None or (d <= NEAR_MAX_DIFF and d < r)
+
+
+def rival_at_least_as_close(got_key: str, want_key: str, rivals) -> bool:
+    """读到的这份和同片某一份另几份一样近或更近（#496 review）：按同片偏移也不能直接选——片里挪的格数不均匀
+    （中间分解 / 用掉了一份、新回忆没插在最前面）时，pos + 偏移那格可能正好是相邻的同卡另一份。"""
+    gap = rival_gap(got_key, want_key, rivals)
+    return gap is not None and gap[1] is not None and gap[1] <= gap[0]
 
 
 def _same_numbers(a: str, b: str) -> bool:
@@ -482,7 +496,11 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
             logger.info("回忆选择页：位置 %d 能力数字和方案差一点（%s ≠ %s），同一片里没有更像的另一份（%d 份），选它",
                         at["i"], sorted(_numbers(ab)), sorted(_numbers(want_ab)), len(target.get("rivals") or []))  # fmt: skip
             return True
-        if slice_d is not None and at["i"] == pos + slice_d:
+        if (
+            slice_d is not None
+            and at["i"] == pos + slice_d
+            and not rival_at_least_as_close(key, target["key"], target.get("rivals"))
+        ):
             # N284：同一片里前面的格子已经确认整片挪了 slice_d 格（新回忆插在最前面，整片一起挪），这一格就是方案那份挪过来的位置
             logger.info("回忆选择页：位置 %d 能力数字和方案不完全一样（%s ≠ %s），但正好是同一片已确认的偏移 %+d，选它",
                         at["i"], sorted(_numbers(ab)), sorted(_numbers(want_ab)), slice_d)  # fmt: skip

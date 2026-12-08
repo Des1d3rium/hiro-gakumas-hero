@@ -153,3 +153,26 @@ def test_slice_rivals_from_inventory():
 @pytest.mark.parametrize(("got", "ok"), [(SLIP, True), (["+99", "+98", "+97", "+96"], False)])
 def test_closer_than_rivals_unit(got, ok):
     assert fw.closer_than_rivals(_key(got), _key(WANT_TEXT), [["1", "15", "2.1", "30"]]) is ok
+
+
+def test_slice_offset_does_not_override_rival_evidence(monkeypatch):
+    """#496 review：同片前一格确认了 +2，但这一片挪得不均匀（中间分解 / 用掉了一份），pos+2 那格是相邻的同卡另一份：
+    读到的数字和 rivals 里那份一样（差 0）、和方案差 4。偏移这条不能把证据盖掉：不当场选，往下找到方案那份（这里只挪了 +1）。"""
+    other = [
+        "ダンスパラメータボーナス+3.5%",
+        "初期ビジュアル上昇+20",
+        "試験ごとに、以降1回まで、ひなたぼっこ使用後",
+        "ボーカルパラメータボーナス+2.1%",
+    ]
+    rig = Rig(monkeypatch, {36: _key(other), 35: _key(WANT_TEXT)})
+    hint = {"d": 2, "slice": {"logic:hif": 2}}
+    fw.pick_memory(rig.picker(), _target(34, rivals=[["1", "2.1", "3.5", "20"]]), hint=hint)
+    assert rig.decided == [35] and rig.reads[0] == 36
+
+
+def test_slice_offset_still_used_without_rivals_evidence(monkeypatch):
+    """rivals 里没有和读到的一样近的（同片另几份都差得远）：偏移这条照样当场选。"""
+    rig = Rig(monkeypatch, {36: _key(SLIP)})
+    hint = {"d": 2, "slice": {"logic:hif": 2}}
+    fw.pick_memory(rig.picker(), _target(34, rivals=[["10", "40", "40", "50"]]), hint=hint)
+    assert rig.decided == [36] and rig.reads == [36]
