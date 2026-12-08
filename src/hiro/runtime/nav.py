@@ -87,6 +87,11 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
             return f
         if at_title_screen(f):
             return _TITLE
+        if (xy := _home_move_ok(f)) is not None:
+            # N282（12-08 DMM）：本战「開始確認」页点了 ⌂ 会弹「ホーム移動確認」；原来只认首页按钮 / ✕，框后面变暗的 ⌂ 还会再被点，
+            # 一直停在框上直到「回首页没完成」。OK 只是回首页，本战之后仍可从「プロデュース > 本戦」开（同 runtime.finish）
+            rt.device.tap(*xy)
+            return None
         if (m := home_button(f)) is not None:
             tap_match(rt, m)
             return None
@@ -125,6 +130,16 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
 
         raise ResumeBlocked("回不到首页：点了两次还停在游戏标题页")
     return r
+
+
+def _home_move_ok(f):
+    """「ホーム移動確認」框（本战开始确认页点 ⌂ 后弹出）的 OK；OK 读不到时点固定位置。不是这个框返回 None。"""
+    from hiro.loop.resume_rules import HOME_MOVE_OK, is_home_move_confirm
+
+    if not is_home_move_confirm([t.text for t in f.texts]):
+        return None
+    ok = next((t for t in f.texts if t.text.strip().upper().endswith("OK") and t.rect.center.y >= 1000), None)
+    return tuple(ok.rect.center) if ok is not None else HOME_MOVE_OK
 
 
 def _login_bonus_step(f):

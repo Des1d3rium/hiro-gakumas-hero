@@ -369,6 +369,22 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
 # ---------------------------------------------------------------- 导航
 BACK_TRIES = 4  # 从别的画面退回首页 / 编成页最多点几次
 BACK_WORDS = ("閉じる", "キャンセル", "戻る")  # 只点这些不改东西的按钮（按这个顺序找）
+HOME_ICON = (85, 1211)  # 本战「開始確認」页左下角 ⌂（Common.ButtonHome 在实机帧上的中心）
+
+
+def _leave_start_confirm(texts) -> tuple[int, int] | None:
+    """N282（12-08 DMM 3c27）：H.I.F 选拔打完游戏停在本战「開始確認」页，⌂ 是图标、OCR 读不到「ホーム」，原来退不回来。
+    认出这一页（页头「開始確認」+「選択中の選抜試験メモリー」；按钮「H.I.F本戦へ」橙底白字常读不出，不靠它）→ 左下 ⌂；
+    点了以后弹「ホーム移動確認」→ OK（只是回首页，本战之后仍可从「プロデュース > 本戦」开）。绝不点「本戦へ」。
+    要排在 _back_button 前面：确认框里也有「閉じる」，先点它会关掉框、回到開始確認页打转。不是这两种画面返回 None。"""
+    from hiro.loop.resume_rules import HOME_MOVE_OK, is_home_move_confirm
+
+    if is_home_move_confirm([t for t, _ in texts]):
+        ok = next((b for t, b in texts if t.strip().upper().endswith("OK") and b[1] >= 1000), None)
+        return _center(ok) if ok is not None else HOME_MOVE_OK
+    if _find(texts, "開始確認", y_max=120) is not None and _find(texts, "選抜試験メモリー") is not None:
+        return HOME_ICON
+    return None
 
 
 def _back_button(texts):
@@ -443,6 +459,12 @@ class Menu:
             ) is not None:
                 break
             # G0b（11-26）：停在选择列表、弹窗这类画面时，先点不改东西的按钮退回来，不让玩家自己去点；永远不点「決定」
+            if (xy := _leave_start_confirm(texts)) is not None:
+                logger.info("编成菜单：游戏停在本战开始确认页 / ホーム移動確認，点 %s 回首页（不点「本戦へ」）", xy)
+                self.dev.click(*xy)
+                self.dev.sleep(WAIT_GAP)
+                img, texts, m = self.look()
+                continue
             back = _back_button(texts)
             if back is None:
                 break
