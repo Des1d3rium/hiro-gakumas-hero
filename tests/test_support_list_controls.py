@@ -207,6 +207,9 @@ def test_list_scan_only_releases_session_on_completion(monkeypatch, tmp_path, re
     from hiro.runtime import nav
 
     monkeypatch.setenv("HIRO_DEVICE", device)
+    monkeypatch.setenv(
+        "HIRO_SCAN_PIPELINE", "0"
+    )  # 这个夹具只替了同步读列表；流水线那条路见 test_list_batched_only_returns_home_on_completion
     m, dev = _rig(monkeypatch, reads)
     kept, home = [], []
 

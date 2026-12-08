@@ -4894,6 +4894,13 @@ def _card_label(c: dict) -> str:
         return str(c.get("card_id"))
 
 
+def choose_cell_to_change(cards: list[dict]) -> dict | None:
+    """换卡阶段 2 一屏卡格里最该换出的那一格（含 index / upgrade；同名多张时是价值最低的那张）；没有可换的返回 None。
+    规则同 choose_card_to_change（对话框卡格：保护卡所有副本都不换）。12-08 review：只拿 card_id 换时执行侧会点同名第一格（可能是强化过的）。"""
+    worst = _removable([c for c in cards or [] if c.get("card_id")], None)
+    return None if worst is None else worst[1]
+
+
 def choose_card_to_change(deck: list, incoming=None) -> str | None:
     """换卡（授業セレクトチェンジ 阶段 2）要换出的卡 card_id；None 表示不换（取消）。
 

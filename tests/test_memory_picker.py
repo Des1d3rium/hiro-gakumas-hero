@@ -56,6 +56,13 @@ def test_grid_three_full_rows_nine_cells(name):
     assert [c["center"][0] for c in cells[:3]] == list(mp.COL_X)
 
 
+@pytest.fixture(autouse=True)
+def _sync_scan(monkeypatch):
+    """这个文件测同步逐格读（夹具只替了 select_checked / read_selected，不给截图）。截图和识别并行（HIRO_SCAN_PIPELINE，
+    12-08 起缺省开）那条路的行 / 页逻辑和这里相同，逐格读在 tests/test_scan_pipeline.py 里测（含同一夹具开关对照）。"""
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+
+
 class FakeDevice:
     def __init__(self):
         self.frames = {"p1": frame("picker-p1-daydreaming.jpg"), "p2": frame("picker-p2.jpg"),

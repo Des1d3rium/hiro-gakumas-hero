@@ -582,7 +582,15 @@ class TowerPlay:
             return exam_over(img)
 
         try:
-            run_exam(core.brain, label, core.rec, ended, session=core.s, advisor=core.advisor)
+            run_exam(
+                core.brain,
+                label,
+                core.rec,
+                ended,
+                session=core.s,
+                advisor=core.advisor,
+                deciders=getattr(core, "deciders", None),
+            )
         except HandBack:
             self._handed_back_layer = self.layer
             self._handed_back_after_seq = after_seq
@@ -756,6 +764,7 @@ class TowerPlay:
 
         hs = {"home": self.on_home, "TOWER_CONTEST": self.on_contest, "TOWER_LIST": self.on_list, "TOWER_LAYERS": self.on_layers, "TOWER_LAYER_INFO": self.on_layer_info,
                 "TOWER_FORMATION": self.on_formation, "TOWER_MEMORY_SELECT": self.on_memory_select, "TOWER_EXAM": self.on_exam, "EXAM": self.on_exam_page,
+                "EXAM_CARD_MOVE": self.on_exam,  # 考试里的技能卡移动选卡页（N280）：交回后重进考试，由考试循环处理
                 "TOWER_RANKING": self.on_ranking, "TOWER_RESULT": self.on_result, "TOWER_RETRY_CONFIRM": self.on_retry_confirm,
                 "TOWER_RESUME": self.on_resume}  # fmt: skip
 
@@ -763,7 +772,7 @@ class TowerPlay:
             def h(rt, f, hit):
                 if self._acted is not None and self._acted[0] != page:
                     self._acted = None  # 换到别的页面了：刚点过的那一页下次照常处理
-                if page not in ("TOWER_EXAM", "EXAM"):
+                if page not in ("TOWER_EXAM", "EXAM", "EXAM_CARD_MOVE"):
                     # 交回后没有直接重进考试（例如到了结果页、再挑戦）：之后那一场是新的一场，照常计场次
                     self._handed_back_layer = None
                     self._handed_back_after_seq = None

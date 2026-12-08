@@ -1,6 +1,6 @@
-# 只读扫描异步识别（`HIRO_SCAN_PIPELINE=1`）
+# 只读扫描异步识别（`HIRO_SCAN_PIPELINE`，缺省开）
 
-设置 `HIRO_SCAN_PIPELINE=1` 后，以下四项全量只读扫描会将画面采集与后台识别解耦，由主线程继续翻页 / 滚动，后台单线程顺序执行识别：
+缺省开（2026-12-08 起；设 `HIRO_SCAN_PIPELINE=0` 关掉，退回逐张同步识别，排查扫描问题时用）。开着时以下四项全量只读扫描会将画面采集与后台识别解耦，由主线程继续翻页 / 滚动，后台单线程顺序执行识别：
 
 - 全量回忆扫描（`hiro.produce.memory_picker`）
 - 编成位全扫（`hiro.produce.formation_survey`）

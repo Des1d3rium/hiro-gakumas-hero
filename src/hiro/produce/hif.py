@@ -2415,9 +2415,43 @@ class HifCore:
         else:
             self._change_cancels = 0
         card_id = None if cancel else args.get("remove_card_id")
+        # 找不到的卡只记这一次换卡（同一天的同一个换卡事件）：换成了 / 换了一天就清空（12-08 review：整局累计会把互不相干的换卡凑到停机线）
+        step = (self.s.state.produce or {}).get("step") if self.s is not None else None
+        if getattr(self, "_change_missing_key", object()) != step:
+            self._change_missing_key, self._change_missing = step, {}
+        missing = getattr(self, "_change_missing", None) or {}
+        if card_id and card_id in missing:
+            # 12-08 Windows DMM H.I.F 94c3…8f17：账本把第二张 落ち着きの基本+ 读成了 気合十分！（卡面几乎一样），决策每次都换出它，
+            # 执行侧翻屏、详情栏挨格核对都没有，取消绕回阶段 1，看门狗停机。核对过找不到的卡不再换它，改换出换卡页上价值最低的非保护卡
+            from hiro.brain.deciders import choose_cell_to_change
+
+            if len(missing) > self.CHANGE_FORCED_MAX:
+                self._stop("SKILL_CARD_CHANGE_2", f"换卡页找不到决策要换的卡（{', '.join(missing)}，详情栏核对过），牌组账本多半读错了",
+                           obs=obs, decision=d)  # fmt: skip
+            shown = self.s.state.page_fields.get("cards") if self.s is not None else None
+            grid = [c for c in shown or [] if c.get("card_id") not in missing]
+            cell = choose_cell_to_change(grid)
+            alt = cell.get("card_id") if cell else None
+            if cell is None or alt is None:
+                self._stop("SKILL_CARD_CHANGE_2", f"换卡页找不到决策要换的 {card_id}（详情栏核对过），换卡页上也没有别的可换出的非保护卡",
+                           obs=obs, decision=d)  # fmt: skip
+            d.warnings.append(
+                f"决策要换的 {card_id} 上次在换卡页找不到（详情栏核对过，牌组账本多半读错），改换出 {alt}"
+            )
+            logger.warning("换卡阶段 2：决策要换的 %s 上次在换卡页找不到（详情栏核对过），改换出 %s", card_id, alt)
+            # 换价值最低的那一格：同名多张时带上它的格子号 / 强化次数（不然执行侧点同名第一格，可能是强化过的）
+            card_id, args = alt, {**args, "remove_card_id": alt, "remove_index": cell.get("index"),
+                                  "remove_upgrade": cell.get("upgrade")}  # fmt: skip
         # 整副扫描过（多屏）时 remove_index 是牌组序号、不是这一屏的格子号：只按 card_id + 强化次数找（翻屏）
         changed = change_stage2(None, 0, card_id=card_id, cancel=cancel, remove_index=None if cancel or scanned else args.get("remove_index"),
                                     remove_upgrade=None if cancel else args.get("remove_upgrade"))  # 自带确认框处理；取消 / 不符时点キャンセル 返回 False  # fmt: skip
+        if not changed and card_id and not cancel:
+            from hiro.produce import card_ops
+
+            if card_id == card_ops.LAST_MISSING:
+                self._change_missing = {**missing, card_id: missing.get(card_id, 0) + 1}
+        elif changed and not cancel:
+            self._change_missing = {}
         if changed and not cancel:
             # 记账按记录的动作出 CARD_CHANGE：强制换出时决策还是「取消」（mainz3 r3 04:16 换成了、账本没记），改成实际执行的换卡；
             # 换出卡的强化次数取执行侧实际点到的那张（决策 / 账本给不出时）
@@ -3412,7 +3446,15 @@ class HifCore:
         rec = self.rec
         assert rec is not None
         try:
-            run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor)
+            run_exam(
+                self.brain,
+                label,
+                rec,
+                ended,
+                session=self.s,
+                advisor=self.advisor,
+                deciders=getattr(self, "deciders", None),
+            )
         except HandBack:
             # 考试没打完就交回主循环（画面离开考试 / 执行层看门狗）：本场记忆已存成没打完，重进时读回、沿用场次
             self.exam_resume_label = self._fix_exam_label(label)

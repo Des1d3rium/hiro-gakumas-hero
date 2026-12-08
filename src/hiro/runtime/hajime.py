@@ -299,7 +299,16 @@ def hajime_core(scenario_mode: str):
             rec = self.rec
             assert rec is not None
             try:
-                run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor, wrap=wrap)
+                run_exam(
+                    self.brain,
+                    label,
+                    rec,
+                    ended,
+                    session=self.s,
+                    advisor=self.advisor,
+                    wrap=wrap,
+                    deciders=getattr(self, "deciders", None),
+                )
             except HandBack:
                 self.exam_resume_label = label
                 raise

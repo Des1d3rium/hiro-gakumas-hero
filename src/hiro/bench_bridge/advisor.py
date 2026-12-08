@@ -790,6 +790,11 @@ class BenchAdvisor:
             what = "H.I.F 选拔" if label.split("#", 1)[0] in HIF_QUALIFY_ROUNDS else "初 / N.I.A"
         elif label.startswith("tower"):
             spec, what = tower_algo_spec(), "偶像之路"
+            if spec and self.tower_loadout is None:
+                # 12-08 Mac 8fad：编成页没读到、HIRO_TOWER_LOADOUT 也没设，GNRPA 拿不到整份编成，每步开局 KeyError 'tower_id'
+                self.round_note = "没有这一层的编成（编成页没读到、HIRO_TOWER_LOADOUT 未设），偶像之路搜索开不了局"
+                logger.warning("[%s] %s，用 %s 兜底", self.label, self.round_note, self.round_name)
+                return
         else:
             return
         if not spec:

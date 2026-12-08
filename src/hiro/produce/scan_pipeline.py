@@ -11,7 +11,8 @@ QUEUE_SIZE = 8
 
 
 def enabled() -> bool:
-    return os.getenv("HIRO_SCAN_PIPELINE") == "1"
+    """缺省开（12-08 用户定）；HIRO_SCAN_PIPELINE=0 / off / false 关，排查扫描问题时退回同步识别。"""
+    return os.getenv("HIRO_SCAN_PIPELINE", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
 class ScanQueue:
