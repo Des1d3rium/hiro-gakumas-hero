@@ -126,27 +126,39 @@ def _popup_open(boxes) -> bool:
 
 def _open(p) -> bool:
     """打开「ソート・フィルタ」弹窗；返回进来时弹窗是不是本来就开着（例如上一片是空片）。"""
+    return _open_seen(p)[0]
+
+
+def _open_seen(p) -> tuple[bool, list, str | None]:
+    """同 _open，另外返回 (…, 弹窗打开后读到的那帧文字, 打开前按钮上的排序名)：调用方拿来核对页签、找「リセット」，
+    不再对同一画面重读（12-08 一键全收集提速）；排序名已经是「入手」就不用再设排序。弹窗本来就开着时排序名是 None。"""
     seen_text = False
     for attempt in range(OPEN_TRIES):
         boxes = _boxes(p)
         seen_text |= bool(boxes)
         if _popup_open(boxes):
-            return attempt == 0
+            return attempt == 0, boxes, None
         _check_not_gone(p, boxes)  # 已经回到编成页：别按缺省位置盲点排序按钮（会点在编成页的页签 / 圆点上）
-        pill = next((b for t, b in boxes if 1030 <= _center(b)[1] <= 1075 and _sort_of(t)), None)
+        hit = next(((t, b) for t, b in boxes if 1030 <= _center(b)[1] <= 1075 and _sort_of(t)), None)
+        pill, sort = (hit[1], _sort_of(hit[0])) if hit else (None, None)
         p.click(*(_center(pill) if pill else PILL))
         p.sleep(1.5)
         after = _boxes(p)
         seen_text |= bool(after)
         if _popup_open(after):
-            return False
+            return False, after, sort
     if not seen_text:  # N60：每一帧都读不到字（锁屏 / 窗口被挡），别报成弹窗没出来（#189 review）
         raise MemoryFilterError(BLANK_SCREEN)
     raise MemoryFilterError("点了排序按钮，「ソート・フィルタ」弹窗没出来")
 
 
-def _tap(p, word: str, *, exact: bool = False, y_min: int = 0, y_max: int = 1280, why: str = "") -> None:
-    b = _find(_boxes(p), word, exact=exact, y_min=y_min, y_max=y_max)
+def _tap(
+    p, word: str, *, exact: bool = False, y_min: int = 0, y_max: int = 1280, why: str = "", boxes: list | None = None
+) -> None:
+    """点弹窗里的 word。boxes：调用方刚读过、画面没动过的那帧文字（省一次 OCR）；在里面找不到就照旧重读一帧再找。"""
+    b = _find(boxes, word, exact=exact, y_min=y_min, y_max=y_max) if boxes else None
+    if b is None:
+        b = _find(_boxes(p), word, exact=exact, y_min=y_min, y_max=y_max)
     if b is None:
         raise MemoryFilterError(f"弹窗里找不到「{word}」{why}")
     p.click(*_center(b))
@@ -165,11 +177,12 @@ def _on_tab(boxes, name: str) -> bool:
     return False
 
 
-def _tab(p, name: str) -> None:
-    """切到弹窗的某个页签：已经在目标页直接返回；OCR 认不出（选中态橙字）时按位置点，切过去后按页签标志核对，没切过去最多补点 1 次。"""
-    boxes = _boxes(p)
+def _tab(p, name: str, boxes: list | None = None) -> list | None:
+    """切到弹窗的某个页签：已经在目标页直接返回；OCR 认不出（选中态橙字）时按位置点，切过去后按页签标志核对，没切过去最多补点 1 次。
+    boxes：调用方刚读过的这一帧文字（省一次 OCR）。返回最后读到、之后没再点过的那帧文字（补点过就是 None），给下一步复用。"""
+    boxes = boxes or _boxes(p)
     if _on_tab(boxes, name):
-        return
+        return boxes
     b = _find(boxes, name, exact=True, y_min=1000)
     p.click(*(_center(b) if b is not None else TABS[name]))
     p.sleep(0.6)
@@ -178,6 +191,8 @@ def _tab(p, name: str) -> None:
         b2 = _find(after, name, exact=True, y_min=1000)
         p.click(*(_center(b2) if b2 is not None else TABS[name]))
         p.sleep(0.6)
+        return None
+    return after
 
 
 def _list_sig(boxes) -> tuple[tuple[str, int], ...]:
@@ -292,9 +307,18 @@ def _section(p, header: str, labels: tuple[str, ...], stop: str | None):
 
 def _confirm(p) -> None:
     # 弹窗的「決定」和选择页的「決定」几乎在同一位置：弹窗不在了就别点（会把选中的回忆装进编成，终审 I5）
-    if not _popup_open(_boxes(p)):
-        raise MemoryFilterError("要点「決定」时弹窗已经不在了，没点")
-    _tap(p, "決定", y_min=1100, why="（确认）")
+    # 用核对过弹窗还在的那一帧找「決定」；那帧漏认了「決定」时重读，新帧也要再核对一次弹窗还在（复核 12-09：原来重读后不核对）
+    for _ in range(2):
+        boxes = _boxes(p)
+        if not _popup_open(boxes):
+            raise MemoryFilterError("要点「決定」时弹窗已经不在了，没点")
+        b = _find(boxes, "決定", y_min=1100)
+        if b is not None:
+            break
+    else:
+        raise MemoryFilterError("弹窗里找不到「決定」（确认）")
+    p.click(*_center(b))
+    p.sleep(0.6)
     # 空片的提示条一闪就没、RapidOCR 也常读错字（N53，G1 第 4 轮 11-26 Mac：sense:hif 疑似空片被当成设筛选出错）：
     # 连看几帧、容错认「条件に当てはまる」「メモリーがありません」；还判不出就存一帧再报
     img = None
@@ -437,11 +461,13 @@ def apply_slice(p, slice_key: str) -> None:
     """排序改成「入手」（新的在前），筛选只选这一片的プラン和プロデュース。先点「フィルタをリセット」：重置后全是灰勾 = 都没选、
     不筛选（11-26 实机：灰勾不是「全勾」，点一下变橙才是选中）；再在两组里各点目标那一个。"""
     plan, produce = slice_key.split(":")
-    was_open = _open(p)
-    _tab(p, "ソート")
-    _tap(p, "入手", y_min=SORT_ZONE[0], y_max=SORT_ZONE[1], why="（排序）")
-    _tab(p, "フィルタ")
-    _tap(p, "リセット", y_min=900, y_max=1000, why="（フィルタをリセット）")
+    was_open, boxes, sort = _open_seen(p)
+    if sort != "入手":  # 按钮上已经是「入手」（上一片设的，退出弹窗也保留）：不再切「ソート」页设排序（12-08 提速）
+        _tab(p, "ソート", boxes)
+        _tap(p, "入手", y_min=SORT_ZONE[0], y_max=SORT_ZONE[1], why="（排序）")
+        boxes = None
+    boxes = _tab(p, "フィルタ", boxes)
+    _tap(p, "リセット", y_min=900, y_max=1000, why="（フィルタをリセット）", boxes=boxes)
     if was_open:
         _scroll_top(p)  # 上一片空片没关弹窗时列表停在「プロデュース」附近：先回顶再找「プラン」
     _, got = _section(p, "プラン", (PLAN_LABELS[plan],), "スキルカードタイプ")
