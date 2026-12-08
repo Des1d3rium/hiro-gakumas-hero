@@ -70,6 +70,41 @@ def date_change_button(boxes) -> tuple[int, int] | None:
     return next((_center(b) for t, b in texts if contains_any(t, TO_TITLE)), None)
 
 
+BANNER_NAV_Y = (1000, 1110)  # 横幅上橙色导航按钮「お知らせへ / ガシャへ / イベントへ」的文字行
+BANNER_NAV_SKIP = ("次", "タイトル")  # 「次へ」「タイトルへ」不是横幅导航
+
+
+def _banner_x():
+    from hiro.loop.rescue import CLOSE_TAP
+
+    return CLOSE_TAP  # 底部中间的白色 ✕ 圆钮（同 LLM 兜底的 tap_close 固定点）
+
+
+def banner_close_button(img, boxes) -> tuple[int, int] | None:
+    """首页公告横幅：底部中间有「〜へ」橙色导航按钮（お知らせへ / ガシャへ …，OCR 也会读成片假名「ヘ」），正下方是白色 ✕ 圆钮
+    （rescue.close_face 同一个「浅色圆钮面」核对），✕ 附近没有危险词框。都满足就返回 ✕ 的位置，否则 None。
+    横幅没有「閉じる」，背后首页的「ショップ」、宣传文字会命中购买字样（12-08 Windows DMM 1afa：游戏更新后日切换回首页
+    叠着「年末初星クイズ」横幅，等不存在的「閉じる」240 s 停机）。点 ✕ 只是关横幅，不会进购买。"""
+    from hiro.loop.rescue import CLOSE_ZONE, TARGET_DANGER, close_face
+
+    nav = False
+    for t, _, b in boxes:
+        t = _norm(t)
+        cx, cy = _center(b)
+        if (len(t) >= 3 and t[-1] in "へヘ" and not any(k in t for k in BANNER_NAV_SKIP)
+                and BANNER_NAV_Y[0] <= cy <= BANNER_NAV_Y[1] and 220 <= cx <= 500):  # fmt: skip
+            nav = True
+            break
+    if not nav or img is None or not hasattr(img, "shape"):
+        return None
+    x1, y1, x2, y2 = CLOSE_ZONE
+    near = [_norm(t) for t, _, b in boxes if x1 <= _center(b)[0] <= x2 and y1 <= _center(b)[1] <= y2]
+    if any(w in t for t in near for w in TARGET_DANGER):
+        return None
+    xy = _banner_x()
+    return xy if close_face(img, xy) else None
+
+
 def _safe_step(assist, img, boxes) -> bool:
     try:
         return assist.step(img, boxes)
@@ -126,6 +161,9 @@ def recover_to_home(shoot: Callable, click: Callable[[int, int], None], ocr: Cal
             (_center(b) for t, b in texts if any(t == k or t.endswith(k) for k in CLOSE) and _center(b)[1] > 900), None
         ):
             click(*close)
+        elif (x := banner_close_button(img, boxes)) is not None:
+            logger.info("日期切换：首页公告横幅，点下方 × 关掉")
+            click(*x)
         elif _event_login_bonus(img):
             # 活动登录奖励（「開催期間」白字；奖励里有「ジュエル」，会命中下面的购买字样）：点底部空白翻页。
             # DMM dmm2 日切换「学マス水曜日」送 250 ジュエル：以前停在这里等不存在的「閉じる」，240s 后停机
