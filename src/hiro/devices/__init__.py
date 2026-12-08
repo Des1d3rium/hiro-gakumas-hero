@@ -56,4 +56,9 @@ def open_device(name: str | None = None) -> Device:
         return ScrcpyDevice()
     from .adb import AdbDevice
 
+    if key == "mumu":
+        # N287（12-08 MuMu 实机）：自己找 MuMu 自带的 adb、按 HIRO_EMULATOR_INSTANCE 要端口（原来缺省 5555、只找 PATH 里的 adb）
+        from . import mumu
+
+        return AdbDevice(mumu.serial(), adb=mumu.adb_path())
     return AdbDevice()
