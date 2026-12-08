@@ -257,7 +257,9 @@ def test_main_loop_sends_move_page_to_exam():
     assert core.exam_resume_label == "audition-2"
 
 
-@pytest.mark.parametrize("page", ["SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE"])
+@pytest.mark.parametrize(
+    "page", ["SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE", "SKILL_CARD_CHANGE_1", "SKILL_CARD_CHANGE_2"]
+)
 def test_card_edit_pages_stop_right_after_exam_handback(page):
     """考试刚交回主循环（exam_resume_label 还在）就判成删卡 / 强化页：停机，不调培育的删卡 / 强化处理器（#473 review）。
     守卫在 forget_resume 之前（不然标签先被清掉）。"""

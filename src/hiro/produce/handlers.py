@@ -25,7 +25,8 @@ EXAM_OVERLAY_PAGES = ("EXAM_CARD_MOVE",)
 RESUME_PAGES = (*EXAM_PAGES, *EXAM_OVERLAY_PAGES, "PRACTICE")
 # 培育的删卡 / 强化页：考试里卡效果 / 饮料弹的选卡页和它们同一个布局（N280）。考试刚交回主循环（exam_resume_label 还在、中间没处理过别的页）
 # 就判成这两页，多半是考试里的选卡页被误判：停机交给人，不按培育规则删 / 强化（#473 review）
-CARD_EDIT_PAGES = ("SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE")
+# 换卡页（SKILL_CARD_CHANGE_1 / 2）同属培育的不可逆卡操作（loop.transitions.CARD_OPS），一并拦
+CARD_EDIT_PAGES = ("SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE", "SKILL_CARD_CHANGE_1", "SKILL_CARD_CHANGE_2")
 ONGOING = "プロデュース中"  # 首页中间的按钮：有进行中的培育
 ONGOING_BOX = (179, 937, 551, 1091)  # Produce.BoxProduceOngoing 兜底区域（720x1280）
 ONGOING_PAD = 20
