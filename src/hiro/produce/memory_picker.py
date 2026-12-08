@@ -688,6 +688,26 @@ def _at_end(picker: "Picker", inv: dict, img: np.ndarray, pages: int) -> None:
         logger.warning("回忆扫描：%s", inv["aborted"])
 
 
+END_BLANK_H = 60  # 最后一个完整行下面这么高的一条（空隙之后）全是背景 = 列表到底；下一行在的话它的上半截会出现在这里
+
+
+def list_ended(img: np.ndarray) -> bool:
+    """列表到底了：最后一个完整行下面、本该露出下一行上半截的那条全是背景（实机到底后最后一行下面留约 2 行高的空白）。
+    12-08 核对：18 次实机扫描 876 页帧，判到底的 26 页之后都没有新行；中间页一张没误判。这条落到浮动按钮里（量不了）时
+    返回 False，照旧滑动确认。分行一样的「不是背景」像素、每列只量中间（选中框的角伸不进来）。"""
+    rows = grid_rows(img)
+    if not rows:
+        return False
+    y1 = rows[-1][1] + GAP_MIN_H
+    y2 = y1 + END_BLANK_H
+    if y2 > ROW_BOTTOM_MAX:
+        return False
+    hsv = cv2.cvtColor(img[y1:y2], cv2.COLOR_BGR2HSV)
+    fg = (hsv[:, :, 1] >= FG_SAT_MIN) | (hsv[:, :, 2] <= FG_VAL_MAX)
+    frac = np.max([fg[:, cx - ROW_PROBE_W // 2 : cx + ROW_PROBE_W // 2].mean(1) for cx in COL_X], axis=0)
+    return bool((frac < ROW_FG_MIN).all())
+
+
 def ran_out(prev: list[list[dict]], cur: list[list[dict]]) -> bool:
     """滑过去以后一个完整行都没有，而上一页已经见底（最后一行不满一行，或者整页只剩一两行）：像是列表到底后的回弹。
     只是触发条件：scan 里还要再滑一次、滑不动才算到底。
@@ -984,6 +1004,12 @@ def scan(
                     break
                 row_base, start = prev_base, 0
                 continue
+            if list_ended(prev_img):
+                # 最后一行下面已经是空白：到底，不再滑（原来原起点 + 3 个备用起点各滑一次才判，每片白等约 10 s，
+                # 到底后的回弹还常多翻 1–2 页；12-08 一键全收集提速）。核对还在选择页用新截的一帧：prev_img 可能是
+                # ensure_open 刚认定读不出、重截才确认的坏帧（复核 12-08），旧代码这里用的也是滑动后的新帧
+                _at_end(picker, inv, picker.shoot(), pages)
+                break
             dy = page_scroll_px(prev)
             moved, img = scroll_moved(picker, prev_img, dy)
             if not moved:  # 原起点和换的几个起点都滑不动，还在选择页：到底

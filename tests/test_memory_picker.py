@@ -1114,3 +1114,108 @@ def test_scan_says_why_when_page_limit_hit(tmp_path, monkeypatch):
     monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
     inv = mp.scan(ListPicker(ScrollList(copies=3)), tmp_path / "inv.json", max_pages=2)
     assert not inv["complete"] and "2 页" in (inv.get("aborted") or "")
+
+
+# ---------------------------------------------------------------- 片尾：最后一行下面是空白就是到底（12-08 一键全收集提速）
+
+
+@pytest.mark.fixtures
+def test_list_ended_when_blank_below_last_row():
+    """实机：列表到底时最后一行下面留着约 2 行高的空白底（18 次实机扫描 876 页帧核对过，只有真到底的页满足）。
+    列表中间：最后一个完整行下面紧接着露出下一行的上半截，不算到底。"""
+    lst = ScrollList()
+    lst.offset = lst.max_offset  # 滑到底：最后两行 + 下面空白
+    assert mp.list_ended(lst.shoot())
+    lst.offset = 0.6 * mp.ROW_PITCH  # 列表中间：最后一个完整行下面露出下一行的上半截
+    assert not mp.list_ended(lst.shoot())
+    for img in PAGES:  # 实机中间页
+        assert not mp.list_ended(img)
+
+
+@pytest.mark.fixtures
+def test_scan_ends_on_blank_bottom_without_more_swipes(tmp_path, monkeypatch):
+    """B5（12-08 Mac）：每片读完最后一页后，原起点 + 3 个备用起点各滑一次、都滑不动才判到底，每片白等约 10.6 s；
+    实机还常在到底后回弹多翻 1–2 页。最后一页下面已经是空白：读完直接判到底，不再滑。"""
+    lst = ScrollList(copies=2)
+    at_last_read = {}
+    picker = ListPicker(lst)
+    real = picker.select_checked
+
+    def select_checked(cell):
+        out = real(cell)
+        at_last_read["swipes"] = lst.swipes
+        return out
+
+    picker.select_checked = select_checked
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    inv = mp.scan(picker, tmp_path / "inv.json")
+    assert sorted(set(lst.read)) == all_cells(lst) and len(lst.read) == len(all_cells(lst))
+    assert inv["complete"] and inv["gaps"] == [] and not inv.get("aborted")
+    assert lst.swipes == at_last_read["swipes"]  # 读完最后一格后一次都没再滑
+
+
+class _NoQueue:
+    def start(self):
+        pass
+
+    def close(self, cancel_pending=False):
+        pass
+
+
+class _StubReads:
+    """流水线（缺省开）的逐格读替身：只点格子、记一条，不起识别线程（逐格识别在 test_scan_pipeline.py 测）。"""
+
+    def __init__(self, picker):
+        self.picker, self.queue, self.meta = picker, _NoQueue(), []
+
+    def capture(self, cell, meta):
+        self.picker.select_checked(cell)
+        self.meta.append({**meta, "card": {"card_id": f"x{meta['slot']}"}})
+
+    def records(self, drain=False):
+        return list(self.meta)
+
+    def recall(self, entries):
+        pass
+
+
+def _pipeline_scan(tmp_path, monkeypatch, *, bad_bar_after_last_read=False):
+    import hiro.produce.memory_scan_pipeline as msp
+
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    monkeypatch.setattr(msp, "MemoryReads", _StubReads)
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: boxes == "OK")
+    monkeypatch.setattr(mp, "detail_open", lambda boxes: False)
+    lst = ScrollList(copies=2)
+    total, state = len(all_cells(lst)), {"bad": False, "swipes_at_last_read": None}
+    raw = lst.shoot
+
+    def shoot():
+        img = raw()
+        if len(lst.read) == total and state["swipes_at_last_read"] is None:
+            state["swipes_at_last_read"] = lst.swipes
+        if bad_bar_after_last_read and not state["bad"] and len(lst.read) == total:
+            state["bad"] = True
+            img[1279, 0:5] = (1, 2, 3)  # 这一帧底栏读不出（DMM 偶发帧），格区正常
+        return img
+
+    lst.shoot = shoot
+    p = ListPicker(lst)
+    p.ocr = lambda im: "BAD" if tuple(im[-1, 0]) == (1, 2, 3) else "OK"
+    return mp.scan(p, tmp_path / "inv.json"), lst, state
+
+
+@pytest.mark.fixtures
+def test_pipeline_scan_ends_on_blank_bottom_without_more_swipes(tmp_path, monkeypatch):
+    inv, lst, state = _pipeline_scan(tmp_path, monkeypatch)
+    assert inv["complete"] and not inv.get("aborted") and len(inv["entries"]) == len(all_cells(lst))
+    assert lst.swipes == state["swipes_at_last_read"]
+
+
+@pytest.mark.fixtures
+def test_blank_bottom_end_does_not_trust_a_bad_reread_frame(tmp_path, monkeypatch):
+    """复核（12-08）：流水线开时读完重截的那帧底栏读不出、ensure_open 重截才确认还在选择页；判到底后 _at_end 若还用那张坏帧
+    核对，会记成「选择页不在了」（picker_closed、complete=False），memory_scan 按 N218 停下等人。旧代码 _at_end 用滑动后的新帧。"""
+    inv, _, state = _pipeline_scan(tmp_path, monkeypatch, bad_bar_after_last_read=True)
+    assert state["bad"]
+    assert inv["complete"] and not inv.get("aborted") and not inv.get("picker_closed")
