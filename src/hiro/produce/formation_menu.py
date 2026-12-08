@@ -29,6 +29,7 @@ from hiro.state.unlocks import LOCKED, OPEN, UNKNOWN, FeatureLocked
 from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
 
 import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,18 @@ def _dot_number(img) -> int | None:
     pos = (sum(cols) / len(cols) - DOTS_X0) / DOTS_STEP
     n = round(pos) + 1
     return n if 1 <= n <= DOTS_N and abs(pos - round(pos)) < 0.3 else None
+
+
+MENU_BAND = (1060, 1130)  # 编成页底部「サポート編成 / メモリー編成」页签那条带（翻号时不变）
+MENU_BAND_DIFF = 8.0  # 两帧这条带平均像素差不超过这个算同一页
+
+
+def _same_menu_page(a, b) -> bool:
+    """两帧像同一个编成页：底部页签那条带几乎一样。不是图片（离线假截图）时不判，算一样（只靠圆点）。"""
+    if not (hasattr(a, "shape") and hasattr(b, "shape")) or a.shape != b.shape or a.shape[0] < MENU_BAND[1]:
+        return True
+    y1, y2 = MENU_BAND
+    return float(np.abs(a[y1:y2].astype(np.int16) - b[y1:y2].astype(np.int16)).mean()) <= MENU_BAND_DIFF
 
 
 def _set_number(img, texts) -> int | None:
@@ -427,9 +440,11 @@ class Menu:
             raise ValueError("Menu 需要 dev.ocr")
         self.dev = dev
         self.last_texts: list = []
+        self._confirmed = None  # ensure_set 刚确认的 (读数, 那一帧的字)：下一次翻号前用底部圆点核对还在这号就不再读稳
 
     def look(self):
         img = self.dev.shoot()
+        self._last_img = img  # ensure_set 缓存确认时存下这一帧底部页签那条带（_same_menu_page）
         texts = _texts(img, self.dev.ocr)
         if dw.is_download(t for t, _ in texts):
             # N288（12-08 MuMu 新装）：第一次进菜单游戏还要下资源，整屏「データダウンロード中」；原来几秒后就「游戏不在首页」
@@ -464,6 +479,7 @@ class Menu:
         """停在 プロデュース編成 页就直接用；在主页就点 アイドル →「プロデュース編成・スキルカード」→ 子菜单「プロデュース編成」；
         别的页面停下。11-17 Mac 第一次实机：面板上的「プロデュース編成・スキルカード」(243,832) 也含「プロデュース編成」，
         原来点了它就去等编成页，没点弹出的子菜单里的「プロデュース編成」(198,579)。"""
+        self._confirmed = None
 
         def at_home(texts) -> bool:
             return bool(_find(texts, "ホーム", y_min=1050) and _find(texts, "コンテスト", y_min=1050))
@@ -553,6 +569,7 @@ class Menu:
         """模式不对就 プロデュース切替 → 点横幅 → 決定，回到菜单后模式标签必须变成 mode。"""
         if mode not in MODES:
             raise ValueError(f"mode 要是 {MODES} 之一")
+        self._confirmed = None  # 每个模式各记各的编成号
         _, m = self.wait_menu(why="プロデュース編成页")
         if m["mode"] == mode:
             return m
@@ -631,6 +648,7 @@ class Menu:
         return got
 
     def ensure_tab(self, tab: str) -> dict:
+        self._confirmed = None  # 每个页签各记各的编成号
         _, m = self.wait_menu(why="プロデュース編成页")
         if m["tab"] == tab:
             return m
@@ -653,12 +671,13 @@ class Menu:
         但这样到的号要「往旁边翻一下再翻回来」核对一次才算（11-29 审查：只凭一帧 OCR，17 读成 18 会写进玩家的 17 号）。"""
         if not 1 <= number <= 20:
             raise ValueError("编成号要在 1–20")
-        m, stable = self._stable_number()
+        m, stable = self._cached_number() or self._stable_number()
         jumped = not stable
         for _ in range(SET_MAX_TAPS):
             cur = m["number"]
             if cur == number:
                 if not jumped or self._bounce_ok(number):
+                    self._confirmed = (m, self.last_texts, getattr(self, "_last_img", None))
                     return m
                 raise FormationWriteError(
                     f"编成号读数不可信：翻到 {number} 号后往旁边翻一下再翻回来，读数对不上，停下不写"
@@ -685,6 +704,21 @@ class Menu:
                 )
                 jumped = True
         raise FormationWriteError(f"点了 {SET_MAX_TAPS} 次箭头还没到编成 {number}")
+
+    def _cached_number(self) -> tuple[dict, bool] | None:
+        """上一次 ensure_set 刚确认的号（之后没切模式 / 页签），底部圆点（像素，约 1 ms）读出来还是这一号就直接用，
+        省掉开头连读两次整屏 OCR + 0.5 s（12-09 探索：每号 5 次 OCR 里这 2 次是重复确认）。圆点读不出（被弹窗盖住）
+        或对不上（中间被翻过）：返回 None，照旧读稳。用一次就清掉，确认成功后 ensure_set 再记。"""
+        cached, self._confirmed = getattr(self, "_confirmed", None), None
+        if cached is None:
+            return None
+        m, texts, seen = cached
+        img = self.dev.shoot()
+        # 圆点号对得上，还要像同一页（底部页签那条带）：复核 12-09，914 张夹具里有 2 张非编成页圆点也读成了 15
+        if _dot_number(img) != m["number"] or not _same_menu_page(seen, img):
+            return None
+        self.last_texts = texts
+        return m, True
 
     def _stable_number(self) -> tuple[dict, bool]:
         """编成号连续两次读到一样才算稳（隔 WAIT_GAP）；SET_REREADS 次内读不稳时返回 (最后一帧, False)。"""
