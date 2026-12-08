@@ -32,7 +32,20 @@ DEFAULT_SERIAL = "127.0.0.1:5555"
 GONE_WORDS = ("offline", "not found", "no devices", "unauthorized", "closed", "cannot connect", "failed to connect")
 
 
-SCREENCAP_TIMEOUT = 8.0  # 截图平时约 0.2 秒（MuMu 实测）；卡住时别等满 15 秒（N289）
+SCREENCAP_TIMEOUT = 8.0  # 本机模拟器截图平时约 0.2 秒（MuMu 实测）；卡住时别等满 15 秒（N289）
+SCREENCAP_TIMEOUT_REMOTE = 15.0  # 真机 / 局域网 adb：高分辨率原始帧可能本来就要好几秒（#506 review），照旧 15 秒
+
+
+def screencap_timeout(serial: str, env=None) -> float:
+    """截图超时：HIRO_ADB_SCREENCAP_TIMEOUT → 本机模拟器（127.0.0.1 / localhost / emulator-）8 秒 → 其他 15 秒。"""
+    env = env if env is not None else os.environ
+    try:
+        if v := env.get("HIRO_ADB_SCREENCAP_TIMEOUT"):
+            return max(1.0, float(v))
+    except ValueError:
+        pass
+    local = serial.startswith(("127.0.0.1:", "localhost:", "emulator-"))
+    return SCREENCAP_TIMEOUT if local else SCREENCAP_TIMEOUT_REMOTE
 
 
 class AdbTimeout(DeviceGone):
@@ -169,7 +182,9 @@ class AdbDevice:
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""
         return settled_frame(
-            lambda: parse_screencap(self._cmd("exec-out", "screencap", timeout=SCREENCAP_TIMEOUT, retry_timeout=True)),
+            lambda: parse_screencap(
+                self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
+            ),
             self.screen,
         )
 

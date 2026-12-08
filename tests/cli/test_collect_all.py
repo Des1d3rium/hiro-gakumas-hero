@@ -389,3 +389,31 @@ def test_memory_step_failing_before_reading_anything_is_still_failed(tmp_path, c
 
     collect_all.run(tmp_path, ["memories"], runner=runner, importer=lambda k, inv, source: {"count": 0})
     assert "失败 1 步（回忆）" in capsys.readouterr().out
+
+
+def test_filter_exit_with_partial_is_not_called_interrupted(tmp_path, capsys):
+    """#506 review：筛选没能重置（退出码 6）要人处理，即使读到了一些也不说「下次接着读」。"""
+
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(
+                {"slices": [{"key": "sense:hajime", "complete": True, "entries": [{}]}], "filter_reset": False}, f
+            )
+        return R(collect_all.SLICE_FILTER_EXIT)
+
+    collect_all.run(tmp_path, ["memories"], runner=runner, importer=lambda k, inv, source: {"count": 1})
+    out = capsys.readouterr().out
+    assert "中断" not in out
+
+
+def test_rejected_slices_not_counted_as_read():
+    import json as _json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "out.json"
+        p.write_text(_json.dumps({"slices": [{"key": "a", "complete": True, "entries": [{}, {}]},
+                                             {"key": "b", "complete": True, "rejected": "x", "entries": [{}] * 5}]}))  # fmt: skip
+        assert collect_all._partial_memories(p) == "已读 2 份，1 片读完，下次接着读"

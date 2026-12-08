@@ -79,3 +79,13 @@ def test_tap_timeout_is_not_retried():
     with pytest.raises(DeviceGone, match="超时"):
         dev.tap(360, 640)
     assert len(fake.taps) == 1
+
+
+def test_screencap_timeout_short_only_for_local_emulators():
+    from hiro.devices.adb import screencap_timeout
+
+    assert screencap_timeout("127.0.0.1:16448", env={}) == 8.0
+    assert screencap_timeout("emulator-5554", env={}) == 8.0
+    assert screencap_timeout("192.168.1.20:5555", env={}) == 15.0  # 局域网真机：大帧本来就慢
+    assert screencap_timeout("R5CT1234", env={}) == 15.0  # USB 真机
+    assert screencap_timeout("127.0.0.1:16448", env={"HIRO_ADB_SCREENCAP_TIMEOUT": "20"}) == 20.0
