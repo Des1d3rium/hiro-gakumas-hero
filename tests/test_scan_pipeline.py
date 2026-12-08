@@ -93,6 +93,65 @@ def test_formation_recalls_unread_and_empty_sets(monkeypatch):
     assert not result["complete"] and [r["filled"] for r in result["sets"]] == [1, 1, 0, None]
 
 
+def test_formation_recall_recovers_menu_after_wait_failure(monkeypatch):
+    """#479（12-08 rc.3 Mac 账号 3，job 2ee9）：补读一格「等不到プロデュース編成页」后，后面每格都再等 10 秒失败，
+    初 / N.I.A 回忆 9–17 号全成 filled=None；下一个模式开头的 Menu.open()（点閉じる / キャンセル / 戻る 退回编成页）一下就好了。
+    补读失败后先 Menu.open() 回编成页、重新切页签，再读下一格。"""
+    from hiro.produce.formation_writer import FormationWriteError
+
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    state = {"cur": 0, "overlay": False, "first": True}
+    calls = []
+
+    def move(_, number):
+        if state["overlay"]:
+            raise FormationWriteError("等不到プロデュース編成页")
+        if not state["first"] and number == 3 and "overlay-shown" not in calls:
+            calls.append("overlay-shown")
+            state["overlay"] = True  # 翻到 3 号时画面被盖住
+            raise FormationWriteError("等不到プロデュース編成页")
+        state["cur"] = number
+        calls.append(("set", number))
+
+    def open_menu(self):
+        calls.append("open")
+        state["overlay"] = False
+
+    def tab(self, kind):
+        if state["overlay"]:
+            raise FormationWriteError("等不到プロデュース編成页")
+        calls.append(("tab", kind))
+
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))
+    monkeypatch.setattr(fm.Menu, "open", open_menu)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, _: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", tab)
+    monkeypatch.setattr(fm.Menu, "ensure_set", move)
+    monkeypatch.setattr(fm, "_settle_icons", lambda dev, read_icons=None: [{"empty": True}] * 4)
+
+    def shoot():
+        return state["cur"]
+
+    dev = SimpleNamespace(shoot=shoot, sleep=lambda _: None)
+    # 首扫全空：每格都要补读。首扫完了才「盖住」：ensure_set 第二次翻到 1 号 = 补读开始
+    seen = []
+
+    def move_tracking(menu, number):
+        seen.append(number)
+        if seen.count(1) == 2:
+            state["first"] = False
+        return move(menu, number)
+
+    monkeypatch.setattr(fm.Menu, "ensure_set", move_tracking)
+    result = formation_survey.survey(
+        dev, "nia", kinds=("memory",), sets=(1, 2, 3, 4, 5), read_icons=lambda img: [{"empty": True}] * 4
+    )
+    assert [r["filled"] for r in result["sets"]] == [0, 0, None, 0, 0]
+    i = calls.index("overlay-shown")
+    assert calls[i + 1] == "open" and calls[i + 2] == ("tab", "memory")  # 回编成页后重新切页签再读下一格
+    assert calls.count("open") == 2  # 开头一次 + 失败后一次
+
+
 def test_formation_scan_ab_waits_out_blank_animation(monkeypatch, record_property):
     def run(enabled):
         monkeypatch.setenv("HIRO_SCAN_PIPELINE", str(enabled))

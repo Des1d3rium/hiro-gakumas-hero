@@ -58,7 +58,8 @@ def test_all_stale_candidates_fall_back_to_offset_full_scan(monkeypatch, caplog)
     with caplog.at_level(logging.WARNING):
         where = memory_scan.open_scan_picker(None, picker, rows, {}, sliced=True)
     assert targets == [("hif", 19), None] and len(cancels) == 1
-    assert where == {"mode": "hif", "set": 20, "used_mode": "hif", "used": 19, "empty": False}
+    assert where == {"mode": "hif", "set": 20, "used_mode": "hif", "used": 19, "empty": False,
+                     "not_empty_why": "快照里的 H.I.F 19 号现场核对有回忆"}  # fmt: skip
     assert "改用当前编成带偏移全量读取" in caplog.text
 
 
