@@ -249,7 +249,8 @@ class Store:
         scanned_at: str | None = None,
     ) -> dict:
         """存一片的扫描结果（扫描原始条目）。mode=full 且 complete：整片替换成这次读到的（卖掉、删掉的不在了）；
-        其余（增量，或全读中途停了）：只追加资料库里还没有的（按 memory_sig.KnownSet 认）。返回 {read, added}。"""
+        全读中途停了：已有数据时只记断点、不动原来的回忆，第一次读时先存下读到的；
+        增量补扫：只追加资料库里还没有的（按 memory_sig.KnownSet 认）。返回 {read, added}。"""
         from hiro.produce.memory_sig import KnownSet
 
         acc, at = self._acc(), scanned_at or now()
@@ -266,6 +267,20 @@ class Store:
                     " WHERE account=? AND slice=?",
                     (at, mode, len(entries), acc, slice_key),
                 )
+            return {"read": len(entries), "added": 0}
+        # #454（12-08 Windows 实机）：已有数据的片，这次全读读到一半停了：库里原来的回忆不动、不追加，只记断点和「没读完」，
+        # 读完整片再一次替换。追加「库里认不出的」会把同一份回忆存两条：两次 OCR 读法不同（截断位置、ポーナス / ボーナス）
+        # 签名对不上（sense:nia 停后 133 → 153 行，十几对重复），续扫读完前自动编成可能选到重复的那份。
+        # 库里还没有这一片（第一次读）时照旧先存下读到的。
+        if mode == "full" and not complete and old:
+            resume = entries if any(e.get("cell") for e in entries) else None
+            with self.db:
+                self.db.execute(
+                    "UPDATE slice_coverage SET scanned_at=?, mode=?, complete=0, read=?, added=0, resume=?"
+                    " WHERE account=? AND slice=?",
+                    (at, mode, len(entries), None if resume is None else json.dumps(resume, ensure_ascii=False),
+                     acc, slice_key),
+                )  # fmt: skip
             return {"read": len(entries), "added": 0}
         if replace:
             known = KnownSet(old)
