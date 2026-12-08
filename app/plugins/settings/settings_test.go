@@ -1412,3 +1412,22 @@ func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
 		t.Errorf("重测出错后要按本次结果写：%q", ctx)
 	}
 }
+
+// #454（12-08 matto 定）：「回忆扫描从断点接着扫」缺省开，取消勾选存 memory_scan_resume_off
+func TestMemoryScanResumeToggle(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2800)
+	tt.Frame()
+	if f.s.MemoryScanResumeOff {
+		t.Fatal("缺省应开")
+	}
+	if err := tt.Click(memoryScanResumeLabel); err != nil {
+		t.Fatalf("设置里没有断点续扫开关：%v %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !f.s.MemoryScanResumeOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	}
+}

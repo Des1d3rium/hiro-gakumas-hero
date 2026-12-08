@@ -41,6 +41,7 @@ def fakes(monkeypatch):
         return {"entries": [{"card": {"card_id": key}}] * 2, "complete": stopped is None, "new": 1, "stopped": stopped}
 
     monkeypatch.setattr(memory_picker, "scan", fake_scan)
+    monkeypatch.setattr(memory_scan, "_sort_confirmed", lambda pk: (True, ""))  # 每片设完筛选后排序核对通过（#454）
     return p
 
 
@@ -708,14 +709,18 @@ def test_store_adds_resume_column_to_old_db(tmp_path):
 
 
 def test_resume_for_slice_needs_switch_and_empty_context(tmp_path, monkeypatch):
-    """续读是行为变化：开关 HIRO_MEMORY_SCAN_RESUME（或设置 memory_scan_resume）缺省关。只在两次都从空编成读时续（签名才对得上）。"""
+    """续读开关（12-08 matto 定缺省开）：环境变量 HIRO_MEMORY_SCAN_RESUME=0、设置 memory_scan_resume=false 或设置页取消勾选
+    （memory_scan_resume_off=true）都能关。只在两次都从空编成读时续（签名才对得上）。"""
     monkeypatch.setenv("HIRO_HOME", str(tmp_path))
     monkeypatch.delenv("HIRO_MEMORY_SCAN_RESUME", raising=False)
     st = Store(tmp_path / "hiro.db")
     st.save_slice("sense:hif", _rows(0, 5), mode="full", complete=False, context={"empty": True})
     st.save_slice("logic:hif", _rows(0, 5), mode="full", complete=False, context={"empty": False})
-    assert memory_scan.resume_for_slice(st, "sense:hif", empty=True) is None  # 缺省关
-    (tmp_path / "settings.json").write_text('{"memory_scan_resume": true}', encoding="utf-8")
+    assert memory_scan.resume_for_slice(st, "sense:hif", empty=True)["row"] == 4  # 缺省开（没有设置文件）
+    for off in ('{"memory_scan_resume": false}', '{"memory_scan_resume_off": true}'):
+        (tmp_path / "settings.json").write_text(off, encoding="utf-8")
+        assert memory_scan.resume_for_slice(st, "sense:hif", empty=True) is None, off
+    (tmp_path / "settings.json").write_text('{"memory_scan_resume_off": false}', encoding="utf-8")
     assert memory_scan.resume_for_slice(st, "sense:hif", empty=True)["row"] == 4
     monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "0")
     assert memory_scan.resume_for_slice(st, "sense:hif", empty=True) is None
@@ -826,3 +831,44 @@ def test_left_picker_during_resume_keeps_old_rows(fakes, tmp_path, monkeypatch):
     assert out["left_picker"] and [tuple(e["cell"]) for e in got[0]["entries"]] == [
         (r, c) for r in range(6) for c in range(3)
     ]
+
+
+# ---- #454（12-08 matto）：续读靠「入手」排序（新的在前），排序核对不了就不续读 ----
+
+
+def test_unconfirmed_sort_reads_slice_from_top(fakes, tmp_path, monkeypatch, capsys):
+    """设完筛选后排序按钮没确认是「入手」、新的在前：断点（第几行）和增量补扫（读到已知就停）都靠这个顺序，
+    这一片不续读、不增量，从头全读，写明原因。"""
+    calls = _capture(monkeypatch, lambda k, r, p: _done(_rows(0, 3)))
+    monkeypatch.setattr(memory_scan, "_sort_confirmed", lambda pk: (False, "排序按钮读到「アイドル」"))
+    asked = []
+    out = memory_scan.scan_slices(fakes, ["sense:hif"], tmp_path, known_for=lambda k: asked.append(k) or object(),
+                                  plan_of=lambda c: None,
+                                  resume_for=lambda k: {"row": 4, "entries": _rows(0, 5)})  # fmt: skip
+    assert calls[0]["resume"] is None and asked == [] and out["slices"][0]["mode"] == "full"
+    assert "排序没确认是入手时间（排序按钮读到「アイドル」），这片从头读" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "state, ok",
+    [({"sort": "入手", "dir": "desc"}, True), ({"sort": "入手", "dir": "asc"}, False),
+     ({"sort": "入手", "dir": None}, False), ({"sort": "アイドル", "dir": "desc"}, False),
+     ({"sort": None, "dir": "desc"}, False)],
+)  # fmt: skip
+def test_sort_confirmed_only_for_newest_first(monkeypatch, state, ok):
+    from hiro.produce import memory_filter
+
+    monkeypatch.setattr(memory_filter, "read_state", lambda pk: state)
+    got, why = memory_scan._sort_confirmed(object())
+    assert got is ok and (why == "") is ok
+
+
+def test_sort_check_error_counts_as_unconfirmed(monkeypatch):
+    from hiro.produce import memory_filter
+
+    def boom(pk):
+        raise RuntimeError("截图失败")
+
+    monkeypatch.setattr(memory_filter, "read_state", boom)
+    got, why = memory_scan._sort_confirmed(object())
+    assert got is False and "截图失败" in why

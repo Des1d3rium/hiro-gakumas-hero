@@ -200,17 +200,20 @@ FRESH_FOR = timedelta(hours=12)  # 全读时，这么久以内完整读过的片
 
 
 def resume_enabled() -> bool:
-    """「回忆扫描从断点接着扫」开关（#454，行为变化，缺省关）：环境变量 HIRO_MEMORY_SCAN_RESUME 设了以它为准；
-    没设看初星助手设置（HIRO_HOME/settings.json 的 memory_scan_resume）。"""
+    """「回忆扫描从断点接着扫」开关（#454；12-08 matto 定缺省开）：环境变量 HIRO_MEMORY_SCAN_RESUME 设了以它为准；
+    没设看初星助手设置（HIRO_HOME/settings.json）：设置页取消勾选记 memory_scan_resume_off=true，手写 memory_scan_resume=false 也算关。"""
     v = os.environ.get(RESUME_SWITCH)
     if v is not None and v.strip():
         return v.strip().lower() in ("1", "on", "true", "yes")
     try:
         from hiro.cli.home import hiro_home
 
-        return bool(json.loads((hiro_home() / "settings.json").read_text(encoding="utf-8")).get("memory_scan_resume"))
-    except (OSError, ValueError, AttributeError):
-        return False
+        st = json.loads((hiro_home() / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True  # 没有设置文件（命令行直接用、初星助手还没存过设置）：按缺省开
+    if not isinstance(st, dict):
+        return True
+    return not st.get("memory_scan_resume_off") and st.get("memory_scan_resume", True) is not False
 
 
 def resume_for_slice(store, key: str, *, empty: bool) -> dict | None:
@@ -243,6 +246,21 @@ def fresh_slices(store, keys: list[str], *, empty: bool, now: datetime | None = 
             mins = int(age.total_seconds() // 60)
             out[k] = f"{mins // 60} 小时前" if mins >= 60 else f"{max(mins, 1)} 分钟前"
     return out
+
+
+def _sort_confirmed(picker) -> tuple[bool, str]:
+    """设完这一片的筛选后，排序按钮读到「入手」、方向是新的在前（12-08 matto：续读的断点、增量补扫的「读到已知就停」都靠这个顺序）。
+    返回 (确认了, 没确认的原因)；读出错也算没确认。"""
+    from hiro.produce import memory_filter
+
+    try:
+        st = memory_filter.read_state(picker)
+    except Exception as e:  # noqa: BLE001  核对不了就当没确认：这一片从头读，不影响扫描
+        return False, f"读排序按钮出错：{e}"
+    if st.get("sort") == "入手" and st.get("dir") == "desc":
+        return True, ""
+    dirs = {"desc": "新的在前", "asc": "旧的在前"}
+    return False, f"排序按钮读到「{st.get('sort') or '读不出'}」、{dirs.get(st.get('dir') or '', '方向读不出')}"
 
 
 def _merge_resumed(prior: list[dict], new: list[dict], row: int) -> list[dict]:
@@ -447,8 +465,13 @@ def scan_slices(
                 filter_error = str(e)
                 logging.getLogger(__name__).warning("回忆片 %s：设筛选出错（%s），停止按片扫描", key, e)
                 break
-            known = known_for(key)
-            resume = resume_for(key) if known is None and resume_for is not None else None
+            sorted_ok, sort_why = _sort_confirmed(picker)
+            if sorted_ok:
+                known = known_for(key)
+                resume = resume_for(key) if known is None and resume_for is not None else None
+            else:  # 断点（第几行）和增量补扫都靠入手排序：核对不了就从头全读（12-08 matto）
+                known = resume = None
+                print(f"{head}：排序没确认是入手时间（{sort_why}），这片从头读", flush=True)
             logging.getLogger(__name__).info(
                 "回忆分片 %s：开始%s",
                 key,
@@ -642,7 +665,7 @@ def main():
                 from hiro.produce import formation_menu as fm_reopen
 
                 reopen = make_reopen(fm_reopen.tool_device(d), where, ready=lambda img: picker_open(picker.ocr(img)))
-            # #454 从断点接着扫（开关 HIRO_MEMORY_SCAN_RESUME，缺省关）：没读完的片接着读；全读时刚读完的片跳过；正在读的片每页落盘
+            # #454 从断点接着扫（开关 HIRO_MEMORY_SCAN_RESUME，缺省开）：没读完的片接着读；全读时刚读完的片跳过；正在读的片每页落盘
             resume_on = resume_enabled()
             fresh = _fresh_for(keys, now_empty) if resume_on and not args.incremental else {}
             writer = slices_progress_writer(Path(args.out), ctx)
