@@ -416,6 +416,29 @@ def test_snapshot_says_empty_but_set_is_not(game, monkeypatch):
     assert got["used"] == 19 and got["empty"] is False
 
 
+def test_empty_check_waits_for_icons_to_settle(game, monkeypatch):
+    """#478：要去现场核对快照里不知道空不空的编成位，单帧不够——翻过来的头一两帧卡面还在过场、整排看着是空的
+    （formation_survey 批量读的注释、11-29 审查）。要读稳了才算空，读稳后有卡就是 empty=False。"""
+    g, dev = game
+    g.mode, g.tab, g.number = "nia", "memory", 20
+    seen = []
+
+    def icons(img):
+        seen.append(img["number"])
+        if img["number"] != 17:
+            return [{"empty": False, "known": True, "card": "x"}] * 4
+        n = sum(1 for x in seen if x == 17)
+        return (
+            [{"empty": True, "known": False, "card": None}] * 4
+            if n <= 2
+            else [{"empty": False, "known": True, "card": "act-1_021"}] * 4
+        )
+
+    monkeypatch.setattr(fm, "read_memory_icons", icons)
+    got = fm.open_picker(dev, "memory", ready=lambda img: img["where"] == "picker", use_set=lambda mode: ("nia", 17))
+    assert got["used"] == 17 and got["empty"] is False
+
+
 def test_open_picker_switches_mode_for_empty_set_and_back(game, monkeypatch):
     """当前模式（初）没有空编成：切到 H.I.F 的 19 号扫，扫完（back_to）切回初的 10 号。"""
     g, dev = game
@@ -874,3 +897,34 @@ def test_set_number_from_page_dots(name, want):
     img = _frame(name)
     assert fm._set_number(img, fm._texts(img, _ocr)) == want
     assert fm._dot_number(img) == want
+
+
+def test_tool_device_saves_failure_frames(tmp_path, monkeypatch):
+    """#479：编成补读「等不到プロデュース編成页」时 wait_menu 会 snap 最后一帧，但 tool_device 没接 calib，
+    初星助手任务里一张都没存下（job 2ee9 只剩 live 的最后 8 帧）。现在存进 HIRO_CALIB_DIR/<时间>-编成菜单/，有上限。"""
+    import sys
+    import types
+
+    monkeypatch.setenv("HIRO_CALIB_DIR", str(tmp_path))
+    fake_ocr = types.ModuleType("hiro.vision.ocr")
+    fake_ocr.screen_texts = lambda img: []
+    monkeypatch.setitem(sys.modules, "hiro.vision.ocr", fake_ocr)
+    d = NS(screenshot=lambda: None, tap=lambda x, y: None, swipe=lambda *a, **k: None)
+    dev = fm.tool_device(d)
+    img = np.zeros((1280, 720, 3), np.uint8)
+    for _ in range(fm.SNAP_MAX + 5):
+        dev.snap(img, "menu-wait-fail-プロデュース編成页")
+    files = sorted(tmp_path.glob("*-编成菜单/*.jpg"))
+    assert len(files) == fm.SNAP_MAX
+    assert files[0].name == "01-menu-wait-fail-プロデュース編成页.jpg"
+
+
+def test_wait_menu_failure_logs_last_frame_text(game, caplog):
+    """#479：等不到编成页时日志写最后一帧 OCR 读到的字，离线分得清是画面换了还是 OCR 读空了。"""
+    import logging
+
+    g, dev = game
+    g.where = "home"
+    with caplog.at_level(logging.INFO), pytest.raises(FormationWriteError, match="等不到プロデュース編成页"):
+        fm.Menu(dev).wait_menu(why="プロデュース編成页")
+    assert "最后一帧 OCR 2 段：ホーム、コンテスト" in caplog.text

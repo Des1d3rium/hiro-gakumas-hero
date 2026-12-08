@@ -33,6 +33,21 @@ def memory_row(reads: list[dict]) -> tuple[int, list]:
     return sum(1 for r in reads if not r.get("empty")), [r.get("card") if r.get("known") else None for r in reads]
 
 
+def _back_to_menu(menu) -> bool:
+    """#479（12-08 Mac 账号 3，job 2ee9）：读一格「等不到プロデュース編成页」后画面一直不是编成页，后面每格各等 10 秒再失败，
+    回忆 9–17 号全成 filled=None；下一步开头的 Menu.open() 一调就回来了。失败后先 Menu.open()（只点閉じる / キャンセル / 戻る，
+    不在编成页就从首页重进）再读下一格。回不去返回 False（照旧往下读，读不到的记 None）。"""
+    from hiro.produce.formation_writer import FormationWriteError
+
+    try:
+        menu.open()
+    except FormationWriteError as e:
+        logger.warning("编成位：没能回到プロデュース編成页（%s）", e)
+        return False
+    logger.info("编成位：已回到プロデュース編成页，接着读下一格")
+    return True
+
+
 def survey(
     dev, mode: str, *, kinds=("support", "memory"), read_formation=None, read_icons=None, sets=SETS, stop_at_blank=False
 ) -> dict:
@@ -65,6 +80,12 @@ def survey(
             except FormationWriteError as e:
                 logger.warning("编成位：%s编成 %d 读不到：%s", _KIND_NAME.get(kind, kind), n, e)
                 filled, cards = None, []
+                if _back_to_menu(menu):
+                    try:
+                        menu.ensure_mode(mode)
+                        menu.ensure_tab(kind)
+                    except FormationWriteError as e2:
+                        logger.warning("编成位：回到编成页后没切回%s页签：%s", _KIND_NAME.get(kind, kind), e2)
             if filled is None:
                 complete = False
             rows.append({"kind": kind, "set": n, "filled": filled, "name": name, "cards": cards})
@@ -145,6 +166,8 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
                     result = memory_row(icons) if icons else None
             except FormationWriteError as exc:
                 logger.warning("编成位：%s %d 补读失败：%s", _KIND_NAME[kind], number, exc)
+                if _back_to_menu(menu):
+                    recalled_kind = None  # 回到编成页后页签不一定还是这一样：下一格重新切
             logger.info("编成位：%s %d %s", _KIND_NAME[kind], number, "已补读" if result is not None else "未认出")
         filled, cards = result if result is not None else (None, [])
         out.append({"kind": kind, "set": number, "filled": filled, "name": name, "cards": cards})
