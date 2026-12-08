@@ -357,7 +357,21 @@ class TowerPlay:
         if fields.get("idol") and fields["idol"] != self.idol_name:
             raise ResumeBlocked(f"层选择页是「{fields['idol']}」，不是要打的「{self.idol_name}」")
         if fields.get("stage") is None:
-            return STAY  # 还没读全：等下一帧
+            if not fields.get("locked"):
+                return STAY  # 还没读全：等下一帧
+            # 12-08 Mac 5a0a：滑一下挪了两层，居中是锁着的层，灰色层号读不出——原来一直等，60 s 停机。
+            # 锁着的层都在最前沿上面：先等一帧（可能还在吸附），还是读不出就往下滑一层，回到读得出层号的层再按层号走
+            if not nv.get("unread"):
+                nv["unread"] = True
+                return STAY
+            if nv["moves"] >= NAV_MAX_MOVES:
+                raise ResumeBlocked(f"层选择页滑了 {nv['moves']} 次，居中还是锁着、层号读不出的层，停下报告")
+            dist = int(min(NAV_SWIPE_MAX, max(NAV_PX_MIN, nv["px"])))
+            logger.info("偶像之路：居中的层锁着、层号读不出（在最前沿上面），往下滑一层（拖 %d px）", dist)
+            rt.device.swipe(NAV_X, NAV_DOWN_Y, NAV_X, NAV_DOWN_Y - dist, duration=NAV_SWIPE_S, hold=NAV_HOLD_S)
+            nv.update(pending=None, at=_now(rt), moves=nv["moves"] + 1, unread=False, from_unread=True)
+            return DONE
+        nv["unread"] = False
         if fields.get("challenge") is None and nv.get("nobtn") != fields["stage"]:
             nv["nobtn"] = fields[
                 "stage"
@@ -376,6 +390,14 @@ class TowerPlay:
         if nv["start"] is None:
             nv["start"] = stage
         nv["seen"][stage] = (stars, locked)
+        if nv.pop("from_unread", False):
+            # 读不出的锁层不进 seen：_nav_target 会一直往上找、在两层间来回滑（review 12-08）。同一层被弹回两次，
+            # 说明它上面一层就是锁着的（只弹回一次可能是一下滑过了头，不记），记成锁着，往下找
+            bounce = nv.setdefault("bounce", {})
+            bounce[stage] = bounce.get(stage, 0) + 1
+            if bounce[stage] >= 2 and stage + 1 not in nv["seen"]:
+                nv["seen"][stage + 1] = (0, True)
+                logger.info("偶像之路：第 %s 层上面的层两次都是锁着、层号读不出，当它锁着，往下找", stage)
         if self._playable(stage, stars, locked):
             self.layer = stage
             logger.info("偶像之路：第 %s 层（%s 星），点挑戦する", stage, stars)
