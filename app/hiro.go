@@ -93,6 +93,9 @@ func (h *Hiro) Call(ctx context.Context, args []string) Result {
 	if h.upgrading.Load() { // 进来时还没在更新、服务刚被更新停掉：别走命令行把服务又拉起来（#204 CodeRabbit）
 		return errUpgrading()
 	}
+	if r, ok := prepareStartViaService(ctx, args); ok {
+		return r
+	}
 	return h.run(ctx, args, nil)
 }
 
@@ -186,7 +189,12 @@ func parseResult(err error, stdout, stderr string) Result {
 			Hint: "请前往「设置 → 运行环境」检查环境"}}
 	}
 	r.Exit = exit
-	if r.OK && exit == PendingExit {
+	decodePending(&r)
+	return r
+}
+
+func decodePending(r *Result) {
+	if r.OK && r.Exit == PendingExit {
 		var d struct {
 			Pending *Pending `json:"pending"`
 		}
@@ -194,7 +202,6 @@ func parseResult(err error, stdout, stderr string) Result {
 			r.Pending = d.Pending
 		}
 	}
-	return r
 }
 
 // badOutputMessage 是 hiro 没给出信封时界面上显示的一句话。Python 的 traceback 整段丢给用户没法看（N46：用量页满屏 traceback），

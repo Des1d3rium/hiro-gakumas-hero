@@ -9,12 +9,7 @@ import subprocess
 from hiro.cli import cmd_run
 
 
-def _reset(monkeypatch):
-    monkeypatch.setattr(cmd_run, "_exam_algo_checked", [])
-
-
 def test_decodes_child_output_as_utf8(monkeypatch):
-    _reset(monkeypatch)
     seen = {}
 
     def fake_run(argv, **kw):
@@ -29,7 +24,6 @@ def test_decodes_child_output_as_utf8(monkeypatch):
 
 def test_missing_output_does_not_crash(monkeypatch):
     """读输出失败（stdout / stderr 为 None）时照样返回一句原因，不抛 TypeError。"""
-    _reset(monkeypatch)
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout=None, stderr=None)
     )

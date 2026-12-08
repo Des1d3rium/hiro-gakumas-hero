@@ -65,21 +65,10 @@ func (h *Hiro) tryService(ctx context.Context, args []string) (Result, bool) {
 	if !ok {
 		return Result{}, false
 	}
-	raw, err := os.ReadFile(filepath.Join(HiroHome(), "service.json"))
-	if err != nil {
+	req := serviceRequest(ctx, path, body)
+	if req == nil {
 		return Result{}, false
 	}
-	var info serviceInfo
-	if json.Unmarshal(raw, &info) != nil || info.Port == 0 || info.Token == "" {
-		return Result{}, false
-	}
-	b, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/%s", info.Port, path), bytes.NewReader(b))
-	if err != nil {
-		return Result{}, false
-	}
-	req.Header.Set("X-Hiro-Token", info.Token)
-	req.Header.Set("Content-Type", "application/json")
 	resp, err := fastClient.Do(req)
 	if err != nil {
 		return Result{}, false
@@ -96,6 +85,25 @@ func (h *Hiro) tryService(ctx context.Context, args []string) (Result, bool) {
 		r.Exit = 1
 	}
 	return r, true
+}
+
+func serviceRequest(ctx context.Context, path string, body map[string]any) *http.Request {
+	raw, err := os.ReadFile(filepath.Join(HiroHome(), "service.json"))
+	if err != nil {
+		return nil
+	}
+	var info serviceInfo
+	if json.Unmarshal(raw, &info) != nil || info.Port == 0 || info.Token == "" {
+		return nil
+	}
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/%s", info.Port, path), bytes.NewReader(b))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("X-Hiro-Token", info.Token)
+	req.Header.Set("Content-Type", "application/json")
+	return req
 }
 
 // shutdownService 让 hiro 后台服务停下（正在跑的任务先停，培育不放弃）：直接 POST /shutdown，不起 python。

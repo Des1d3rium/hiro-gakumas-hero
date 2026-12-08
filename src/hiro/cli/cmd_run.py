@@ -760,15 +760,10 @@ def _summary(a: dict) -> str:
     return text
 
 
-_exam_algo_checked: list = []
-
-
 def exam_algo_problem() -> str | None:
     """任务环境里考试出牌算法（hiro.bench_bridge，缺省 uinet）能不能加载；不能时返回一句原因。
-    在任务同样的环境里跑一次 `python -m hiro.bench_bridge check`（不下载），同一进程只查一次。
+    在任务同样的环境里跑一次 `python -m hiro.bench_bridge check`（不下载）。
     Mac 11-24 18:27：测试目录缺主数据，uinet 没加载上，整局考试退回规则，只有日志里一行 WARNING。"""
-    if _exam_algo_checked:
-        return _exam_algo_checked[0]
     import subprocess
 
     from hiro.cli import paths
@@ -789,7 +784,6 @@ def exam_algo_problem() -> str | None:
         why = None if r.returncode == 0 else _first_reason((r.stdout or "") + (r.stderr or ""))
     except (OSError, subprocess.TimeoutExpired) as e:
         why = f"检查没跑完：{type(e).__name__}"
-    _exam_algo_checked.append(why)
     return why
 
 
