@@ -872,3 +872,99 @@ def test_sort_check_error_counts_as_unconfirmed(monkeypatch):
     monkeypatch.setattr(memory_filter, "read_state", boom)
     got, why = memory_scan._sort_confirmed(object())
     assert got is False and "截图失败" in why
+
+
+# ---- 12-08 实机（job 20261208-164836-4f2a）：任务被停时读完的片、停下那片的断点都要已经在信息库里 ----
+
+
+def _killed_after(pages: int):
+    """读到第 pages 页时进程被结束（hiro run stop / 关掉初星助手）：on_page 交过的就是全部，后面的代码不再跑。"""
+
+    def result(key, resume, on_page):
+        if key == "sense:hajime":
+            return _done(_rows(0, 46))
+        start = resume["row"] if resume else 0
+        rows = [0, *range(start, start + pages * 2)] if resume else list(range(pages * 2))
+        read = []
+        for r in rows:
+            read += _rows(r, r + 1)
+            if len(read) % 6 == 0:
+                on_page({"entries": list(read)})
+        raise KeyboardInterrupt  # 进程被结束
+
+    return result
+
+
+def test_stop_mid_scan_then_rescan_skips_done_and_resumes(fakes, tmp_path, monkeypatch):
+    """被停之前读完的片（センス · 初 138 份）、停下那片（センス · N.I.A 读到第 2 页）的断点，扫描进程自己已经写进信息库：
+    再扫时读完的片按 12 小时跳过，停下的片从断点接着读。原来只有任务正常结束（或单独扫描的收尾）才导入 out.json，
+    一键全收集 / 开局前补扫被停、关掉初星助手时信息库一行都不动，再扫又从第 1 片从头读。"""
+    from hiro.cli import cmd_info
+
+    monkeypatch.setenv("HIRO_MEMORY_SCAN_RESUME", "1")
+    st = Store(tmp_path / "hiro.db")
+    monkeypatch.setattr(cmd_info, "open_store", lambda: st)
+    keys, ctx = ["sense:hajime", "sense:nia"], {"empty": True}
+    _capture(monkeypatch, _killed_after(2))
+    on_slice, on_progress = memory_scan.slice_hooks(tmp_path / "out.json", ctx, resume_on=True)
+    with pytest.raises(KeyboardInterrupt):
+        memory_scan.scan_slices(fakes, keys, tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                                on_slice=on_slice, on_progress=on_progress,
+                                resume_for=lambda k: memory_scan.resume_for_slice(st, k, empty=True))  # fmt: skip
+    cov = st.slice_coverage()
+    assert cov["sense:hajime"]["complete"] and cov["sense:hajime"]["full_at"] and cov["sense:hajime"]["count"] == 138
+    assert cov["sense:nia"]["complete"] is False and st.slice_resume("sense:nia")["row"] == 3
+
+    calls = _capture(monkeypatch, lambda k, r, p: _done(_rows(0, 1) + _rows(r["row"], 20)) | {"resumed_from": r["row"]})
+    out = memory_scan.scan_slices(fakes, keys, tmp_path, known_for=lambda k: None, plan_of=lambda c: None,
+                                  fresh=memory_scan.fresh_slices(st, keys, empty=True),
+                                  resume_for=lambda k: memory_scan.resume_for_slice(st, k, empty=True))  # fmt: skip
+    assert [(c["key"], (c["resume"] or {}).get("row")) for c in calls] == [("sense:nia", 3)]
+    assert out["fresh"] == ["sense:hajime"] and out["complete"]
+
+
+def test_incremental_pages_are_not_written_to_store(fakes, tmp_path, monkeypatch):
+    """增量补扫读到一半不写信息库：写了会把这一片标成「没读完」，下次就得全读；增量补扫被停，下次照样增量就行。"""
+    from hiro.cli import cmd_info
+
+    st = Store(tmp_path / "hiro.db")
+    st.save_slice("sense:hajime", _rows(0, 5), mode="full", complete=True, context={"empty": True})
+    monkeypatch.setattr(cmd_info, "open_store", lambda: st)
+    _, on_progress = memory_scan.slice_hooks(tmp_path / "out.json", {"empty": True}, resume_on=True)
+    assert on_progress is not None
+    on_progress({"key": "sense:hajime", "mode": "incremental", "complete": False, "entries": _rows(0, 1),
+                 "new": None, "stopped": "interrupted"})  # fmt: skip
+    assert st.slice_coverage()["sense:hajime"]["complete"] is True
+    data = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert data["slices"][0]["key"] == "sense:hajime"  # out.json 照样记
+
+
+def test_store_error_does_not_stop_scan(fakes, tmp_path, monkeypatch):
+    """写信息库出错（库被占用之类）：扫描照常，out.json 照写；这一片没标已入库，结束后的导入照常补上。"""
+    from hiro.cli import cmd_info
+
+    def boom():
+        raise OSError("database is locked")
+
+    monkeypatch.setattr(cmd_info, "open_store", boom)
+    on_slice, _ = memory_scan.slice_hooks(tmp_path / "out.json", {"empty": True}, resume_on=True)
+    rec = {"key": "sense:hajime", "mode": "full", "complete": True, "entries": _rows(0, 2), "new": 6, "stopped": None}
+    on_slice(rec)
+    data = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert data["slices"][0]["key"] == "sense:hajime" and "stored" not in data["slices"][0]
+
+
+def test_import_skips_slices_already_stored_by_scan(tmp_path, monkeypatch):
+    """扫描进程已经写进信息库的片（out.json 里带 stored）：结束后的导入（单独扫描收尾 / 一键全收集 / 开局前补扫）不再写一遍，
+    读了多少、新的多少照扫描时写的报。"""
+    from hiro.cli import cmd_info
+
+    st = Store(tmp_path / "hiro.db")
+    monkeypatch.setattr(cmd_info, "open_store", lambda: st)
+    inv = {"slices": [{"key": "sense:hajime", "mode": "full", "complete": True, "entries": _rows(0, 2),
+                       "stored": {"read": 6, "added": 6}},
+                      {"key": "sense:nia", "mode": "full", "complete": True, "entries": _rows(0, 1)}],
+           "context": {"empty": True}}  # fmt: skip
+    r = cmd_info.import_inventory("memories", inv, source="scan:x")
+    assert r["count"] == 9 and r["added"] == 9
+    assert set(st.slice_coverage()) == {"sense:nia"}  # sense:hajime 没再写（测试里它不在库：证明没重写）

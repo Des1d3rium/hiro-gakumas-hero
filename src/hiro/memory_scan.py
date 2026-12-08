@@ -407,6 +407,42 @@ def slices_progress_writer(out: Path, context: dict | None):
     return write
 
 
+def slice_hooks(out: Path, context: dict | None, *, resume_on: bool):
+    """按片扫描每片 / 每页的落盘（on_slice, on_progress）：写任务目录的 out.json，同时直接写进信息库。
+    12-08 实机（job 20261208-164836-4f2a）：一键全收集、开局前补扫被停，或关掉初星助手时，外层进程跟着被结束，
+    没人去导入 out.json，读完的片和停下那片的断点都没进信息库，再扫又从第 1 片从头读。现在扫描进程自己边读边写：
+    - 每读完一片（不管全读还是增量）就入库；
+    - 全读的片每页把目前读到的写进去（没读完，资料库记下断点）。增量补扫读到一半不写：写了会把这片标成没读完、下次得全读。
+    写成功的记录带 stored（读了几份、新的几份），之后导入 out.json 时跳过，不再写一遍。写信息库出错不影响扫描。
+    resume_on 关着时只在每片读完时落盘（同原来）。"""
+    writer = slices_progress_writer(out, context)
+
+    def store(rec: dict) -> None:
+        if rec.get("rejected"):
+            return  # 流派核对没过的片不入库（终审 C2）
+        try:
+            from hiro.cli.cmd_info import import_inventory
+
+            rec.pop("stored", None)
+            r = import_inventory("memories", {"slices": [rec], "context": context,
+                                              "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S")}, source="scan-progress")  # fmt: skip
+            rec["stored"] = {"read": r["count"], "added": r["added"]}
+        except Exception as e:  # noqa: BLE001  写不进信息库：照样写 out.json，结束后的导入再补
+            rec.pop("stored", None)
+            logging.getLogger(__name__).warning("回忆片 %s：边扫边写信息库失败，结束后再导入：%s", rec.get("key"), e)
+
+    def on_slice(rec: dict) -> None:
+        store(rec)
+        writer(rec)
+
+    def on_progress(rec: dict) -> None:
+        if rec.get("mode") == "full":
+            store(rec)
+        writer(rec, final=False)
+
+    return on_slice, (on_progress if resume_on else None)
+
+
 _PLAN_CODES = {"sense": "ProducePlanType_Plan1", "logic": "ProducePlanType_Plan2", "anomaly": "ProducePlanType_Plan3",
                "common": "ProducePlanType_Common"}  # fmt: skip
 
@@ -748,11 +784,11 @@ def main():
             if (resume_on or args.incremental) and (note := not_empty_note(where)):
                 print(note, flush=True)  # #478：续扫 / 跳过 / 增量因为不是空编成用不上，写明原因（原来静默关掉）
             fresh = _fresh_for(keys, now_empty) if resume_on and not args.incremental else {}
-            writer = slices_progress_writer(Path(args.out), ctx)
+            on_slice, on_progress = slice_hooks(Path(args.out), ctx, resume_on=resume_on)
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
-                              on_slice=writer, reopen=reopen, fresh=fresh,
+                              on_slice=on_slice, reopen=reopen, fresh=fresh,
                               resume_for=(lambda key: _resume_for(key, now_empty)) if resume_on else None,
-                              on_progress=(lambda rec: writer(rec, final=False)) if resume_on else None)  # fmt: skip
+                              on_progress=on_progress)  # fmt: skip
             inv["skipped"] = skipped
             keep_scene = bool(inv.get("formation_may_have_changed"))
             left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
