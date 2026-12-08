@@ -442,6 +442,19 @@ def test_from_screen_fills_unread_numbers_and_permil():
     assert obs["num"]["score"] == 1000 and obs["num"]["block"] == 10  # 用上一次的读数，不是 0
 
 
+def test_from_screen_uses_resolved_hif_permil_over_readings():
+    """H.I.F：推算核对过的倍率（exam.permil_resolved）盖过参考值和单项读数（12-07 群友：读到 123702% / 缺 Vo、Vi 时 UINet 看到的是写死的参考值）。"""
+    t = ScreenTracker([("p_card-a", 0)], trend=("Vo", "Da", "Vi"))
+    ex = exam_fields("qualify-2", idol=None, plan=1)
+    ex["permil_default"] = {"Vo": 26000, "Da": 23000, "Vi": 16000}
+    ex["permil_resolved"] = {"Vo": 14130, "Da": 12470, "Vi": 10850}
+    st, mem = _state([_card(0, "p_card-a")])
+    st.attr_permils = {"Da": 1237020}
+    t.observe(st, mem)
+    obs, _ = from_screen(st, mem, st.legal_actions(), t, ex)
+    assert obs["exam"]["permil"] == [14130, 12470, 10850]
+
+
 class _Facts(_FakeEnchants):
     """主数据替身：c-sleepy 打出时往山札塞一张眠気；眠気回合结束除外；d-buff 饮料挂附魔。"""
 
