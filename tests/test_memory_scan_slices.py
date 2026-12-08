@@ -1005,3 +1005,37 @@ def test_stored_added_accumulates_over_pages(tmp_path, monkeypatch):
     on_slice(rec)
     assert rec["stored"] == {"read": 6, "added": 6}
     assert memory_scan.finish_line({"slices": [rec], "pending": [], "complete": True}, total=1).endswith("新入库 6 份")
+
+
+# ---- 12-08 #489 Windows 实机（b27f1e3）：停下时读到一半的片「合并」进库，同一份回忆 OCR 读法不同被存成两条 ----
+
+
+def _ocr_variant(entries):
+    """同一批回忆换一种 OCR 读法：能力文字截断位置不同，少读了两个数字（实机 #474 那类），签名对不上，合并时会被当成新的。"""
+    return [dict(e, abilities=[{"text": "パラメータボーナス+15…もっとみる"}]) for e in entries]
+
+
+def test_unfinished_full_read_does_not_merge_into_existing_slice(tmp_path):
+    """已有完整数据的片，这次全读读到一半停了：库里原来的回忆不动（不追加），只记断点和「没读完」；读完整片再一次替换。
+    原来追加「库里认不出的」，同一份回忆 OCR 读得不一样就多出一条（Windows sense:nia 停后 133 → 153 行，十几对重复）。"""
+    st = Store(tmp_path / "hiro.db")
+    old = [dict(e, abilities=[{"text": "パラメータボーナス+15％ 3ターン 2回"}]) for e in _rows(0, 10)]
+    st.save_slice(
+        "sense:nia", old, mode="full", complete=True, context={"empty": True}, scanned_at="2026-12-07 10:00:00"
+    )
+    part = _ocr_variant(_rows(0, 3))
+    r = st.save_slice("sense:nia", part, mode="full", complete=False, context={"empty": True})
+    assert r["added"] == 0
+    assert len(st.slice_entries("sense:nia")) == 30  # 原来的 30 份，没多出来
+    cov = st.slice_coverage()["sense:nia"]
+    assert cov["complete"] is False and cov["full_at"] == "2026-12-07 10:00:00"
+    assert st.slice_resume("sense:nia")["row"] == 2  # 断点照记
+    st.save_slice("sense:nia", _ocr_variant(_rows(0, 10)), mode="full", complete=True, context={"empty": True})
+    assert len(st.slice_entries("sense:nia")) == 30 and st.slice_resume("sense:nia") is None
+
+
+def test_unfinished_first_read_still_keeps_what_was_read(tmp_path):
+    """库里还没有这一片（第一次读）：读到一半照旧先存下读到的，不然这片在读完之前一份都没有。"""
+    st = Store(tmp_path / "hiro.db")
+    st.save_slice("sense:nia", _rows(0, 3), mode="full", complete=False, context={"empty": True})
+    assert len(st.slice_entries("sense:nia")) == 9 and st.slice_resume("sense:nia")["row"] == 2
