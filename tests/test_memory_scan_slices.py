@@ -968,3 +968,22 @@ def test_import_skips_slices_already_stored_by_scan(tmp_path, monkeypatch):
     r = cmd_info.import_inventory("memories", inv, source="scan:x")
     assert r["count"] == 9 and r["added"] == 9
     assert set(st.slice_coverage()) == {"sense:nia"}  # sense:hajime 没再写（测试里它不在库：证明没重写）
+
+
+# ---- 12-08 #489 实机：「35 格（新的 20）」的「新的」是这次读到的格数（全读时每格都算新），库里实际新增 0 ----
+
+
+def test_new_count_is_what_store_added():
+    """新的几份按扫描时写进信息库的新增数报（stored.added）；有片没写成（结束后再导入），新增数还不知道，不报数。"""
+    done = [{"key": "sense:hajime", "complete": True, "entries": _rows(0, 4), "new": 12, "stored": {"read": 12, "added": 0}},
+            {"key": "sense:nia", "complete": True, "entries": _rows(0, 1), "new": 3, "stored": {"read": 3, "added": 2}}]  # fmt: skip
+    assert memory_scan.new_in_store(done) == 2
+    assert memory_scan.new_in_store([*done, {"key": "logic:hajime", "complete": True, "entries": [], "new": 0}]) is None
+    rejected = {"key": "logic:hajime", "complete": True, "entries": _rows(0, 1), "rejected": "流派对不上"}
+    assert memory_scan.new_in_store([*done, rejected]) == 2  # 没入库的错片不算
+
+
+def test_finish_line_reports_new_in_store():
+    inv = {"slices": [{"key": "sense:hajime", "complete": True, "entries": _rows(0, 4), "new": 12,
+                       "stored": {"read": 12, "added": 2}}], "pending": [], "complete": True}  # fmt: skip
+    assert memory_scan.finish_line(inv, total=1) == "回忆扫描结束：1 片全部读完，这次读了 12 张、新入库 2 份"
