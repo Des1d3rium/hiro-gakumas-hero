@@ -19,14 +19,21 @@ def raw_screencap(w=1080, h=1920):
 class HangingAdb:
     """screencap 前 n 次卡住（超时）。"""
 
-    def __init__(self, hangs):
+    def __init__(self, hangs, tap_hangs=0):
         self.hangs, self.cmds, self.timeouts = hangs, [], []
+        self.tap_hangs, self.taps = tap_hangs, []
 
     def __call__(self, argv, timeout):
         args = argv[3:] if argv[1] == "-s" else argv[1:]
         self.cmds.append(args)
         if args[0] == "connect":
             return 0, b"already connected", b""
+        if args[0] == "shell" and args[1].startswith("input"):
+            self.taps.append(args[1])
+            if self.tap_hangs:
+                self.tap_hangs -= 1
+                raise AdbTimeout(f"adb 超时（{timeout}s）：shell {args[1]}")
+            return 0, b"", b""
         if args == ["exec-out", "screencap"]:
             self.timeouts.append(timeout)
             if self.hangs:
@@ -62,3 +69,13 @@ def test_usb_serial_retries_without_connect():
 def test_timeout_is_device_gone_subclass():
     """上层照旧按 DeviceGone 接（不改调用方）。"""
     assert issubclass(AdbTimeout, DeviceGone)
+
+
+def test_tap_timeout_is_not_retried():
+    """点击超时不重发：超时不代表没送到，再点一次可能点两下（決定 等）。"""
+    fake = HangingAdb(hangs=0, tap_hangs=1)
+    dev = AdbDevice("127.0.0.1:16448", adb="adb", run=fake)
+    dev.screenshot()
+    with pytest.raises(DeviceGone, match="超时"):
+        dev.tap(360, 640)
+    assert len(fake.taps) == 1

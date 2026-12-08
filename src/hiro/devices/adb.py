@@ -97,15 +97,16 @@ class AdbDevice:
         if self._networked():
             self._run([self.adb, "connect", self.serial], 10)
 
-    def _cmd(self, *args: str, timeout: float = 15.0) -> bytes:
+    def _cmd(self, *args: str, timeout: float = 15.0, retry_timeout: bool = False) -> bytes:
         """跑一条 adb 命令；掉线时（地址是 ip:port）先 adb connect 一次再试。"""
         argv = [self.adb, "-s", self.serial, *args]
         for attempt in (0, 1):
             try:
                 code, out, err = self._run(argv, timeout)
             except AdbTimeout:
-                # N289（12-08 MuMu e6ea）：偶发卡死，原来直接抛、整步失败；先重连（ip:port）再试一次，还超时才交上层
-                if attempt == 0:
+                # N289（12-08 MuMu e6ea）：偶发卡死，原来直接抛、整步失败；先重连（ip:port）再试一次，还超时才交上层。
+                # 只给只读命令（截图、查前台）重试：点击 / 滑动 / 打字超时不代表没送到，再发一次可能点两下（決定 等）
+                if attempt == 0 and retry_timeout:
                     logger.warning(
                         "adb %s 超时，%s再试一次", " ".join(args)[:40], "重连后" if self._networked() else ""
                     )
@@ -149,7 +150,8 @@ class AdbDevice:
 
     def alive(self) -> bool:
         try:
-            return focus_package(self.shell("dumpsys window | grep mCurrentFocus")) == self.package
+            out = self._cmd("shell", "dumpsys window | grep mCurrentFocus", retry_timeout=True)  # 只读：超时可重试
+            return focus_package(out.decode("utf-8", "replace")) == self.package
         except (DeviceGone, DeviceUnavailable):
             return False
 
@@ -167,7 +169,8 @@ class AdbDevice:
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""
         return settled_frame(
-            lambda: parse_screencap(self._cmd("exec-out", "screencap", timeout=SCREENCAP_TIMEOUT)), self.screen
+            lambda: parse_screencap(self._cmd("exec-out", "screencap", timeout=SCREENCAP_TIMEOUT, retry_timeout=True)),
+            self.screen,
         )
 
     def _native(self, x: float, y: float) -> tuple[int, int]:
