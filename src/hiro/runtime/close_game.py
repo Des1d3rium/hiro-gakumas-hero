@@ -23,7 +23,6 @@ import sys
 from collections.abc import Callable, Mapping
 
 from hiro.devices.mumu import BASE_PORT as MUMU_BASE_PORT  # MuMu 12 实例 N 的 adb 端口 = 16384 + 32·N
-from hiro.devices.mumu import COMMON_DIRS as _MUMU_DIRS
 from hiro.devices.mumu import PORT_STEP as MUMU_PORT_STEP
 
 logger = logging.getLogger(__name__)
@@ -32,7 +31,6 @@ PACKAGE = "com.bandainamcoent.idolmaster_gakuen"
 DMM_GAME_EXE = "gakumas.exe"
 DMM_PLAYER_EXE = "DMMGamePlayer.exe"
 
-MUMU_MANAGER_CANDIDATES = tuple(d + r"\MuMuManager.exe" for d in _MUMU_DIRS)  # 含新版 Netease\MuMu\nx_main（N287）
 
 Runner = Callable[[list[str]], int]
 

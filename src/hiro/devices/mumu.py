@@ -21,11 +21,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from pathlib import PureWindowsPath
+from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 logger = logging.getLogger(__name__)
 
@@ -69,14 +70,33 @@ def registry_locations() -> list[str]:
                             name = str(winreg.QueryValueEx(sub, "DisplayName")[0])
                             if "mumu" not in name.lower():
                                 continue
-                            loc = str(winreg.QueryValueEx(sub, "InstallLocation")[0]).strip().strip('"')
-                            if loc:
-                                out.append(loc)
+                            # InstallLocation（12-08 实机这台有：C:\Program Files\Netease\MuMu）；有的版本没有，
+                            # 再从 UninstallString / DisplayIcon（…\MuMu\uninstall.exe、…\nx_main\MuMuNxMain.ico）推目录（#503 review）
+                            for field in ("InstallLocation", "UninstallString", "DisplayIcon"):
+                                try:
+                                    v = _exe_path(str(winreg.QueryValueEx(sub, field)[0]))
+                                except OSError:
+                                    continue
+                                if v:
+                                    out.append(v if field == "InstallLocation" else str(PureWindowsPath(v).parent))
                     except OSError:
                         continue
         except OSError:
             continue
     return out
+
+
+def _exe_path(v: str) -> str:
+    """注册表值里的路径：「"C:\\…\\uninstall.exe" /S」「C:\\…\\x.ico,0」→ 去掉引号、参数、图标序号。"""
+    v = v.strip()
+    if v.startswith('"'):
+        return v[1:].split('"', 1)[0]
+    return v.split(",", 1)[0].strip()
+
+
+def _P(p: str) -> PurePath:
+    """Windows 写法（盘符 / 反斜杠）按 Windows 路径拼，否则按 POSIX（Mac 上设 HIRO_ADB_PATH=/opt/… 时不拼成 \\opt\\…，#503 review）。"""
+    return PureWindowsPath(p) if ("\\" in p or re.match(r"^[A-Za-z]:", p)) else PurePosixPath(p)
 
 
 def install_dirs(env: Mapping[str, str] | None = None, *, registry: Callable[[], Iterable[str]] = registry_locations) -> list[str]:  # fmt: skip
@@ -87,9 +107,9 @@ def install_dirs(env: Mapping[str, str] | None = None, *, registry: Callable[[],
         dirs.append(env["HIRO_MUMU_DIR"])
     for k in ("HIRO_MUMU_MANAGER", "HIRO_ADB_PATH"):
         if env.get(k):
-            dirs.append(str(PureWindowsPath(env[k]).parent))
+            dirs.append(str(_P(env[k]).parent))
     for loc in registry():
-        dirs += [str(PureWindowsPath(loc) / s) for s in SUBDIRS] + [loc]
+        dirs += [str(_P(loc) / s) for s in SUBDIRS] + [loc]
     dirs += list(COMMON_DIRS)
     seen, out = set(), []
     for d in dirs:
@@ -101,7 +121,7 @@ def install_dirs(env: Mapping[str, str] | None = None, *, registry: Callable[[],
 
 def _find(name: str, env, exists, registry) -> str | None:
     return next(
-        (p for d in install_dirs(env, registry=registry) if exists(p := str(PureWindowsPath(d) / name))),
+        (p for d in install_dirs(env, registry=registry) if exists(p := str(_P(d) / name))),
         None,
     )
 
@@ -150,7 +170,9 @@ def serial(env: Mapping[str, str] | None = None, *, run: Callable[[list[str]], s
             info = json.loads(run([mgr, "info", "-v", str(inst)]) or "{}")
         except ValueError:
             info = {}
-        host, port = (info or {}).get("adb_host_ip"), (info or {}).get("adb_port")
+        if not isinstance(info, dict):  # 合法 JSON 但不是对象（#503 review）：当没问到
+            info = {}
+        host, port = info.get("adb_host_ip"), info.get("adb_port")
         if host and port:
             return f"{host}:{port}"
         logger.info("MuMuManager 没给出实例 %d 的 adb 端口（模拟器没开？），按规则用 %s", inst, fallback)

@@ -112,3 +112,31 @@ def test_doctor_hint_for_mumu_is_not_dmm(monkeypatch):
     monkeypatch.setattr(hiro.devices, "open_device", boom)
     it = cmd_doctor._platform(True)
     assert it["ok"] is False and "DMM" not in it["next"] and "MuMu" in it["next"]
+
+
+def test_non_object_json_falls_back():
+    """MuMuManager 输出合法 JSON 但不是对象（#503 review）：当没问到，按规则推端口，不抛 AttributeError。"""
+    mgr = NEW_DIR + r"\MuMuManager.exe"
+    env = {"HIRO_EMULATOR_INSTANCE": "1"}
+    assert mumu.serial(env, run=lambda argv: "[1]", exists=_exists(mgr), registry=list) == "127.0.0.1:16416"
+
+
+def test_mumu_dir_env_and_registry_shell_subdir():
+    assert mumu.install_dirs({"HIRO_MUMU_DIR": r"E:\MuMu\nx_main"}, registry=list)[0] == r"E:\MuMu\nx_main"
+    old = r"D:\MuMuPlayer-12.0"
+    bundled = old + r"\shell\adb.exe"
+    assert mumu.adb_path({}, which=lambda n: None, exists=_exists(bundled), registry=lambda: [old]) == bundled
+
+
+def test_registry_value_paths():
+    assert (
+        mumu._exe_path('"C:\\Program Files\\Netease\\MuMu\\uninstall.exe" /S')
+        == r"C:\Program Files\Netease\MuMu\uninstall.exe"
+    )
+    assert mumu._exe_path(r"C:\MuMu\nx_main\MuMuNxMain.ico,0") == r"C:\MuMu\nx_main\MuMuNxMain.ico"
+
+
+def test_posix_adb_path_is_not_joined_windows_style():
+    """Mac / Linux 上 HIRO_ADB_PATH=/opt/pt/adb：同目录按 POSIX 拼（#503 review），不变成 \\opt\\pt。"""
+    dirs = mumu.install_dirs({"HIRO_ADB_PATH": "/opt/pt/adb"}, registry=list)
+    assert "/opt/pt" in dirs
