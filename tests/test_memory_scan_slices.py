@@ -987,3 +987,21 @@ def test_finish_line_reports_new_in_store():
     inv = {"slices": [{"key": "sense:hajime", "complete": True, "entries": _rows(0, 4), "new": 12,
                        "stored": {"read": 12, "added": 2}}], "pending": [], "complete": True}  # fmt: skip
     assert memory_scan.finish_line(inv, total=1) == "回忆扫描结束：1 片全部读完，这次读了 12 张、新入库 2 份"
+
+
+def test_stored_added_accumulates_over_pages(tmp_path, monkeypatch):
+    """CodeRabbit #493：全读的片每页先写进信息库，读完再写一遍时这一次的新增是 0；stored.added 要是这一片这次扫描
+    各次写库新增数的累计（3 + 3 = 6），不能被最后一次的 0 盖掉。"""
+    from hiro.cli import cmd_info
+
+    st = Store(tmp_path / "hiro.db")
+    monkeypatch.setattr(cmd_info, "open_store", lambda: st)
+    on_slice, on_progress = memory_scan.slice_hooks(tmp_path / "out.json", {"empty": True}, resume_on=True)
+    assert on_progress is not None
+    part = {"key": "sense:hajime", "mode": "full", "complete": False, "new": None, "stopped": "interrupted"}
+    on_progress({**part, "entries": _rows(0, 1)})
+    on_progress({**part, "entries": _rows(0, 2)})
+    rec = {"key": "sense:hajime", "mode": "full", "complete": True, "entries": _rows(0, 2), "new": 6, "stopped": None}
+    on_slice(rec)
+    assert rec["stored"] == {"read": 6, "added": 6}
+    assert memory_scan.finish_line({"slices": [rec], "pending": [], "complete": True}, total=1).endswith("新入库 6 份")

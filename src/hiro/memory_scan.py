@@ -416,6 +416,9 @@ def slice_hooks(out: Path, context: dict | None, *, resume_on: bool):
     写成功的记录带 stored（读了几份、新的几份），之后导入 out.json 时跳过，不再写一遍。写信息库出错不影响扫描。
     resume_on 关着时只在每片读完时落盘（同原来）。"""
     writer = slices_progress_writer(out, context)
+    added: dict[
+        str, int
+    ] = {}  # 每片这次扫描各次写库新增的累计：全读的片每页先写，读完再写那次新增是 0（CodeRabbit #493）
 
     def store(rec: dict) -> None:
         if rec.get("rejected"):
@@ -426,7 +429,9 @@ def slice_hooks(out: Path, context: dict | None, *, resume_on: bool):
             rec.pop("stored", None)
             r = import_inventory("memories", {"slices": [rec], "context": context,
                                               "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S")}, source="scan-progress")  # fmt: skip
-            rec["stored"] = {"read": r["count"], "added": r["added"]}
+            key = rec.get("key") or ""
+            added[key] = added.get(key, 0) + int(r["added"] or 0)
+            rec["stored"] = {"read": r["count"], "added": added[key]}
         except Exception as e:  # noqa: BLE001  写不进信息库：照样写 out.json，结束后的导入再补
             rec.pop("stored", None)
             logging.getLogger(__name__).warning("回忆片 %s：边扫边写信息库失败，结束后再导入：%s", rec.get("key"), e)
