@@ -22,6 +22,7 @@ import re
 import time
 from collections.abc import Callable
 
+from hiro.produce import download_wait as dw
 from hiro.produce.formation_writer import Device, FormationWriteError, fix_memory, fix_plan, fix_support
 from hiro.state.unlocks import LOCKED, OPEN, UNKNOWN, FeatureLocked
 from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
@@ -427,6 +428,18 @@ class Menu:
     def look(self):
         img = self.dev.shoot()
         texts = _texts(img, self.dev.ocr)
+        if dw.is_download(t for t, _ in texts):
+            # N288（12-08 MuMu 新装）：第一次进菜单游戏还要下资源，整屏「データダウンロード中」；原来几秒后就「游戏不在首页」
+            holder: dict = {}
+
+            def read(im):
+                holder["texts"] = _texts(im, self.dev.ocr)
+                return [t for t, _ in holder["texts"]]
+
+            if getattr(self, "_dl_budget", None) is None:
+                self._dl_budget = dw.Budget()  # 这个菜单对象里所有等下载共用额度（#504 review）
+            img, _ = dw.wait_out(self.dev.shoot, read, self.dev.sleep, img, [t for t, _ in texts], self._dl_budget)
+            texts = holder.get("texts", texts)
         self.last_texts = texts  # 最近一帧的字（读编成位时顺带取编成名，不用再截一张）
         return img, texts, read_menu(img, texts)
 
