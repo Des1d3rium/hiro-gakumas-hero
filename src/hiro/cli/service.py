@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import secrets
 import sys
@@ -20,6 +21,8 @@ from pathlib import Path
 
 from hiro.cli.home import ensure_home
 from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, jobs_dir
+
+logger = logging.getLogger(__name__)
 
 RECENT = 10
 PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
@@ -320,7 +323,59 @@ def _images_loop(home: Path) -> None:
     paths.apply_to_process(home)
     while True:
         update_quietly()
+        _warm_card_icons(home)  # 卡图补完再建：卡面变了渲染库要重建
         time.sleep(3600)
+
+
+WARM_TIMEOUT_S = 1800  # 预热子进程最多跑这么久（Mac 约 3 分钟）
+
+
+def _warm_card_icons(home: Path) -> None:
+    """后台把回忆认卡渲染库建好（识别效率 goal 12-08：第一次一键全收集在编成位里白等 3.2 分钟建它，期间没有进度）。
+    路径和任务一样：任务的工作目录是 HIRO_HOME/work，库在它下面的 cache/。已是这一版素材的就什么都不做；出错只记日志。
+    在子进程里建、调低优先级：在服务进程的线程里建会和处理请求 / 起任务抢 GIL，开服务头几分钟界面和开局都变慢（#491 CI：
+    测试里起的服务被拖到起不来任务）。HIRO_WARM_CARD_ICONS=0 不预热（测试缺省关）。"""
+    if os.environ.get("HIRO_WARM_CARD_ICONS", "1").strip().lower() in ("0", "off", "false", "no"):
+        return
+    try:
+        from hiro.vision import card_icon_render
+
+        _run_warm(home / "work" / card_icon_render.CACHE)
+    except Exception as e:  # noqa: BLE001  后台预热失败不影响服务，任务用到时会自己再建
+        logger.warning("回忆认卡渲染库预热失败（任务用到时再建）：%s", e)
+
+
+def _run_warm(out: Path) -> None:
+    """python -m hiro.vision.card_icon_render ensure <out>：低优先级、不弹窗；和任务的协调靠 ensure 里的文件锁。"""
+    import subprocess
+
+    import hiro
+
+    work = out.parent.parent
+    work.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # 子进程 cwd 换到了 work，父进程若靠相对 PYTHONPATH 找到 hiro，子进程会导入失败；把 hiro 所在目录写成绝对路径
+    env = dict(os.environ)
+    root = str(Path(hiro.__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (root, env.get("PYTHONPATH", "")) if x)
+    log = out.with_name(out.name + ".warm.log")
+    kw: dict = {"cwd": str(work), "env": env, "stdout": subprocess.DEVNULL}
+    if sys.platform == "win32":
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    # 其他平台在子进程里自己 os.nice（preexec_fn 在多线程的服务进程里不安全）
+    with log.open("wb") as err:
+        p = subprocess.Popen(
+            [sys.executable, "-m", "hiro.vision.card_icon_render", "ensure", str(out)], stderr=err, **kw
+        )
+        try:
+            rc = p.wait(timeout=WARM_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            raise
+    if rc != 0:
+        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
+        raise RuntimeError(f"预热子进程退出码 {rc}：" + " | ".join(tail))
 
 
 def main() -> int:
