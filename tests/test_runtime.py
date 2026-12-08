@@ -87,6 +87,112 @@ def runtime(frames, *, classify=lambda img: UNKNOWN, **kw):
     return rt, clock
 
 
+def pause_at_checkpoint(monkeypatch, rt, flag, *, manual):
+    from hiro.devices import active
+    from hiro.loop import pause_flag
+
+    monkeypatch.setattr(active, "_RT", rt)
+    monkeypatch.setattr(pause_flag, "ENABLED", True)
+    monkeypatch.setattr(pause_flag, "FLAG", flag)
+    monkeypatch.setattr(pause_flag, "_state", {"since": None, "total": 0.0})
+    rt.flow.watcher.flag = flag
+    marker = flag.with_suffix(".flag.manual")
+    wait = rt.flow._go.wait
+
+    def resume(timeout=None):
+        if not rt.flow._go.is_set():
+            assert flag.with_suffix(".flag.ready").exists()
+            assert not marker.exists()
+            if manual:
+                marker.touch()
+            flag.unlink()
+            return False  # 让真实 Watcher 读到暂停旗标已经移除。
+        return wait(timeout)
+
+    monkeypatch.setattr(rt.flow._go, "wait", resume)
+    marker.touch()  # 上一次留下的标记不算本次手动操作。
+    return marker
+
+
+@pytest.mark.parametrize("entry,manual", [("handler", True), ("handler", False), ("advance", True), ("drive", True)])
+def test_inner_step_reclassifies_only_after_manual_input(tmp_path, monkeypatch, entry, manual):
+    from hiro.devices import active
+
+    before, after = frame(fill=1), frame(fill=2)
+    rt, clock = runtime(
+        [before, after], classify=lambda img: PageHit("OLD" if img[0, 0, 0] == 1 else "NEW", "test"), interrupts=()
+    )
+    flag = tmp_path / "pause.flag"
+    marker = pause_at_checkpoint(monkeypatch, rt, flag, manual=manual)
+    calls = []
+
+    def old_step():
+        calls.append("before")
+        flag.touch()
+        active.sleep(0.2)
+        calls.append("stale")
+        return DONE
+
+    if entry == "drive":
+        assert rt.drive(lambda f: old_step() if f is before else DONE, 1.0, "test") == DONE
+        assert rt.screen.frame is after
+    else:
+        if entry == "handler":
+            rt.handlers["OLD"] = lambda *_: old_step()
+        else:
+            rt.advance = lambda *_: old_step().kind == "done"
+        rt.handlers["NEW"] = lambda *_: calls.append("fresh") or DONE
+        assert rt.step() == (STAY if manual else DONE)
+        if manual:
+            assert rt._base is None and rt._err is None and rt._acted_at == clock()
+        assert rt.step() == DONE
+        assert calls[-1] == "fresh"
+    assert ("stale" in calls) == (not manual)
+    assert not marker.exists() and rt._step_depth == 0
+
+
+@pytest.mark.parametrize("destination", ["3", None])
+def test_opening_aborts_rental_after_takeover(tmp_path, monkeypatch, destination):
+    from hiro.devices import active
+    from hiro.produce import formation_steps, prep_steps
+    from hiro.runtime import opening
+
+    s2, after = frame(), frame(fill=2)
+    rt, _ = runtime([s2, s2, s2, after], interrupts=())
+    flag = tmp_path / "pause.flag"
+    marker = pause_at_checkpoint(monkeypatch, rt, flag, manual=True)
+    steps = []
+
+    def rental(*_):
+        steps.append("rental")
+        flag.touch()
+        active.sleep(0.2)
+        pytest.fail("接管后不应继续旧的租借步骤")
+
+    def find(f, name):
+        step = "2" if f is s2 else destination
+        return step is not None and name == f"Produce.TextStepIndicator{step}"
+
+    monkeypatch.setattr(opening.nav, "find", find)
+    monkeypatch.setattr(opening, "step1", lambda rt, idol, scope: steps.append((idol, scope)))
+    monkeypatch.setattr(opening, "step3", lambda *a, **k: steps.append("step3"))
+    monkeypatch.setattr(opening, "step4", lambda *a, **k: steps.append("step4"))
+    monkeypatch.setattr(opening, "_next_enabled", lambda *a: None)
+    monkeypatch.setattr(prep_steps, "select_set", lambda *a, **k: True)
+    monkeypatch.setattr(formation_steps, "autofix_support", lambda *a: None)
+    monkeypatch.setattr(formation_steps, "check_support", lambda *a, **k: None)
+    monkeypatch.setattr(formation_steps, "rental_pick", rental)
+
+    if destination == "3":
+        assert not opening.prepare(rt, "qualify", idol="i", support_set=1, scope="nia:pro")
+        assert steps == [("i", "nia:pro"), "rental", "step3", "step4"]
+    else:
+        with pytest.raises(ResumeBlocked, match="接管后不在开局"):
+            opening.prepare(rt, "qualify", idol="i", support_set=1, scope="nia:pro")
+        assert steps == [("i", "nia:pro"), "rental"]
+    assert not marker.exists() and rt._step_depth == 0
+
+
 RETIRE = {"kind": "retire", "title": "プロデュース・リタイア確認", "danger": True, "y": 600}
 DISCARD = {"kind": "data_discard", "title": "プロデュースデータの破棄", "danger": True, "y": 600}
 PLAIN = {"kind": "other", "title": "確認", "danger": False, "y": 600}

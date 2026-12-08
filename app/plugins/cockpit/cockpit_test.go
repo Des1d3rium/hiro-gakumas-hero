@@ -328,7 +328,7 @@ func TestScanJobUsesTaskWording(t *testing.T) {
 // #109 review：没日志的暂停 / 等接手的任务不说「正在连游戏…」，按状态说。
 func TestScanProgressFollowsState(t *testing.T) {
 	for state, want := range map[string]string{"running": "正在连接游戏…", "paused": labels.State("paused"), "takeover": labels.State("takeover")} {
-		v := &plugin.JobView{State: state, Job: &plugin.Job{Kind: "scan-idols", State: state}}
+		v := &plugin.JobView{State: state, Job: &plugin.Job{Kind: "scan-idols", State: state, PauseReady: true}}
 		if got := progress(v); got != want || got == "" {
 			t.Errorf("%s：%q，要 %q", state, got, want)
 		}

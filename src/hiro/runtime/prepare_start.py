@@ -66,7 +66,7 @@ def _survey(mode: str, kinds=("support", "memory")) -> dict:
     from hiro.tool_device import open_tool_device
     from hiro.vision.support_screens import read_support_formation
 
-    raw = open_tool_device()
+    raw = open_tool_device(pausable=True)
     try:
         dev = formation_menu.tool_device(raw)
         return survey(dev, mode, kinds=tuple(kinds), read_formation=read_support_formation, stop_at_blank=True)
@@ -283,10 +283,16 @@ def main(argv: list[str] | None = None) -> int:
         return _stop("没有给开局命令", 2)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
     from hiro.devices.scrcpy_session import scrcpy_session
+    from hiro.loop import pause_flag
+    from hiro.runtime.loop import TakeoverInterrupted
 
+    pause_flag.wait_until_recording()
     rc = 1
     with scrcpy_session(preserve_if=lambda: rc != 0):
-        rc = _main_with_opts(opts, inner)
+        try:
+            rc = _main_with_opts(opts, inner)
+        except TakeoverInterrupted:
+            rc = _stop("手动接管后编成页面可能已变，请确认游戏画面后重新开局", 6)
     return rc
 
 

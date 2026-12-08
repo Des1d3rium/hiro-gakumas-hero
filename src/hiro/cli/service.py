@@ -71,6 +71,8 @@ class Manager:
         self.home = home
         self.lock = threading.Lock()
         self.current: Job | None = None
+        self.preview_manual = False
+        self.preview_session_file: Path | None = None
         self.jobs: dict[str, Job] = {}
         self._mark_lost()
 
@@ -117,7 +119,11 @@ class Manager:
 
     def status(self) -> dict:
         cur = self.current if self.current and self.current.state in LIVE + ("stopping",) else None
-        return {"current": cur.describe() if cur else None, "recent": self._recent()}
+        return {
+            "current": cur.describe() if cur else None,
+            "recent": self._recent(),
+            "preview_manual": self.preview_manual,
+        }
 
     def start(self, kind: str, params: dict, llm_env: dict | None = None) -> dict:
         if kind not in KINDS:
@@ -133,9 +139,14 @@ class Manager:
             job = Job(self.home, KINDS[kind], params, on_exit=self._exited, llm_env=llm_env)
             self.jobs[job.id] = job
             self.current = job
+            from hiro.devices.base import DeviceError
+
             try:
                 job.start()
-            except OSError as e:
+                if job.scrcpy_session_file is not None:
+                    self.preview_session_file = job.scrcpy_session_file
+                    self.preview_manual = False
+            except (OSError, DeviceError) as e:
                 job.state = "failed"
                 job.reason = f"任务没能启动：{e}"
                 job.emit("failed", job.reason, reason=job.reason)
@@ -215,7 +226,11 @@ class Manager:
             return {"ok": True, "data": {"job": jid, "state": state, "events": evs}}
         if job is None:
             return _err("no_job", "现在没有任务", "hiro run start 开一个")
-        return {"ok": True, "data": {"job": job.id, "state": job.state, "events": job.events(since)}}
+        events = job.events(since)
+        return {
+            "ok": True,
+            "data": {"job": job.id, "state": job.state, "pause_ready": job.pause_ready(), "events": events},
+        }
 
     def control(self, action: str, jid: str | None) -> dict:
         job = self._job(jid)
@@ -236,10 +251,18 @@ class Manager:
             )
         job.note_control(action)  # N194：收到就记，事后能分清请求有没有送到
         if action == "pause":
-            job.pause("用户暂停", "paused")
+            job.pause("请求暂停：等待自动操作停到检查点", "paused")
         elif action == "takeover":
-            job.pause("用户接手：自动操作停在检查点，不再点击", "takeover")
+            job.pause("请求接管：等待自动操作停到检查点", "takeover")
         elif action == "resume":
+            if job.scrcpy_session_file is not None:
+                from hiro.cli.preview import set_takeover
+                from hiro.devices.base import DeviceUnavailable
+
+                try:
+                    set_takeover(False, job.scrcpy_session_file)
+                except (DeviceUnavailable, OSError, EOFError) as exc:
+                    job.emit("log", f"无法通知 scrcpy 预览结束接管，仍解除任务暂停：{exc}", control="resume")
             job.resume()
         elif action == "stop" and job.request_stop():
             # 先在这里标成停止中、再起线程发信号：原来顺序反过来，进程退得快时 _pump 已写 stopped，
@@ -258,6 +281,15 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
     prepare_start_lock = threading.Lock()
 
     class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if not hmac.compare_digest(self.headers.get("X-Hiro-Token", ""), token):
+                return self._send(401, _err("unauthorized", "令牌不对"))
+            if self.path != "/preview":
+                return self._send(404, _err("not_found", "没有这个接口"))
+            from hiro.cli.preview import stream
+
+            stream(self, mgr.preview_session_file)
+
         def do_POST(self):  # noqa: N802
             if not hmac.compare_digest(self.headers.get("X-Hiro-Token", ""), token):
                 return self._send(401, _err("unauthorized", "令牌不对"))
@@ -285,8 +317,23 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 res["exit"] = code
             elif path == "events":
                 res = mgr.events(body.get("job"), int(body.get("since") or 0))
+            elif path in ("preview/input", "preview/control"):
+                from hiro.cli.preview import control, manual_input
+                from hiro.devices.base import DeviceError
+
+                try:
+                    with mgr.lock:
+                        res = {"ok": True, "data": (manual_input if path == "preview/input" else control)(mgr, body)}
+                except (KeyError, TypeError, ValueError, DeviceError, OSError, EOFError) as exc:
+                    res = _err("preview_input", str(exc))
             elif path in ("pause", "takeover", "resume", "stop"):
-                res = mgr.control(path, body.get("job"))
+                from hiro.devices.base import DeviceError
+
+                try:
+                    with mgr.lock:
+                        res = mgr.control(path, body.get("job"))
+                except DeviceError as exc:
+                    res = _err("device", str(exc))
             elif path == "shutdown":
                 cur = mgr.current
                 if cur and cur.state in LIVE:

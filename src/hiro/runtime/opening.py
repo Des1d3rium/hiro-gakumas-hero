@@ -17,9 +17,11 @@ new_produce：培育入口 → 翻到 H.I.F → 选拔 / 本战（AP）→ 编�
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime import nav
+from hiro.runtime.loop import TakeoverInterrupted
 from hiro.vision.ocr import screen_texts
 from hiro.vision.ui_templates import box, point
 
@@ -644,37 +646,58 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
     """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
-    if mode == "qualify":
-        step1(rt, idol, scope=scope)
-        step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
-        step3(rt, set_no=memory_set, plan=plan)
-    else:
 
-        def to_confirm(f):
-            if _finals_start(f):
-                return "finals_start"
-            if nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
-                return "step4"
-            if _in_produce(rt, f):
-                return "started"
-            _tap_step1_next(rt, f)  # 只在认出第 1 步页时点；认不出的页等，不点底部大按钮
-            return None
+    def to_confirm(f):
+        if _finals_start(f):
+            return "finals_start"
+        if nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
+            return "step4"
+        if _in_produce(rt, f):
+            return "started"
+        _tap_step1_next(rt, f)  # 只在认出第 1 步页时点；认不出的页等，不点底部大按钮
+        return None
 
-        r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ")
-        if r == "started":
-            logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
-            return True
-        check_main_memory(rt, expect_memory)
-        if r == "finals_start":
-            if note_boost is not None or pt_boost is not None:
-                # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
-                # 不去点（误中别的东西会点开回忆列表），记一行
-                logger.warning(
-                    "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
-                )
-            return _press_finals_start(rt)
-    step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
-    return False
+    first_step = 1
+    in_step = getattr(rt, "step_scope", nullcontext)
+    while True:
+        try:
+            with in_step():
+                if mode == "qualify":
+                    if first_step <= 1:
+                        step1(rt, idol, scope=scope)
+                    if first_step <= 2:
+                        step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
+                    if first_step <= 3:
+                        step3(rt, set_no=memory_set, plan=plan)
+                else:
+                    r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ")
+                    if r == "started":
+                        logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
+                        return True
+                    check_main_memory(rt, expect_memory)
+                    if r == "finals_start":
+                        if note_boost is not None or pt_boost is not None:
+                            # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
+                            # 不去点（误中别的东西会点开回忆列表），记一行
+                            logger.warning(
+                                "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
+                            )
+                        return _press_finals_start(rt)
+                step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
+                return False
+        except TakeoverInterrupted:
+            f = rt.screen.shot()
+            if mode != "qualify" and _finals_start(f):
+                continue
+            for first_step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
+                if (mode == "qualify" or first_step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
+                    break
+            else:
+                if _in_produce(rt, f):
+                    if mode != "qualify":
+                        return True
+                    raise ResumeBlocked("接管后培育已开始，请改用 resume 继续") from None
+                raise ResumeBlocked("接管后不在开局编成或开始确认页，无法继续开局") from None
 
 
 def _press_finals_start(rt) -> bool:

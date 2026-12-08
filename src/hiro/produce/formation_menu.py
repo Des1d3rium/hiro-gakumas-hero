@@ -24,6 +24,7 @@ from collections.abc import Callable
 
 from hiro.produce import download_wait as dw
 from hiro.produce.formation_writer import Device, FormationWriteError, fix_memory, fix_plan, fix_support
+from hiro.runtime.loop import TakeoverInterrupted
 from hiro.state.unlocks import LOCKED, OPEN, UNKNOWN, FeatureLocked
 from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
 
@@ -288,6 +289,8 @@ def rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     中途出错也先关掉改名框、回到编成页（11-28 review：原来没找到「決定」/ 等编成页超时会让整个写编成停下）。"""
     try:
         return _rename(dev, name, ours)
+    except TakeoverInterrupted:
+        raise
     except Exception as e:  # noqa: BLE001  改名是顺带的
         logger.warning("改编成名出错：%r", e)
         with contextlib.suppress(Exception):
@@ -959,6 +962,8 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
             try:  # 读回来的名字只是给登记用的：读不成不影响已经写好的编成（CodeRabbit #213）
                 _img, texts, _m = Menu(dev).look()
                 out[f"{kind}_game_name"] = header_name(texts)
+            except TakeoverInterrupted:
+                raise
             except Exception as e:  # noqa: BLE001
                 logger.warning("写完读编成名出错：%r", e)
                 out[f"{kind}_game_name"] = None

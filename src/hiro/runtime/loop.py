@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -29,6 +30,10 @@ logger = logging.getLogger(__name__)
 _PASS: list = []
 
 
+class TakeoverInterrupted(Exception):
+    pass
+
+
 def _pass_through() -> tuple[type[BaseException], ...]:
     """总兜底不接的异常：停机类、日切换 / 通信错误回标题（run_hif 回首页续跑）、设备没了、日常单项超时（Deadline 用异常打断）、
     执行层交回主循环（HandBack：drive / wait_until 里的步骤、中断层不接，一直传到 step 再处理）。
@@ -38,7 +43,7 @@ def _pass_through() -> tuple[type[BaseException], ...]:
         from hiro.devices.base import DeviceError
         from hiro.loop.date_change import DateChanged
 
-        _PASS.extend((ResumeBlocked, DateChanged, DeviceError, TaskTimeout, HandBack))
+        _PASS.extend((ResumeBlocked, DateChanged, DeviceError, TaskTimeout, HandBack, TakeoverInterrupted))
     return tuple(_PASS)
 
 
@@ -89,11 +94,12 @@ def download_percent(f) -> float | None:
 
 
 class _Flow:
-    """给 pause_flag.Watcher 的流控：旗标出现 → 置暂停，消失 → 解除；主线程在检查点等它解除。"""
+    """检查点直接核对暂停旗标，开局尚未进入 run 时也能暂停。"""
 
     def __init__(self) -> None:
         self._go = threading.Event()
         self._go.set()
+        self.watcher = pause_flag.Watcher(self)
 
     def request_pause(self) -> None:
         self._go.clear()
@@ -101,8 +107,31 @@ class _Flow:
     def request_resume(self) -> None:
         self._go.set()
 
-    def wait(self) -> None:
-        self._go.wait()
+    def wait(self) -> bool:
+        if pause_flag.ENABLED:
+            self.watcher.tick()
+        ready = (
+            pause_flag.FLAG.with_suffix(".flag.ready") if not self._go.is_set() and pause_flag.FLAG.exists() else None
+        )
+        manual = None
+        if ready is not None:
+            manual = pause_flag.FLAG.with_suffix(".flag.manual")
+            manual.unlink(missing_ok=True)
+            ready.touch()
+            logger.info("已暂停：自动操作已停到检查点")
+        try:
+            if pause_flag.ENABLED:
+                while not self._go.wait(pause_flag.POLL):
+                    self.watcher.tick()
+            else:
+                self._go.wait()
+        finally:
+            if ready is not None:
+                ready.unlink(missing_ok=True)
+        if manual is not None and manual.exists():
+            manual.unlink(missing_ok=True)
+            return True
+        return False
 
 
 @dataclass(frozen=True)
@@ -167,6 +196,7 @@ class Runtime:
     rescue: bool = False  # 没有处理器的页长时间没操作时交 LLM 看图（hiro.loop.rescue）；各模式按 --no-llm 传，HIRO_RESCUE_LLM=0 也关
     rescuer: _Rescuer | None = None  # 测试注入；None 且 rescue 开着时按本局的截图 / OCR / 带拦截的点击建一个
     exec_stall_s: float | None = EXEC_STALL_S  # 执行层看门狗（见 EXEC_STALL_S）；None = 不管
+    _step_depth: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
         self.screen = Screen(self.raw_device, self.clock)
@@ -174,6 +204,7 @@ class Runtime:
         self._exec: list | None = None
         self._handbacks: dict[str, int] = {}  # 本局各类 HandBack 的累计次数
         self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
+        self.flow.watcher.session = self.session
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
         self._rescue_download_pct: float | None = None  # 资源下载页上次要交 LLM 时读到的百分比（_download_moving）
@@ -192,10 +223,19 @@ class Runtime:
             self.rescuer = _make_rescuer(self)
 
     # ---------------------------------------------------------------- 等待
+    @contextmanager
+    def step_scope(self) -> Iterator[None]:
+        self._step_depth += 1
+        try:
+            yield
+        finally:
+            self._step_depth -= 1
+
     def checkpoint(self) -> None:
         """暂停检查点：录屏暂停旗标在（pause_flag.Watcher 置的）就等到恢复；处理器里的执行层没有进展太久就打断（_check_exec）。
         执行层的 sleep / Loop 每拍都经过这里（hiro.devices.active._tick），主循环的 tick 也是。"""
-        self.flow.wait()
+        if self.flow.wait() and self._step_depth > 0:
+            raise TakeoverInterrupted()
         self._check_exec()
 
     def _progress_mark(self) -> object:
@@ -296,8 +336,16 @@ class Runtime:
                     raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
                 self.sleep(every)
                 continue
-            if done is None and (r := self._guarded(step, f, what)) is not None:
-                return r
+            if done is None:
+                try:
+                    with self.step_scope():
+                        r = self._guarded(step, f, what)
+                except TakeoverInterrupted:
+                    if self._step_depth:
+                        raise  # 外层步骤也在用旧画面，由它重新判页
+                    continue
+                if r is not None:
+                    return r
             if done is not None:
                 paused = min(
                     paused + self.clock() - t1 + every, timeout * INTERRUPT_EXTRA
@@ -328,6 +376,10 @@ class Runtime:
         停机类（ResumeBlocked）、日切换 / 通信错误回标题（DateChanged）、设备没了（DeviceError）照常抛出。"""
         try:
             out = self._step()
+        except TakeoverInterrupted:
+            self._base = self._err = None
+            self._acted_at = self.clock()
+            return STAY
         except HandBack as e:
             self._hand_back(e)
             return STAY
@@ -449,16 +501,17 @@ class Runtime:
             self.session.observe(scene=hit.name, img=f.img, fields=hit.fields if hit.fields is not None else False,
                                  page_source=hit.source)  # fmt: skip
         handler = self.handlers.get(hit.name)
-        if handler is not None:
-            t = self.clock()
-            # 页面、上次有进展的时刻、那时的进展标记、上次过检查点的时刻
-            self._exec = [hit.name, t, self._progress_mark(), t]
-            try:
-                out = handler(self, f, hit)
-            finally:
-                self._exec = None
-        else:
-            out = DONE if self.advance(self, f, hit) else STAY
+        with self.step_scope():
+            if handler is not None:
+                t = self.clock()
+                # 页面、上次有进展的时刻、那时的进展标记、上次过检查点的时刻
+                self._exec = [hit.name, t, self._progress_mark(), t]
+                try:
+                    out = handler(self, f, hit)
+                finally:
+                    self._exec = None
+            else:
+                out = DONE if self.advance(self, f, hit) else STAY
         if out.kind == "stop":
             raise ResumeBlocked(f"{hit.name}：{out.reason}")
         frozen = self._frozen_s(hit, f)
@@ -652,7 +705,7 @@ class Runtime:
 
     def run(self, until: Callable[[], bool], *, max_steps: int | None = None) -> int:
         """跑到 until() 为真（或 max_steps 拍），返回跑了几拍。录屏暂停看守在这期间开着。"""
-        watcher = pause_flag.Watcher(self.flow, session=self.session).start()
+        self.flow.watcher = watcher = pause_flag.Watcher(self.flow, session=self.session).start()
         n = 0
         try:
             while not until() and (max_steps is None or n < max_steps):

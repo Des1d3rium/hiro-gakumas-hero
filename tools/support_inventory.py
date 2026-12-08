@@ -239,18 +239,20 @@ def offline(paths: list[str]) -> list[dict]:
     return out
 
 
-def live(n: int) -> list[dict]:
+def live(n: int, _status: dict | None = None) -> list[dict]:
     from hiro.tool_device import open_tool_device
     from hiro.vision.support_screens import read_support_formation
 
     d = open_tool_device()
+    if _status is not None:
+        _status["completed"] = False
     out, seen = [], set()
     try:
         for _ in range(n):
             r = read_support_formation(d.screenshot())
             if r is None:
                 print("不在支援卡编成页，停止", flush=True)
-                break
+                return out
             if r["number"] in seen:
                 break  # 翻了一圈回到起点
             seen.add(r["number"])
@@ -264,6 +266,8 @@ def live(n: int) -> list[dict]:
             logger.debug("读数 %s", [(s["name"], s["level"], s["breaks"]) for s in r["slots"]])
             d.tap(*r["arrows"]["next"])
             time.sleep(1.5)
+        if _status is not None:
+            _status["completed"] = True
         return out
     finally:
         _close_device(d)
@@ -331,17 +335,19 @@ def main() -> None:
             inv = {"generated": time.time(), "source": "list", **aggregate_list(screens)}
             completed = not a.list or list_status["completed"]
         else:
-            formations = offline(a.offline) if a.offline else live(a.formations)
+            live_status = {}
+            formations = offline(a.offline) if a.offline else live(a.formations, _status=live_status)
             inv = {
                 "generated": time.time(),
                 "source": "formations",
                 "note": "只含编成里出现过的卡；全量用 --list",
                 **aggregate(formations),
             }
-            completed = True
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"支援卡扫描完成：{len(inv['cards'])} 张", flush=True)
+            completed = bool(a.offline) or live_status["completed"]
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
+    outcome = "完成" if completed else "中止（已保存部分结果）"
+    print(f"支援卡扫描{outcome}：{len(inv['cards'])} 张", flush=True)
     logger.info("写入 %s", a.out)
 
 

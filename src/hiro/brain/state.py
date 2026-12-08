@@ -86,6 +86,7 @@ class ExamMemory:
     max_hp: int | None = None
     max_hp_source: str | None = None
     hp_over: int | None = None  # 上一帧看到的、超过最大体力的当前体力（连续两帧一致才抬上限）
+    resync_turn: bool = False  # 手动接管后，用第一帧可靠的剩余回合数校准效果持续时间
 
     def set_max_hp(self, value: int | None, source: str) -> bool:
         """记下最大体力（> 0 才算）。返回是否采用。"""
@@ -137,7 +138,10 @@ class ExamMemory:
         return score, None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        if not self.resync_turn:
+            del data["resync_turn"]
+        return data
 
     @classmethod
     def from_dict(cls, d: dict) -> "ExamMemory":
@@ -154,17 +158,19 @@ class ExamMemory:
         """根据剩余回合数判断是否进入了新回合；新回合时推进持续效果的计数。返回是否换回合。"""
         if remaining is None:
             return False
-        new_turn = self.last_remaining is None or remaining < self.last_remaining
-        # 加回合卡会让剩余回合数变大，此时不算新回合
+        delta = 1 if self.last_remaining is None else self.last_remaining - remaining
+        # 通常只记观测到的换回合；手动接管时才按剩余回合差计入漏掉的回合。
+        elapsed = delta if self.resync_turn else 1
+        self.resync_turn = False
         self.last_remaining = remaining
-        if not new_turn:
+        if delta <= 0:  # 加回合卡会让剩余回合变大，不算新回合
             return False
         if self.turn > 0:
             for e in self.installed:
                 if e.kind in ("sustained", "delayed") and e.turns_left is not None:
-                    e.turns_left -= 1
+                    e.turns_left -= elapsed
             self.installed = [e for e in self.installed if e.turns_left is None or e.turns_left > 0]
-        self.turn += 1
+        self.turn += elapsed
         self.this_turn = []
         self.plan = []
         self.expected_hand = None
@@ -686,7 +692,8 @@ class BattleState:
             max_hp=memory.max_hp,
             item_charges_left=memory.item_charges_left,
             actions_left=memory.actions_left,
-            installed=list(memory.installed),
+            # 接管后的回合数还没读出来，暂不把可能已到期的效果交给决策。
+            installed=[e for e in memory.installed if not memory.resync_turn or e.kind == "permanent"],
             this_turn=list(memory.this_turn),
             history=list(memory.history),
             blocked=list(memory.blocked),

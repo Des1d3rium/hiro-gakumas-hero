@@ -45,6 +45,7 @@ def main() -> int:
     from hiro.produce import formation_menu
     from hiro.produce.formation_writer import Device, FormationWriteError
     from hiro.produce.memory_picker import SWIPE_DURATION, SWIPE_HOLD, Picker
+    from hiro.runtime.loop import TakeoverInterrupted
     from hiro.tool_device import open_tool_device
     from hiro.vision.ocr import screen_texts
     from hiro.vision.support_screens import read_support_formation, read_support_list
@@ -68,7 +69,7 @@ def main() -> int:
         return 2
 
     try:
-        d = open_tool_device()
+        d = open_tool_device(pausable=True)
     except Exception as e:  # noqa: BLE001  设备连不上（游戏没开 / 窗口最小化截出全黑…）：打出原因停下，不带 traceback（11-29）
         print(f"停下：连不上游戏（{e}）", file=sys.stderr)
         return 3
@@ -109,6 +110,9 @@ def main() -> int:
                                  blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
                                  on_write=on_write, name=name,
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
+    except TakeoverInterrupted:
+        print("停下：手动接管后编成页面可能已变，请确认游戏画面后重新写编成", file=sys.stderr)
+        return 3
     except FormationWriteError as e:
         print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
         return 3

@@ -7,16 +7,17 @@ import (
 
 // Job 是 `hiro run status` 里的一个任务。
 type Job struct {
-	ID        string         `json:"id"`
-	Kind      string         `json:"kind"`
-	Params    map[string]any `json:"params"`
-	State     string         `json:"state"`
-	Summary   string         `json:"summary"`
-	StartedAt float64        `json:"started_at"`
-	EndedAt   *float64       `json:"ended_at"`
-	ExitCode  *int           `json:"exit_code"`
-	Reason    string         `json:"reason,omitempty"` // 出错原因（failed 时 CLI 从日志里挑的一句）
-	Pausable  *bool          `json:"pausable,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Params     map[string]any `json:"params"`
+	State      string         `json:"state"`
+	Summary    string         `json:"summary"`
+	StartedAt  float64        `json:"started_at"`
+	EndedAt    *float64       `json:"ended_at"`
+	ExitCode   *int           `json:"exit_code"`
+	Reason     string         `json:"reason,omitempty"` // 出错原因（failed 时 CLI 从日志里挑的一句）
+	PauseReady bool           `json:"pause_ready"`
+	Pausable   *bool          `json:"pausable,omitempty"`
 }
 
 // JobEvent 是 `hiro run events` 的一条事件。
@@ -80,6 +81,16 @@ func (v *JobView) Copy() *JobView {
 
 // Live 是任务还在跑。
 func (v *JobView) Live() bool { return v != nil && LiveStates[v.State] }
+
+// DisplayState 区分请求已提交与自动操作已停到检查点；不改变服务的任务状态。
+func (v *JobView) DisplayState() string {
+	if v.State == "paused" || v.State == "takeover" {
+		if v.Job == nil || !v.Job.PauseReady {
+			return "pausing"
+		}
+	}
+	return v.State
+}
 
 // Steps 是事件里的步骤（type=step）。
 func (v *JobView) Steps() []JobEvent {

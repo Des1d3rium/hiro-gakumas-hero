@@ -25,12 +25,46 @@ LIST_HOLD_S = 0.3  # 滚动列表时拖到终点停这么久再松手（不带�
 class ToolDevice(GuardedDevice):
     """GuardedDevice，截图顺带更新拦截用的最近一帧。"""
 
+    def __init__(self, device, screen: Screen, *, flow=None):
+        super().__init__(device, screen)
+        self._flow = flow
+        self._interrupted = False
+
+    def _checkpoint(self) -> None:
+        if self._interrupted or (self._flow is not None and self._flow.wait()):
+            from hiro.runtime.loop import TakeoverInterrupted
+
+            self._interrupted = True  # 旧步骤的清理代码也可能点击，不能在接管后的页面继续执行。
+            raise TakeoverInterrupted()
+
     def screenshot(self):
+        self._checkpoint()
         return self._screen.shot().img
 
+    def tap(self, x: int, y: int) -> None:
+        self._checkpoint()
+        super().tap(x, y)
 
-def open_tool_device(name: str | None = None, *, clock=time.monotonic) -> ToolDevice:
-    """建设备、连接，包成 ToolDevice。name 缺省读 HIRO_DEVICE（见 hiro.devices.open_device）。"""
+    def __getattr__(self, name):
+        method = super().__getattr__(name)
+        if self._flow is None or name not in ("swipe", "type_text", "backspace"):
+            return method
+
+        def checked(*args, **kwargs):
+            self._checkpoint()
+            return method(*args, **kwargs)
+
+        return checked
+
+
+def open_tool_device(name: str | None = None, *, clock=time.monotonic, pausable: bool = False) -> ToolDevice:
+    """连接并包装设备。可暂停工具在读取或操作设备前确认检查点。"""
+    flow = None
+    if pausable:
+        from hiro.runtime.loop import _Flow
+
+        flow = _Flow()
+        flow.wait()  # 初次连接前没有旧的画面或操作可作废。
     dev = open_device(name)
     dev.connect()
-    return ToolDevice(dev, Screen(dev, clock))
+    return ToolDevice(dev, Screen(dev, clock), flow=flow)

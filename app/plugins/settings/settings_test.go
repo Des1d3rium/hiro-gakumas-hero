@@ -734,6 +734,26 @@ func TestCloseGameAfterWaitsWhileBusy(t *testing.T) {
 	}
 }
 
+func TestCloseAfterSkipsManualPreview(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	CloseGameSupported = true
+	f := &fake{s: Settings{CloseGameAfter: true, CloseSelfAfter: true}}
+	d := f.deps()
+	quits := 0
+	d.Quit = func() { quits++ }
+	s := New(d)
+	h := plugintest.New(map[string]string{
+		"game close": `{"closed":true}`, "game preview": `{"enabled":true,"manual":true}`,
+	})
+	s.closeGameAfter(h, &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "hif"}})
+	if h.Called("game close") || quits != 0 || len(h.Posted) != 1 {
+		t.Fatalf("已接管不应关闭游戏或助手：game=%v quits=%d posted=%d", h.Called("game close"), quits, len(h.Posted))
+	}
+}
+
 // CodeRabbit #138：关游戏那段时间里又弹了确认卡，关游戏成功后不关助手（说一句原因）；没有新动静时照常关。
 func TestCloseSelfAfterRechecksBeforeQuit(t *testing.T) {
 	closeWait = 0

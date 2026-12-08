@@ -22,7 +22,8 @@ import (
 const MaxStreamSteps = 30
 
 type state struct {
-	busy map[string]bool // 正在发控制命令的任务
+	preview *livePreview
+	busy    map[string]bool // 正在发控制命令的任务
 	// stopArm 是点过一次「停止」、在等第二下的任务和点的时间（用户 12-01 定：停止要二次确认，误点会停掉一局 40 分钟的培育）
 	stopArm map[string]time.Time
 	review  map[string]string
@@ -219,7 +220,7 @@ func progress(v *plugin.JobView) string {
 		}
 		return "运行出错"
 	}
-	return labels.State(v.State)
+	return labels.State(v.DisplayState())
 }
 
 // ---- 对话里的对局卡：摘要 + 流式步骤 ----
@@ -243,7 +244,7 @@ func (s *state) runCard(c *ui.Context, h plugin.Host, id string) {
 			ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title(v, id)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
-					kit.StatePillOf(c, kindOf(v), v.State)
+					kit.StatePillOf(c, kindOf(v), v.DisplayState())
 				})
 				ui.Text(c, stats(h, v)).FontSize(kit.FNote).TextColor(kit.Ink3)
 			})
@@ -510,7 +511,11 @@ func (s *state) controls(c *ui.Context, h plugin.Host, v *plugin.JobView, id str
 			}
 		}
 	case "paused", "takeover":
-		bs = append(bs, btn{"resume", "继续", kit.IcPlay})
+		label := "继续"
+		if v.DisplayState() == "pausing" {
+			label = "取消暂停"
+		}
+		bs = append(bs, btn{"resume", label, kit.IcPlay})
 	}
 	armed := s.stopArmed(h, id)
 	ui.Row(c).Gap(kit.S2).Wrap().AlignItems(ui.Center).Children(func() {
@@ -695,7 +700,7 @@ func (s *state) context(ctx context.Context, h plugin.Host) string {
 		if v == nil { // 宿主还没开始盯这个任务：当空任务画（CodeRabbit #221）
 			v = &plugin.JobView{}
 		}
-		b.WriteString("正在跑：" + title(v, id) + "（" + labels.StateOf(kindOf(v), v.State) + "，" + stats(h, v) + "）\n")
+		b.WriteString("正在跑：" + title(v, id) + "（" + labels.StateOf(kindOf(v), v.DisplayState()) + "，" + stats(h, v) + "）\n")
 		st := v.Steps()
 		if n := len(st); n > 0 {
 			b.WriteString("最近几步：\n")

@@ -297,7 +297,7 @@ func TestHomeKeepsLiveWhenStatusFails(t *testing.T) {
 
 // 在跑卡的状态照实写：暂停时写「已暂停」，不写死运行中（#262 审查 / CodeRabbit）。
 func TestHomeLivePillFollowsState(t *testing.T) {
-	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"paused","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute)),
+	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"paused","pause_ready":true,"summary":"初","started_at":%d},"recent":[]}`, at(time.Minute)),
 		events: `{"state":"paused","events":[]}`}
 	a, run, _, tt := f.app(t)
 	a.PollJobs()
@@ -440,7 +440,7 @@ func TestChatHeaderStatus(t *testing.T) {
 	}
 
 	f2 := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初","started_at":%d},"recent":[]}`, at(time.Minute))}
-	a2, run, _, t2 := f2.app(t)
+	a2, run, call2, t2 := f2.app(t)
 	a2.SetMode(ModeChat)
 	a2.PollJobs()
 	run.Drain()
@@ -451,6 +451,19 @@ func TestChatHeaderStatus(t *testing.T) {
 	t2.Frame()
 	if a2.ui.panelPlugin != "cockpit" {
 		t.Errorf("点了去运行状态：%q", a2.ui.panelPlugin)
+	}
+	for _, tc := range []struct {
+		ready bool
+		label string
+	}{{false, "等待暂停"}, {true, "已暂停"}} {
+		call2.resp["run status"] = ok(fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"paused","pause_ready":%t,"summary":"初","started_at":%d},"recent":[]}`, tc.ready, at(time.Minute)))
+		call2.resp["run events"] = ok(fmt.Sprintf(`{"state":"paused","pause_ready":%t,"events":[]}`, tc.ready))
+		a2.PollJobs()
+		run.Drain()
+		t2.Frame()
+		if _, ok := t2.AccessByRole(ui.RoleButton, tc.label+"（查看运行状态）"); !ok {
+			t.Fatalf("暂停状态没显示在对话顶栏：%s，%v", tc.label, t2.Texts())
+		}
 	}
 }
 

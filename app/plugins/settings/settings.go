@@ -561,10 +561,18 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	if v.Job != nil && v.Job.Kind == "fit-window" {
 		return
 	}
+	previewManual := func() bool {
+		var preview struct {
+			Manual bool `json:"manual"`
+		}
+		r := h.Call(context.Background(), []string{"game", "preview"})
+		return r.Decode(&preview) == nil && preview.Manual
+	}
 	var check func(left int)
 	check = func(left int) {
 		h.Go(func() func() {
 			time.Sleep(closeWait)
+			manual := previewManual()
 			return func() {
 				// 下一项已经开始：不关
 				game, self := want()
@@ -579,6 +587,10 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 					} else {
 						h.Post("已跳过「跑完关游戏 / 关助手」：助手繁忙或存在待确认操作。", nil)
 					}
+					return
+				}
+				if manual {
+					h.Post("已跳过「跑完关游戏 / 关助手」：正在手动接管游戏。", nil)
 					return
 				}
 				quit := func() {
@@ -603,6 +615,8 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 						Closed bool `json:"closed"`
 					}
 					ok := r.OK && r.Decode(&d) == nil && d.Closed
+					_, self := want()
+					manual := ok && self && previewManual()
 					return func() {
 						if !ok {
 							why := "关闭游戏失败（DMM 版需以管理员权限运行助手）"
@@ -618,6 +632,10 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 						s.device, s.deviceOK, s.probedAt = "游戏已关闭（点击重连）", &off, h.Now()
 						s.devMu.Unlock()
 						h.Post("已按设置自动关闭游戏。下次启动前请先手动打开游戏。", nil)
+						if manual {
+							h.Post("已跳过「跑完关助手」：正在手动接管游戏。", nil)
+							return
+						}
 						quit()
 					}
 				})

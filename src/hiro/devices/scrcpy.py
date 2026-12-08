@@ -274,8 +274,20 @@ class ScrcpyDevice:
                 f"adb 设备 {self.serial} 状态 {state or (err or b'').decode('utf-8', 'replace').strip()}"
             )
 
+    def validate_stream_config(self) -> None:
+        """检查本机可验证的串流配置，不连接设备。"""
+        _normalize_codec(self.codec)
+        if self.virtual:
+            if not re.fullmatch(r"\d+x\d+(?:/\d+)?", self.new_display):
+                raise DeviceUnavailable(
+                    f"HIRO_SCRCPY_NEW_DISPLAY 格式应为 宽x高/DPI（如 {DEFAULT_NEW_DISPLAY}）：{self.new_display!r}"
+                )
+        elif self.display_mode != "main" and not self.display_mode.isdigit():
+            raise DeviceUnavailable(
+                f"HIRO_SCRCPY_DISPLAY 不认识：{self.display_mode!r}（可选 virtual / main / 数字 ID）"
+            )
+
     def _server_args(self, scid: str) -> list[str]:
-        codec = _normalize_codec(self.codec)
         args = [
             f"CLASSPATH={REMOTE_SERVER}",
             "app_process",
@@ -287,7 +299,7 @@ class ScrcpyDevice:
             "video=true",
             "audio=false",
             "control=true",
-            f"video_codec={codec}",
+            f"video_codec={self.codec}",
             f"video_bit_rate={self.bitrate}",
             f"max_fps={self.max_fps}",
             "send_device_meta=false",
@@ -299,21 +311,11 @@ class ScrcpyDevice:
             f"stay_awake={'true' if self.wake else 'false'}",
             "log_level=warn",
         ]
-        if self.display_mode == "virtual":
-            if not re.fullmatch(r"\d+x\d+(?:/\d+)?", self.new_display):
-                raise DeviceUnavailable(
-                    f"HIRO_SCRCPY_NEW_DISPLAY 格式应为 宽x高/DPI（如 {DEFAULT_NEW_DISPLAY}）：{self.new_display!r}"
-                )
-            args.append(f"new_display={self.new_display}")
-            args.append("display_ime_policy=hide")
-        elif self.display_mode == "main":
-            args.append("display_id=0")
-        elif self.display_mode.isdigit():
-            args.append(f"display_id={self.display_mode}")
+        if self.virtual:
+            # 串流断开释放虚拟屏时，让 Android 把任务移回主屏，不销毁任务。
+            args.extend((f"new_display={self.new_display}", "display_ime_policy=hide", "vd_destroy_content=false"))
         else:
-            raise DeviceUnavailable(
-                f"HIRO_SCRCPY_DISPLAY 不认识：{self.display_mode!r}（可选 virtual / main / 数字 ID）"
-            )
+            args.append("display_id=0" if self.display_mode == "main" else f"display_id={self.display_mode}")
         return args
 
     def wake_device(self) -> None:
@@ -333,8 +335,7 @@ class ScrcpyDevice:
     def close_app(self) -> None:
         """关闭目标应用（am force-stop），通常在关闭虚拟屏前调用。"""
         if self.serial and self.package:
-            with contextlib.suppress(DeviceUnavailable, DeviceGone):
-                self._adb("shell", "am", "force-stop", self.package, timeout=10.0)
+            self._adb("shell", "am", "force-stop", self.package, timeout=10.0)
 
     def connect(self) -> None:
         if self._client is not None or self._video_sock is not None:
@@ -365,14 +366,21 @@ class ScrcpyDevice:
                 self.close()
                 raise
             return
-        codec = _normalize_codec(self.codec)
-        self.codec = codec
+        self._connect_stream(start_app=self.auto_start_app)
+
+    def reconnect_stream(self) -> None:
+        """Hub 重建直连视频和控制通道，不启动或强停游戏。"""
+        self._close_stream()
+        self._connect_stream(start_app=False)
+
+    def _connect_stream(self, *, start_app: bool) -> None:
+        self.validate_stream_config()
         server_path = resolve_server_path(self._server_path_arg)
         self._select_device()
         scid = f"{secrets.randbits(31):08x}"
         server_args = self._server_args(scid)
         av = _import_av()
-        decoder = _create_decoder(av, _CODECS[codec][1])
+        decoder = _create_decoder(av, _CODECS[self.codec][1])
         if self.wake:
             self.wake_device()
         self._adb("push", str(server_path), REMOTE_SERVER, timeout=30.0)
@@ -404,14 +412,14 @@ class ScrcpyDevice:
                 raise err if isinstance(err, DeviceError) else DeviceUnavailable(f"scrcpy 视频流启动失败：{err}")
             if not ready:
                 raise DeviceUnavailable("scrcpy 虚拟屏视频流启动超时（未收到首个 SESSION）")
-            if self.virtual and self.auto_start_app and self.package:
+            if self.virtual and start_app and self.package:
                 if self._app_running():
                     self.close_app()
                 self._send_control(pack_start_app(self.package))
             self._wait_first_frame(timeout=15.0)
             self.screenshot()
         except Exception:
-            self.close()
+            self._close_stream()
             raise
 
     def _open_sockets(self, port: int, timeout: float = 10.0) -> tuple[socket.socket, socket.socket]:
@@ -463,11 +471,12 @@ class ScrcpyDevice:
                     _flags, width, height = struct.unpack(">III", header)
                     with self._frame_cond:
                         self._video_size = (width, height)
-                    self._session_ready.set()
                     decoder = _create_decoder(av, pyav_codec)
+                    self._session_ready.set()
                     pending_config = b""
                     continue
-                self._session_ready.set()
+                if not self.virtual:
+                    self._session_ready.set()
                 payload = _recv_exact(sock, size)
                 if pts_and_flags & _PACKET_FLAG_CONFIG:
                     pending_config += payload
@@ -600,7 +609,7 @@ class ScrcpyDevice:
     def alive(self) -> bool:
         if self._client is not None:
             return self._client.alive()
-        if self._stream_error is not None or self._video_sock is None:
+        if self._stream_error is not None or self._video_sock is None or self._latest_frame is None:
             return False
         return self._proc is None or self._proc.poll() is None
 
@@ -609,6 +618,9 @@ class ScrcpyDevice:
             client, self._client = self._client, None
             client.close()
             return
+        self._close_stream()
+
+    def _close_stream(self) -> None:
         self._stop.set()
         self._session_ready.set()
         for sock_attr in ("_control_sock", "_video_sock"):
@@ -632,6 +644,8 @@ class ScrcpyDevice:
                 with contextlib.suppress(Exception):
                     proc.kill()
                     proc.wait(timeout=2.0)
+            if proc.stdout is not None:
+                proc.stdout.close()
         if self._local_port is not None:
             port = self._local_port
             self._local_port = None

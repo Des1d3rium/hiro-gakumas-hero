@@ -22,7 +22,7 @@ def test_doctor_on_fresh_home(run_cli):
         "game_images",
     ]
     assert it["python"]["ok"] is True
-    assert it["catalog"]["ok"] is False and "hiro catalog sync" in it["catalog"]["next"]
+    assert it["catalog"]["ok"] is False and "更新资料库" in it["catalog"]["next"]
     assert it["scan"]["ok"] is False and "扫描" in it["scan"]["detail"]
     assert it["sound"]["ok"] is None  # 要用户自己确认
     assert it["secrets"]["optional"] is True
@@ -57,7 +57,7 @@ def test_doctor_reports_model_from_settings(run_cli, hiro_home):
 def test_doctor_defaults_to_deepseek_and_asks_for_the_key(run_cli, hiro_home):
     _, env = run_cli("doctor")
     m = items(env)["model"]
-    assert m["ok"] is False and "DeepSeek" in m["detail"] and "Key" in m["next"]
+    assert m["ok"] is False and "未填写 API Key" in m["detail"] and "AI 模型" in m["next"]
 
 
 def test_doctor_reports_no_model_when_chosen(run_cli, hiro_home):
@@ -66,7 +66,7 @@ def test_doctor_reports_no_model_when_chosen(run_cli, hiro_home):
     hiro_home.mkdir(parents=True, exist_ok=True)
     (hiro_home / "settings.json").write_text(json.dumps({"provider": "none"}), encoding="utf-8")
     _, env = run_cli("doctor")
-    assert "不用模型" in items(env)["model"]["detail"]
+    assert "未启用模型" in items(env)["model"]["detail"]
 
 
 def test_doctor_ocr_item_follows_hiro_ocr_and_platform(monkeypatch, tmp_path):
@@ -86,10 +86,10 @@ def test_doctor_ocr_item_follows_hiro_ocr_and_platform(monkeypatch, tmp_path):
     monkeypatch.setattr(cmd_doctor.sys, "platform", "win32")
     it = cmd_doctor._ocr()
     assert it["ok"] is False and it["optional"] is True
-    assert it["detail"].startswith("RapidOCR（SIMD 没装好：缺少") and "重装运行环境" in it["next"]
+    assert it["detail"].startswith("RapidOCR（备用模式，SIMD 未就绪：缺少") and "重装运行环境" in it["next"]
     monkeypatch.setattr(simd_deps, "unusable_reason", lambda deps: None)
     it = cmd_doctor._ocr()
-    assert it["ok"] is True and it["detail"].startswith("SIMD PaddleOCR")
+    assert it["ok"] is True and it["detail"] == "SIMD OCR（PP-OCRv6 · Vulkan 加速）"
 
 
 def test_doctor_simd_missing_is_optional_and_never_blocks_ready(run_cli, monkeypatch, tmp_path):
@@ -156,7 +156,7 @@ def test_scrcpy_probe_without_session_only_reads_adb_screenshot(monkeypatch):
     calls = []
     monkeypatch.setattr(scrcpy, "resolve_server_path", lambda: calls.append("server"))
     monkeypatch.setattr(scrcpy, "_import_av", lambda: calls.append("av"))
-    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda: calls.append("session"))
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **_: calls.append("session"))
     _, png = cv2.imencode(".png", np.zeros((20, 10, 3), dtype=np.uint8))
     replies = {
         ("devices",): b"List of devices attached\nUSB\tdevice\n",
@@ -177,7 +177,14 @@ def test_scrcpy_probe_without_session_only_reads_adb_screenshot(monkeypatch):
     monkeypatch.setattr(scrcpy_session, "_spawn_hub", no_spawn)
     result = cmd_doctor._platform(True)
     assert result["ok"] is True and "10×20" in result["detail"]
+    assert "手机已连接，尚未验证游戏实时画面" in result["detail"]
     assert calls == ["server", "av", "session", *replies]
+
+    calls.clear()
+    monkeypatch.setenv("HIRO_SCRCPY_CODEC", "vp9")
+    invalid = cmd_doctor._platform(True)
+    assert invalid["ok"] is False and "vp9" in invalid["detail"]
+    assert calls == []
 
 
 def test_scrcpy_probe_active_session_leaves_unpinned_hub_running(monkeypatch, tmp_path):
@@ -204,6 +211,7 @@ def test_scrcpy_probe_active_session_leaves_unpinned_hub_running(monkeypatch, tm
     try:
         result = cmd_doctor._platform(True)
         assert result["ok"] is True and "10×20" in result["detail"]
+        assert "已连接实时预览" in result["detail"]
         assert ops == ["shot"] and not hub._done.is_set()
     finally:
         hub.shutdown(close_app=False)
@@ -221,10 +229,10 @@ def test_doctor_ocr_item_on_mac_follows_engine_auto_rule(monkeypatch, tmp_path):
     monkeypatch.setattr(cmd_doctor, "_vision_installed", lambda: True)
     it = cmd_doctor._ocr()
     assert it["ok"] is True and it["optional"] is True
-    assert it["detail"].startswith("Apple Vision") and "SIMD 没装好" in it["detail"]
+    assert it["detail"].startswith("Apple Vision") and "SIMD 未就绪" in it["detail"]
     monkeypatch.setattr(simd_deps, "unusable_reason", lambda deps: None)
     it = cmd_doctor._ocr()
-    assert it["ok"] is True and it["detail"].startswith("SIMD PaddleOCR")
+    assert it["ok"] is True and it["detail"] == "SIMD OCR（PP-OCRv6 · Metal 加速）"
     monkeypatch.setattr(simd_deps, "unusable_reason", lambda deps: "缺少 .NET 10 Runtime")
     monkeypatch.setattr(cmd_doctor, "_vision_installed", lambda: False)
     assert cmd_doctor._ocr()["detail"].startswith("RapidOCR")

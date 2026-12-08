@@ -113,7 +113,7 @@ func (a *App) panelLiveStrip(c *ui.Context) {
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand)
 			ui.Text(c, title).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
 			ui.Spacer(c)
-			ui.Text(c, labels.State(v.State)).FontSize(kit.FNote).TextColor(kit.Ink3)
+			ui.Text(c, labels.State(v.DisplayState())).FontSize(kit.FNote).TextColor(kit.Ink3)
 		}).Clicked() {
 			a.OpenPanel("cockpit", "job:"+a.live)
 		}

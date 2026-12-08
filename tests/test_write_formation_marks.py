@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+from hiro.tool_device import open_tool_device
+
 import pytest
 
 pytestmark = [pytest.mark.synthetic, pytest.mark.play_free]
@@ -33,7 +35,7 @@ def setup(tmp_path, monkeypatch):
     per.write_text(json.dumps(plan), encoding="utf-8")
     monkeypatch.setenv("HIRO_FORMATION_PLAN", str(cur))
     monkeypatch.setattr(
-        td, "open_tool_device", lambda: type("D", (), {"screenshot": None, "tap": None, "swipe": None})()
+        td, "open_tool_device", lambda **_kw: type("D", (), {"screenshot": None, "tap": None, "swipe": None})()
     )
     result = {}
     monkeypatch.setattr(fm, "run", lambda *a, **k: result["out"])
@@ -119,3 +121,87 @@ def test_write_formation_does_not_mark_if_plan_changed_mid_run(setup, monkeypatc
     assert _run(["--mode", "hajime"], monkeypatch) == 0
     assert "written" not in json.loads(cur.read_text(encoding="utf-8"))
     assert "写编成期间方案已更新" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("takeover", [False, True])
+def test_startup_writer_waits_before_its_next_device_input(setup, monkeypatch, takeover):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import hiro.produce.formation_menu as fm
+    import hiro.tool_device as td
+    from hiro.cli.jobs import KINDS, Job
+    from hiro.cli.service import Manager
+    from hiro.loop import pause_flag
+    from hiro.runtime import guard
+    from hiro.runtime.frame import Frame
+
+    import numpy as np
+
+    mgr = Manager(setup[0].parent)
+    job = mgr.current = Job(mgr.home, KINDS["hajime"], {})
+    mgr.jobs[job.id] = job
+    flag = job.flag
+    ready = flag.with_suffix(".flag.ready")
+    for key, value in (("FLAG", flag), ("ENABLED", True), ("POLL", 0.01), ("_state", {"since": None, "total": 0.0})):
+        monkeypatch.setattr(pause_flag, key, value)
+    first_tap, finish_first_tap, checkpoint = (threading.Event() for _ in range(3))
+    touch = type(flag).touch
+    calls = []
+
+    def signal_ready(path, *a, **kw):
+        touch(path, *a, **kw)
+        if path == ready:
+            checkpoint.set()
+
+    class DMM:
+        name = "dmm"
+
+        def connect(self):
+            pass
+
+        def screenshot(self):
+            return np.zeros((4, 4, 3), dtype=np.uint8)
+
+        def tap(self, x, y):
+            calls.append(("tap", x, y))
+            first_tap.set()
+            assert finish_first_tap.wait(3)
+
+        def type_text(self, text):
+            calls.append(("type_text", text))
+
+        def swipe(self, *args, **kw):
+            calls.append(("swipe",))
+
+    def run(dev, *_a, **_kw):
+        dev.click(2, 2)
+        dev.type_text("Hiro")
+        dev.swipe(1, 1, 2, 2)
+        return {"support": []}
+
+    monkeypatch.setattr(type(flag), "touch", signal_ready)
+    monkeypatch.setattr(td, "open_tool_device", open_tool_device)
+    monkeypatch.setattr(td, "open_device", lambda _: DMM())
+    monkeypatch.setattr(Frame, "has_dialog", False)
+    monkeypatch.setattr(guard, "word_at", lambda *_: None)
+    monkeypatch.setattr(fm, "run", run)
+    action = "takeover" if takeover else "pause"
+    with ThreadPoolExecutor(1) as worker:
+        result = worker.submit(_run, ["--mode", "hajime", "--what", "support"], monkeypatch)
+        try:
+            assert first_tap.wait(3)
+            requested = mgr.control(action, job.id)["data"]["job"]
+            assert not requested["pause_ready"]
+            assert not mgr.status()["current"]["pause_ready"]
+            assert calls == [("tap", 2, 2)]
+            finish_first_tap.set()
+            assert checkpoint.wait(3)
+            assert mgr.events(job.id, 0)["data"]["pause_ready"]
+            assert calls == [("tap", 2, 2)]
+        finally:
+            finish_first_tap.set()
+            mgr.control("resume", job.id)
+        assert result.result(timeout=3) == (3 if takeover else 0)
+    assert not ready.exists() and not job.pause_ready()
+    assert calls == ([("tap", 2, 2)] if takeover else [("tap", 2, 2), ("type_text", "Hiro"), ("swipe",)])

@@ -48,8 +48,9 @@ type statusData struct {
 }
 
 type eventsData struct {
-	State  string            `json:"state"`
-	Events []plugin.JobEvent `json:"events"`
+	PauseReady *bool             `json:"pause_ready"`
+	State      string            `json:"state"`
+	Events     []plugin.JobEvent `json:"events"`
 }
 
 // PollJobs 读一轮任务状态（后台读，回界面线程改）。上一轮没回来时不重叠。
@@ -103,8 +104,10 @@ func (a *App) PollJobs() {
 				a.recent, a.recentOK = sortedRecent(st.Recent), true
 			}
 			before := map[string]string{}
+			beforeDisplay := map[string]string{}
 			for id, v := range a.jobs {
 				before[id] = v.State
+				beforeDisplay[id] = v.DisplayState()
 			}
 			// run status 读失败时不动在跑的任务和任务表（#262 审查：原来清空 a.live，在跑的首页闪回「空闲」、亮出「开始」）
 			var jobs []plugin.Job
@@ -147,13 +150,18 @@ func (a *App) PollJobs() {
 				if ev.State != "" {
 					v.State = ev.State
 				}
+				if ev.PauseReady != nil && v.Job != nil {
+					v.Job.PauseReady = *ev.PauseReady
+				}
 				if ev.State != "" && !plugin.LiveStates[ev.State] {
 					v.Final = true
 				}
 			}
 			busy := a.live != ""
 			for id, v := range a.jobs {
-				a.notify(id, before[id], v)
+				if beforeDisplay[id] != v.DisplayState() {
+					a.notify(id, before[id], v)
+				}
 				a.jobEnded(id, before[id], v)
 				if !v.Final {
 					busy = true
@@ -166,7 +174,7 @@ func (a *App) PollJobs() {
 
 // notify 在任务从「活着」变成要用户管的状态（接手、出错、结束、中断）时，在对话里冒一条消息（每局每种状态一次）。
 func (a *App) notify(id, before string, v *plugin.JobView) {
-	if !a.wasLive(id, before) || before == v.State || v.State == "running" || v.State == "stopping" {
+	if !a.wasLive(id, before) || v.DisplayState() == "pausing" || v.State == "running" || v.State == "stopping" {
 		return
 	}
 	if a.notified == nil {
@@ -505,7 +513,7 @@ func (a *App) pinned(c *ui.Context) {
 			if v.Job != nil {
 				kind = v.Job.Kind
 			}
-			ui.Text(c, labels.StateOf(kind, v.State)).FontSize(kit.FNote).TextColor(kit.Ink3)
+			ui.Text(c, labels.StateOf(kind, v.DisplayState())).FontSize(kit.FNote).TextColor(kit.Ink3)
 		}).Clicked() {
 			a.OpenPanel("cockpit", "job:"+a.live)
 		}

@@ -160,7 +160,7 @@ func (a *App) homeModel() *HomeModel {
 // homeLive 是在跑的那局：最近一步写成「第 N 步 · 页面」+ 那一步的理由；最新的画面当主角。
 func (a *App) homeLive(now time.Time) *HomeLive {
 	v := a.Job(a.live)
-	l := &HomeLive{Progress: -1, State: v.State, Open: func() { a.OpenPanel("cockpit", "job:"+a.live) }}
+	l := &HomeLive{Progress: -1, State: v.DisplayState(), Open: func() { a.OpenPanel("cockpit", "job:"+a.live) }}
 	if v.Job != nil {
 		l.Title, l.Elapsed = jobTitle(*v.Job), homeElapsed(now, v.Job.StartedAt)
 	} else {

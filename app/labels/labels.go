@@ -10,6 +10,7 @@ import (
 
 var states = map[string]string{
 	"running":  "运行中",
+	"pausing":  "等待暂停",
 	"paused":   "已暂停",
 	"takeover": "接管中",
 	"stopping": "停止中",

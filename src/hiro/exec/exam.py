@@ -1707,6 +1707,7 @@ def run_exam(
     # 2026-11-25 插件架构：strategy.json 可按模式换出招插件、配数据来源（没配时下面两行什么都不改）
     from hiro import plugins as _plugins
     from hiro import strategy as _strategy
+    from hiro.runtime.loop import TakeoverInterrupted
 
     st = getattr(session, "state", None)
     produce = (st.produce if st is not None else None) or {}
@@ -2068,6 +2069,16 @@ def run_exam(
             t_cycle = t_done
             animating = animating or changed
         result_info = {"exam": exam, "turns": memory.turn, "history": memory.history}
+    except TakeoverInterrupted:
+        # 保留已执行动作的历史；复制效果、P 道具次数等可能已被玩家用掉，交给新画面确认。
+        memory.plan.clear()
+        memory.expected_hand = None
+        memory.blocked.clear()
+        memory.repeat_pending, memory.repeat_target = False, None
+        memory.actions_left = 1
+        memory.item_charges_left = None
+        memory.resync_turn = True
+        raise
     finally:
         rec.log("exam_brain_end", exam=exam, turns=memory.turn, history=memory.history)
         if last_state is not None:  # 本战 R1：剩下的饮料和三属性倍率记进 finals_context，轮间 / R2 决策用（只记 r1）
@@ -2081,7 +2092,6 @@ def run_exam(
         source.end(result_info or None)
         advisor.on_round_end(result_info or None)
         if session is not None:
-            save_exam_memory(
-                session.trace.dir, memory, finished=bool(result_info)
-            )  # 卡住退出、交回主循环（HandBack / 执行层看门狗打断）的不算打完：主循环再进考试时读回记忆
+            # 接管、卡住或交回主循环都不算打完；下次认出同场考试仍可读回记忆。
+            save_exam_memory(session.trace.dir, memory, finished=bool(result_info))
     return memory

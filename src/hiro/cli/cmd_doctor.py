@@ -50,7 +50,7 @@ def _python() -> dict:
     return _item("python", "Python 环境", True, f"Python {v.major}.{v.minor}.{v.micro}，依赖齐全")
 
 
-def _scrcpy_probe() -> tuple[int, int]:
+def _scrcpy_probe() -> tuple[int, int, bool]:
     from hiro.devices.base import DeviceUnavailable
     from hiro.devices.scrcpy import ScrcpyDevice, _import_av, resolve_server_path
     from hiro.devices.scrcpy_session import ScrcpySessionClient, find_active_session
@@ -58,24 +58,27 @@ def _scrcpy_probe() -> tuple[int, int]:
     import cv2
     import numpy as np
 
+    device = ScrcpyDevice()
+    device.validate_stream_config()
     resolve_server_path()
     _import_av()
-    if found := find_active_session():
+    if found := find_active_session(
+        display_mode=device.display_mode, new_display=device.new_display, codec=device.codec, package=device.package
+    ):
         # 诊断连接不计入会话生命周期，断开时不会触发最后一个客户端的清理。
         client = ScrcpySessionClient(*found, attach=False)
         try:
             h, w, _ = client.shot()
-            return h, w
+            return h, w, True
         finally:
             client.close()
 
-    device = ScrcpyDevice()
     device._select_device()
     png = device._adb("exec-out", "screencap", "-p")
     img = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise DeviceUnavailable("无法解码 ADB 截图")
-    return img.shape[0], img.shape[1]
+    return img.shape[0], img.shape[1], False
 
 
 def _platform(probe: bool) -> dict:
@@ -107,7 +110,9 @@ def _platform(probe: bool) -> dict:
         )
     try:
         if dev == "scrcpy":
-            h, w = _scrcpy_probe()
+            h, w, streaming = _scrcpy_probe()
+            detail = "已连接实时预览" if streaming else "手机已连接，尚未验证游戏实时画面"
+            return _item("platform", "游戏平台", True, f"{label}{suffix}：{detail}（{w}×{h}）")
         else:
             from hiro.devices import open_device
 
