@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime import tower_play as tp
-from hiro.runtime.loop import DONE, STAY
+from hiro.runtime.loop import DONE
 from hiro.runtime.tower import TowerRun
 from hiro.vision import tower
 
@@ -63,7 +63,7 @@ def test_list_scrolls_then_taps(tmp_path, monkeypatch):
     first = NS(
         fields={"idols": [{"name": "花海咲季", "center": [134, 874]}, {"name": "月村手毬", "center": [358, 874]}]}
     )
-    assert p.on_list(rt, None, first) is STAY and swipes == [tp.LIST_SWIPE] and taps == []
+    assert p.on_list(rt, None, first) is DONE and swipes == [tp.LIST_SWIPE] and taps == []
     assert holds and all(h > 0 for h in holds)  # 拖到终点停一下再松手，列表不带惯性（CodeRabbit #320）
     later = NS(fields={"idols": [{"name": "篠澤広", "center": [358, 700]}]})
     assert p.on_list(rt, None, later) is DONE and taps == [(358, 700)]
@@ -86,7 +86,7 @@ def test_list_gives_up_after_max_scrolls(tmp_path, monkeypatch):
     page = NS(fields={"idols": [{"name": "花海咲季", "center": [134, 874]}]})
     calls = tp.LIST_SCROLL_MAX + tp.LIST_REWIND_SWIPES + tp.LIST_SCROLL_MAX
     for _ in range(calls):
-        assert p.on_list(rt, None, page) is STAY
+        assert p.on_list(rt, None, page) is DONE  # 每次滑动都算一次操作（不按「没有操作」计时）
     with pytest.raises(ResumeBlocked, match="回到顶又找了一遍"):
         p.on_list(rt, None, page)
     assert swipes.count(tp.LIST_SWIPE_UP) == tp.LIST_REWIND_SWIPES
@@ -101,7 +101,7 @@ def test_list_rewinds_to_top_then_finds(tmp_path, monkeypatch):
     rt = _rt(swipes, taps)
     past = NS(fields={"idols": [{"name": "雨夜燕", "center": [134, 700]}, {"name": "篠澤広", "center": [584, 1100]}]})
     for _ in range(tp.LIST_SCROLL_MAX + tp.LIST_REWIND_SWIPES):
-        assert p.on_list(rt, None, past) is STAY
+        assert p.on_list(rt, None, past) is DONE
     assert swipes == [tp.LIST_SWIPE] * tp.LIST_SCROLL_MAX + [tp.LIST_SWIPE_UP] * tp.LIST_REWIND_SWIPES
     top = NS(fields={"idols": [{"name": "十王星南", "center": [358, 760]}]})
     assert p.on_list(rt, None, top) is DONE and taps == [(358, 760)]
@@ -123,5 +123,27 @@ def test_real_scrolled_past_frame_rewinds_instead_of_failing(tmp_path, monkeypat
     swipes = []
     rt = _rt(swipes)
     for _ in range(tp.LIST_SCROLL_MAX + 1):
-        assert p.on_list(rt, None, hit) is STAY
+        assert p.on_list(rt, None, hit) is DONE
     assert swipes[-1] == tp.LIST_SWIPE_UP
+
+
+def test_list_state_reset_after_found_and_on_resume(tmp_path, monkeypatch):
+    """找到以后再进列表（打完几层回来）、日切换后重进列表：都能完整地再滑满 + 回到顶一遍（#495 review）。"""
+    p = _play(tmp_path, monkeypatch)
+    swipes = []
+    rt = _rt(swipes, [])
+    miss = NS(fields={"idols": [{"name": "花海咲季", "center": [134, 874]}]})
+    for _ in range(tp.LIST_SCROLL_MAX + 2):  # 滑满 + 开始回到顶
+        p.on_list(rt, None, miss)
+    assert p._list_rewound
+    p._list_reset()  # resume() 里调的就是它
+    swipes.clear()
+    for _ in range(tp.LIST_SCROLL_MAX + tp.LIST_REWIND_SWIPES + tp.LIST_SCROLL_MAX):
+        assert p.on_list(rt, None, miss) is DONE
+    assert (
+        swipes.count(tp.LIST_SWIPE) == 2 * tp.LIST_SCROLL_MAX
+        and swipes.count(tp.LIST_SWIPE_UP) == tp.LIST_REWIND_SWIPES
+    )
+    found = NS(fields={"idols": [{"name": "篠澤広", "center": [358, 700]}]})
+    assert p.on_list(rt, None, found) is DONE
+    assert (p._list_scrolls, p._list_rewinding, p._list_rewound) == (0, 0, False)

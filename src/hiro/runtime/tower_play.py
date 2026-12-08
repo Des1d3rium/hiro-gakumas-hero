@@ -307,29 +307,33 @@ class TowerPlay:
                     LIST_REWIND_SWIPES - rewinding + 1,
                 )
                 rt.device.swipe(*LIST_SWIPE_UP, hold=LIST_HOLD_S)
-                return STAY
+                return DONE
             if n < LIST_SCROLL_MAX:
                 self._list_scrolls = n + 1
                 logger.info("偶像之路：列表这一屏没有「%s」，往下滑（第 %d 次）", self.idol_name, n + 1)
                 rt.device.swipe(
                     *LIST_SWIPE, hold=LIST_HOLD_S
                 )  # 拖到终点停一下再松手：不带惯性，下一拍截到的是停稳的列表
-                return STAY
+                # 滑动算一次操作（同 on_layers）：返回 STAY 会按「没有操作」计时，往下滑满 + 回到顶 + 再滑一遍要 10 拍，
+                # 一拍 3–6 秒（Windows CPU 跑 OCR）会撞上 60 秒没操作停机（#495 review）
+                return DONE
             if not getattr(self, "_list_rewound", False):
                 self._list_rewound = True
                 self._list_scrolls = 0
                 self._list_rewinding = LIST_REWIND_SWIPES - 1
                 logger.info("偶像之路：往下滑了 %d 次没找到「%s」，回到列表顶从头再找一遍", n, self.idol_name)
                 rt.device.swipe(*LIST_SWIPE_UP, hold=LIST_HOLD_S)
-                return STAY
+                return DONE
             raise ResumeBlocked(
                 f"偶像之路列表里没找到「{self.idol_name}」（往下滑了 {n} 次，回到顶又找了一遍，最后读到 {[i.get('name') for i in idols]}）"
             )
-        self._list_scrolls = 0
-        self._list_rewinding = 0
-        self._list_rewound = False
+        self._list_reset()
         rt.device.tap(*idol["center"])
         return DONE
+
+    def _list_reset(self) -> None:
+        """路线列表找偶像的状态从头来：找到以后、日切换后重进列表（列表回到顶）都清掉（#495 review）。"""
+        self._list_scrolls, self._list_rewinding, self._list_rewound = 0, 0, False
 
     def _just_acted(self, rt, page: str) -> bool:
         return self._acted is not None and self._acted[0] == page and _now(rt) - self._acted[1] < ACT_WAIT_S
@@ -883,6 +887,7 @@ def play_segment(rt, session, tp, *, start=None) -> None:
     def resume():
         # 日切换打断的那一场作废：结果页、再挑戦确认框、刚点过的页面、抽牌记录都从头来
         tp.result_handled, tp._acted, tp._partial_since, tp.exam_draws = False, None, None, None
+        tp._list_reset()  # 路线列表找偶像也从头来：回首页再进来，列表在顶上（#495 review）
         tp._nav_reset()  # 选层搜索从头来：回首页再进来，层选择页的位置变了，之前看过的层也要按新的一天重看（CodeRabbit #96）
         today = tower_cache.game_day()
         if today != day[0]:

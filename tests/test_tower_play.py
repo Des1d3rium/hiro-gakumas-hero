@@ -487,6 +487,7 @@ def test_date_change_mid_tower_recovers_and_keeps_going(monkeypatch):
     tp = SimpleNamespace(finished=False, run=run, result_handled=False, _acted=None, _partial_since=None, exam_draws=None,
                          done_layers=2, nav={"seen": {}, "start": None})  # fmt: skip
     tp._nav_reset = lambda: setattr(tp, "nav", {"seen": {}, "start": None})
+    tp._list_reset = lambda: None
     seen = []
 
     def go(until):
@@ -523,6 +524,7 @@ def test_no_date_change_keeps_daily_counts(monkeypatch):
         finished=False, run=run, result_handled=False, _acted=None, _partial_since=None, exam_draws=None
     )
     tp._nav_reset = lambda: None
+    tp._list_reset = lambda: None
 
     def go(until):
         tp.finished = True
