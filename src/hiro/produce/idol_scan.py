@@ -81,6 +81,59 @@ def read_header(boxes) -> dict | None:
     }
 
 
+# 卡片行露出来至少这么高才点：能点到的行顶范围要不窄于原来固定 4 个高度（620–940）的（复核 12-09）
+TAP_MIN_VISIBLE = 12
+ROW_FG_MIN, ROW_GAP_MIN = (
+    0.10,
+    8,
+)  # 分行：每条横线「不是背景」占比 ≥ 这个算有卡；空白带至少这么高才算行缝（实机行缝约 26）
+
+
+def tap_points(img) -> list[tuple[int, int]]:
+    """这一屏要点的位置：按像素找出露出来的卡片行（行高约 193、行缝约 26），每行在露出部分的中间点一次，空格（白底）不点。
+    12-09 探索（Mac 2ebf）：原来每屏固定 4 个高度 × 4 列 = 16 下，240 下只认出 74 张，69% 点在已读的卡或卡缝上。
+    每次滑动挪约 300 像素、可见区约 370 像素，每一行总有一屏露出 ≥ 70 像素，不会漏。不是图片（离线假截图）时照旧固定 16 下。"""
+    if img is None or not hasattr(img, "shape"):
+        return [(x, y) for y in ROW_Y for x in COL_X]
+    import cv2  # pyright: ignore[reportMissingImports]
+    import numpy as np
+
+    if img.shape[:2] != (1280, 720):
+        img = cv2.resize(img, (720, 1280))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    fg = (hsv[:, :, 1] >= 30) | (hsv[:, :, 2] <= 180)
+    cols = np.array([fg[:, cx - 40 : cx + 40].mean(1) for cx in COL_X])  # 每列中间 80 像素
+    filled = cols.max(axis=0) >= ROW_FG_MIN
+    bands, start, gap = [], None, 0
+    for y in range(GRID_TOP - 40, GRID_BOTTOM + 40):
+        if filled[y]:
+            if start is None:
+                start = y
+            gap = 0
+        elif start is not None:
+            gap += 1
+            if gap >= ROW_GAP_MIN:
+                bands.append((start, y - gap + 1))
+                start, gap = None, 0
+    if start is not None:
+        bands.append((start, GRID_BOTTOM + 40))
+    out = []
+    for top, bottom in bands:
+        y1, y2 = max(top, GRID_TOP + 5), min(bottom, GRID_BOTTOM - 5)
+        if y2 - y1 < TAP_MIN_VISIBLE:
+            continue
+        y = (y1 + y2) // 2
+        out += [(x, y) for i, x in enumerate(COL_X) if cols[i, y1:y2].mean() >= ROW_FG_MIN]
+    return out or [
+        (x, y) for y in ROW_Y for x in COL_X
+    ]  # 一行都没认出（不像一览页）：照旧固定 16 下（点前 on_list 会核）
+
+
+def _needs_retap(head: dict | None, prev_key) -> bool:
+    """这一下没读成：卡头读不出，或和上一下（同一屏另一个位置 = 另一张卡）读到同一张——卡头还没换过来。"""
+    return head is None or card_key(head) == prev_key
+
+
 SWIPE_RETRIES = 2  # 滑了列表没动时再滑几次
 MOVE_DIFF = 3.0  # 网格灰度平均差到这个数算动了
 
@@ -170,26 +223,32 @@ def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS
 
     for _ in range(max_screens):
         new = 0
-        for y in ROW_Y:
-            for x in COL_X:
+        prev_key = None
+        for x, y in tap_points(shoot()):
+            check()
+            tap(x, y)
+            sleep(0.8)
+            head = read_header(ocr(shoot()))
+            if _needs_retap(head, prev_key):  # 每张卡大多只点一次：这一下没读成就原位补点一次（复核 12-09）
                 check()
                 tap(x, y)
                 sleep(0.8)
-                head = read_header(ocr(shoot()))
-                if head is None:
-                    continue
-                if card_key(head) not in seen:
-                    seen[card_key(head)] = head
-                    new += 1
-                    logger.info(
-                        "偶像卡 %d：【%s】%s %s %s %s",
-                        len(seen),
-                        head["title"],
-                        head["character"],
-                        rarity_for_log(head),
-                        head["plan"],
-                        head["effect"],
-                    )
+                head = read_header(ocr(shoot())) or head
+            prev_key = card_key(head) if head else None
+            if head is None:
+                continue
+            if card_key(head) not in seen:
+                seen[card_key(head)] = head
+                new += 1
+                logger.info(
+                    "偶像卡 %d：【%s】%s %s %s %s",
+                    len(seen),
+                    head["title"],
+                    head["character"],
+                    rarity_for_log(head),
+                    head["plan"],
+                    head["effect"],
+                )
         # 这一屏最后一下点完可能已经离开一览（读不到卡头就 continue）：先核，不然会把「没新卡」算进到底、点 BACK、报完整（CodeRabbit #367）
         check()
         idle = idle + 1 if new == 0 else 0
@@ -254,14 +313,33 @@ def _scan_batched(shoot, tap, swipe, ocr, sleep, max_screens, on_list):
     with ScanQueue() as q:
         queue = q
         for n in range(max_screens):
-            for y in ROW_Y:
-                for x in COL_X:
+            screen = []
+            for x, y in tap_points(shoot()):  # 每下点击前照旧 check()；取点只截一帧
+                check()
+                tap(x, y)
+                sleep(0.8)
+                img = check()
+                fut = queue.submit(lambda im: read_header(ocr(im)), img)
+                futures.append(fut)
+                screen.append((x, y, fut))
+                collect()
+            # 滑走前等这一屏读完：没读成的那几下原位补点一次（复核 12-09：每张卡大多只点一次，读失败就漏、还报完整）。
+            # 先按点击顺序收完这一屏的读数，补点读到的新卡排在后面
+            for _, _, fut in screen:
+                fut.result()
+            collect()
+            prev_key = None
+            for x, y, fut in screen:
+                got = fut.result()
+                if _needs_retap(got, prev_key):
                     check()
                     tap(x, y)
                     sleep(0.8)
-                    img = check()
-                    futures.append(queue.submit(lambda im: read_header(ocr(im)), img))
-                    collect()
+                    again = read_header(ocr(check()))
+                    if again and card_key(again) not in seen:
+                        seen[card_key(again)] = again
+                    got = again or got
+                prev_key = card_key(got) if got else None
             logger.info("偶像卡：第 %d 屏采集完成（已认出 %d 张）", n + 1, len(seen))
             before = _grid(check())
             for _ in range(SWIPE_RETRIES + 1):
