@@ -487,3 +487,41 @@ def test_open_retaps_when_bonus_area_was_animating_at_first_tap(_calib):
     out = sp.probe(s.exam, exam="qualify-2", shoot=shoot, click=s.click, ocr_boxes=s.ocr,
                    is_exam=lambda im: im is s.exam or im is flash, clock=s.clock, sleep=s.sleep)  # fmt: skip
     assert out["opened"] and out["open_taps"] == 2 and out["open_reason"] == "confirmed"
+
+
+# ---------------------------------------------------------------- 倍率格前面的属性图标被 OCR 读成数字（rc.3 A1 本战两轮，协调 12-08）
+def _texts(*items):
+    from types import SimpleNamespace as NS
+
+    return [NS(text=t, rect=NS(center=NS(x=x, y=y))) for t, x, y in items]
+
+
+@pytest.mark.parametrize(("vo_text", "da_text", "vi_text", "want"), [
+    # Windows SIMD 实读：Vo 格的麦克风图标读成「8」粘在数字前（82894% → 828940‰，被比例校验整项丢掉，permil 只剩 Da / Vi）
+    ("82894%", "3366%", "2448%", {"Vo": 28940, "Da": 33660, "Vi": 24480}),  # r1，面板写 2894% / 3366% / 2448%
+    ("82298%", "2673%", "1944%", {"Vo": 22980, "Da": 26730, "Vi": 19440}),  # r2，面板写 2298% / 2673% / 1944%
+    # 初 / N.I.A 的三位数倍率被图标粘成四位：比例校验丢掉后，去掉第一位能和另外两项对上就用
+    ("8644%", "680%", "428%", {"Vo": 6440, "Da": 6800, "Vi": 4280}),
+])  # fmt: skip
+def test_permil_icon_read_as_leading_digit(vo_text, da_text, vi_text, want):
+    from hiro.vision.schedule import read_schedule_panel
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    tx = _texts(("現在1ターン目", 130, 150), ("1位でラウンド2突破", 160, 185), ("ボーカル", 150, 70), ("12894%", 155, 100),
+                (vo_text, 180, 248), (da_text, 375, 248), (vi_text, 570, 248), ("現在のターン", 120, 356))  # fmt: skip
+    assert read_schedule_panel(img, texts=tx)["permil"] == want
+
+
+@pytest.mark.parametrize(("name", "want"), [
+    ("exam-schedule-panel-hif-r1-dmm-20261208.jpg", {"Vo": 28940, "Da": 33660, "Vi": 24480}),
+    ("exam-schedule-panel-hif-r2-dmm-20261208.jpg", {"Vo": 22980, "Da": 26730, "Vi": 19440}),
+])  # fmt: skip
+def test_hif_finals_panel_real_frames(name, want):
+    """H.I.F 本战两轮的面板实拍帧（rc.3 A1，Windows DMM，job 20261208-170621-f51f）：三项倍率都要读到
+    （rapidocr 读成「3366」「2298“」「2673:」，SIMD 读成「82894%」，见上一个用例）。"""
+    from hiro.vision.schedule import read_schedule_panel
+
+    p = Path(__file__).parent / "fixtures" / "pages" / name
+    if not p.exists():
+        pytest.skip(f"需要实机截图 pages/{name}")
+    assert read_schedule_panel(cv2.imread(str(p)))["permil"] == want
