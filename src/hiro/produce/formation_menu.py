@@ -369,6 +369,25 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
 # ---------------------------------------------------------------- 导航
 BACK_TRIES = 4  # 从别的画面退回首页 / 编成页最多点几次
 BACK_WORDS = ("閉じる", "キャンセル", "戻る")  # 只点这些不改东西的按钮（按这个顺序找）
+HOME_ICON = (85, 1211)  # 本战「開始確認」页左下角 ⌂（Common.ButtonHome 在实机帧上的中心）
+START_CONFIRM_TRIES = 4  # 从本战开始确认页回首页（⌂ / ホーム移動確認 OK）最多点几次，另计、不占 BACK_TRIES
+
+
+def _home_move_ok(texts) -> tuple[int, int] | None:
+    """「ホーム移動確認」框（本战开始确认页点 ⌂ 后弹出）的 OK；读不到 OK 时点固定位置。不是这个框返回 None。
+    OK 的找法同 runtime.finish（框里带「OK」、在下半屏）。"""
+    from hiro.loop.resume_rules import HOME_MOVE_OK, is_home_move_confirm
+
+    if not is_home_move_confirm([t for t, _ in texts]):
+        return None
+    ok = next((b for t, b in texts if "OK" in t.upper() and _center(b)[1] > 1000), None)
+    return _center(ok) if ok is not None else HOME_MOVE_OK
+
+
+def _is_finals_start(texts) -> bool:
+    """N282（12-08 DMM 3c27）：H.I.F 选拔打完游戏停在本战「開始確認」页，左下 ⌂ 是图标、OCR 读不到「ホーム」，原来退不回来。
+    按页头「開始確認」+「選択中の選抜試験メモリー」认（按钮「H.I.F本戦へ」橙底白字常读不出，不靠它）。"""
+    return _find(texts, "開始確認", y_max=120) is not None and _find(texts, "選抜試験メモリー") is not None
 
 
 def _back_button(texts):
@@ -435,20 +454,40 @@ class Menu:
 
         # 上一个任务刚点了回主页、画面还在过场时只看一眼就停（11-25 DMM：扫完偶像卡紧接着写编成）：先等几秒
         img, texts, m = self.look()
-        for _ in range(BACK_TRIES):
+        backs = start_taps = 0
+        while backs < BACK_TRIES and start_taps < START_CONFIRM_TRIES:
             if m is not None:
                 return m
             if (_find(texts, "ホーム", y_min=1050) and _find(texts, "コンテスト", y_min=1050)) or _find(
                 texts, "プロデュース編成"
             ) is not None:
                 break
-            # G0b（11-26）：停在选择列表、弹窗这类画面时，先点不改东西的按钮退回来，不让玩家自己去点；永远不点「決定」
+            # N282：本战开始确认页点了 ⌂ 弹「ホーム移動確認」→ OK（只是回首页，本战之后仍可从「プロデュース > 本戦」开）。
+            # 先认它：框里也有「閉じる」，交给下面的 _back_button 会关掉框、回到開始確認页打转。不占 BACK_TRIES，点完多等一会儿（DMM 回首页慢）
+            if (ok := _home_move_ok(texts)) is not None:
+                logger.info("编成菜单：ホーム移動確認，点 OK %s 回首页", ok)
+                self.dev.click(*ok)
+                start_taps += 1
+                self.dev.sleep(WAIT_GAP * 4)
+                img, texts, m = self.look()
+                continue
+            # G0b（11-26）：停在选择列表、弹窗这类画面时，先点不改东西的按钮退回来，不让玩家自己去点；永远不点「決定」。
+            # 排在开始确认页前面：开始确认页上叠着「詳細」等弹窗时，背后的页头还读得到，要先关弹窗
             back = _back_button(texts)
-            if back is None:
-                break
-            self.dev.click(*_center(back))
-            self.dev.sleep(WAIT_GAP)
-            img, texts, m = self.look()
+            if back is not None:
+                self.dev.click(*_center(back))
+                backs += 1
+                self.dev.sleep(WAIT_GAP)
+                img, texts, m = self.look()
+                continue
+            if _is_finals_start(texts):
+                logger.info("编成菜单：游戏停在本战开始确认页，点左下 ⌂ %s 回首页（不点「本戦へ」）", HOME_ICON)
+                self.dev.click(*HOME_ICON)
+                start_taps += 1
+                self.dev.sleep(WAIT_GAP * 2)
+                img, texts, m = self.look()
+                continue
+            break
         if m is not None:
             return m
         for i in range(HOME_TRIES):
@@ -458,6 +497,11 @@ class Menu:
                     return m
             if at_home(texts) or _find(texts, "プロデュース編成") is not None:
                 break
+            # CodeRabbit #494：点了 ⌂ 后截到过场空帧，上面的循环就退出了；确认框晚一拍出来时在这里点 OK（认不出的画面照旧不点）
+            if start_taps < START_CONFIRM_TRIES and (ok := _home_move_ok(texts)) is not None:
+                logger.info("编成菜单：ホーム移動確認（过场后才弹出），点 OK %s 回首页", ok)
+                self.dev.click(*ok)
+                start_taps += 1
             if i < HOME_TRIES - 1:
                 self.dev.sleep(WAIT_GAP * 2)
         if not at_home(texts) and _find(texts, "プロデュース編成") is None:

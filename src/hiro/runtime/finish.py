@@ -204,7 +204,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         if go_home and rr.is_home_move_confirm(texts):
             ok = next((b for b in f.texts if "OK" in b.text.upper() and b.rect.center.y > 1000), None)
             rt.device.tap(
-                *(ok.rect.center if ok is not None else (500, 1160))
+                *(ok.rect.center if ok is not None else rr.HOME_MOVE_OK)
             )  # ホーム移動確認：OK 只是回首页，回忆保留
             return None
         if any("開始確認" in s or "本戦へ" in s for s in texts):
