@@ -696,6 +696,49 @@ def test_restore_filter_does_not_tap_when_page_unknown(monkeypatch):
     assert ("click", *fw.STEP3_SLOTS[0]) in log
 
 
+def test_restore_filter_on_empty_formation_menu_still_restores(monkeypatch):
+    """#471 后续（rc.3 C，job d0a1）：往空的 N.I.A 17 号写，第一格就没找到、一格没写，4 格还是空的，认不出卡 →
+    「看不出停在编成页」，排序 / 筛选停在 sense:hif 片没恢复（之后的扫描要入手排序，#463）。
+    回忆格认不出卡、但认得出是编成菜单页（formation_menu.read_menu）时也算在编成页，照样开选择页恢复。"""
+    from hiro.produce import memory_filter, memory_picker
+
+    log = []
+    opened = {"n": 0}
+
+    def picker_open(boxes):
+        return opened["n"] > 0
+
+    monkeypatch.setattr(memory_picker, "picker_open", picker_open)
+    monkeypatch.setattr(memory_filter, "close_popup", lambda p: True)
+    monkeypatch.setattr(memory_filter, "restore", lambda p, st, **kw: (log.append("restore"), True)[1])
+    monkeypatch.setattr(fw, "_on_menu", lambda dev, img: True)
+
+    class Pk:
+        def shoot(self):
+            return None
+
+        def ocr(self, img):
+            return []
+
+        def cancel(self):
+            log.append("cancel")
+            return True
+
+    def click(x, y):
+        log.append(("click", x, y))
+        opened["n"] += 1
+
+    dev = fw.Device(shoot=lambda: None, click=click, swipe=lambda *a: None, sleep=lambda s: None)
+    empty = [{"known": False, "empty": True}] * 4
+    fw._restore_filter(dev, Pk, fw.STEP3_SLOTS[0], {"sort": "入手"}, read_icons=lambda img: empty)
+    assert log == [("click", *fw.STEP3_SLOTS[0]), "restore", "cancel"]
+    log.clear()
+    monkeypatch.setattr(fw, "_on_menu", lambda dev, img: False)  # 编成页也认不出：照旧不点
+    opened["n"] = 0
+    fw._restore_filter(dev, Pk, fw.STEP3_SLOTS[0], {"sort": "入手"}, read_icons=lambda img: empty)
+    assert log == []
+
+
 def test_pick_memory_says_list_drift_not_stale_inventory(monkeypatch):
     """G3（11-26 Windows，账号 1 回忆 814 份）：回忆选择列表在第 5 行就数乱了（iter_rows 提前结束），目标在第 110 行，
     原来报「库存可能过期，请重扫」（刚扫完，误导）。没翻到目标行时照实说。"""
@@ -948,3 +991,22 @@ def test_inventory_position_marks_core_unique():
     assert _inventory_position(rows[0], counts)["core_unique"] is False  # 同卡同强化同时机有两份
     assert _inventory_position(rows[2], counts)["core_unique"] is True
     assert "core_unique" not in _inventory_position(rows[2])  # 不给计数时不标（旧调用方）
+
+
+def test_empty_formation_menu_real_frame_counts_as_on_menu():
+    """rc.3 C 写编成 d0a1 停下后的最后一帧（DMM，N.I.A 回忆 17 号，4 格全空）：回忆格认不出卡，但认得出是编成菜单页，
+    _restore_filter 靠它判在编成页、去恢复排序 / 筛选。"""
+    from pathlib import Path
+
+    from hiro.produce import formation_menu as fm
+    from hiro.vision.ocr import screen_texts
+
+    import cv2
+
+    p = Path(__file__).parent / "fixtures" / "formation_menu" / "nia-memory17-empty-dmm-20261208.jpg"
+    if not p.exists():
+        pytest.skip(f"需要样例 {p}")
+    img = cv2.imread(str(p))
+    ocr = lambda im: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(im)]  # noqa: E731
+    assert not any(r.get("known") for r in fm.read_memory_icons(img))
+    assert fw._on_menu(fw.Device(shoot=None, click=None, swipe=None, ocr=ocr), img)

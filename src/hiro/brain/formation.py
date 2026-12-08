@@ -515,6 +515,48 @@ def _inventory_position(raw: dict, core_counts: dict | None = None, content: dic
     return pos
 
 
+MANUAL_NAMES = 5  # 方案说明里最多点名几份不能自动编成的回忆
+
+
+def _manual_notes(manual: list[dict]) -> list[str]:
+    """不能自动编成的导入回忆 → 方案说明里的一句（没有返回空）。分数够进方案的（would_choose）点名，其余只报份数。"""
+    if not manual:
+        return []
+    strong = [m for m in manual if m.get("would_choose")]
+    rest = len(manual) - len(strong)
+    tail = "要用的话请在游戏里手动放进编成"
+    if not strong:
+        return [f"另有 {rest} 份导入的回忆算不出在选择页哪一片（赠送回忆等），不能自动编成，没参与选；{tail}"]
+    names = "、".join(f"{m['name']}（{m['why']}）" for m in strong[:MANUAL_NAMES])
+    more = f"等 {len(strong)} 份" if len(strong) > MANUAL_NAMES else ""
+    others = f"（另有 {rest} 份同样情况、分数不够进方案，没列）" if rest else ""
+    return [f"{names}{more}分数够进方案，但导入的回忆算不出在选择页哪一片，不能自动编成，方案里没选；{tail}{others}"]
+
+
+def _card_name(card_id: str, profile: str | None) -> str:
+    from hiro.state.memory_priority import card_entry
+
+    if name := (card_entry(card_id, profile) or {}).get("name"):
+        return name
+    try:
+        from hiro.state.context import catalog
+
+        return catalog().card(card_id, 0)["name"]
+    except Exception:  # noqa: BLE001  主数据不在：用卡 id
+        return card_id
+
+
+def _rank_manual(manual: list[tuple[dict, dict]], scored_manual: dict, cutoff: float | None, profile) -> list[dict]:
+    """[(说明, 回忆)] → 按分数从高到低的 manual_only；分数高于方案里最低的一份（cutoff）记 would_choose。"""
+    out = []
+    for info, m in manual:
+        s = scored_manual[id(m)]
+        score = round(s["weight"] + s["quality"], 1)
+        out.append({**info, "name": _card_name(info["card_id"], profile) if info["name"] in (None, "", info["card_id"]) else info["name"], "score": score,
+                    "would_choose": cutoff is not None and score > cutoff})  # fmt: skip
+    return sorted(out, key=lambda x: -x["score"])
+
+
 def select_memories(inventory: dict | list, *, gains: dict | None = None, finals: dict | None = None, plan: str = "ProducePlanType_Plan2",
                     profile: str | None = None, guide: dict[str, float] | None = None,
                     rate: dict[str, dict] | None = None) -> dict:  # fmt: skip
@@ -534,6 +576,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     rivals = _slice_rivals(rows)
     located = content_index(rows)  # 没有扫描位置的（导入的）：写编成时按内容找（#455）
     mems, skipped = [], []
+    manual: list[tuple[dict, dict]] = []  # 导入的、算不出在选择页哪一片的回忆（说明，回忆）：不能自动编成，没参与选
     for raw in rows:
         if raw.get(
             "suspect"
@@ -550,6 +593,14 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
             card_plan = None
         if card_plan not in (None, plan, "ProducePlanType_Common"):
             continue  # 别的プラン的卡带不进来
+        where = located.get(id(raw))
+        if where is not None and not where.get("slice"):
+            # #471 后续（rc.3 C）：导入的回忆按内容找要先套上它那一片的筛选；算不出是哪一片（赠送回忆不在任何一片、
+            # 没有获得模式）就找不到，写编成时会白读几十格再停。不选，方案里写明要手动放
+            why = ("赠送回忆，不在任何获得模式的筛选里" if raw.get("gift")
+                   else "不知道是哪个获得模式（初 / N.I.A / H.I.F）的")  # fmt: skip
+            manual.append(({"id": m["id"], "card_id": m["card_id"], "name": m["name"], "why": why}, m))
+            continue
         mems.append(m)
     by_rate = bool(rate)
     # 扫描可疑 / 卡名读不出的记录：可能就是「缺的回忆」里那张（可疑记录多半读成了上一格的卡，不能按卡名算），缺的回忆里提醒重扫
@@ -557,6 +608,9 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     # 扫描没读完（预算到了 / 对不齐停了）或有漏行：「库存没有」同样不可信
     incomplete = isinstance(inventory, dict) and (inventory.get("complete") is False or bool(inventory.get("gaps")))
     scored = _score_memories(mems, gains, finals, profile, guide, rate=rate if by_rate else None)
+    scored_manual = _score_memories(
+        [m for _i, m in manual], gains, finals, profile, guide, rate=rate if by_rate else None
+    )
     # 每张卡留质量最好的 3 份（同一张卡不重复带，候选数控制在组合可穷举的范围）
     by_card: dict = {}
     for m in sorted(mems, key=lambda x: -(scored[id(x)]["weight"] + scored[id(x)]["quality"])):
@@ -575,7 +629,10 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     if not plans:
         empty = {
             "chosen": [],
-            "notes": ["库存为空或没有可用的回忆"],
+            "notes": [
+                "库存为空或没有可用的回忆",
+                *_manual_notes(manual_only := _rank_manual(manual, scored_manual, 0.0, profile)),
+            ],
             "skipped": skipped,
             "farm": [] if by_rate else farm_list({}, scored, profile),
             "profile": profile or "yaruki",
@@ -584,8 +641,12 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
             empty.update(
                 method="rate", missing=missing_memories(rate, {}, []), unsure=unsure, scan_incomplete=incomplete
             )
+        if manual_only:
+            empty["manual_only"] = manual_only
         return empty
     best_total, best, best_notes = plans[0]
+    cutoff = min(scored[id(m)]["weight"] + scored[id(m)]["quality"] for m in best)
+    manual_only = _rank_manual(manual, scored_manual, round(cutoff, 1), profile)
     best_ids = {m["card_id"] for m in best}
     runner = next((p for p in plans[1:] if {m["card_id"] for m in p[1]} != best_ids), None)
     same_cards = next((p for p in plans[1:] if {m["card_id"] for m in p[1]} == best_ids), None)
@@ -606,7 +667,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
 
     chosen = [view(m) for m in sorted(best, key=lambda m: -scored[id(m)]["weight"])]
     left_out = [c for c in top_cards if c not in best_ids]
-    out = {"chosen": chosen, "total": round(best_total, 1), "notes": best_notes, "skipped": skipped,
+    out = {"chosen": chosen, "total": round(best_total, 1), "notes": [*best_notes, *_manual_notes(manual_only)], "skipped": skipped,
            "not_chosen": [{"card_id": c, "name": (card_entry(c, profile) or {}).get("name") or by_card[c][0]["name"],
                            "best": round(scored[id(by_card[c][0])]["weight"] + scored[id(by_card[c][0])]["quality"], 1)} for c in left_out[:5]]}  # fmt: skip
     if runner:
@@ -616,6 +677,8 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
                             "swap": f"把 {'、'.join(view(m)['name'] for m in diff_out)} 换成 {'、'.join(view(m)['name'] for m in diff_in)}"}  # fmt: skip
     if same_cards:
         out["same_cards_other_copies"] = round(best_total - same_cards[0], 1)
+    if manual_only:
+        out["manual_only"] = manual_only
     out["profile"] = profile or "yaruki"
     if by_rate:
         # 按使用率排时「值得刷」不按流派表列（会叫人去刷 巻き返し 这类排行里没有的卡），改列缺的回忆（同支援卡的「缺的卡」）

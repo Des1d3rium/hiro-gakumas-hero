@@ -696,22 +696,41 @@ def pick_memory_by_content(picker, target: dict, *, decide=PICKER_DECIDE) -> Non
                     ties.append((i, got.get("stats")))
         return None
 
-    est = target.get("est")
+    raw_est = target.get("est")
+    est = raw_est if isinstance(raw_est, int) and raw_est >= 0 else None
+    # #471 后续：实机日志里看推算起点准不准（第几格从 1 数，和游戏里数格子一样）
+    logger.info(
+        "回忆选择页：按内容找「%s」（%s）：%s",
+        name,
+        sl,
+        f"推算起点第 {est + 1} 格" if est is not None else "没有入手时间、从头读",
+    )
+
+    def found(hit: int) -> None:
+        if est is None:
+            rel = "没有推算起点"
+        elif hit == est:
+            rel = "就是推算起点"
+        else:
+            rel = f"比推算起点往{'后' if hit > est else '前'} {abs(hit - est)} 格"
+        logger.info("回忆选择页：「%s」在第 %d 格读中（读了 %d 格，%s）", name, hit + 1, len(seen), rel)
+
     passes: list = []
-    if isinstance(est, int) and est >= 0:
+    if est is not None:
         passes = [{est}, set(range(est + 1, est + SHIFT_FWD + 1)), set(range(max(0, est - SHIFT_BACK), est))]
     passes.append(None)
     for want in passes:
         if (hit := walk(want)) is not None:
-            if est is not None and hit != est:
-                logger.info("回忆选择页：「%s」在位置 %d（按入手时间推算是 %s）", name, hit, est)
+            found(hit)
             return
         if (pick := resolve_tie(ties, target)) is not None:
             seen.discard(pick)
             if walk({pick}, accept_tie=True) is not None:
                 logger.info("回忆选择页：「%s」和同卡另一份能力数字分不开，按属性认出是位置 %d", name, pick)
+                found(pick)
                 return
             break
+    logger.info("回忆选择页：按内容找「%s」（%s）没读中（读了 %d 格）", name, sl, len(seen))
     _cancel(picker)
     if ties:
         raise FormationWriteError(
@@ -844,8 +863,10 @@ def _restore_filter(dev: Device, make_picker, xy, state: dict, *, read_icons=Non
         picker = make_picker()
         memory_filter.close_popup(picker)
         if not picker_open(picker.ocr(picker.shoot())):
-            reads = read_icons(dev.shoot()) if read_icons else []
-            if not any(r.get("known") for r in reads):
+            img = dev.shoot()
+            reads = read_icons(img) if read_icons else []
+            # 认得出卡，或认得出是编成菜单页（#471 后续 rc.3 C：往空编成写、一格没写成时 4 格全空，原来就不恢复了）
+            if not any(r.get("known") for r in reads) and not _on_menu(dev, img):
                 print("注意：写完编成后看不出停在编成页，没去恢复回忆列表的排序 / 筛选，请到游戏里看一下", flush=True)
                 return
             picker = _open_slot(dev, make_picker, xy)

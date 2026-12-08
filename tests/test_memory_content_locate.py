@@ -145,6 +145,52 @@ def test_select_memories_marks_imported_for_content_search(monkeypatch):
     assert by_card["p_card-01-men-2_104"] == 0 and by_card["p_card-01-men-2_037"] == 3
 
 
+def test_slice_of_gift_memory_is_in_no_slice():
+    """赠送回忆（游戏数据 gift=True，没有 produceId）在「獲得シナリオ」筛选里哪一片都不出现（#454 第 15 条）；
+    12-07 的转换按「hif-gift 归 hif」给过 produce=hif，标了 gift 就不认 produce。"""
+    from hiro.state import memory_slices
+
+    plan_of = {"p_card-01-x": "ProducePlanType_Plan1"}.get
+    assert memory_slices.slice_of(_imp("p_card-01-x", produce="hif", gift=True), plan_of=plan_of) is None
+    assert memory_slices.slice_of(_imp("p_card-01-x", gift=True), plan_of=plan_of) is None
+    assert memory_slices.slice_of(_imp("p_card-01-x", produce="hif", gift=False), plan_of=plan_of) == "sense:hif"
+
+
+def test_select_memories_skips_imported_without_slice_and_says_why(monkeypatch):
+    """rc.3 C（12-08 Windows 账号 1，N.I.A 方案 ttmr-3-007）：方案 4 份里 2 份是 H.I.F 赠送回忆，写编成时在 sense:hif 片
+    逐格找了 39 格（约 4.6 分钟）找不到、停下。算不出在哪一片的导入回忆不当成能自动编成的：不选，方案里写明要手动放。"""
+    from hiro.brain.formation import select_memories
+    from hiro.state import memory_slices
+
+    monkeypatch.setattr(memory_slices, "_card_plan", lambda cid: "ProducePlanType_Plan1" if "-01-" in cid else None)
+    cards = ["p_card-01-men-2_037", "p_card-01-act-3_185", "p_card-01-act-2_001", "p_card-01-men-2_104",
+             "p_card-01-men-2_043", "p_card-01-act-1_021"]  # fmt: skip
+    rows = [
+        _imp(cid, up=1, timing="start", produce="nia", shotTime=str(1700000000000 + i)) for i, cid in enumerate(cards)
+    ]
+    rows[0]["gift"] = True  # 赠送回忆（旧转换还带着 produce=hif / nia）
+    rows[2].pop("produce")  # 不知道获得模式
+    r = select_memories({"entries": rows}, plan="ProducePlanType_Plan1", profile="sense_spotlight")
+    chosen = {c["card_id"] for c in r["chosen"]}
+    assert "p_card-01-men-2_037" not in chosen and "p_card-01-act-2_001" not in chosen and len(chosen) == 4
+    assert all(c["locate"] == "content" and c["slice"] == "sense:nia" for c in r["chosen"])
+    manual = {m["card_id"]: m["why"] for m in r["manual_only"]}
+    assert "赠送回忆" in manual["p_card-01-men-2_037"] and "获得模式" in manual["p_card-01-act-2_001"]
+    assert any("不能自动编成" in n and "手动" in n for n in r["notes"])
+
+
+def test_select_memories_scan_records_unaffected(monkeypatch):
+    """扫描出来的库存（有格子位置）照旧，不进 manual_only。"""
+    from hiro.brain.formation import select_memories
+    from hiro.state import memory_slices
+
+    monkeypatch.setattr(memory_slices, "_card_plan", lambda cid: "ProducePlanType_Plan1" if "-01-" in cid else None)
+    rows = [dict(_imp(cid, up=1, timing="start"), cell=[0, i], slot=i)
+            for i, cid in enumerate(["p_card-01-men-2_037", "p_card-01-act-3_185", "p_card-01-act-2_001", "p_card-01-men-2_104"])]  # fmt: skip
+    r = select_memories({"entries": rows}, plan="ProducePlanType_Plan1", profile="sense_spotlight")
+    assert len(r["chosen"]) == 4 and not r.get("manual_only")
+
+
 # ------------------------------------------------------------------ 写编成：按内容逐格找
 
 
@@ -375,3 +421,70 @@ def test_content_plan_skips_position_staleness(tmp_path, monkeypatch):
             json.dumps({"kind": "hajime", "state": "done", "ended_at": ended}), encoding="utf-8"
         )
     cmd_run._check_memory_freshness(path, tmp_path)  # 不拦
+
+
+def test_content_pick_logs_start_and_where_found(picker_env, caplog):
+    """#471 后续：实机日志里要看得出推算起点准不准——起点是第几格、第几次读中、和起点差几格。"""
+    import logging
+
+    cells = _others(12)
+    cells[9] = _screen("p_card-03-x")
+    p = ContentPicker(cells)
+    with caplog.at_level(logging.INFO):
+        fw.pick_memory(p, dict(_target(est=7), name="シュプレヒコール"))
+    assert "按内容找「シュプレヒコール」（anomaly:nia）：推算起点第 8 格" in caplog.text
+    assert "第 10 格读中（读了 3 格，比推算起点往后 2 格）" in caplog.text
+
+
+def test_content_pick_logs_how_many_read_when_not_found(picker_env, caplog):
+    import logging
+
+    p = ContentPicker(_others(9))
+    with caplog.at_level(logging.INFO), pytest.raises(fw.FormationWriteError):
+        fw.pick_memory(p, dict(_target(est=None), name="シュプレヒコール"))
+    assert "没有入手时间、从头读" in caplog.text and "没读中（读了 9 格）" in caplog.text
+
+
+def test_real_import_without_gift_produce_not_chosen():
+    """rc.3 C 实机复现（12-08 Windows 账号 1）：19 份赠送回忆 produce 留空导入，plan formation --idol i_card-ttmr-3-007 --mode nia
+    原来照样选上 act-2_001+1 start（hif-gift-001，slice 为空），写编成时找不到。现在不选，方案里写明；选上的都有片。
+    数据在私有 fixtures；要主数据（HIRO_MASTER_DB）。"""
+    from pathlib import Path
+
+    from hiro.brain.formation import select_memories
+    from hiro.state.catalog import CatalogUnavailable
+    from hiro.state.memory_priority import profile_for_idol
+
+    p = Path(__file__).parent / "fixtures" / "memory_import" / "acc1-nogift-20261208.json"
+    if not p.exists():
+        pytest.skip(f"需要样例 {p}")
+    inv = json.loads(p.read_text(encoding="utf-8"))
+    try:
+        r = select_memories(inv, plan="ProducePlanType_Plan1", profile=profile_for_idol("i_card-ttmr-3-007")[0])
+    except CatalogUnavailable:
+        pytest.skip("没有主数据")
+    assert len(r["chosen"]) == 4 and all(c["locate"] == "content" and c.get("slice") for c in r["chosen"])
+    assert not any(c["card_id"].endswith("act-2_001") and c["timing"] == "start" for c in r["chosen"])
+    gifts = {(m["card_id"], m["why"]) for m in r["manual_only"]}
+    assert ("p_card-01-act-2_001", "不知道是哪个获得模式（初 / N.I.A / H.I.F）的") in gifts
+    # 19 份赠送回忆里センス / 共通的才参与选（别的流派先筛掉了），都没有获得模式
+    raw = {(e["card"]["card_id"], e["timing"]) for e in inv["entries"] if not e.get("produce")}
+    assert r["manual_only"] and all((m["card_id"], m.get("timing", "start")) for m in r["manual_only"])
+    assert all(m["card_id"] in {c for c, _t in raw} for m in r["manual_only"])
+    strong = [m for m in r["manual_only"] if m["would_choose"]]
+    # d0a1 方案里那两份赠送回忆（存在感 / シュプレヒコール）分数够进方案：点名；其余只报份数
+    assert {m["card_id"] for m in strong} == {"p_card-01-act-2_001", "p_card-01-men-2_037"}
+    assert all(
+        not m["name"].startswith("p_card") and any(m["name"] in n and "手动" in n for n in r["notes"]) for m in strong
+    )
+
+
+def test_content_pick_logs_direct_hit_on_start(picker_env, caplog):
+    """rc.3 C 第二轮（job 1f0b）：起点直接读中也要写一行，原来只有挪了位置才写（4 份只有 1 份有日志）。"""
+    import logging
+
+    cells = _others(10)
+    cells[7] = _screen("p_card-03-x")
+    with caplog.at_level(logging.INFO):
+        fw.pick_memory(ContentPicker(cells), dict(_target(est=7), name="X"))
+    assert "「X」在第 8 格读中（读了 1 格，就是推算起点）" in caplog.text

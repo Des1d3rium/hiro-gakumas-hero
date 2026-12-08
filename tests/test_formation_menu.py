@@ -255,6 +255,23 @@ def test_write_memory_only_changes_wrong_slots_and_reads_back(monkeypatch):
     assert calls == [fm.MEMORY_TILES]
 
 
+def test_write_memory_totals_check_error_does_not_fail_the_write(monkeypatch):
+    """回读已经通过：参数合计核对（只是核对、写日志）里 OCR / 截图出异常，不能让写编成算失败（#492 review）。"""
+    seq = [_reads(["men-2_001", "act-9_999", "men-2_003", None])] * 2 + [
+        _reads(["men-2_001", "men-2_002", "men-2_003", "men-2_004"])
+    ] * 2
+    it = iter(seq)
+    monkeypatch.setattr(fm, "read_memory_icons", lambda img: next(it))
+    monkeypatch.setattr(fm, "fix_memory", lambda dev, plan, **kw: [{"slot": 1}, {"slot": 3}])
+
+    def boom(dev, plan):
+        raise RuntimeError("OCR 后端挂了")
+
+    monkeypatch.setattr(fm, "check_memory_totals", boom)
+    dev = Device(shoot=lambda: None, click=None, swipe=None, sleep=lambda s: None)
+    assert fm.write_memory(dev, PLAN, make_picker=None) == [{"slot": 1}, {"slot": 3}]
+
+
 def test_write_memory_read_back_mismatch_stops(monkeypatch):
     it = iter(
         [_reads(["men-2_001", None, "men-2_003", "men-2_004"])] * 2
@@ -928,3 +945,56 @@ def test_wait_menu_failure_logs_last_frame_text(game, caplog):
     with caplog.at_level(logging.INFO), pytest.raises(FormationWriteError, match="等不到プロデュース編成页"):
         fm.Menu(dev).wait_menu(why="プロデュース編成页")
     assert "最后一帧 OCR 2 段：ホーム、コンテスト" in caplog.text
+
+
+# ---------------------------------------------------------------- #471 后续：停在本战「開始確認」页时回首页
+@pytest.mark.parametrize("name, want", [
+    ("formation_menu/hif-memory20", {"Vo": 40, "Da": 15, "Vi": 35, "hp": 0}),
+    ("formation_menu/nia-memory17-empty-dmm-20261208", {"Vo": 0, "Da": 0, "Vi": 0, "hp": 0}),
+])  # fmt: skip
+def test_read_param_totals_on_device_frames(name, want):
+    """回忆编成页上排「ボーカル +40 / ダンス +15 / ビジュアル +35 / 体力 +0」= 四份回忆的参数合计。"""
+    img = _frame(name.split("/", 1)[1])
+    assert fm.read_param_totals(img, fm._texts(img, _ocr)) == want
+
+
+def _totals_dev(totals, monkeypatch):
+    monkeypatch.setattr(fm, "read_param_totals", lambda img, texts: dict(zip(("Vo", "Da", "Vi", "hp"), totals)))
+    texts: list = []
+    return Device(shoot=lambda: None, click=None, swipe=None, ocr=lambda img: [(t, 1.0, b) for t, b in texts],
+                  sleep=lambda s: None)  # fmt: skip
+
+
+def _content_plan(stats):
+    return {"memory": {"chosen": [{"card_id": f"c{i}", "locate": "content", "stats": s} for i, s in enumerate(stats)]}}
+
+
+STATS4 = [{"Vo": 15, "Da": 0, "Vi": 0, "hp": 0}, {"Vo": 0, "Da": 20, "Vi": 0, "hp": 0},
+          {"Vo": 0, "Da": 0, "Vi": 15, "hp": 0}, {"Vo": 15, "Da": 15, "Vi": 15, "hp": 0}]  # fmt: skip
+
+
+def test_totals_match_plan_logged(caplog, monkeypatch):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        assert fm.check_memory_totals(_totals_dev([30, 35, 30, 0], monkeypatch), _content_plan(STATS4)) is True
+    assert "参数合计" in caplog.text and "对上" in caplog.text
+
+
+def test_totals_mismatch_warns_but_does_not_stop(caplog, monkeypatch):
+    """同卡另一份（属性不一样）被放进去了：合计对不上，写一条警告，不停下（页面合计 = 四份之和还没实机核过）。"""
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        assert fm.check_memory_totals(_totals_dev([30, 35, 30, 5], monkeypatch), _content_plan(STATS4)) is False
+    assert "对不上" in caplog.text
+
+
+def test_totals_only_cards_when_plan_has_no_own_stats(caplog, monkeypatch):
+    """扫描出来的方案（cell 位置）属性带着其余几格的偏移，不是每份自己的：日志写明只核了卡。"""
+    import logging
+
+    plan = {"memory": {"chosen": [{"card_id": "c", "cell": [0, i]} for i in range(4)]}}
+    with caplog.at_level(logging.INFO):
+        assert fm.check_memory_totals(_totals_dev([0, 0, 0, 0], monkeypatch), plan) is None
+    assert "只核了卡" in caplog.text

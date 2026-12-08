@@ -800,7 +800,74 @@ def write_memory(
         left = memory_diff(plan, _confirm_by_title(dev, plan, _settle_icons(dev)))
         if left:
             raise FormationWriteError(f"回忆写完回读还差 {left}")
+        try:  # 只是核对、写日志：OCR / 截图出异常不能让已经回读通过的写编成算失败（#492 review）
+            check_memory_totals(dev, plan)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("回忆写完回读：参数合计核对出错，只核了卡：%s", e)
     return done if not dry_run else [{"slot": s, "to": k, "dry_run": True} for s, k in moves]
+
+
+STAT_COLS = (("Vo", 165), ("Da", 310), ("Vi", 453), ("hp", 595))  # 编成页上排参数合计各列中心 x（720x1280）
+STAT_VALUE_ROWS = (200, 246)  # 「+40」那一行
+STAT_HALF_W = 55
+
+
+def read_param_totals(img, texts) -> dict | None:
+    """回忆 / 支援卡编成页上排的参数合计「ボーカル +40 / ダンス +15 / ビジュアル +35 / 体力 +0」→ {Vo, Da, Vi, hp}；读不全 None。
+    整帧 OCR 常把数字读歪（RapidOCR：「+ス5」「ł0」，标签「ポーカル」），每列裁下来按 2 倍、3 倍各读一次，取第一个干净的「+N」。
+    先要认得出标签那一行（ダンス、体力）才读。"""
+    if (
+        img is None
+        or _find(texts, "ダンス", y_min=165, y_max=210) is None
+        or _find(texts, "体力", y_min=165, y_max=210) is None
+    ):
+        return None
+    from hiro.vision.ocr import ocr_boxes
+
+    out = {}
+    for key, cx in STAT_COLS:
+        crop = img[STAT_VALUE_ROWS[0] : STAT_VALUE_ROWS[1], cx - STAT_HALF_W : cx + STAT_HALF_W]
+        val = None
+        for scale in (2, 3):
+            hit = next(
+                (t for t, _c, _b in ocr_boxes(crop, scale=scale) if re.fullmatch(r"[+＋]\d+", t.replace(" ", ""))), None
+            )
+            if hit is not None:
+                val = int(re.sub(r"\D", "", hit))
+                break
+        if val is None:
+            return None
+        out[key] = val
+    return out
+
+
+def check_memory_totals(dev: Device, plan: dict) -> bool | None:
+    """回忆写完后按属性再核一次（#471 后续，rc.3 C 第二轮）：回读只按卡 ID 认图标，同卡多份时确认不了放进去的是方案那一份。
+    导入的方案（locate=content）每份带自己的属性：页面上排的参数合计应该等于方案四份之和。对上 True；对不上 False（只警告、
+    不停下：「合计 = 四份之和」还没在实机上核过）；方案里没有每份自己的属性（扫描的属性带其余几格的偏移）或读不出合计 None，日志写明只核了卡。"""
+    chosen = (plan.get("memory") or {}).get("chosen") or []
+    stats: list[dict] = [
+        c["stats"] for c in chosen if c.get("locate") == "content" and isinstance(c.get("stats"), dict)
+    ]
+    if len(chosen) != len(MEMORY_TILES) or len(stats) != len(chosen):
+        logger.info("回忆写完回读：只核了卡（方案里没有每份回忆自己的属性，同卡多份时分不出放的是哪一份）")
+        return None
+    want = {k: sum(int(s.get(k) or 0) for s in stats) for k, _ in STAT_COLS}
+    img = dev.shoot()
+    got = read_param_totals(img, _texts(img, dev.ocr)) if dev.ocr is not None else None
+    if got is None:
+        logger.info("回忆写完回读：读不出参数合计，只核了卡")
+        return None
+    if got == want:
+        logger.info("回忆写完回读：参数合计 %s 和方案四份之和对上（同卡多份也是方案那几份）", got)
+        return True
+    dev.snap(img, "memory-totals-mismatch")
+    logger.warning(
+        "回忆写完回读：参数合计对不上（页面 %s，方案四份之和 %s）：同卡多份时可能放成了另一份，请到游戏里看一下",
+        got,
+        want,
+    )
+    return False
 
 
 def support_diff(plan: dict, page: dict) -> list[tuple[int, str]]:
