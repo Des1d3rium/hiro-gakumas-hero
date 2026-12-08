@@ -453,7 +453,7 @@ def main() -> int:
         from hiro.produce.download_wait import wait_marks
 
         return wait_marks(d.screenshot, ocr, marks, sleep=_sleep, tries=tries,
-                          seen=lambda im: page_seen(im, ocr, marks, crop, lambda c: ocr_crop(c, scale=3)))  # fmt: skip
+                          seen=lambda im, o: page_seen(im, o, marks, crop, lambda c: ocr_crop(c, scale=3)))  # fmt: skip
 
     from hiro.runtime import nav
 

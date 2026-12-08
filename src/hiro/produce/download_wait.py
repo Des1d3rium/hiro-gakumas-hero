@@ -40,48 +40,75 @@ def percent(texts: Iterable[str]) -> float | None:
     return None
 
 
+class Budget:
+    """一次导航（一个编成菜单对象 / 一次 wait_marks）里所有等下载共用的额度（#504 review：原来上限按单次调用算，
+    调用方重试几次就从头等几次，「一直 12.53%」能等 18 分钟、读数在动时最坏几小时）。
+    有进展只认百分比比见过的最高还高（OCR 在 12.53 / 12.58 之间来回读不算在动）。"""
+
+    def __init__(self) -> None:
+        self.polls = 0  # 总共等了几次
+        self.stall = 0  # 连续几次没有新高
+        self.best: float | None = None
+
+    @property
+    def spent(self) -> bool:
+        return self.stall >= STALL_POLLS or self.polls >= MAX_POLLS
+
+    def see(self, p: float | None) -> None:
+        if p is not None and (self.best is None or p > self.best):
+            self.best, self.stall = p, 0
+        else:
+            self.stall += 1
+
+
 def wait_out(shoot: Callable[[], object], read: Callable[[object], list[str]], sleep: Callable[[float], None],
-             img=None, texts: list[str] | None = None) -> tuple[object, list[str]]:  # fmt: skip
-    """当前画面是下载页就等到不是（或等不动 / 等太久）；返回最后一帧和它的字。不是下载页原样返回。"""
+             img=None, texts: list[str] | None = None, budget: Budget | None = None) -> tuple[object, list[str]]:  # fmt: skip
+    """当前画面是下载页就等到不是（或额度用完）；返回最后一帧和它的字。不是下载页原样返回。
+    budget 给了就和别的调用共用额度（用完了就不再等，原样返回这一帧）。"""
+    budget = budget if budget is not None else Budget()
     if img is None:
         img = shoot()
     if texts is None:
         texts = read(img)
-    if not is_download(texts):
+    if not is_download(texts) or budget.spent:
         return img, texts
-    last, stall = percent(texts), 0
-    logger.info("游戏在下载资源（%s%%），等它下完", last if last is not None else "?")
-    for _ in range(MAX_POLLS):
+    if budget.best is None:
+        budget.see(percent(texts))
+        budget.stall = 0
+    logger.info("游戏在下载资源（%s%%），等它下完", budget.best if budget.best is not None else "?")
+    while not budget.spent:
         sleep(POLL_S)
+        budget.polls += 1
         img = shoot()
         texts = read(img)
         if not is_download(texts):
             logger.info("资源下载完了，接着走")
             return img, texts
-        p = percent(texts)
-        if p is not None and p != last:
-            last, stall = p, 0
-        else:
-            stall += 1
-            if stall >= STALL_POLLS:
-                logger.warning("资源下载百分比 %s 次没动（%s%%），不再等", stall, last)
-                return img, texts
-    logger.warning("资源下载等了 %d 次还没完，不再等", MAX_POLLS)
+        budget.see(percent(texts))
+    logger.warning("资源下载等不动了（最高 %s%%，等了 %d 次），不再等", budget.best, budget.polls)
     return img, texts
 
 
 def wait_marks(shoot: Callable[[], object], ocr: Callable[[object], list], marks: tuple[str, ...], *,
                sleep: Callable[[float], None], tries: int = 8, gap: float = 0.8,
-               seen: Callable[[object], bool] | None = None) -> bool:  # fmt: skip
-    """等画面上出现 marks 里的字（扫偶像卡进详情页 / 一览用）：下载页的帧先 wait_out 等完、不占 tries。
-    seen(img) 给了就用它判（带放大读一块的那种），否则看整屏 OCR 里有没有 marks。"""
+               seen: Callable[[object, Callable[[object], list]], bool] | None = None) -> bool:  # fmt: skip
+    """等画面上出现 marks 里的字（扫偶像卡进详情页 / 一览用）：下载页的帧先 wait_out 等完、不占 tries，下载额度整次共用。
+    seen(img, ocr) 给了就用它判（带放大读一块的那种）；传进去的 ocr 对同一帧只读一次（#504 review：原来判下载页、判页面各读一遍）。"""
+    budget = Budget()
+    cache: dict[int, list] = {}
+
+    def cached(img):
+        if id(img) not in cache:
+            cache.clear()
+            cache[id(img)] = ocr(img)
+        return cache[id(img)]
 
     def read(img):
-        return [t for t, *_ in ocr(img)]
+        return [t for t, *_ in cached(img)]
 
     for _ in range(tries):
-        img, texts = wait_out(shoot, read, sleep)
-        if seen(img) if seen is not None else any(m in t for t in texts for m in marks):
+        img, texts = wait_out(shoot, read, sleep, budget=budget)
+        if seen(img, cached) if seen is not None else any(m in t for t in texts for m in marks):
             return True
         sleep(gap)
     return False

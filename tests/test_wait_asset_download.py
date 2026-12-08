@@ -104,3 +104,34 @@ def test_wait_marks_skips_download_frames():
 
     ok = dw.wait_marks(lambda: next(shots), ocr, ("一覧",), sleep=lambda s: None, tries=2)
     assert ok
+
+
+def test_budget_shared_across_retries(_menu_on_marker, monkeypatch):
+    """#504 review：一直停在同一个百分比时，整个 open() 只等一份额度（不是每次 look() 各等一份）。"""
+    monkeypatch.setattr(dw, "STALL_POLLS", 5)
+    dev = Dev([DL("12.53")])
+    with pytest.raises(fm.FormationWriteError):
+        fm.Menu(dev).open()
+    assert dev.sleeps.count(dw.POLL_S) == 5
+
+
+def test_oscillating_percent_is_not_progress():
+    """OCR 在 12.53 / 12.58 之间来回读：不算在动，额度照样用完。"""
+    b = dw.Budget()
+    for p in (12.53, 12.58, 12.53, 12.58, 12.53):
+        b.see(p)
+    assert b.best == 12.58 and b.stall == 3
+
+
+def test_wait_marks_reads_each_frame_once():
+    """不是下载页时，判下载页和判页面共用一次 OCR。"""
+    calls = []
+
+    def ocr(img):
+        calls.append(img)
+        return [("一覧", (0, 0, 1, 1))]
+
+    shots = iter(range(10))
+    ok = dw.wait_marks(lambda: next(shots), ocr, ("一覧",), sleep=lambda s: None,
+                       seen=lambda im, o: any("一覧" in t for t, _ in o(im)))  # fmt: skip
+    assert ok and len(calls) == 1

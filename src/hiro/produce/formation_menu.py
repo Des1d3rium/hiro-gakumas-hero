@@ -436,7 +436,9 @@ class Menu:
                 holder["texts"] = _texts(im, self.dev.ocr)
                 return [t for t, _ in holder["texts"]]
 
-            img, _ = dw.wait_out(self.dev.shoot, read, self.dev.sleep, img, [t for t, _ in texts])
+            if getattr(self, "_dl_budget", None) is None:
+                self._dl_budget = dw.Budget()  # 这个菜单对象里所有等下载共用额度（#504 review）
+            img, _ = dw.wait_out(self.dev.shoot, read, self.dev.sleep, img, [t for t, _ in texts], self._dl_budget)
             texts = holder.get("texts", texts)
         self.last_texts = texts  # 最近一帧的字（读编成位时顺带取编成名，不用再截一张）
         return img, texts, read_menu(img, texts)
