@@ -84,3 +84,22 @@ class KnownSet:
 
 def _diff(a: Counter, b: Counter) -> int:
     return sum(((a - b) + (b - a)).values())
+
+
+_CUT = re.compile(r"…[^…【]*?(?:もっとみる|(?=【)|$)|もっとみる")  # 一处截断：「…」到「もっとみる」/ 下一条能力 / 行尾
+TRUNC_HIDDEN = 2  # 画面上每处截断，后半截最多藏这么多个数字
+
+
+def screen_distance(screen_abilities, numbers, *, slack: int = 1) -> tuple[int, int] | None:
+    """回忆选择页读到的能力（OCR 原文）和库存记录的能力数字（numbers = ability_numbers(…)，导入的库存是主数据原文）像不像（#455）。
+    画面上长能力只显示前半截（「…もっとみる」），后半截的数字看不到：每处截断最多 TRUNC_HIDDEN 个数字没读到不算差；
+    「…」和「もっとみる」之间 OCR 读出的数字（图标读成「3CS」之类）不算；OCR 有时把两条能力并成一行，按截断处数。
+    其余多读 / 少读的数字（图标读成数字之类）合计最多 slack 个。不像返回 None；像返回 (差几个, 少读几个)，越小越像。
+    12-07 作者账号的对照（11-30 按片扫描 vs 游戏数据导出）回放结果见 docs/formation-plan.md「导入回忆库存」。"""
+    texts = [unicodedata.normalize("NFKC", _text(a)).replace("...", "…") for a in screen_abilities or []]
+    cut = sum(len(_CUT.findall(t)) for t in texts)
+    shown = Counter(ability_numbers([_CUT.sub("…", t) for t in texts]))
+    full = Counter(numbers or [])
+    extra, missing = sum((shown - full).values()), sum((full - shown).values())
+    cost = extra + max(0, missing - TRUNC_HIDDEN * cut)
+    return None if cost > slack else (cost, missing)

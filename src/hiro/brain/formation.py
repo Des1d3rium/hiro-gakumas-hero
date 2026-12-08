@@ -386,7 +386,7 @@ def _core_counts(rows: list) -> dict:
 
     out: Counter = Counter()
     for raw in rows:
-        if isinstance(raw, dict) and "cell" in raw and isinstance(raw.get("stats"), dict) and "slot" in raw:
+        if _scan_record(raw):
             try:
                 out[tuple(json.loads(entry_key(raw))[:3])] += 1
             except (TypeError, ValueError):
@@ -394,12 +394,87 @@ def _core_counts(rows: list) -> dict:
     return dict(out)
 
 
-def _inventory_position(raw: dict, core_counts: dict | None = None) -> dict:
-    """库存扫描记录（memory_picker.scan 的 entry）的位置和内容键：开局自动编成（produce.formation_writer）按它找回这份回忆。
-    不是扫描记录（手写 / 旧格式）时返回空。"""
+def _scan_record(raw) -> bool:
     # 只认 hiro.memory_scan（memory_picker.scan）的记录：cell 是全局行号、stats 是 dict；tools.memory_inventory 的 cell 是屏内行号，不能用
-    if not isinstance(raw, dict) or "cell" not in raw or not isinstance(raw.get("stats"), dict) or "slot" not in raw:
-        return {}
+    return isinstance(raw, dict) and "cell" in raw and isinstance(raw.get("stats"), dict) and "slot" in raw
+
+
+def acquired_at(e: dict) -> float | None:
+    """入手时间（秒）：acquired_at（epoch 秒 / 毫秒，或 ISO 时间）或游戏数据里的 shotTime（epoch 毫秒字符串）。认不出返回 None。"""
+    from datetime import datetime
+
+    v = e.get("acquired_at", e.get("shotTime"))
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v.strip())
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return v / 1000 if v > 1e11 else v  # 毫秒
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.strip()).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _same_core(e: dict) -> tuple:
+    card = e.get("card") or {}
+    return card.get("card_id") or e.get("card_text"), card.get("upgrade"), e.get("timing")
+
+
+def content_index(rows: list) -> dict[int, dict]:
+    """没有扫描位置的回忆（#455：抓包 / 游戏数据导入的）→ 按内容在选择页里找要用的信息，键是 id(记录)：
+    slice（片，memory_slices.slice_of）、est（片里按入手时间新到旧推算的位置，只当起点；没有入手时间是 None）、
+    numbers / stats（这份的能力数字、属性）、rivals（整个库存里卡 / 强化 / 时机一样的其他几份的能力数字和属性，
+    逐格比时要比它们都像才选；和这份完全一样的不算）。
+    12-07 实机对照：12 片按入手时间倒序和扫描的格子顺序全部一致（只差扫描后新增的份数，整体平移）。"""
+    from hiro.produce.memory_sig import ability_numbers
+    from hiro.state.memory_slices import slice_of
+
+    dicts = [r for r in rows if isinstance(r, dict)]
+    out: dict[int, dict] = {}
+    for raw in dicts:
+        if _scan_record(raw) or not (raw.get("card") or {}).get("card_id"):
+            continue
+        nums = ability_numbers(raw.get("abilities"))
+        rivals = [
+            {"numbers": n, "stats": o.get("stats")}
+            for o in dicts
+            if o is not raw and _same_core(o) == _same_core(raw)
+            and ((n := ability_numbers(o.get("abilities"))) != nums or o.get("stats") != raw.get("stats"))
+        ]  # fmt: skip
+        out[id(raw)] = {
+            "slice": slice_of(raw),
+            "est": None,
+            "numbers": nums,
+            "stats": raw.get("stats"),
+            "rivals": rivals,
+        }
+    groups: dict[str, list] = {}
+    for raw in dicts:
+        if id(raw) in out and out[id(raw)]["slice"] and (t := acquired_at(raw)) is not None:
+            groups.setdefault(out[id(raw)]["slice"], []).append((t, raw))
+    for items in groups.values():
+        for i, (_, raw) in enumerate(sorted(items, key=lambda x: -x[0])):
+            out[id(raw)]["est"] = i
+    return out
+
+
+def _inventory_position(raw: dict, core_counts: dict | None = None, content: dict | None = None) -> dict:
+    """库存扫描记录（memory_picker.scan 的 entry）的位置和内容键：开局自动编成（produce.formation_writer）按它找回这份回忆。
+    没有扫描位置、但有 content（content_index 给的）时：locate=content，写编成时在这一片里按内容逐格找（#455）。
+    都不是（手写 / 旧格式）时返回空。"""
+    if not _scan_record(raw):
+        if not content:
+            return {}
+        from hiro.produce.memory_picker import entry_key
+        from hiro.produce.memory_sig import signature
+
+        pos = {"key": entry_key(raw), "locate": "content", **content}
+        if isinstance(raw.get("stats"), dict):
+            pos["signature"] = signature(raw)
+        if not pos.get("slice"):
+            pos.pop("slice", None)
+        return pos
     from hiro.produce.memory_picker import entry_key
 
     pos = {"cell": list(raw["cell"]), "key": entry_key(raw)}
@@ -433,6 +508,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
 
     rows = (inventory.get("memories") or inventory.get("entries") or []) if isinstance(inventory, dict) else inventory
     core_counts = _core_counts(rows)
+    located = content_index(rows)  # 没有扫描位置的（导入的）：写编成时按内容找（#455）
     mems, skipped = [], []
     for raw in rows:
         if raw.get(
@@ -498,7 +574,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         return {"id": m["id"], "card_id": m["card_id"], "name": e.get("name") or m["name"], "upgrade": m["upgrade"],
                 "timing": m["timing"], "weight": s["weight"], "quality": round(s.get("quality_shown", s["quality"]), 1), "role": e.get("role"),
                 "slot": e.get("slot"),
-                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"], core_counts),
+                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"], core_counts, located.get(id(m["raw"]))),
                 **({"share": s.get("share"), "share_eff": s.get("share_eff")} if by_rate else {}),
                 "vs_same_card": (f"同卡另一份 {alt['id']}：质量 {scored[id(alt)].get('quality_shown', scored[id(alt)]['quality']):.1f}"
                                  f"（{'；'.join(scored[id(alt)]['why']) or '无'}）"

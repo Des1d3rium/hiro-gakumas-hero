@@ -194,7 +194,10 @@ def _check_memory_freshness(plan_path: Path, home: Path) -> None:
     # 新回忆插在最前面，旧回忆按位置整体往后挪；写编成按位置往后找、每格点开核对，挪得不多就找得到、也不会选错，
     # 不用每打一局都重扫（用户 11-28）。估计多出来的回忆可能挪出搜索范围时才要求重扫
     new = sum(NEW_MEMORIES.get(j.get("kind"), 1) for j in played)
-    if new > STALE_NEW_OK:
+    chosen = (plan.get("memory") or {}).get("chosen") or []
+    # 导入的回忆按内容在整片里找（#455，formation_writer.pick_memory_by_content），不靠位置：多了多少新回忆都找得到
+    by_position = not chosen or any(c.get("locate") != "content" for c in chosen)
+    if by_position and new > STALE_NEW_OK:
         raise CliError(
             "inventory_stale",
             f"回忆库存扫描于 {scanned}，之后已完成 {len(played)} 局培育（约新增 {new} 份回忆，列表位置变化较多）",

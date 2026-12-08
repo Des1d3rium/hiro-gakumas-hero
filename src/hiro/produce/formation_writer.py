@@ -11,6 +11,8 @@
   キャンセル、抛 FormationWriteError（kaa_patches 转成 FormationMismatch，不开局）。
 - 回忆按方案里记录的库存位置（cell = [行, 列]，扫描时的排序）滚过去，点开读详情、和库存记录比对（memory_picker.entry_key），
   库存记的位置往后 SHIFT_FWD 格、往前 SHIFT_BACK 格内找不到就放弃，不盲选。
+- 导入的回忆（抓包 / 游戏数据，#455）没有格子位置（locate=content）：套上这一片的筛选，从按入手时间推算的起点开始按内容逐格找
+  （pick_memory_by_content），整片找完没对上 / 分不清是哪一份就停，不盲选。
 所有设备操作（shoot / click / swipe / ocr / sleep）可注入，离线测试用假设备。
 """
 
@@ -350,7 +352,10 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     挪了 1、2 格就找不到）。顺序：库存记的那一格 → hint 里上一格找到时的偏移 → 往后 SHIFT_FWD 格 → 往前 SHIFT_BACK 格 → 同一列上下 SEARCH_ROWS 行。
     内容键完全一样、或卡 / 强化 / 时机一致且能力文字相似（≥ ABILITY_SIMILAR）才选；都没有时，选读到过的第一份卡 / 强化 / 时机一致的。
     hint：同一次写编成里几格共用（{"d": 偏移}），第一格找到后后面几格直接去对的位置，一般各读一格。"""
-    from hiro.produce.memory_picker import COL_X, cell_selected, iter_rows
+    if not target.get("cell") and target.get("locate") == "content":
+        pick_memory_by_content(picker, target, decide=decide)  # 导入的回忆没有扫描位置：按内容找（#455）
+        return
+    from hiro.produce.memory_picker import COL_X, iter_rows
 
     ncol = len(COL_X)
     row, col = target["cell"]
@@ -390,15 +395,8 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                     return False
                 if budget["left"] is not None:
                     budget["left"] -= 1
-                changed, shot = picker.select_checked(cell)
-                if not changed and cell.get("rect") and not cell_selected(shot, cell):
-                    # 点击丢了（DMM 后台点击偶尔丢）：详情栏还是上一格 / 打开时默认选中的那份，读了会当成这一格（11-29 审查）。
-                    # 马上再点一次（select_checked 不会去点已经选中的格子）；还没选中就跳过，留给后面的轮次再试
-                    picker.sleep(0.5)
-                    changed, shot = picker.select_checked(cell)
-                    if not changed and not cell_selected(shot, cell):
-                        logger.info("回忆选择页：点位置 %d 的格子两次都没选中，这一格先跳过", i)
-                        continue
+                if not _select(picker, cell, i):
+                    continue
                 seen.add(i)
                 got = memory_key(picker.read_selected())
                 tried += 1
@@ -496,6 +494,151 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     )
 
 
+def _select(picker, cell: dict, i: int) -> bool:
+    """点开一格（只点格子）。点击丢了（DMM 后台点击偶尔丢）：详情栏还是上一格 / 打开时默认选中的那份，读了会当成这一格（11-29 审查）。
+    马上再点一次（select_checked 不会去点已经选中的格子）；还没选中返回 False，这一格先跳过、留给后面的轮次再试。"""
+    from hiro.produce.memory_picker import cell_selected
+
+    changed, shot = picker.select_checked(cell)
+    if not changed and cell.get("rect") and not cell_selected(shot, cell):
+        picker.sleep(0.5)
+        changed, shot = picker.select_checked(cell)
+        if not changed and not cell_selected(shot, cell):
+            logger.info("回忆选择页：点位置 %d 的格子两次都没选中，这一格先跳过", i)
+            return False
+    return True
+
+
+_STATS = ("Vo", "Da", "Vi", "hp")
+CONTENT_LOG_EVERY = 20  # 按内容逐格找时每读这么多格写一行进度（整片可能上百格）
+
+
+def content_verdict(got: dict, target: dict) -> str:
+    """选择页读到的一格（read_selected）是不是方案里这份导入的回忆（#455）：
+    no = 不是；yes = 是（卡 / 强化 / 时机对上，能力数字比库存里同卡的其他几份都更像）；rival = 更像同卡另一份；
+    tie = 和同卡另一份一样像（截断把不同的数字藏住了），要靠属性分。
+    库存里这张卡只有这一份（没有 rivals）时，能力数字多读 / 少读容 2 个（OCR 把截断处读成「13く…3CS」）。"""
+    from hiro.produce.memory_sig import screen_distance
+
+    card = got.get("card") or {}
+    if not _core_match([card.get("card_id"), card.get("upgrade"), got.get("timing")], _core(target["key"])):
+        return "no"
+    rivals = target.get("rivals") or []
+    mine = screen_distance(got.get("abilities"), target.get("numbers"), slack=1 if rivals else 2)
+    if mine is None:
+        return "no"
+    verdict = "yes"
+    for r in rivals:
+        d = screen_distance(got.get("abilities"), r.get("numbers"))
+        if d is not None and d < mine:
+            return "rival"
+        if d == mine:
+            verdict = "tie"
+    return verdict
+
+
+def resolve_tie(ties: list[tuple[int, dict | None]], target: dict) -> int | None:
+    """几格都和同卡另一份一样像时按属性分：画面属性 = 编成其余几格的合计（同一次选择页里是常数偏移）+ 这一份。
+    假设某格是这一份，偏移 = 它的画面属性 − 这一份的属性；其余几格扣掉偏移后都得是同卡另几份的属性。
+    恰好一格说得通才返回它的位置；少于两格、属性没读全、说不通或几格都说得通都返回 None（不猜）。"""
+    want = target.get("stats")
+    if len(ties) < 2 or not isinstance(want, dict) or any(want.get(k) is None for k in _STATS):
+        return None
+    shown = [(i, d) for i, d in ties if isinstance(d, dict) and all(d.get(k) is not None for k in _STATS)]
+    if len(shown) < len(ties):
+        return None  # 有一格属性没读全：不猜
+    others = [
+        tuple(r["stats"].get(k) for k in _STATS) for r in target.get("rivals") or [] if isinstance(r.get("stats"), dict)
+    ]
+    ok = []
+    for i, d in shown:
+        off = [d[k] - want[k] for k in _STATS]
+        rest = [tuple(e[k] - o for k, o in zip(_STATS, off)) for j, e in shown if j != i]
+        if all(r in others for r in rest):
+            ok.append(i)
+    return ok[0] if len(ok) == 1 else None
+
+
+def pick_memory_by_content(picker, target: dict, *, decide=PICKER_DECIDE) -> None:
+    """导入的回忆（抓包 / 游戏数据，#455）没有扫描时记的格子位置：套上这一片的筛选（入手新到旧），按内容逐格找，
+    对上（content_verdict 为 yes）才「決定」。先读按入手时间推算的那格（est），再往后 SHIFT_FWD 格（导入后多了新回忆）、
+    往前 SHIFT_BACK 格，都没有就整片从头读一遍；没有入手时间直接整片读。和同卡另一份分不开的格子记下来，按属性分（resolve_tie）。
+    找不到 / 分不清就キャンセル 停下说明，不选。选择页里只点格子和「決定」。"""
+    from hiro.produce import memory_filter
+    from hiro.produce.memory_picker import COL_X, iter_rows
+
+    sl = target.get("slice")
+    name = target.get("name") or target.get("card_id") or "?"
+    if not sl:
+        _cancel(picker)
+        raise FormationWriteError(
+            f"回忆「{name}」没有格子位置，也不知道它是哪个获得模式（初 / N.I.A / H.I.F）的，没法在选择页里找；"
+            "请在导入数据里写上 produce（或 slice），或者扫一次回忆库存后重新生成方案"
+        )
+    memory_filter.apply_slice(picker, sl)
+    ncol = len(COL_X)
+    seen: set[int] = set()
+    ties: list[tuple[int, dict | None]] = []
+
+    def walk(want, *, accept_tie: bool = False) -> int | None:
+        """从顶往下走（memory_picker.iter_rows），want 里（None = 全部）还没读过的格子逐个点开读详情。对上就「決定」、返回位置。"""
+        last = None if want is None else max(want, default=-1)
+        if last is not None and last < 0:
+            return None
+        for g, row in iter_rows(picker):
+            if last is not None and g * ncol > last:
+                return None
+            for cell in sorted(row, key=lambda c: c["col"]):
+                i = g * ncol + cell["col"]
+                if i in seen or (want is not None and i not in want):
+                    continue
+                if not _select(picker, cell, i):
+                    continue
+                seen.add(i)
+                if len(seen) % CONTENT_LOG_EVERY == 0:
+                    logger.info("回忆选择页：按内容找「%s」，已读 %d 格", name, len(seen))
+                got = picker.read_selected()
+                v = content_verdict(got, target)
+                if v == "yes" or (accept_tie and v == "tie"):
+                    picker.click(*decide)
+                    picker.sleep(1.5)
+                    return i
+                if v == "tie":
+                    ties.append((i, got.get("stats")))
+        return None
+
+    est = target.get("est")
+    passes: list = []
+    if isinstance(est, int) and est >= 0:
+        passes = [{est}, set(range(est + 1, est + SHIFT_FWD + 1)), set(range(max(0, est - SHIFT_BACK), est))]
+    passes.append(None)
+    for want in passes:
+        if (hit := walk(want)) is not None:
+            if est is not None and hit != est:
+                logger.info("回忆选择页：「%s」在位置 %d（按入手时间推算是 %s）", name, hit, est)
+            return
+        if (pick := resolve_tie(ties, target)) is not None:
+            seen.discard(pick)
+            if walk({pick}, accept_tie=True) is not None:
+                logger.info("回忆选择页：「%s」和同卡另一份能力数字分不开，按属性认出是位置 %d", name, pick)
+                return
+            break
+    _cancel(picker)
+    if ties:
+        raise FormationWriteError(
+            f"回忆选择页（{sl}）里有 {len(ties)} 格和「{name}」的同卡另一份分不清（能力数字一样，属性也没法分），没写成；"
+            "请在游戏里手动把这份回忆放进编成"
+        )
+    if getattr(picker, "iter_end", None) == "drift":
+        raise FormationWriteError(
+            f"回忆选择页（{sl}）往下翻时行号对不上，按内容找「{name}」没找完（读了 {len(seen)} 格），没写成；可以再试一次"
+        )
+    raise FormationWriteError(
+        f"回忆选择页（{sl}）里按内容逐格找了 {len(seen)} 格，没找到「{name}」，没写成：回忆可能卖掉 / 强化过，"
+        "或导入的数据和游戏里对不上；请重新导入或重扫回忆库存后重新生成方案"
+    )
+
+
 def fix_memory(dev: Device, plan: dict, *, read_icons, make_picker, slots=STEP3_SLOTS) -> list[dict]:
     """第 3 步：认四格回忆的卡，和方案不一致的格子逐个点开、按库存位置选那份回忆、決定，再认一次核对。
     slots：点开选择页的四个位置（编成菜单用 formation_menu.MEMORY_TILES）。"""
@@ -519,7 +662,7 @@ def fix_memory(dev: Device, plan: dict, *, read_icons, make_picker, slots=STEP3_
     if not plan_moves:
         return []
     moves = [(slot, key, queues[key].pop(0)) for slot, key in plan_moves]
-    if any(not t.get("cell") or not t.get("key") for _, _, t in moves):
+    if any(not t.get("key") or not (t.get("cell") or t.get("locate") == "content") for _, _, t in moves):
         raise FormationWriteError("方案里的回忆没有库存位置（旧版方案），请重扫回忆库存后重新生成方案")
     done = []
     hint: dict = {}  # 几格共用：第一格找到时的位置偏移（扫描后多了几份新回忆，各格挪的格数一样）
