@@ -783,8 +783,10 @@ def exam_algo_problem() -> str | None:
         r = subprocess.run(
             [sys.executable, "-m", "hiro.bench_bridge", "check"],
             env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            # 子进程是 PYTHONUTF8=1，输出是 UTF-8；不指定的话 Windows 中文系统按 GBK 解，读输出出错、stdout 变 None（rc.3 实机）
+            encoding="utf-8", errors="replace",
         )  # fmt: skip
-        why = None if r.returncode == 0 else _first_reason(r.stdout + r.stderr)
+        why = None if r.returncode == 0 else _first_reason((r.stdout or "") + (r.stderr or ""))
     except (OSError, subprocess.TimeoutExpired) as e:
         why = f"检查没跑完：{type(e).__name__}"
     _exam_algo_checked.append(why)
