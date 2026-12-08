@@ -82,3 +82,9 @@ def same(text: str, word: str, max_err: int | None = None) -> bool:
     t, w = fold(text), fold(word)
     k = max_errors(w) if max_err is None else max_err
     return t == w or (k > 0 and len(w) - len(t) <= k // 2 and len(t) - len(w) <= k and distance(t, w) <= k)
+
+
+# 异体 / 旧字形：OCR 会读成旧字形或异体。只收实机见过的，不做通用繁简转换（会把真不同的卡名合到一起）：
+# 「仮装狂騒曲」读成「騷」（12-01 Windows 偶像卡名，N132）；「潜在能力」读成「潛」（12-08 Mac 回忆详情，识别效率 goal）。
+# 技能卡名（hiro.vision.deck._dash_key）和偶像卡名（hiro.produce.idol_scan）共用这一份
+CHAR_VARIANTS = str.maketrans({"騷": "騒", "髙": "高", "﨑": "崎", "德": "徳", "潛": "潜"})

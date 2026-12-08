@@ -24,6 +24,8 @@ import unicodedata
 from functools import cache
 from pathlib import Path
 
+from hiro.vision.textnorm import CHAR_VARIANTS  # 异体 / 旧字形表（和偶像卡名共用）
+
 import cv2
 import numpy as np
 from cv2.typing import MatLike
@@ -476,8 +478,8 @@ _DASHES = str.maketrans({"一": "ー", "－": "ー", "-": "ー", "―": "ー", "
 
 
 def _dash_key(name: str) -> str:
-    """全角半角统一（NFKC：「200％スマイル＋」→「200%スマイル+」，回忆详情 11-24）后再统一长音、感叹号问号。"""
-    return unicodedata.normalize("NFKC", name).translate(_DASHES)
+    """全角半角统一（NFKC：「200％スマイル＋」→「200%スマイル+」，回忆详情 11-24）后再统一长音、感叹号问号和异体字。"""
+    return unicodedata.normalize("NFKC", name).translate(_DASHES).translate(CHAR_VARIANTS)
 
 
 @cache

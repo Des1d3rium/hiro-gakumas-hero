@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from hiro.devices.active import sleep as _sleep
-from hiro.vision.textnorm import fold
+from hiro.vision.textnorm import CHAR_VARIANTS, fold
 
 logger = logging.getLogger(__name__)
 
@@ -289,8 +289,8 @@ def _scan_batched(shoot, tap, swipe, ocr, sleep, max_screens, on_list):
 _DASHES = str.maketrans({"一": "ー", "－": "ー", "-": "ー", "―": "ー", "ｰ": "ー"})
 
 
-# 异体字：OCR 会读成旧字形 / 异体（12-01 Windows：「仮装狂騒曲」读成「騷」，N132）。只收见过的，不做通用繁简转换
-_VARIANTS = str.maketrans({"騷": "騒", "髙": "高", "﨑": "崎", "德": "徳"})
+# 异体字：OCR 会读成旧字形 / 异体（12-01 Windows：「仮装狂騒曲」读成「騷」，N132）。和技能卡名共用一份（hiro.vision.deck）
+_VARIANTS = CHAR_VARIANTS
 
 
 def _title_key(title: str) -> str:
