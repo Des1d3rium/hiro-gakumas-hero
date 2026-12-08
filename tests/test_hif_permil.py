@@ -6,6 +6,8 @@
 
 from hiro.bench_bridge import hif_permil as P
 
+import pytest
+
 BASE = {"Vo": 3140, "Da": 2770, "Vi": 2410}
 TRUE = {"Vo": 14130, "Da": 12470, "Vi": 10850}
 
@@ -40,10 +42,30 @@ def test_wild_reading_is_flagged_and_ignored():
 
 
 def test_single_off_reading_in_range_is_used_for_that_attr_only():
-    # 只有一项偏 10% 但在可能范围内：可能是只加这一项的加成，这一项按读数、记异常；不据此改 A，其余两项照推算
+    # 只有一项偏 10% 但在可能范围内：画面没读错，多半是推算用的三维旧了（rc.3 q1：Vo 授業后没再读三维）。这一项按读数，
+    # 记成说明（不是「识别异常」）；不据此改 A，其余两项照推算
     vo = int(TRUE["Vo"] * 0.9)
     r = P.resolve(BASE, {"Vo": vo}, star=180, stage="qualify-1")
-    assert r.permil == {**TRUE, "Vo": vo} and r.a == P.DEFAULT_A and r.anomalies
+    assert r.permil == {**TRUE, "Vo": vo} and r.a == P.DEFAULT_A
+    assert not r.anomalies and r.notes and "三维" in r.notes[0] and "按读数" in r.notes[0]
+
+
+def test_briefing_reading_wins_even_within_2pct():
+    # rc.3 q2：考前说明页读到 Vo 2016%（本场真值），推算 1991%（差 1.25%）。说明页是本场真值，直接用，不被 2% 容差盖掉
+    brief = {"Vo": 14310, "Da": TRUE["Da"], "Vi": TRUE["Vi"]}
+    r = P.resolve(BASE, {}, star=180, stage="qualify-1", trusted=brief)
+    assert r.permil == brief and r.source == "说明页读数" and not r.anomalies
+    assert r.notes and "Vo" in r.notes[0]
+
+
+def test_partial_briefing_overrides_only_its_attrs():
+    r = P.resolve(BASE, {}, star=180, stage="qualify-1", trusted={"Vo": 14310})
+    assert r.permil == {**TRUE, "Vo": 14310} and "说明页" in r.source
+
+
+def test_briefing_out_of_range_is_an_anomaly():
+    r = P.resolve(BASE, {}, star=180, stage="qualify-1", trusted={"Da": 1237020})
+    assert r.permil == TRUE and r.anomalies and "说明页" in r.anomalies[0]
 
 
 def test_consistent_offset_on_two_attrs_corrects_A():
@@ -98,3 +120,13 @@ def test_stage_of_labels():
         None,
         None,
     ]
+
+
+@pytest.mark.sim_master
+def test_base_for_reproduces_real_save():
+    # 攻略站题库存档 AS-227HBGHS（i_card-shro-3-016 选拔①，三维 453 / 654 / 314）：A=500、スター性封顶时逐项等于实际倍率
+    base = P.base_for("i_card-shro-3-016", "qualify-1", {"Vo": 453, "Da": 654, "Vi": 314})
+    assert base == {"Vo": 2880, "Da": 2980, "Vi": 1930}
+    assert {k: P.effective(base[k], 500, 2000) for k in base} == {"Vo": 12960, "Da": 13410, "Vi": 8690}
+    assert P.base_for("i_card-shro-3-016", "qualify-1", {"Vo": 453}) is None  # 三维不全
+    assert P.base_for("i_card-shro-3-016", "lesson", {"Vo": 1, "Da": 1, "Vi": 1}) is None

@@ -52,8 +52,9 @@ TRUE = {"Vo": 14130, "Da": 12470, "Vi": 10850}  # 同一帧上的实际倍率（
 
 
 class _Sess:
-    def __init__(self, produce):
-        self.state = type("S", (), {"produce": produce})()
+    def __init__(self, produce, brief=None):
+        es = type("ES", (), {"brief_permil": brief})()
+        self.state = type("S", (), {"produce": produce, "exam_session": es})()
 
 
 def _hif(seen, produce, label="qualify-1"):
@@ -113,3 +114,19 @@ def test_hif_permil_source_written_into_exam_state():
     a._exam_permils(quiet=True)
     ex = a._session.state.exam
     assert ex["permil_source"] == "推算" and ex["permil_final"] == TRUE and ex["permil_anomalies"]
+
+
+def test_hif_briefing_permil_is_trusted():
+    """rc.3 q2：考前说明页三项是本场真值（exam_session.brief_permil），推算差 2% 以内也按它。"""
+    brief = {"Vo": 14310, "Da": 12470, "Vi": 10850}
+    a = _hif({"Da": 12470}, {"star": 180})
+    a._session.state.exam_session.brief_permil = brief
+    pm, why = a._exam_permils(quiet=True)
+    assert pm == brief and "说明页" in why
+
+
+def test_hif_note_says_stale_params_not_misread():
+    """rc.3 q1：Vo 读 1589% vs 推算 1467%（推算的三维是授業前的）。理由不写「识别异常」，写按读数、推算输入旧了。"""
+    a = _hif({"Vo": 15890}, {"star": 180})
+    a._exam_permils(quiet=True)
+    assert "识别异常" not in a._permil_note and "按读数" in a._permil_note and "三维" in a._permil_note

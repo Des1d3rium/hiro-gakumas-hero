@@ -1059,3 +1059,20 @@ def test_audition_select_uses_history_only_when_switch_on(monkeypatch):
     monkeypatch.setenv(nia_tiers.SWITCH, "1")
     d = pd.decide("NIA_AUDITION_SELECT", st)
     assert d.action.args["audition_number"] == 2 and "跳过" in d.reason
+
+
+@pytest.mark.sim_master
+def test_hif_selection_drink_sim_uses_predicted_permil(monkeypatch):
+    """rc.3：选拔期间的饮料模拟原来倍率固定 None → 写死的参考倍率；三维 / スター性已有时按 #459 的公式推下一场的倍率。
+    i_card-shro-3-016 选拔①、三维 453 / 654 / 314、スター性封顶 → 题库存档的实际倍率。"""
+    from hiro.brain import deciders as D
+
+    monkeypatch.setattr(D, "_sim_ready", lambda: True)
+    pd = _pd()
+    st = _live_state("produce-007")
+    st.produce.update(idol_card_id="i_card-shro-3-016", step=3, star=180, params={"Vo": 453, "Da": 654, "Vi": 314})
+    ps = pd.produce_state(st)
+    ctx = pd._drink_sim_context(ps, "selection", state=st)
+    assert ctx is not None and ctx["permil"] == {"Vo": 12960, "Da": 13410, "Vi": 8690}
+    st.exam_session.brief_exam_no = 3  # 三场选拔都考完了：没有下一场选拔，不推
+    assert pd._drink_sim_context(ps, "selection", state=st)["permil"] is None

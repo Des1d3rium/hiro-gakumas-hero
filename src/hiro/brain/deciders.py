@@ -1511,7 +1511,7 @@ class ProduceDeciders:
             opts,
             stage,
             capacity,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="SELECT_DRINK",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -1560,8 +1560,9 @@ class ProduceDeciders:
             return {}
         return {"buff": _signature_buff(ps.idol_card_id), "decide_ties": True}
 
-    def _drink_sim_context(self, ps, stage: str) -> dict | None:
-        """饮料比较的模拟上下文：牌组（状态机记账；没有时 resource 用参考牌组）、体力（下一场考试开考时：选拔开考自动回复，按满体力算）、倍率。"""
+    def _drink_sim_context(self, ps, stage: str, *, state: GameState | None = None) -> dict | None:
+        """饮料比较的模拟上下文：牌组（状态机记账；没有时 resource 用参考牌组）、体力（下一场考试开考时：选拔开考自动回复，按满体力算）、倍率。
+        倍率：本战用 R1 记下的；没有（选拔、R1 前）时按三维 + スター性推算下一场（_predict_next_permil），再没有 resource 用参考倍率。"""
         if ps is None or not _sim_ready():
             return None  # 开源版：模拟器主数据没构建时只按社区规则
         if _is_hajime_nia(ps.mode):
@@ -1573,11 +1574,40 @@ class ProduceDeciders:
 
             deck = deck or [tuple(x) for x in CONTEXT.get("deck") or []] or None
             permil = CONTEXT.get("permil")
+        if not permil:
+            permil = self._predict_next_permil(ps, stage, state)
         max_hp = ps.max_stamina
         if not max_hp:
             return None  # 最大体力没从画面读到：只按社区规则（不拿写死的数值去模拟）
         hp = max_hp if stage != "r2" else (ps.stamina or max_hp)
         return {"exam": stage, "deck": deck, "hp": hp, "max_hp": max_hp, "permil": permil}
+
+    def _predict_next_permil(self, ps, stage: str, state: GameState | None) -> dict | None:
+        """下一场 H.I.F 考试的三项倍率，按三维 + スター性推算（hiro.bench_bridge.hif_permil，同考试出招；rc.3：选拔时原来固定 None，
+        饮料模拟用写死的参考倍率）。下一场是选拔第几场：最近一次考前说明页的场次（exam_session.brief_exam_no，考完不清）+ 1，
+        一场都没考过是第 1 场。三维 / 偶像卡不全、查不到试镜行、只能估算（スター性没读到）时 None：交给 resource 用参考倍率、不跨档。"""
+        from hiro.bench_bridge import hif_permil as hp
+
+        if stage == "selection":
+            es = getattr(state, "exam_session", None) if state is not None else None
+            n = int(getattr(es, "brief_exam_no", None) or 0) + 1
+            if n > 3:
+                return None  # 三场选拔都考完了
+            label = f"qualify-{n}"
+        elif stage in ("r1", "r2"):
+            label = stage
+        else:
+            return None
+        base = hp.base_for(getattr(ps, "idol_card_id", None), label, getattr(ps, "params", None))
+        if base is None:
+            return None
+        prod = (getattr(state, "produce", None) or {}) if state is not None else {}
+        a = prod.get("audition_bonus_permil") if isinstance(prod, dict) else None
+        r = hp.resolve(base, {}, star=getattr(ps, "star", None), stage=label, a=int(a or hp.DEFAULT_A))
+        if r.permil is None or r.source.startswith("估算"):
+            return None
+        logger.info("饮料模拟：下一场 %s 的倍率按三维 + スター性推算 %s", label, r.permil)
+        return dict(r.permil)
 
     def _drink_resolve(self, res: dict, opts: list, stage: str, path: str, state: GameState | None) -> None:
         """drinks.choose 拿不准（res["unsure"]）且这条 LLM 路径开着时，让 LLM 在社区默认 + 其余不同的持有组合里选，改写 res["pick"]，
@@ -2350,7 +2380,7 @@ class ProduceDeciders:
             opts,
             stage,
             max(capacity, len(hold)),
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="PDRINK_MAX",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -2406,7 +2436,7 @@ class ProduceDeciders:
             opts,
             stage,
             cap,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="PDRINK_MAX",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -2952,7 +2982,7 @@ class ProduceDeciders:
                         "留 P 损失（R2 分）": round(need_loss(o)), "社区默认": "是" if o is rule else ("可选" if o in allowed else "否")} for o in opts}  # fmt: skip
         pick, source, w, dev, unsure, val = rule, "rule", list(warn), None, None, {}
         why = f"社区默认（もなみ先验 + 不挤占轮间需要量）：{rule.label}"
-        ctx = self._drink_sim_context(ps, "r1")
+        ctx = self._drink_sim_context(ps, "r1", state=state)
         if dk.SIM and ctx is not None:
             try:
                 from hiro.sim import interval as iv
@@ -3052,7 +3082,7 @@ class ProduceDeciders:
             opts,
             stage,
             capacity,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="CONSULT",
             **self._drink_flow(ps),
         )

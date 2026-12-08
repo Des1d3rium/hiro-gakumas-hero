@@ -69,8 +69,10 @@ def test_hif_exam_lists_multiplier_source(tmp_path):
     base = _write(tmp_path, [
         hif(1, 12, permil_source="推算", permil_final={"Vo": 14130, "Da": 12470, "Vi": 10850}, permil_anomalies=[]),
         hif(2, 11, permil_source="推算", permil_final={"Vo": 14130, "Da": 12470, "Vi": 10850},
-            permil_anomalies=["Da 读到 123702%，超出按三维推算的范围 290%–1660%，不用"]),
+            permil_anomalies=["Da 读到 123702%，超出按三维推算的范围 290%–1660%，不用"],
+            permil_notes=["Vo 读到 1589%，推算 1467%（差 8%），按读数；推算用的三维可能是旧的（考前上过课 / 加过属性）"]),
     ])  # fmt: skip
     (e,) = report.exam_scores(base, tmp_path)
     assert e["permil"]["source"] == "推算" and e["permil"]["final"] == {"Vo": 14130, "Da": 12470, "Vi": 10850}
     assert e["permil"]["anomalies"] == ["Da 读到 123702%，超出按三维推算的范围 290%–1660%，不用"]
+    assert e["permil"]["notes"] and e["permil"]["notes"][0].startswith("Vo 读到 1589%")

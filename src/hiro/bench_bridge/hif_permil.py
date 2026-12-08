@@ -85,6 +85,44 @@ class Resolved:
     s: int | None = (
         None  # 用的スター性加成（推算时由星数算出；只有封顶 2000 时修正出的 A 才可靠到能记下来：星数读旧了也不影响）
     )
+    # 读数和推算对不上、但读数在可能范围内而按读数的说明（不是识别异常：多半是推算用的三维旧了，rc.3 q1 Vo 授業后没再读三维）
+    notes: list[str] = field(default_factory=list)
+
+    def explain(self) -> str | None:
+        """写进出牌理由的一句：推算为准、读数一致时 None；按读数 / 说明页 / 估算 / 识别异常时说清楚。"""
+        parts = []
+        if not self.source.startswith("推算") or self.notes:
+            parts.append(f"倍率{self.source}" + (f"（{'；'.join(self.notes)}）" if self.notes else ""))
+        if self.anomalies:
+            parts.append(f"识别异常：{'；'.join(self.anomalies)}")
+        return "，".join(parts) or None
+
+
+# 场次 → (培育 id, 主数据场次)：选拔 produce-007、本战 produce-008
+PRODUCE_ROUND = {
+    "qualify-1": ("produce-007", "mid1"),
+    "qualify-2": ("produce-007", "mid2"),
+    "qualify-3": ("produce-007", "final"),
+    "r1": ("produce-008", "mid1"),
+    "r2": ("produce-008", "final"),
+}
+
+
+def base_for(card: str | None, stage: str | None, params: dict | None) -> dict | None:
+    """这场考试的三项基础倍率（tower.score_bonus_permils：得分曲线按三维插值、低于审查基准扣分、+1000 取整到 10）。
+    偶像卡 / 场次 / 三维不全，或主数据查不到试镜行（同一场有几行时）回 None。要主数据，出招和饮料模拟共用。"""
+    if not card or stage not in PRODUCE_ROUND or not all((params or {}).get(k) for k in ATTRS):
+        return None
+    from hiro.bench_bridge import tower as tw
+    from hiro.search.exam_env import audition_row
+
+    produce, rnd = PRODUCE_ROUND[stage]
+    try:
+        row = audition_row(card, produce, rnd, None)
+        pm = tw.score_bonus_permils(row["produceExamBattleConfigId"], [int(params[k]) for k in ATTRS])  # type: ignore[index]
+    except Exception:  # noqa: BLE001  查不到试镜行 / 没有主数据：调用方退回只靠画面
+        return None
+    return dict(zip(ATTRS, pm))
 
 
 def _complete(base: dict | None) -> bool:
@@ -104,9 +142,30 @@ def resolve(
     stage: str | None,
     a: int = DEFAULT_A,
     v: int = 0,
+    trusted: dict | None = None,
 ) -> Resolved:
-    """三层合起来：base = 三项基础值（tower.score_bonus_permils）；seen = 画面读到的倍率（每项最后一次读数，千分比）。"""
+    """三层合起来：base = 三项基础值（tower.score_bonus_permils）；seen = 画面读到的倍率（每项最后一次读数，千分比）。
+    trusted = 考前说明页读到的倍率（exam_session.brief_permil：本场真值，OCR 和 ddddocr 一致才给，考完一场就清掉）：
+    在可能范围内就直接用，不受 2% 容差（rc.3 q2：说明页 Vo 2016%，推算 1991%，原来推算赢了真值）。"""
+    trusted = {k: int(x) for k, x in (trusted or {}).items() if k in ATTRS and x and int(x) > 0}
     seen = {k: int(x) for k, x in (seen or {}).items() if k in ATTRS and x and int(x) > 0}
+    if trusted:
+        r = resolve(base, {**seen, **trusted}, star=star, stage=stage, a=a, v=v)
+        if not _complete(base):
+            return r
+        rng = bounds({k: int(base[k]) for k in ATTRS}, v)  # type: ignore[index]
+        use = {k: x for k, x in trusted.items() if rng[k][0] * (1 - AGREE) <= x <= rng[k][1] * (1 + AGREE)}
+        r.anomalies = [
+            x.replace(" 读到 ", " 说明页读到 ", 1) if x.split(" ", 1)[0] in trusted else x for x in r.anomalies
+        ]
+        if not use or r.permil is None:
+            return r
+        pred = dict(r.permil)
+        r.permil = {**pred, **use}
+        r.notes = [n for n in r.notes if n.split(" ", 1)[0] not in use]
+        r.notes += [f"{k} 说明页 {x / 10:g}%，推算 {pred[k] / 10:g}%，按说明页" for k, x in use.items() if x != pred[k]]
+        r.source = "说明页读数" if len(use) == 3 else f"{r.source} + 说明页"
+        return r
     if base is None or not _complete(base):
         # 三维没记账：只能靠画面，三项都读到才给
         if len(seen) == 3:
@@ -142,14 +201,17 @@ def resolve(
             fixed = {k: effective(base[k], a2, s, v) for k in ATTRS}
             why = f"读数 {sorted(off)} 都偏 {statistics.median(ratios.values()):.3f} 倍"
             return Resolved(fixed, f"推算（A 按读数修正为 {a2}）", why, anomalies, a2, s)
-        # 差得多但在可能范围内：这一项用读数（有的加成只加某一项，GKMS effect_bonus_permils 按属性给；题库 505 份里约 3% 是这样），记异常
+        # 差得多但在可能范围内：这一项用读数。画面没读错，多半是推算的输入旧了（rc.3 q1：Vo 授業后没再读三维，读 1589% 推 1467%），
+        # 也可能是只加某一项的加成（GKMS effect_bonus_permils 按属性给）；记成说明，不算识别异常
         got = dict(pred)
+        notes = []
         for k, x in off.items():
             got[k] = x
-            anomalies.append(
-                f"{k} 读到 {x / 10:g}%，推算 {pred[k] / 10:g}%，差 {abs(x / pred[k] - 1):.0%}，这一项按读数"
+            notes.append(
+                f"{k} 读到 {x / 10:g}%，推算 {pred[k] / 10:g}%（差 {abs(x / pred[k] - 1):.0%}），按读数；"
+                "推算用的三维可能是旧的（考前上过课 / 加过属性）"
             )
-        return Resolved(got, "推算 + 读数", f"{sorted(off)} 和推算对不上，按读数", anomalies, a, s)
+        return Resolved(got, "推算 + 读数", f"{sorted(off)} 和推算对不上，按读数", anomalies, a, s, notes)
 
     # スター性没读到：用可信读数定出 S（三项共用），没有就估算
     if ok:

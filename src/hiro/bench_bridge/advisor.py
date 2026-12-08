@@ -247,7 +247,6 @@ def exam_search_algo_spec(label: str = "") -> str:
 
 # H.I.F 选拔考试（qualify-1/2/3）→ 主数据的场次（produce-007 的 AuditionMid1 / Mid2 / Final）
 HIF_QUALIFY_ROUNDS = {"qualify-1": "mid1", "qualify-2": "mid2", "qualify-3": "final"}
-HIF_MAIN_ROUNDS = {"r1": "mid1", "r2": "final"}  # 本战（produce-008）两轮 → 主数据场次
 
 
 def hif_qualify_search_rounds() -> set[str]:
@@ -1106,29 +1105,13 @@ class BenchAdvisor:
         return ps if isinstance(ps, dict) else getattr(ps, "__dict__", {})
 
     def _hif_base_permils(self, card: str | None) -> dict | None:
-        """H.I.F 这一场的三项基础倍率（得分曲线按三维插值、低于审查基准扣分、+1000 取整到 10；还没乘 A 和スター性加成）。
-        三维没记账 / 查不到试镜行时 None（倍率只能靠画面）。"""
-        from hiro.bench_bridge import tower as tw
-        from hiro.search.exam_env import audition_row
-
-        stage = self._hif_stage
-        produce, rnd = (
-            ("produce-008", HIF_MAIN_ROUNDS[stage]) if stage in HIF_MAIN_ROUNDS else ("produce-007", round_key(stage))
-        )
+        """H.I.F 这一场的三项基础倍率（hif_permil.base_for）；三维没记账 / 查不到试镜行时 None（倍率只能靠画面）。"""
         params = self._produce_state().get("params") or {}
-        if not card or not all(params.get(a) for a in ("Vo", "Da", "Vi")):
-            logger.warning("[%s] 培育三维没记账（%s），H.I.F 倍率没法推算，只能靠画面读数", self.label, params)
-            return None
-        try:
-            row = audition_row(card, produce, rnd, None)
-            pm = tw.score_bonus_permils(row["produceExamBattleConfigId"], [int(params[a]) for a in ("Vo", "Da", "Vi")])
-        except Exception as e:  # noqa: BLE001  查不到试镜行 / 没有主数据：只靠画面
-            logger.warning(
-                "[%s] H.I.F 倍率推算不了（%s %s %s）：%s: %s", self.label, card, produce, rnd, type(e).__name__, e
-            )
-            return None
-        base = dict(zip(("Vo", "Da", "Vi"), pm))
-        logger.info("[%s] H.I.F 倍率基础值（三维 %s）：%s", self.label, params, base)
+        base = hif_permil.base_for(card, self._hif_stage, params)
+        if base is None:
+            logger.warning("[%s] H.I.F 倍率推算不了（偶像卡 %s，三维 %s）：只能靠画面读数", self.label, card, params)
+        else:
+            logger.info("[%s] H.I.F 倍率基础值（三维 %s）：%s", self.label, params, base)
         return base
 
     def _resolve_hif_permil(self) -> hif_permil.Resolved | None:
@@ -1139,8 +1122,11 @@ class BenchAdvisor:
         ps = self._produce_state()
         a = int(ps.get("audition_bonus_permil") or getattr(self, "_hif_a", 0) or hif_permil.DEFAULT_A)
         star = ps.get("star")
+        # 考前说明页的三项是本场真值（exam_session.brief_permil，考完一场 reduce 就清掉）：可信读数，直接用（rc.3 q2）
+        es = getattr(getattr(self._session, "state", None), "exam_session", None) if self._session is not None else None
+        brief = getattr(es, "brief_permil", None) if es is not None else None
         r = hif_permil.resolve(getattr(self, "_hif_base", None), self._seen_pm, star=int(star) if star is not None else None,
-                               stage=self._hif_stage, a=a)  # fmt: skip
+                               stage=self._hif_stage, a=a, trusted=brief if isinstance(brief, dict) else None)  # fmt: skip
         if r.a != a and r.s == hif_permil.S_MAX:
             # 只在スター性加成封顶时记下修正出的 A：没封顶时三项一起偏也可能是星数读旧了（本战第 2 轮开头），只修这一场
             self._hif_a = r.a
@@ -1148,19 +1134,20 @@ class BenchAdvisor:
                 ps["audition_bonus_permil"] = r.a
         if r.permil:
             self.exam["permil_resolved"] = dict(r.permil)
-        key = (r.source, tuple(sorted((r.permil or {}).items())), tuple(r.anomalies))
+        key = (r.source, tuple(sorted((r.permil or {}).items())), tuple(r.anomalies), tuple(r.notes))
         if key != getattr(self, "_permil_seen_log", None):
             self._permil_seen_log = key
             logger.info("[%s] H.I.F 倍率（%s）：%s；%s", self.label, r.source, r.permil, r.note)
             for x in r.anomalies:
                 logger.warning("[%s] 倍率识别异常：%s", self.label, x)
+            for x in r.notes:
+                logger.info("[%s] 倍率按读数：%s", self.label, x)
         ex = getattr(getattr(self._session, "state", None), "exam", None) if self._session is not None else None
         if isinstance(ex, dict):
             # 记进局面（每步进 trace）：报告 / 复盘页按场写出倍率来源和识别异常（hiro.cli.report.exam_scores）
             ex.update(permil_source=r.source, permil_final=dict(r.permil) if r.permil else None, permil_note=r.note,
-                      permil_anomalies=list(r.anomalies))  # fmt: skip
-        self._permil_note = (f"倍率{r.source}" + (f"，识别异常：{'；'.join(r.anomalies)}" if r.anomalies else "")
-                             if (r.anomalies or not r.source.startswith("推算")) else None)  # fmt: skip
+                      permil_anomalies=list(r.anomalies), permil_notes=list(r.notes))  # fmt: skip
+        self._permil_note = r.explain()
         return r
 
     def _audition_defaults(self, idol: str | None, number: int | None) -> None:
