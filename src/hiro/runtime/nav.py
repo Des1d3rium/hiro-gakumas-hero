@@ -138,7 +138,7 @@ def _home_move_ok(f):
 
     if not is_home_move_confirm([t.text for t in f.texts]):
         return None
-    ok = next((t for t in f.texts if t.text.strip().upper().endswith("OK") and t.rect.center.y >= 1000), None)
+    ok = next((t for t in f.texts if "OK" in t.text.upper() and t.rect.center.y > 1000), None)  # 同 runtime.finish
     return tuple(ok.rect.center) if ok is not None else HOME_MOVE_OK
 
 

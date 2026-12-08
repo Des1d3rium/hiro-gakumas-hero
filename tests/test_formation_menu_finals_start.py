@@ -33,11 +33,12 @@ MENU = [("MENU", (0, 0, 10, 10))]
 
 
 class Dev:
+    """点了才换到下一屏（没点就一直是这一屏）：测试能看出是点击让画面离开这一页的。"""
+
     def __init__(self, screens):
-        self.screens, self.i, self.clicks = screens, -1, []
+        self.screens, self.i, self.clicks = screens, 0, []
 
     def shoot(self):
-        self.i = min(self.i + 1, len(self.screens) - 1)
         return self.i
 
     def ocr(self, img):
@@ -45,7 +46,7 @@ class Dev:
 
     def click(self, x, y):
         self.clicks.append((x, y))
-        self.i = min(self.i, len(self.screens) - 2)
+        self.i = min(self.i + 1, len(self.screens) - 1)
 
     def sleep(self, s):
         pass
@@ -81,6 +82,22 @@ def test_home_move_ok_falls_back_to_fixed_point_when_ok_unread():
     assert dev.clicks[0] == HOME_MOVE_OK
 
 
+def test_popup_over_finals_start_is_closed_first():
+    """开始确认页上叠着「詳細」之类的弹窗（背后的页头还读得到）：先点弹窗的「閉じる」，再点 ⌂。"""
+    popup = [*FINALS_START, ("選抜試験メモリー詳細", (120, 300, 600, 340)), ("閉じる", (280, 1140, 440, 1180))]
+    dev = Dev([popup, FINALS_START, HOME_MOVE, HOME, MENU])
+    fm.Menu(dev).open()
+    assert dev.clicks[:3] == [(360, 1160), fm.HOME_ICON, (505, 1160)]
+
+
+def test_slow_home_move_dialog_does_not_use_up_back_tries():
+    """点了 ⌂ 框没马上出来（DMM 慢）又点一次 ⌂、再点 OK：开始确认页这几下另计，不占 BACK_TRIES。"""
+    dialog = [*HOME_MOVE]
+    dev = Dev([FINALS_START, FINALS_START, dialog, HOME, MENU])
+    assert fm.Menu(dev).open() == {"mode": "hif"}
+    assert dev.clicks[:3] == [fm.HOME_ICON, fm.HOME_ICON, (505, 1160)]  # 之后是首页 → 点「アイドル」进编成菜单
+
+
 def test_other_start_confirm_without_selection_memory_is_not_touched():
     """只有页头「開始確認」、没有选拔回忆概要（比如别的确认框）：不当成本战开始页，照旧停下。"""
     dev = Dev([[("開始確認", (20, 30, 180, 66)), ("開始する", (300, 1060, 440, 1094))]])
@@ -107,7 +124,7 @@ def test_real_finals_start_frames_route_to_home_icon(name):
     import cv2
 
     texts = [(t.text, tuple(int(v) for v in t.rect)) for t in screen_texts(cv2.imread(str(p)))]
-    assert fm._leave_start_confirm(texts) == fm.HOME_ICON
+    assert fm._is_finals_start(texts)
 
 
 def test_goto_home_taps_ok_on_home_move_confirm(monkeypatch):
