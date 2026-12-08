@@ -297,11 +297,12 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
             "審査基準" in (dialog.get("title") or "")
             and (t := tower_page(img, _texts(img))) is not None
             and t[0] == "TOWER_FORMATION"
-            and t[1].get("empty")
         ):
             # N228（12-05 Mac）：偶像之路空编成页上的橙色「審査基準」条下面是白底，白字占比在门槛边上，
             # 实机帧被当成弹窗标题条 → DIALOG，没有处理器、LLM 兜底说 stop，60 s 停机。只认空编成页（处理器只会停下说明、不点不写进度）；
-            # 别的偶像之路页（结果页 / 名次页会记成绩、写进度）照旧走弹窗，免得真弹窗盖在上面时先写了进度（CodeRabbit #399）
+            # 别的偶像之路页（结果页 / 名次页会记成绩、写进度）照旧走弹窗，免得真弹窗盖在上面时先写了进度（CodeRabbit #399）。
+            # 12-08 Mac 66a1：编成已填好的出战编成页同样被当成弹窗（LLM 兜底判成「开始确认」stop，60 s 停机；早上 8fad 那次
+            # LLM 点了挑戦する、loadout 没读到）。也放过：标题就是「審査基準」橙条本身，真弹窗有自己的标题，不会走到这里
             return t
         return "DIALOG", dialog
     boxes = _texts(img)

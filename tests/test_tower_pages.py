@@ -154,7 +154,8 @@ def test_other_dialog_titles_still_dialog(monkeypatch):
 
 
 def test_dialog_fallback_only_for_empty_formation(monkeypatch):
-    """N228 兜底只接空编成页：标题「審査基準」但偶像之路判页给的是别的页（结果页 / 名次页会写进度）时照旧是 DIALOG（CodeRabbit #399）。"""
+    """N228 兜底只接出战编成页：标题「審査基準」但偶像之路判页给的是别的页（结果页 / 名次页会写进度）时照旧是 DIALOG（CodeRabbit #399）。
+    （12-08 起填好的编成页也接，见 test_filled_formation_not_dialog_real_frame）"""
     import hiro.vision.pages as pages
     import hiro.vision.tower as tower
 
@@ -164,6 +165,17 @@ def test_dialog_fallback_only_for_empty_formation(monkeypatch):
     )
     monkeypatch.setattr(tower, "tower_page", lambda img, boxes: ("TOWER_RESULT", {"cleared": True}))
     assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
+
+
+def test_filled_formation_not_dialog_real_frame(monkeypatch):
+    """12-08 Mac 账号 3 偶像之路 66a1：编成已填好（Main / Sub 有回忆、10 ターン、倍率都在）的出战编成页，「審査基準」橙条同样被当成
+    弹窗标题 → DIALOG；N228 只放过空编成页，这页没处理器、LLM 兜底判成「开始确认」stop，60 s 停机（早上 8fad 那次 LLM 点了挑戦する、
+    loadout 读不到）。标题是「審査基準」、偶像之路判页给的是出战编成页（空的或填好的）都按编成页走。真跑 OCR / 弹窗判定。"""
+    import hiro.vision.pages as pages
+
+    monkeypatch.setattr(pages, "_last", None)
+    name, f = _hit("formation-filled-dialog-mac-20261208.png")
+    assert name == "TOWER_FORMATION" and not f.get("empty") and f.get("challenge") and f.get("turns") == 10
 
 
 def test_formation_new_season_ocr_variants():
