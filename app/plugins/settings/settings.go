@@ -37,6 +37,8 @@ type Settings struct {
 	// MemorySlicesOff：关掉了「回忆按片扫描」（筛选 + 入手排序、增量补扫、一键全收集、首次进入走一键全收集）。
 	// D10（用户 11-26 18:14 定）缺省开：没写就是开，玩家关了才记 true。原来的 memory_slices（缺省关时勾上才写）不再读，开着照样是开。
 	MemorySlicesOff bool `json:"memory_slices_off,omitempty"`
+	// MemoryScanResumeOff：关掉了「回忆扫描从断点接着扫」（#454，12-08 matto 定缺省开；hiro.memory_scan 读 memory_scan_resume_off）。
+	MemoryScanResumeOff bool `json:"memory_scan_resume_off,omitempty"`
 	// AI 两种模式（设计 2026-12-04）：ProduceAIOff 关掉「育成兜底」（育成里完全不用模型，开局给 HIRO_LLM=off）；
 	// AssistantOff 关掉「通用助手」（对话不调模型，任务出错也不自动分析）。缺省都开：没写就是开，玩家关了才记 true。
 	ProduceAIOff bool `json:"produce_ai_off,omitempty"`
@@ -863,11 +865,12 @@ func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
 const formationReservedLabel = "开局用固定编成位 18–20"
 
 const (
-	memorySlicesLabel    = "回忆分组增量扫描"
-	scanBeforeStartLabel = "开局前自动补扫回忆"
+	memorySlicesLabel     = "回忆分组增量扫描"
+	memoryScanResumeLabel = "回忆扫描从断点接着扫"
+	scanBeforeStartLabel  = "开局前自动补扫回忆"
 )
 
-// scanSection：回忆分组增量扫描（D10 缺省开）、开局前自动补扫（缺省关）两个开关（设计 5.6 / D4，#116 审查重要 5）。
+// scanSection：回忆分组增量扫描（D10 缺省开）、从断点接着扫（#454 缺省开）、开局前自动补扫（缺省关）三个开关（设计 5.6 / D4，#116 审查重要 5）。
 func (s *S) scanSection(c *ui.Context) {
 	st := s.d.Settings()
 	slices := !st.MemorySlicesOff // D10：缺省开
@@ -875,13 +878,18 @@ func (s *S) scanSection(c *ui.Context) {
 		ui.Checkbox(c, &slices, memorySlicesLabel)
 	}).Tooltip("按流派 × 模式分 12 组增量扫描；首次进入走一键全收集。扫描期间会临时调整排序与筛选，完成后恢复。")
 	kit.Note(c, "仅补扫新增回忆，扫描后恢复默认排序。")
+	resume := !st.MemoryScanResumeOff // #454：缺省开
+	ui.Row(c).Key("memory-scan-resume").Children(func() {
+		ui.Checkbox(c, &resume, memoryScanResumeLabel)
+	}).Tooltip("需开启上方分组增量扫描。某组没读完就停了（停止、超时、出错）时，下次核对列表没变后从停下的地方接着读；12 小时内读完的组不再重读。按入手时间排序，排序核对不上时从头读。")
+	kit.Note(c, "中途停下的分组下次接着读，不从头再来。")
 	before := st.ScanBeforeStart
 	ui.Row(c).Key("scan-before-start").Children(func() {
 		ui.Checkbox(c, &before, scanBeforeStartLabel)
 	}).Tooltip("需开启上方分组增量扫描。开新局前若相关回忆超过 1 天未扫则自动补扫；超时 3 分钟先开局，局后再补。")
 	kit.Note(c, "需开启上方增量扫描；超过 1 天未扫时自动补扫（限时 3 分钟）。")
-	if slices == st.MemorySlicesOff || before != st.ScanBeforeStart {
-		st.MemorySlicesOff, st.ScanBeforeStart = !slices, before
+	if slices == st.MemorySlicesOff || resume == st.MemoryScanResumeOff || before != st.ScanBeforeStart {
+		st.MemorySlicesOff, st.MemoryScanResumeOff, st.ScanBeforeStart = !slices, !resume, before
 		_ = s.d.Save(st, "")
 	}
 }

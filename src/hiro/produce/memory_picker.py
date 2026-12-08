@@ -590,8 +590,15 @@ def page_scroll_px(rows: list[list[dict]]) -> int:
     return max(int(ROW_PITCH), rows[-1][0]["rect"][1] - SCROLL_TOP_TARGET)
 
 
-def to_top(picker: "Picker", max_swipes: int = 80) -> np.ndarray:
-    """往下滑回列表顶部（画面不再变 = 到顶），返回顶部画面。"""
+TOP_MAX_SWIPES = (
+    240  # 滑回顶部最多滑几次（一次 3 行）：720 行 ≈ 2160 份回忆。原来 80 次只够 240 行（#454：980 份约 327 行）
+)
+
+
+def to_top(picker: "Picker", max_swipes: int | None = None) -> np.ndarray:
+    """往下滑回列表顶部（画面不再变 = 到顶），返回顶部画面。滑满上限还在动：picker.top_unsure = True（调用方别当从头读）。"""
+    max_swipes = TOP_MAX_SWIPES if max_swipes is None else max_swipes
+    _set_attr(picker, "top_unsure", False)
     img = picker.shoot()
     still = 0
     for i in range(1, max_swipes + 1):
@@ -610,6 +617,9 @@ def to_top(picker: "Picker", max_swipes: int = 80) -> np.ndarray:
                 continue
         if still >= 2:
             break
+    else:
+        logger.warning("回忆扫描：往回滑了 %d 次列表还在动，没确认滑到顶", max_swipes)
+        _set_attr(picker, "top_unsure", True)
     return img
 
 
@@ -748,8 +758,12 @@ def iter_rows(picker: "Picker", *, max_pages: int = 600):
 
 
 def _set_end(picker, why: str | None) -> None:
+    _set_attr(picker, "iter_end", why)
+
+
+def _set_attr(picker, name: str, value) -> None:
     with contextlib.suppress(AttributeError):  # 测试替身可能不让设属性
-        picker.iter_end = why
+        setattr(picker, name, value)
 
 
 def mark_suspects(entries: list[dict]) -> int:
@@ -782,6 +796,19 @@ def mark_suspects(entries: list[dict]) -> int:
     return n
 
 
+def _resume_key(e: dict) -> list:
+    """续读核对用：卡 + 强化 + 时机（属性随编成变、能力文字 OCR 偶有出入，不比）。"""
+    card = e.get("card") or {}
+    return [card.get("card_id") or e.get("card_text"), card.get("upgrade"), e.get("timing")]
+
+
+def _same_as_before(entries: list[dict], prior: dict, row: int) -> bool:
+    """这次读到的第 row 行和上次的一样：上次读过的格子逐格比（这次没读到的格子、卡名两边都读不出的不算）。至少比上一格。"""
+    now = {tuple(e["cell"]): e for e in entries if e.get("cell") and e["cell"][0] == row}
+    pairs = [(now[c], prior[c]) for c in now if c in prior]
+    return bool(pairs) and all(_resume_key(a) == _resume_key(b) for a, b in pairs)
+
+
 STOP_AFTER_KNOWN = 3  # 增量补扫：连续这么多格都是资料库里有的就停（设计 D6）
 SCAN_BACKTRACK = 6  # 新页里找不到上一页最后一行时，最多往回滑几行再找
 
@@ -796,6 +823,9 @@ def scan(
     stop_after_known: int = STOP_AFTER_KNOWN,
     deadline: float | None = None,
     close: bool = True,
+    label: str | None = None,
+    resume: dict | None = None,
+    on_page: Callable[[dict], None] | None = None,
 ) -> dict:
     """从顶部开始逐行读。每页读完重新截一张图当「上一页」（读的时候点了格子，选中框会留在上一页最后一格，不重截会和新页对不上），
     再把最后一个完整行滑到最上面；新页里找上一页最后一行的位置（align），之后的行是新的。
@@ -805,7 +835,12 @@ def scan(
     每个格子一条记录（slot = 全局行号 * 3 + 列，thumb = 格子缩略图指纹）；每读一格写一次 out。结束点「キャンセル」。只读。
     增量补扫（设计 5.4 / D6）：known（memory_sig.KnownSet，资料库这一片已有的）给了时，每格记 known，连续 stop_after_known 格
     都已知就停（stopped="known"，算读完）；new = 新的格数。deadline（picker.clock 的时刻）到了就停（stopped="budget"，complete=False，
-    已读的照样输出）。close=False：结束时不点キャンセル（多片扫描在选择页里切筛选）。"""
+    已读的照样输出）。close=False：结束时不点キャンセル（多片扫描在选择页里切筛选）。
+    label：按片扫描时的片名（「第 3 / 12 片（ロジック · 初）」），写进每页的进度行（#454）。
+    resume（#454）：{"row": R, "entries": 上次没读完时读到的}：先读第 0 行核对和上次一样，再滑过 1..R-1 行不点，从第 R 行
+    （上次最后读的一行，当重叠核对）接着读。第 0 行或第 R 行对不上、或列表不到 R 行：stopped="resume_mismatch"、complete=False，
+    调用方改从头全读。entries 只含这次读的格子（第 0 行和第 R 行起），合并由调用方做。
+    on_page(inv)：每页存盘后调一次（任务被停时正在读的这一片也能入库）。"""
     img = picker.shoot()
     if not picker_open(picker.ocr(img)):
         raise RuntimeError("不在回忆选择页（没看到 キャンセル / 決定 / 編成詳細）：请先在编成页点开一格回忆")
@@ -814,6 +849,20 @@ def scan(
     t0 = picker.clock()  # 已用时间从滑回顶部前算起（#146 review）
     img = to_top(picker)
     inv = {"entries": [], "gaps": [], "scanned_at": None, "complete": False, "new": 0}
+    if getattr(picker, "top_unsure", False):  # #454：没确认滑到顶就读，会从中间读起还记 complete
+        inv["aborted"] = "滑回列表顶部时滑满上限，列表还在动、没确认到顶，停止扫描"
+        logger.warning("回忆扫描：%s", inv["aborted"])
+        inv["scanned_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        out.write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
+        return inv
+    resume_row = int((resume or {}).get("row") or 0)
+    prior = {tuple(e["cell"]): e for e in (resume or {}).get("entries") or [] if e.get("cell")}
+    if resume_row < 1 or not prior:
+        resume_row = 0
+    else:
+        inv["resumed_from"] = resume_row
+        logger.info("回忆扫描：上次读到第 %d 行，核对第 1 行后从第 %d 行接着读", resume_row + 1, resume_row + 1)
+    checked_overlap = False
     pages = new = 0
     streak, stop = 0, False
     row_base, start = 0, 0  # 当前页第 0 行的全局行号；本页从第几行开始读（前面的行上一页读过）
@@ -832,6 +881,7 @@ def scan(
         and known is None
         and deadline is None
         and on_entry is None
+        and not resume_row
     ):
         from hiro.produce.memory_scan_pipeline import MemoryReads
 
@@ -854,6 +904,9 @@ def scan(
                     img = back  # 进了回忆详情页（N123）：退回选择页重读这一页
                     rows = page_rows(img)
             for r in range(start, len(rows)):
+                if 0 < row_base + r < resume_row:  # 续读：上次读过的行滑过去、不点（#454）
+                    last = None
+                    continue
                 for cell in rows[r]:
                     if pipeline is not None:
                         cur_cell = [row_base + r, cell["col"]]
@@ -888,25 +941,38 @@ def scan(
                         inv["stopped"], stop = "budget", True
                     if stop:
                         break
+                if resume_row and row_base + r in (0, resume_row) and not stop:
+                    checked_overlap = checked_overlap or row_base + r == resume_row
+                    if not _same_as_before(inv["entries"], prior, row_base + r):
+                        inv["stopped"], stop = "resume_mismatch", True
+                        logger.warning(
+                            "回忆扫描：第 %d 行和上次读到的不一样（回忆有增减），不接着读，改从头读", row_base + r + 1
+                        )
                 if stop:
                     break
             if pipeline is not None:
                 inv["entries"] = pipeline.records()
             save()  # 按页落盘（退出时也会再写一次），避免上千格回忆每格重写整份 JSON
+            if on_page:
+                on_page(inv)
             if stop:
-                logger.info("回忆扫描：%s，读了 %d 格、新的 %d 格", "连续已知、补扫完" if inv["stopped"] == "known" else "到预算时间", new, inv["new"])  # fmt: skip
+                if inv["stopped"] != "resume_mismatch":
+                    logger.info("回忆扫描：%s，读了 %d 格、新的 %d 格", "连续已知、补扫完" if inv["stopped"] == "known" else "到预算时间", new, inv["new"])  # fmt: skip
                 break
             pages += 1
             if pages % PROGRESS_EVERY == 0:  # 初星助手的驾驶舱靠日志看进度
                 # G3（11-26 Windows 小白验收）：账号 1 回忆多，27 分钟才 86 页；界面只有「第 N 页、已读 M 格」，小白以为卡死了。
                 # 回忆列表不显示总数，算不出剩余时间：写上已用多久，第一次全量扫描再说一句要多久、会自己停
                 mins = int((picker.clock() - t0) // 60)
-                tail = (
-                    "（第一次要把回忆全读一遍，回忆多的账号要半小时以上，扫完会自己停）"
-                    if known is None and mins >= 3
-                    else ""
-                )
-                logger.info("回忆扫描：第 %d 页，已读 %d 格，已用 %d 分钟%s", pages, new, mins, tail)
+                if label:  # #454：按片扫描每片都要重设筛选、从头读，进度行写清是第几片、这片读了多少
+                    logger.info("回忆扫描 %s：第 %d 页，这片已读 %d 张，已用 %d 分钟", label, pages, new, mins)
+                else:
+                    tail = (
+                        "（第一次要把回忆全读一遍，回忆多的账号要半小时以上，扫完会自己停）"
+                        if known is None and mins >= 3
+                        else ""
+                    )
+                    logger.info("回忆扫描：第 %d 页，已读 %d 格，已用 %d 分钟%s", pages, new, mins, tail)
             prev_img = picker.shoot()  # 读完重截：选中框状态和下一页一致
             if pipeline is not None:
                 picker.ensure_open(img=prev_img)
@@ -955,6 +1021,9 @@ def scan(
                 break
             row_base = prev_base + len(prev) - 1 - k
             start = k + 1
+        else:  # 翻满 max_pages 还没到底：原来不写原因，看着像扫一半自己退出（#454）
+            inv["aborted"] = f"翻了 {max_pages} 页还没到底，停止扫描，后面没扫"
+            logger.warning("回忆扫描：%s", inv["aborted"])
         if pipeline is not None:
             inv["entries"] = pipeline.records(drain=True)
             if inv["complete"] and mark_suspects(inv["entries"]):
@@ -978,6 +1047,10 @@ def scan(
     finally:
         if pipeline is not None:
             pipeline.queue.close(cancel_pending=True)
+    if resume_row and not checked_overlap and inv.get("complete"):
+        # 列表到底了还没到上次读到的那一行：回忆变少了，跳过的行对不上（#454）
+        inv["complete"], inv["stopped"] = False, "resume_mismatch"
+        logger.warning("回忆扫描：列表不到上次读到的第 %d 行（回忆变少了），改从头读", resume_row + 1)
     inv["suspects"] = mark_suspects(inv["entries"])
     save()
     if close and not closed and picker_open(picker.ocr(picker.shoot())):
