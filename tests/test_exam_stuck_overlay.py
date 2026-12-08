@@ -82,27 +82,37 @@ def test_deck_list_is_not_skill_card_move(monkeypatch):
 
 
 def test_deck_list_title_without_close_button_not_closed(monkeypatch):
-    """标题像一览、底部却没有「閉じる」（没见过真帧的选牌框万一同标题）：不盲点，照旧往下判。"""
+    """标题像一览、底部却没有「閉じる」（没见过真帧的选牌框万一同标题）：不盲点。#473 起移动框模板命中、又认不出是哪种移动页时
+    停下交给人，不再走 KAA 的 _skill_card_move 盲选。"""
     clicks, moved = [], []
     monkeypatch.setattr(ex, "tpl", FakeTpl)
     monkeypatch.setattr(deck, "is_deck_list", lambda img, **kw: True)
     monkeypatch.setattr(ex, "_skill_card_move", lambda: moved.append(1))
+    monkeypatch.setattr(ex, "_card_move_page", lambda img: False)
     monkeypatch.setattr(ex, "device", NS(screenshot=lambda: "img", click=lambda x, y: clicks.append((x, y))))
     monkeypatch.setattr(ex, "_exam_dialogs", lambda img, **kw: False)
     monkeypatch.setattr(ex, "find_text", lambda img, word, rect=None: None)
-    ex._handle_dialogs("img")
-    assert clicks == [] and moved == [1]
+    with pytest.raises(errors.ResumeBlocked):
+        ex._handle_dialogs("img")
+    assert clicks == [] and moved == []
 
 
 def test_real_move_dialog_still_handled(monkeypatch):
-    """不是一览（真的技能卡移动 / 选牌进保留框）：照旧走 _skill_card_move。"""
+    """不是一览（技能卡移动 / 选牌进保留框）：读得到「移動」的由 _card_move_page 交决策（N280）；读不到的停下交给人，
+    不再走 KAA 的 _skill_card_move 盲选最后一张（CodeRabbit #473）。"""
     moved = []
     monkeypatch.setattr(ex, "tpl", FakeTpl)
     monkeypatch.setattr(deck, "is_deck_list", lambda img, **kw: False)
     monkeypatch.setattr(ex, "_skill_card_move", lambda: moved.append(1))
     monkeypatch.setattr(ex, "_exam_dialogs", lambda img, **kw: False)
-    ex._handle_dialogs("img")
-    assert moved == [1]
+    monkeypatch.setattr(ex, "device", NS(screenshot=lambda: "img"))
+    pages = []
+    monkeypatch.setattr(ex, "_card_move_page", lambda img: pages.append(img) or len(pages) > 1)  # 重读那一下认出来
+    assert ex._handle_dialogs("img") is True and moved == []
+    monkeypatch.setattr(ex, "_card_move_page", lambda img: False)
+    with pytest.raises(errors.ResumeBlocked):
+        ex._handle_dialogs("img")
+    assert moved == []
 
 
 # ---------------------------------------------------------------- 第 2 层
@@ -465,8 +475,6 @@ def test_hajime_resume_label_of_another_lesson_counts(monkeypatch):
 def test_same_exam_stalls_twice_stops(unusable, monkeypatch):
     """考试 EXAM_STALL_S 没有进展：第一次交回主循环（框关掉还能接着打）；重进同一场还是没有进展：直接停机，
     不再一次次交回、重进、连点跳过回合（复审：按全局次数要 15 分钟以上才停）。"""
-    from hiro.loop.errors import ResumeBlocked
-
     monkeypatch.setattr(ex, "page_name", lambda img: "HIF_EXAM", raising=False)
     monkeypatch.setattr(ex, "EXAM_STALL_S", 10.0)  # 假循环最多 400 拍，缩短看门狗
     with pytest.raises(HandBack) as e:
@@ -474,7 +482,7 @@ def test_same_exam_stalls_twice_stops(unusable, monkeypatch):
     assert e.value.kind == "exam_stall"
     # 重进：读回交回时存的没打完的记忆（同一场）
     monkeypatch.setattr(ex, "load_exam_memory", lambda d, exam: (Memory(), Path("qualify-1.json")))
-    with pytest.raises(ResumeBlocked):
+    with pytest.raises(errors.ResumeBlocked):
         _run(unusable.session)
 
 
