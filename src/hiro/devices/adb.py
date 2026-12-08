@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -24,9 +25,31 @@ import numpy as np
 
 from .base import DeviceGone, DeviceUnavailable, LogicalScreen, settled_frame
 
+logger = logging.getLogger(__name__)
+
 PACKAGE = "com.bandainamcoent.idolmaster_gakuen"
 DEFAULT_SERIAL = "127.0.0.1:5555"
 GONE_WORDS = ("offline", "not found", "no devices", "unauthorized", "closed", "cannot connect", "failed to connect")
+
+
+SCREENCAP_TIMEOUT = 8.0  # 本机模拟器截图平时约 0.2 秒（MuMu 实测）；卡住时别等满 15 秒（N289）
+SCREENCAP_TIMEOUT_REMOTE = 15.0  # 真机 / 局域网 adb：高分辨率原始帧可能本来就要好几秒（#506 review），照旧 15 秒
+
+
+def screencap_timeout(serial: str, env=None) -> float:
+    """截图超时：HIRO_ADB_SCREENCAP_TIMEOUT → 本机模拟器（127.0.0.1 / localhost / emulator-）8 秒 → 其他 15 秒。"""
+    env = env if env is not None else os.environ
+    try:
+        if v := env.get("HIRO_ADB_SCREENCAP_TIMEOUT"):
+            return max(1.0, float(v))
+    except ValueError:
+        pass
+    local = serial.startswith(("127.0.0.1:", "localhost:", "emulator-"))
+    return SCREENCAP_TIMEOUT if local else SCREENCAP_TIMEOUT_REMOTE
+
+
+class AdbTimeout(DeviceGone):
+    """adb 命令超时（N289，12-08 MuMu：exec-out screencap 偶发卡满 15 秒）。是 DeviceGone：重试一次还超时就照旧交给上层。"""
 
 
 def focus_package(text: str) -> str | None:
@@ -77,7 +100,7 @@ class AdbDevice:
         except FileNotFoundError as e:
             raise DeviceUnavailable(f"找不到 adb：{argv[0]}（装 platform-tools，或设 HIRO_ADB_PATH）") from e
         except subprocess.TimeoutExpired as e:
-            raise DeviceGone(f"adb 超时（{timeout}s）：{' '.join(argv[3:])}") from e
+            raise AdbTimeout(f"adb 超时（{timeout}s）：{' '.join(argv[3:])}") from e
         return p.returncode, p.stdout, p.stderr
 
     def _networked(self) -> bool:
@@ -87,11 +110,22 @@ class AdbDevice:
         if self._networked():
             self._run([self.adb, "connect", self.serial], 10)
 
-    def _cmd(self, *args: str, timeout: float = 15.0) -> bytes:
+    def _cmd(self, *args: str, timeout: float = 15.0, retry_timeout: bool = False) -> bytes:
         """跑一条 adb 命令；掉线时（地址是 ip:port）先 adb connect 一次再试。"""
         argv = [self.adb, "-s", self.serial, *args]
         for attempt in (0, 1):
-            code, out, err = self._run(argv, timeout)
+            try:
+                code, out, err = self._run(argv, timeout)
+            except AdbTimeout:
+                # N289（12-08 MuMu e6ea）：偶发卡死，原来直接抛、整步失败；先重连（ip:port）再试一次，还超时才交上层。
+                # 只给只读命令（截图、查前台）重试：点击 / 滑动 / 打字超时不代表没送到，再发一次可能点两下（決定 等）
+                if attempt == 0 and retry_timeout:
+                    logger.warning(
+                        "adb %s 超时，%s再试一次", " ".join(args)[:40], "重连后" if self._networked() else ""
+                    )
+                    self._reconnect()
+                    continue
+                raise
             if code == 0:
                 return out
             text = (err or b"").decode("utf-8", "replace").strip().lower()
@@ -129,7 +163,8 @@ class AdbDevice:
 
     def alive(self) -> bool:
         try:
-            return focus_package(self.shell("dumpsys window | grep mCurrentFocus")) == self.package
+            out = self._cmd("shell", "dumpsys window | grep mCurrentFocus", retry_timeout=True)  # 只读：超时可重试
+            return focus_package(out.decode("utf-8", "replace")) == self.package
         except (DeviceGone, DeviceUnavailable):
             return False
 
@@ -146,7 +181,12 @@ class AdbDevice:
     # -- 截图 / 输入
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""
-        return settled_frame(lambda: parse_screencap(self._cmd("exec-out", "screencap")), self.screen)
+        return settled_frame(
+            lambda: parse_screencap(
+                self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
+            ),
+            self.screen,
+        )
 
     def _native(self, x: float, y: float) -> tuple[int, int]:
         if self.screen.native is None:
