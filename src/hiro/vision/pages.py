@@ -385,6 +385,32 @@ EVENT_BUTTON_Y = (
 )  # 台词框下面按钮的位置：这里有字（淡入中的「受け取る」等）就不是单纯台词，不点（点台词框会落在弹窗的勾选框附近）
 
 
+CLOSE_GLYPHS = frozenset("×XxＸ✕✖✗")  # OCR 把覆盖层底部白色圆钮里的 ✕ 读成的字
+CLOSE_GLYPH_XY = (360, 1190)  # 覆盖层底部中间 ✕ 圆钮的中心（同 rescue.CLOSE_TAP 一带）
+CLOSE_GLYPH_TOL = 35  # 中心离 CLOSE_GLYPH_XY 这么近、框不超过 70 像素见方才算
+
+
+def close_glyph_box(boxes) -> bool:
+    """OCR 结果里有没有覆盖层底部中间 ✕ 圆钮读成的单字框（「×」「X」…，小框、中心在 CLOSE_GLYPH_XY 附近）。
+    12-08 Windows DMM 本战续跑 5b49：首页「思ひ出衣装」活动介绍横幅，✕ 被读成文字框「×」——LLM 兜底把它当文字按钮拦了 tap_close，
+    event_dialogue 又把横幅判成台词。boxes：[(text, box)] 或 [(text, conf, box)]。"""
+    x0, y0 = CLOSE_GLYPH_XY
+    for item in boxes:
+        t, b = item[0], item[-1]
+        t = str(t).replace(" ", "").replace("　", "")
+        if len(t) != 1 or t not in CLOSE_GLYPHS:
+            continue
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        if (
+            abs(cx - x0) <= CLOSE_GLYPH_TOL
+            and abs(cy - y0) <= CLOSE_GLYPH_TOL
+            and b[2] - b[0] <= 70
+            and b[3] - b[1] <= 70
+        ):
+            return True
+    return False
+
+
 def event_dialogue(boxes) -> dict | None:
     """事件台词（页头、体力 / P 点、底栏饮料都还在，台词框上方有名字条，没有 SKIP / 早送り 底栏）：协调 11-18，N.I.A 第二局选了相談后
     星南独白判 unknown，24 秒停。初 / N.I.A / H.I.F 通用：判成 commu，带快速判页格式的点击（点台词框），主循环的 advance 照点。
@@ -393,6 +419,8 @@ def event_dialogue(boxes) -> dict | None:
         return None
     if any(EVENT_BUTTON_Y[0] <= (b[1] + b[3]) // 2 <= EVENT_BUTTON_Y[1] for _, b in boxes):
         return None
+    if close_glyph_box(boxes):
+        return None  # 底部中间有 ✕ 圆钮：是覆盖层（首页公告 / 活动介绍横幅），不是台词（12-08 5b49）
     speaker = next(
         (
             t

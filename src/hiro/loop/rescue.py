@@ -105,7 +105,12 @@ def check(reply: dict | None, boxes) -> tuple[dict, str | None]:
     if act == "tap_close":
         x, y = CLOSE_TAP
         m = CLOSE_CLEAR
-        if near := [t for t, (_, _, b) in zip(texts, boxes) if b[0] - m <= x <= b[2] + m and b[1] - m <= y <= b[3] + m]:
+        from hiro.vision.pages import close_glyph_box
+
+        # ✕ 本身被 OCR 读成「×」「X」的单字框不算文字按钮（12-08 5b49：活动介绍横幅因此被拦）；真点之前照旧核对浅色圆钮面
+        near = [t for t, box in zip(texts, boxes) if box[2][0] - m <= x <= box[2][2] + m and box[2][1] - m <= y <= box[2][3] + m
+                and not close_glyph_box([box])]  # fmt: skip
+        if near:
             return {"action": "stop"}, f"{CLOSE_TAP} 处有文字框「{near[0]}」，不是 ✕ 图标"
         zx1, zy1, zx2, zy2 = CLOSE_ZONE
         zone = [t for t, (_, _, b) in zip(texts, boxes) if b[0] < zx2 and b[2] > zx1 and b[1] < zy2 and b[3] > zy1]
