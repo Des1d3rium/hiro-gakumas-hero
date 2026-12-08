@@ -32,6 +32,7 @@ REMOVALS = [
 ] + [FIX / "deck_dialog" / "dmm-remove-art-loaded.jpg"]
 need_frames = pytest.mark.skipif(not MOVE_NONE.exists(), reason="没有 N280 实机帧（私有样例）")
 
+HAND = {"what": "初星黒酢", "dest": "hand", "count": 1}
 KUROZU_EFFECT = "p_drink_effect-e_effect-exam_card_move-p_card_search-deck_grave-hand-select-1_1"
 KUROZU_TEXT = "山札か捨札にあるスキルカードを選択し、手札に移動\n次に使用したスキルカードの消費体力を0にする（2回）"
 
@@ -157,7 +158,7 @@ def test_exam_loop_stops_when_no_choice(monkeypatch):
     """决策给不出（WAIT）：停机交给人，一下都不点。"""
     none = _img(MOVE_NONE)
     clicks = _device(monkeypatch, [none] * 5)
-    ex._RUN.update(session=None, saved=set(), deciders=Deciders(()), brain=None, move_src=None)
+    ex._RUN.update(session=None, saved=set(), deciders=Deciders(()), brain=None, move_src=HAND)
     with pytest.raises(ResumeBlocked, match="选不出来"):
         ex._handle_dialogs(none)
     assert clicks == []
@@ -168,10 +169,58 @@ def test_exam_loop_stops_when_tap_not_selecting(monkeypatch):
     """点了卡一直没出选中框：点 CARD_MOVE_TAP_TRIES 次后停机，不点「移動」。"""
     none = _img(MOVE_NONE)
     clicks = _device(monkeypatch, [none] * 10)
-    ex._RUN.update(session=None, saved=set(), deciders=Deciders((0,)), brain=None, move_src=None)
+    ex._RUN.update(session=None, saved=set(), deciders=Deciders((0,)), brain=None, move_src=HAND)
     with pytest.raises(ResumeBlocked, match="没选中"):
         ex._handle_dialogs(none)
     assert clicks == [(140, 457)] * ex.CARD_MOVE_TAP_TRIES
+
+
+def _real_deciders():
+    pytest.importorskip("hiro.brain.deciders")
+    from hiro.brain.deciders import ProduceDeciders
+    from hiro.brain.state import CAMPUS_HIRO
+
+    return ProduceDeciders(CAMPUS_HIRO, None)
+
+
+def test_dests_match_decider():
+    """执行层认的目的地和决策器 card_move 认的一致。"""
+    from hiro.brain.deciders import ProduceDeciders
+
+    assert set(ex.CARD_MOVE_DESTS) == {*ProduceDeciders.MOVE_OUT, *ProduceDeciders.MOVE_KEEP}
+
+
+@need_frames
+@pytest.mark.parametrize(
+    "src", [None, {"what": "?", "dest": None, "count": 1}, {"what": "?", "dest": "deck", "count": 1}]
+)
+def test_unknown_destination_stops_with_real_decider(monkeypatch, src):
+    """目的地推不出（不是刚执行的动作触发的 / 主数据没有 / deck 这类决策器不认的）：真决策器会按老办法选最后一张（fallback），
+    执行层在点任何东西之前停机（#473 review：原来会点第 4 张「存在感」再点「移動」）。"""
+    none = _img(MOVE_NONE)
+    clicks = _device(monkeypatch, [none] * 5)
+    ex._RUN.update(session=None, saved=set(), deciders=_real_deciders(), brain=None, move_src=src)
+    with pytest.raises(ResumeBlocked, match="不知道移到哪里"):
+        ex._handle_dialogs(none)
+    assert clicks == []
+
+
+@need_frames
+def test_fallback_decision_stops(monkeypatch):
+    """决策器给了 fallback（兜底选的）也不点：停机。"""
+
+    class Fallback(Deciders):
+        def decide(self, page, state):
+            self.calls.append((page, dict(state.page_fields)))
+            return Decision(Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [3]}), "兜底选最后一张", "fallback", 0.3,
+                            decider="card_move")  # fmt: skip
+
+    none = _img(MOVE_NONE)
+    clicks = _device(monkeypatch, [none] * 5)
+    ex._RUN.update(session=None, saved=set(), deciders=Fallback(), brain=None, move_src=HAND)
+    with pytest.raises(ResumeBlocked, match="选不出来"):
+        ex._handle_dialogs(none)
+    assert clicks == []
 
 
 # ---------------------------------------------------------------- 交回主循环那条路
@@ -184,17 +233,21 @@ def test_card_dialog_pages_are_not_leaving_exam(monkeypatch, page):
     assert all(left.check("img", 100.0 + i) is None for i in range(5))
 
 
+def _core(called):
+    names = ("on_consult", "on_skill_card_enhance", "on_skill_card_removal", "on_pdrink_max", "on_pdrink_max_confirm",
+             "on_hif_round_interval", "on_select_pitem", "on_select_drink", "on_select_card", "on_skill_card_copy",
+             "on_legend_card_pick", "on_action_select", "on_study", "on_outing", "on_skill_card_change", "on_practice_entered",
+             "on_finals_ranking", "on_outing_stamina_max", "on_event_choice", "on_special_guidance", "on_exam_entered")  # fmt: skip
+    return NS(**{n: (lambda *a, _n=n, **k: called.append(_n)) for n in names}, exam_resume_label=None)
+
+
 def test_main_loop_sends_move_page_to_exam():
     """交回后主循环看到 EXAM_CARD_MOVE：交给考试处理器（重进考试，考试循环先处理这一页），不是删卡处理器；场次沿用。"""
     from hiro.produce import handlers
 
     assert "EXAM_CARD_MOVE" in handlers.RESUME_PAGES
     called = []
-    core = NS(**{n: (lambda *a, _n=n, **k: called.append(_n)) for n in (
-        "on_consult", "on_skill_card_enhance", "on_skill_card_removal", "on_pdrink_max", "on_pdrink_max_confirm",
-        "on_hif_round_interval", "on_select_pitem", "on_select_drink", "on_select_card", "on_skill_card_copy",
-        "on_legend_card_pick", "on_action_select", "on_study", "on_outing", "on_skill_card_change", "on_practice_entered",
-        "on_finals_ranking", "on_outing_stamina_max", "on_event_choice", "on_special_guidance")})  # fmt: skip
+    core = _core(called)
     core.on_exam_entered = lambda ctx: called.append("exam")
     core.exam_resume_label = "audition-2"
     hs = handlers.make_handlers(core)
@@ -202,6 +255,26 @@ def test_main_loop_sends_move_page_to_exam():
     assert hs["EXAM_CARD_MOVE"](None, NS(), NS(name="EXAM_CARD_MOVE")) is not None
     assert called == ["exam"]  # 进的是考试，不是删卡
     assert core.exam_resume_label == "audition-2"
+
+
+@pytest.mark.parametrize("page", ["SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE"])
+def test_card_edit_pages_stop_right_after_exam_handback(page):
+    """考试刚交回主循环（exam_resume_label 还在）就判成删卡 / 强化页：停机，不调培育的删卡 / 强化处理器（#473 review）。
+    守卫在 forget_resume 之前（不然标签先被清掉）。"""
+    from hiro.loop.errors import ResumeBlocked as RB
+    from hiro.produce import handlers
+
+    called = []
+    core = _core(called)
+    core.exam_resume_label = "audition-2"
+    hs = handlers.make_handlers(core)
+    with pytest.raises(RB, match=page):
+        hs[page](None, NS(), NS(name=page))
+    assert called == []
+    assert core.exam_resume_label == "audition-2"
+    core.exam_resume_label = None  # 不是刚交回（中间处理过别的页）：照常处理
+    hs[page](None, NS(), NS(name=page))
+    assert len(called) == 1
 
 
 def test_transitions_keep_exam_session():

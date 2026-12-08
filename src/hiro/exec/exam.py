@@ -747,6 +747,13 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
 
 CARD_MOVE_TAP_TRIES = 3  # 点候选卡后没出选中框再点几次
 CARD_MOVE_CLOSE_S = 6.0  # 点「移動」后等这一页消失
+CARD_MOVE_DESTS = (
+    "lost",
+    "grave",
+    "hold",
+    "hand",
+    "deck_top",
+)  # ProduceDeciders.card_move 认的目的地（MOVE_OUT + MOVE_KEEP）
 
 
 def move_source(state, d) -> dict | None:
@@ -818,6 +825,12 @@ def _card_move_page(img) -> bool:
     base = getattr(s, "state", None) if s is not None else None
     pf = {"destination": src.get("dest"), "count": src.get("count") or 1, "title": card_move.MOVE,
           "candidates": cands, "source": src.get("what")}  # fmt: skip
+    if pf["destination"] not in CARD_MOVE_DESTS:
+        # 目的地推不出（触发它的不是刚执行的动作：P 道具 / 回合开始效果…，或主数据没有）：card_move 会按老办法选最后一张，
+        # 这里不让它动手，停机交给人（#473 review）
+        raise ResumeBlocked(
+            f"考试里的技能卡移动页：不知道移到哪里（来源 {src.get('what') or '未知'}），停下交给人，不乱选"
+        )
     state = replace(base, page_fields=pf) if base is not None else GameState(page_fields=pf)
     d = _card_move_deciders().decide("EXAM_CARD_MOVE", state)
     picks = list((d.action.args or {}).get("pick_indexes") or [])  # WAIT 等没有 pick_indexes：选不出来
@@ -828,7 +841,7 @@ def _card_move_page(img) -> bool:
             s.note(f"考试中技能卡移动：{d.reason}")
         except Exception:  # noqa: BLE001
             logger.debug("记备注失败", exc_info=True)
-    if not picks or any(not 0 <= i < len(cards) for i in picks):
+    if d.source == "fallback" or not picks or any(not 0 <= i < len(cards) for i in picks):
         raise ResumeBlocked(f"考试里的技能卡移动页选不出来（{d.reason}）：停下交给人，不空点")
     for i in picks:
         x, y, w, h = cards[i]["rect"]

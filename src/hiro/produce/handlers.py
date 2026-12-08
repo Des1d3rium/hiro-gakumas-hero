@@ -15,6 +15,7 @@ import inspect
 import logging
 from collections.abc import Callable
 
+from hiro.loop.errors import ResumeBlocked
 from hiro.runtime.loop import DONE, STAY, Outcome
 
 EXAM_PAGES = ("HIF_EXAM", "EXAM")
@@ -22,6 +23,9 @@ EXAM_PAGES = ("HIF_EXAM", "EXAM")
 EXAM_OVERLAY_PAGES = ("EXAM_CARD_MOVE",)
 # 考试 / 初练习课本身：中途交回后重进它们时要沿用场次（core.exam_resume_label），不清
 RESUME_PAGES = (*EXAM_PAGES, *EXAM_OVERLAY_PAGES, "PRACTICE")
+# 培育的删卡 / 强化页：考试里卡效果 / 饮料弹的选卡页和它们同一个布局（N280）。考试刚交回主循环（exam_resume_label 还在、中间没处理过别的页）
+# 就判成这两页，多半是考试里的选卡页被误判：停机交给人，不按培育规则删 / 强化（#473 review）
+CARD_EDIT_PAGES = ("SKILL_CARD_REMOVAL", "SKILL_CARD_ENHANCE")
 ONGOING = "プロデュース中"  # 首页中间的按钮：有进行中的培育
 ONGOING_BOX = (179, 937, 551, 1091)  # Produce.BoxProduceOngoing 兜底区域（720x1280）
 ONGOING_PAD = 20
@@ -70,6 +74,12 @@ def make_handlers(core) -> dict[str, Callable]:
 
     def page(fn) -> Callable:
         def handler(rt, frame, hit) -> Outcome:
+            name = getattr(hit, "name", None)
+            if name in CARD_EDIT_PAGES and getattr(core, "exam_resume_label", None) is not None:
+                # 放在 forget_resume 之前：它会清掉标签
+                raise ResumeBlocked(
+                    f"考试（{core.exam_resume_label}）刚交回主循环就判成 {name}：多半是考试里的选卡页被误判，停下交给人，不按培育规则动手"
+                )
             gate["exam_done"] = False
             forget_resume(hit)
             if fn != action_select:
