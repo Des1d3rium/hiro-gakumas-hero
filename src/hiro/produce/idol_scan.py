@@ -449,11 +449,11 @@ def main() -> int:
         return [(t.text, tuple(int(v) for v in t.rect)) for t in screen_texts(img)]
 
     def has(marks, crop, tries=8):
-        for _ in range(tries):
-            if page_seen(d.screenshot(), ocr, marks, crop, lambda im: ocr_crop(im, scale=3)):
-                return True
-            _sleep(0.8)
-        return False
+        # N288（12-08 MuMu 新装）：第一次进アイドル游戏要下资源（「データダウンロード中」），等它下完、不占这 8 次
+        from hiro.produce.download_wait import wait_marks
+
+        return wait_marks(d.screenshot, ocr, marks, sleep=_sleep, tries=tries,
+                          seen=lambda im, o: page_seen(im, o, marks, crop, lambda c: ocr_crop(c, scale=3)))  # fmt: skip
 
     from hiro.runtime import nav
 

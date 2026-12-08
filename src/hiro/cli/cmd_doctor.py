@@ -132,10 +132,16 @@ def _platform(probe: bool) -> dict:
                        "请点击「以管理员身份重新打开」，并在系统提示中允许")  # fmt: skip
             it["need_admin"] = True
             return it
-        hint = {
-            "darwin": "请确认游戏已启动、使用 hguandl 分支 PlayCover 且已开启 maaTools",
-            "win32": "请确认 DMM 版游戏已启动、窗口未最小化，并以管理员权限运行助手",
-        }.get(sys.platform, "请确认游戏已启动")
+        if dev == "mumu":
+            # N287：原来 MuMu 连不上也提示「请确认 DMM 版游戏已启动…」
+            hint = "请确认 MuMu 模拟器和学マス已打开；多开时用 HIRO_EMULATOR_INSTANCE 指定实例号（MuMu 多开器里的编号）"
+        elif dev in ("adb", "leidian"):
+            hint = "请确认模拟器 / 设备已打开学マス，并用 HIRO_ADB 指定 adb 地址"
+        else:
+            hint = {
+                "darwin": "请确认游戏已启动、使用 hguandl 分支 PlayCover 且已开启 maaTools",
+                "win32": "请确认 DMM 版游戏已启动、窗口未最小化，并以管理员权限运行助手",
+            }.get(sys.platform, "请确认游戏已启动")
         return _item("platform", "游戏平台", False, f"{label}{suffix}：无法连接游戏（{e}）", hint)
     if sys.platform == "darwin" and dev in (
         "auto",

@@ -21,18 +21,16 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
-from pathlib import Path
+
+from hiro.devices.mumu import BASE_PORT as MUMU_BASE_PORT  # MuMu 12 实例 N 的 adb 端口 = 16384 + 32·N
+from hiro.devices.mumu import PORT_STEP as MUMU_PORT_STEP
 
 logger = logging.getLogger(__name__)
 
 PACKAGE = "com.bandainamcoent.idolmaster_gakuen"
 DMM_GAME_EXE = "gakumas.exe"
 DMM_PLAYER_EXE = "DMMGamePlayer.exe"
-MUMU_MANAGER_CANDIDATES = (
-    r"C:\Program Files\Netease\MuMuPlayer\nx_main\MuMuManager.exe",  # MuMu 12（4.x 起）
-    r"C:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe",  # MuMu 12 旧版目录
-)
-MUMU_BASE_PORT, MUMU_PORT_STEP = 16384, 32  # MuMu 12 实例 N 的 adb 端口 = 16384 + 32·N
+
 
 Runner = Callable[[list[str]], int]
 
@@ -69,13 +67,10 @@ def _instance(env: Mapping[str, str]) -> int:
 
 
 def mumu_manager(env: Mapping[str, str] | None = None, exists: Callable[[str], bool] = os.path.exists) -> str | None:
-    """MuMuManager.exe：HIRO_MUMU_MANAGER → HIRO_ADB_PATH 同目录 → 常见安装位置。"""
-    env = env if env is not None else os.environ
-    cands = [env.get("HIRO_MUMU_MANAGER")]
-    if env.get("HIRO_ADB_PATH"):
-        cands.append(str(Path(env["HIRO_ADB_PATH"]).with_name("MuMuManager.exe")))
-    cands += list(MUMU_MANAGER_CANDIDATES)
-    return next((c for c in cands if c and exists(c)), None)
+    """MuMuManager.exe：HIRO_MUMU_MANAGER → HIRO_MUMU_DIR / HIRO_ADB_PATH 同目录 → 注册表 → 常见安装位置（hiro.devices.mumu）。"""
+    from hiro.devices import mumu
+
+    return mumu.manager(env if env is not None else os.environ, exists=exists)
 
 
 def commands(
@@ -84,7 +79,14 @@ def commands(
     """要跑的命令（按顺序，前一条失败照样跑后一条）。what：game / emulator。"""
     env = env if env is not None else os.environ
     inst = _instance(env)
-    adb = env.get("HIRO_ADB_PATH") or "adb"
+    if kind == "mumu":
+        from hiro.devices import mumu
+
+        adb = mumu.adb_path(
+            env, which=lambda _: None, exists=exists
+        )  # MuMu 自带的 adb（N287）；都没有照旧写 adb，执行时按 PATH 找
+    else:
+        adb = env.get("HIRO_ADB_PATH") or "adb"
     if kind == "dmm":
         cmds = [["taskkill", "/f", "/im", DMM_GAME_EXE]]
         return cmds + ([["taskkill", "/f", "/im", DMM_PLAYER_EXE]] if what == "emulator" else [])

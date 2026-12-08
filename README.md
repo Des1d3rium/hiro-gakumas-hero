@@ -131,6 +131,10 @@
 | Windows · DMM 版 | Win32 窗口（需管理员权限） | 需使用日文原版客户端（不支持汉化补丁）。DMM 版只认真实光标位置，运行期间请不要移动鼠标 |
 | Windows · MuMu 12 | ADB | 后台运行，不占鼠标；hiro 进程约占 3 GB 内存，建议留足空间 |
 
+> **MuMu 用户先设环境变量**：桌面程序在 Windows 上缺省连 DMM 版，界面里还不能选 MuMu（设备选择在做，见 #414）。
+> 在 PowerShell 里执行 `[Environment]::SetEnvironmentVariable('HIRO_DEVICE', 'mumu', 'User')`；MuMu 多开时再设
+> `HIRO_EMULATOR_INSTANCE`（MuMu 多开器里的实例编号，缺省 `0`），然后完全退出初星助手再打开。MuMu 自带的 adb 和实例端口程序会自己找。
+
 > 安卓设备 / 其他模拟器（ADB）代码和离线测试已有，但尚未实机打过整局，详情见 [AGENTS.md](AGENTS.md)。
 
 ## 评测
