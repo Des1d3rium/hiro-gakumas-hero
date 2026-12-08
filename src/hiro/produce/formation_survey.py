@@ -92,6 +92,26 @@ def _confirmed_empty(dev, kind: str, img, read_icons) -> tuple[int, list] | None
     return 0, cards
 
 
+def _set_order(dev, sets) -> list:
+    """从当前停的号就近读：游戏按「模式 × 页签」各记各的编成号，上次扫完都停在 20 号（12-09 探索：Mac 9077 / 67ce / 2ebf
+    每趟开头从 20 翻回 1 白翻 26–48 s、没有日志）。底部圆点（像素，约 1 ms）读出当前号离末尾更近就倒着读；读不出照旧顺着读。"""
+    from hiro.produce import formation_menu as fm
+
+    order = list(sets)
+    if len(order) < 2 or order != sorted(order):
+        return order
+    cur = fm._dot_number(dev.shoot())
+    if cur is not None and cur - order[0] > order[-1] - cur:
+        return order[::-1]
+    return order
+
+
+def _by_set(rows: list[dict], kinds) -> list[dict]:
+    """输出照旧按（页签顺序，编成号）排：倒着读的趟也和原来一样。"""
+    rank = {k: i for i, k in enumerate(kinds)}
+    return sorted(rows, key=lambda r: (rank.get(r["kind"], len(rank)), r["set"]))
+
+
 def _back_to_menu(menu) -> bool:
     """#479（12-08 Mac 账号 3，job 2ee9）：读一格「等不到プロデュース編成页」后画面一直不是编成页，后面每格各等 10 秒再失败，
     回忆 9–17 号全成 filled=None；下一步开头的 Menu.open() 一调就回来了。失败后先 Menu.open()（只点閉じる / キャンセル / 戻る，
@@ -126,7 +146,8 @@ def survey(
     rows, complete, stopped = [], True, False
     for kind in kinds:
         menu.ensure_tab(kind)
-        for n in sets:
+        # 开局前找空编成（stop_at_blank）要从小号找起，不倒着读
+        for n in list(sets) if stop_at_blank else _set_order(dev, sets):
             name = None
             try:
                 menu.ensure_set(n)
@@ -160,7 +181,8 @@ def survey(
                 if n != list(sets)[-1]:
                     complete, stopped = False, True
                 break
-    out = {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, "complete": complete, "sets": rows}
+    out = {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, "complete": complete,
+           "sets": rows if stop_at_blank else _by_set(rows, kinds)}  # fmt: skip
     if stopped:
         out["stopped_at_blank"] = True
     return out
@@ -193,7 +215,7 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
                     return None
                 return memory_row(icons)
 
-            for number in sets:
+            for number in _set_order(dev, sets):
                 name, future = None, None
                 try:
                     menu.ensure_set(number)
@@ -240,7 +262,7 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
         filled, cards = result if result is not None else (None, [])
         out.append({"kind": kind, "set": number, "filled": filled, "name": name, "cards": cards})
     return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode,
-            "complete": all(r["filled"] is not None for r in out), "sets": out}  # fmt: skip
+            "complete": all(r["filled"] is not None for r in out), "sets": _by_set(out, kinds)}  # fmt: skip
 
 
 def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:

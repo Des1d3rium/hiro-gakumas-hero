@@ -833,7 +833,7 @@ def test_empty_support_sets_confirmed_by_pixels_without_going_back(monkeypatch):
         n = next(k for k, v in frames.items() if v is img)
         return {"view": "formation", "number": n, "slots": [] if n in (2, 3) else [slot] * 5}
 
-    dev = SimpleNamespace(shoot=lambda: frames[cur["n"]], sleep=lambda _: None)
+    dev = SimpleNamespace(shoot=lambda: frames[cur["n"] or 1], sleep=lambda _: None)  # 没翻号前停在 1 号
     out = formation_survey.survey(dev, "nia", kinds=("support",), sets=(1, 2, 3, 4), read_formation=read_formation)
     assert moves == [1, 2, 3, 4] and settled == []  # 没翻回去、没做稳定读
     assert out["complete"] and [r["filled"] for r in out["sets"]] == [5, 0, 0, 5]
@@ -847,11 +847,17 @@ def test_empty_looking_frame_that_turns_into_cards_is_not_confirmed(monkeypatch)
     empty, full = _formation_frame("hajime-support13-acct3.jpg"), _formation_frame("hajime-support1.jpg")
     moves, cur = [], {"n": 0}
     _patch_menu(monkeypatch, moves, cur)
-    shots = {"n": 0}
+    on2 = {"n": 0}  # 翻到 2 号以后截了几张（不用全局截图计数：#509 每趟开头多截一帧读圆点，全局计数会错开）
+    empties = []
 
     def shoot():
-        shots["n"] += 1
-        return empty if (cur["n"] == 2 and shots["n"] == 2) else full  # 2 号翻过去的第一帧还是空格
+        if cur["n"] != 2:
+            return full
+        on2["n"] += 1
+        if on2["n"] == 1:  # 2 号翻过去的第一帧还是空格
+            empties.append(1)
+            return empty
+        return full
 
     slot = {"support_card_id": "s_card", "level": 1}
 
@@ -860,6 +866,7 @@ def test_empty_looking_frame_that_turns_into_cards_is_not_confirmed(monkeypatch)
 
     dev = SimpleNamespace(shoot=shoot, sleep=lambda _: None)
     out = formation_survey.survey(dev, "nia", kinds=("support",), sets=(1, 2), read_formation=read_formation)
+    assert empties == [1]  # 确实给了那张空帧（不然这条测试什么也没测）
     assert [r["filled"] for r in out["sets"]] == [5, 5]
 
 
@@ -879,9 +886,9 @@ def test_empty_memory_sets_confirmed_by_pixels_without_going_back(monkeypatch):
         return [{"slot": i, "card": None, "known": False, "empty": True} for i in range(4)] if n != 1 else \
             [{"slot": i, "card": f"m{i}", "known": True, "empty": False} for i in range(4)]  # fmt: skip
 
-    dev = SimpleNamespace(shoot=lambda: frames[cur["n"]], sleep=lambda _: None)
+    dev = SimpleNamespace(shoot=lambda: frames[cur["n"] or 1], sleep=lambda _: None)
     out = formation_survey.survey(dev, "nia", kinds=("memory",), sets=(1, 2, 3), read_icons=icons)
-    assert moves == [1, 2, 3] and settled == []
+    assert sorted(moves) == [1, 2, 3] and settled == []  # 每号只到一次（帧上圆点停在 17 号：就近倒着读）
     assert out["complete"] and [r["filled"] for r in out["sets"]] == [4, 0, 0]
 
 
@@ -921,6 +928,47 @@ def test_memory_empty_check_is_pixels_only(monkeypatch):
     full = _formation_frame("hif-memory1.jpg")
     assert formation_survey._looks_empty("memory", empty, None) == [None] * 4
     assert formation_survey._looks_empty("memory", full, None) is None
+
+
+# ---------------------------------------------------------------- 编成位：从当前停的号就近读（12-09 提速探索）
+
+
+def _order_fixture(monkeypatch, start_frame_name):
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
+    start = _formation_frame(start_frame_name)
+    moves, cur = [], {"n": None}
+    _patch_menu(monkeypatch, moves, cur)
+    made = {}
+
+    def shoot():
+        img = start.copy()  # 圆点停在 start 那一号（翻号只记 moves，不重画）
+        made[id(img)] = cur["n"]
+        return img
+
+    slot = {"support_card_id": "s_card", "level": 1}
+
+    def read_formation(img):
+        return {"view": "formation", "number": made[id(img)], "slots": [slot] * 5}
+
+    return SimpleNamespace(shoot=shoot, sleep=lambda _: None), moves, read_formation
+
+
+@pytest.mark.fixtures
+def test_formation_reads_downward_when_menu_rests_at_20(monkeypatch):
+    """探索（12-09，Mac 9077 / 67ce / 2ebf）：游戏按「模式 × 页签」各记各的编成号，上次扫完都停在 20 号；
+    下一次一键全收集每趟都从 20 翻回 1，每趟白翻 26–48 s、没有日志。现在停在后半段就 20 → 1 倒着读，输出照旧按号升序。"""
+    dev, moves, read_formation = _order_fixture(monkeypatch, "hif-support20.jpg")
+    out = formation_survey.survey(dev, "nia", kinds=("support",), sets=range(1, 21), read_formation=read_formation)
+    assert moves[:20] == list(range(20, 0, -1))
+    assert [r["set"] for r in out["sets"]] == list(range(1, 21))
+
+
+@pytest.mark.fixtures
+def test_formation_reads_upward_when_menu_rests_low(monkeypatch):
+    dev, moves, read_formation = _order_fixture(monkeypatch, "hajime-support1.jpg")
+    out = formation_survey.survey(dev, "nia", kinds=("support",), sets=range(1, 21), read_formation=read_formation)
+    assert moves[:20] == list(range(1, 21))
+    assert [r["set"] for r in out["sets"]] == list(range(1, 21))
 
 
 # ---------------------------------------------------------------- 回忆逐格：上一格翻页后那帧直接当下一格的「点之前」（12-09 提速探索）

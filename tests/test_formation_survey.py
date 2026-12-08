@@ -263,3 +263,26 @@ def test_sync_survey_confirms_empty_by_pixels(monkeypatch):
     dev = SimpleNamespace(shoot=lambda: empty, sleep=lambda _: None)
     out = m.survey(dev, "nia", kinds=("support",), sets=(1, 2, 3), stop_at_blank=True)
     assert settled == [] and out["stopped_at_blank"] and [r["filled"] for r in out["sets"]] == [0]
+
+
+def test_stop_at_blank_keeps_reading_from_set_1(monkeypatch):
+    """开局前找空编成（stop_at_blank）要从小号找起：不按当前停的号倒着读（不然会挑最大的空号）。"""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+    moves = []
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))
+    monkeypatch.setattr(fm.Menu, "open", lambda self: None)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, mode: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, tab: None)
+    monkeypatch.setattr(fm.Menu, "ensure_set", lambda self, n: moves.append(n))
+    monkeypatch.setattr(fm, "_dot_number", lambda img: 20)
+    monkeypatch.setattr(
+        "hiro.produce.formation_writer._settled_step2",
+        lambda *a, **k: {"slots": [{"support_card_id": None, "level": None}] * 5},
+    )
+    dev = SimpleNamespace(shoot=lambda: np.zeros((1280, 720, 3), np.uint8), sleep=lambda _: None)
+    m.survey(dev, "nia", kinds=("support",), sets=range(1, 21), stop_at_blank=True)
+    assert moves == [1]
