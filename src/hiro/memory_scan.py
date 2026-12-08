@@ -416,6 +416,9 @@ def slice_hooks(out: Path, context: dict | None, *, resume_on: bool):
     写成功的记录带 stored（读了几份、新的几份），之后导入 out.json 时跳过，不再写一遍。写信息库出错不影响扫描。
     resume_on 关着时只在每片读完时落盘（同原来）。"""
     writer = slices_progress_writer(out, context)
+    added: dict[
+        str, int
+    ] = {}  # 每片这次扫描各次写库新增的累计：全读的片每页先写，读完再写那次新增是 0（CodeRabbit #493）
 
     def store(rec: dict) -> None:
         if rec.get("rejected"):
@@ -426,7 +429,9 @@ def slice_hooks(out: Path, context: dict | None, *, resume_on: bool):
             rec.pop("stored", None)
             r = import_inventory("memories", {"slices": [rec], "context": context,
                                               "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S")}, source="scan-progress")  # fmt: skip
-            rec["stored"] = {"read": r["count"], "added": r["added"]}
+            key = rec.get("key") or ""
+            added[key] = added.get(key, 0) + int(r["added"] or 0)
+            rec["stored"] = {"read": r["count"], "added": added[key]}
         except Exception as e:  # noqa: BLE001  写不进信息库：照样写 out.json，结束后的导入再补
             rec.pop("stored", None)
             logging.getLogger(__name__).warning("回忆片 %s：边扫边写信息库失败，结束后再导入：%s", rec.get("key"), e)
@@ -458,6 +463,15 @@ def slice_label(key: str) -> str:
     return f"{PLAN_LABELS.get(plan, plan)} · {_PRODUCE_NAMES.get(produce, produce)}"
 
 
+def new_in_store(slices: list[dict]) -> int | None:
+    """这次扫描往信息库里新增了几份：各片写库时记的 stored.added 加起来（流派核对没过、不入库的片不算）。
+    有片没写成（要等结束后导入）时还不知道，返回 None。不用片上的 new：全读时每格都算「新」，那是这次读到的格数（#489 实机）。"""
+    kept = [x for x in slices if not x.get("rejected")]
+    if any(not x.get("stored") for x in kept):
+        return None
+    return sum(int(x["stored"].get("added") or 0) for x in kept)
+
+
 def finish_line(inv: dict, total: int) -> str:
     """按片扫描结束时的一句话（#454）：读完几片、这次读了多少张、还剩哪几片、为什么停。初星助手把最后一行当进度 / 结果显示。"""
     slices = [s for s in inv.get("slices") or [] if not s.get("rejected")]
@@ -465,9 +479,11 @@ def finish_line(inv: dict, total: int) -> str:
     done = sum(1 for s in slices if s.get("complete")) + len(fresh)
     read = sum(len(s.get("entries") or []) for s in slices)
     skip = f"（{len(fresh)} 片刚读过、跳过）" if fresh else ""
+    added = new_in_store(inv.get("slices") or []) if slices else None
+    got = f"这次读了 {read} 张" + (f"、新入库 {added} 份" if added is not None else "")
     pending = list(inv.get("pending") or [])
     if inv.get("complete") and not pending:
-        return f"回忆扫描结束：{total} 片全部读完{skip}，这次读了 {read} 张"
+        return f"回忆扫描结束：{total} 片全部读完{skip}，{got}"
     why = (
         "进了回忆详情页、退不回选择页"
         if inv.get("left_picker")
@@ -484,7 +500,7 @@ def finish_line(inv: dict, total: int) -> str:
         else ""
     )
     left = "、".join(slice_label(k) for k in pending)
-    return (f"回忆扫描结束：{total} 片里读完 {done} 片{skip}，这次读了 {read} 张；还有 {len(pending)} 片没扫完（{left}）"
+    return (f"回忆扫描结束：{total} 片里读完 {done} 片{skip}，{got}；还有 {len(pending)} 片没扫完（{left}）"
             + (f"，停下原因：{why}" if why else "") + "。再扫一次会接着补")  # fmt: skip
 
 
@@ -807,9 +823,9 @@ def main():
                     )
             Path(args.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
             n = sum(len(x["entries"]) for x in inv["slices"])
-            new = sum(x["new"] or 0 for x in inv["slices"])
-            logging.getLogger(__name__).info("%d 片、%d 格（新的 %d）→ %s（complete=%s）", len(inv["slices"]), n, new,
-                                             args.out, inv["complete"])  # fmt: skip
+            new = new_in_store(inv["slices"])
+            logging.getLogger(__name__).info("%d 片、%d 格（新入库 %s）→ %s（complete=%s）", len(inv["slices"]), n,
+                                             "结束后导入时算" if new is None else f"{new} 份", args.out, inv["complete"])  # fmt: skip
             print(finish_line(inv, len(keys)), flush=True)  # 最后一行：初星助手当进度 / 结果显示（#454）
         else:
             inv = scan(picker, Path(args.out), max_pages=args.max_pages)
