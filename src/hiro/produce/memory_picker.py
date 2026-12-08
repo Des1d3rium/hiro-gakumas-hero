@@ -77,6 +77,7 @@ SELECTED_MIN = (
     800  # 四角橙色像素合计 ≥ 这个算选中（11-19 账号 2 实机：选中格 1350–1570，其他格 ≤ 约 380，邻格的框会漏进来一点）
 )
 SCROLL_SETTLE = 0.8
+OFFER_MAX_AGE = 1.5  # offer_frame 留下的帧放超过这么久就不用（中间可能出了别的事）
 
 
 def picker_open(boxes) -> bool:
@@ -321,6 +322,8 @@ class Picker:
         self._selected_img = None  # select_checked 刚截到的稳定帧：紧接着 read_selected 复用，省一次截图
         self._open_bar = None  # 最近一次确认 picker_open 的底栏像素块（y >= PICKER_BAR_TOP）
         self._open_bar_boxes: list | None = None
+        self._scrolls = 0  # 滑过几次列表（offer_frame 的帧只在同一屏里用）
+        self._offered = None  # (滑动次数, 时刻, 帧)：上一格翻完详情页留下的帧，下一格 select_checked 当「点之前」用
 
     def snap(self, img, tag: str) -> None:
         if self.calib_dir is None:
@@ -339,6 +342,20 @@ class Picker:
             if self.clock() - t0 >= timeout:
                 return False, img
             self.sleep(0.15)
+
+    def offer_frame(self, img) -> None:
+        """上一格做完（详情页翻完、等稳）刚截的帧：同一屏、OFFER_MAX_AGE 秒内，下一格「点之前」直接用，不再截
+        （12-09 探索：回忆逐格每格至少 5 次截图，MuMu adb 每次约 214 ms；这一张就是上一格刚截的，中间什么都没点）。"""
+        self._offered = (self._scrolls, self.clock(), img) if img is not None else None
+
+    def _take_offered(self):
+        offered, self._offered = getattr(self, "_offered", None), None
+        if offered is None:
+            return None
+        scrolls, t, img = offered
+        if scrolls != getattr(self, "_scrolls", 0) or self.clock() - t > OFFER_MAX_AGE:
+            return None
+        return img
 
     def select(self, cell: dict) -> np.ndarray:
         """点一格；详情栏变了（或本来就是这格）后返回画面。"""
@@ -424,7 +441,9 @@ class Picker:
         """点一格（只点一次），返回 (详情栏变了没有, 画面)。点之前核对还在选择页。
         详情栏没变也不再点同一格：再点已选中的格子可能被游戏当成「決定」（11-16 账号 2：扫描中选择页关了、编成第 1 格被换成
         ラブリーウインク），只多等一会儿。"""
-        before = self.shoot()
+        before = self._take_offered()
+        if before is None:
+            before = self.shoot()
         self.ensure_open(img=before)
         if cell.get("rect") and cell_selected(before, cell):
             # 已经是选中格（从空格子打开选择页时第一格默认选中）：再点会被当成「決定」（11-19 账号 2 扫描一开始就关了选择页），只读不点
@@ -510,6 +529,8 @@ class Picker:
         self, rows: float = SWIPE_ROWS, *, px: int | None = None, x: int = 360, y_from: int | None = None
     ) -> np.ndarray:
         """上滑 rows 行（负数下滑；或直接给像素 px），慢滑、终点停住，返回滑后的画面。x / y_from：换个起点滑（原起点没让列表动时）。"""
+        self._scrolls = getattr(self, "_scrolls", 0) + 1
+        self._offered = None
         dy = int(px if px is not None else rows * ROW_PITCH)
         # 一次最多滑 SCROLL_STEP_MAX：起止点都留在列表区里（11-17 开局第 3 步：一次滑约 16 行，终点 y 成了负数，kotonebot swipe 报
         # argument out of range）。大距离拆成几次

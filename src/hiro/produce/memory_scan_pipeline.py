@@ -52,6 +52,8 @@ class MemoryReads:
         picker.ensure_open(img=second)
         if not flipped:
             return
+        if callable(offer := getattr(picker, "offer_frame", None)):
+            offer(second)  # 下一格「点之前」直接用这帧（同一屏、刚截的）
         self._page = 2 if used_btn == mp.PAGE_NEXT else 1
         with contextlib.suppress(AttributeError):
             picker._page = self._page
