@@ -141,6 +141,7 @@ def survey(
         return _survey_batched(dev, mode, kinds, read_formation, read_icons, sets)
 
     menu = fm.Menu(dev)
+    menu.fast_steps = True  # 只读扫描：点箭头后按底部圆点快速确认到号（写编成不开）
     menu.open()
     menu.ensure_mode(mode)
     rows, complete, stopped = [], True, False
@@ -194,6 +195,7 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
     from hiro.produce.scan_pipeline import ScanQueue
 
     menu = fm.Menu(dev)
+    menu.fast_steps = True  # 只读扫描：点箭头后按底部圆点快速确认到号（写编成不开）
     menu.open()
     menu.ensure_mode(mode)
     rows = []

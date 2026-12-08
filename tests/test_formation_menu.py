@@ -1050,7 +1050,7 @@ def test_switching_tab_drops_the_cached_set(game, monkeypatch):
     menu.ensure_tab("memory")
     n = _count_ocr(dev)
     menu.ensure_set(3)
-    assert n["ocr"] >= 5  # 换了页签：不用上一页签的缓存
+    assert n["ocr"] >= 3  # 换了页签：不用上一页签的缓存（开头读稳 2 次 + 点后认页 1 次；用缓存时只有 1 次）
 
 
 def test_cached_set_needs_the_same_menu_page_not_just_the_dots():
@@ -1069,3 +1069,129 @@ def test_cached_set_needs_the_same_menu_page_not_just_the_dots():
     other = cv2.resize(cv2.imread(str(other_p)), (720, 1280))
     assert fm._same_menu_page(menu_img, menu_img.copy())
     assert not fm._same_menu_page(menu_img, other)
+
+
+def test_arrow_step_waits_on_dots_then_reads_page_once(game, monkeypatch):
+    """探索（12-09）：点箭头后要整屏 OCR 等号变（≥1 次）+ 读稳（2 次 + 0.5 s），而读号本来就优先信底部圆点（N217）。
+    现在点完先看圆点（像素）：连续两帧是目标号（同一页）就只做 1 次 OCR 认页。"""
+    g, dev = game
+    monkeypatch.setattr(fm, "_dot_number", lambda img: img["number"] if isinstance(img, dict) else None)
+    menu = fm.Menu(dev)
+    menu.fast_steps = True  # 只读扫描才开
+    menu.ensure_set(1)
+    n = _count_ocr(dev)
+    assert menu.ensure_set(4)["number"] == 4 and g.number == 4
+    assert n["ocr"] <= 3  # 翻 3 步：每步 1 次（原来每步 ≥ 3 次）
+
+
+def test_arrow_step_falls_back_when_dots_unreadable(game, monkeypatch):
+    g, dev = game
+    monkeypatch.setattr(fm, "_dot_number", lambda img: None)
+    menu = fm.Menu(dev)
+    assert menu.ensure_set(4)["number"] == 4 and g.number == 4  # 圆点读不出：照旧 OCR 等号变 + 读稳
+
+
+def _dots_from_dict(monkeypatch):
+    monkeypatch.setattr(fm, "_dot_number", lambda img: img["number"] if isinstance(img, dict) else None)
+
+
+def test_dot_fast_step_is_only_for_read_only_survey(game, monkeypatch):
+    """复核（12-09）：写编成也走 ensure_set，写错号会覆盖玩家的编成——只读扫描才用圆点快速翻号，写编成照旧 OCR 等号变 + 读稳。"""
+    _, dev = game
+    _dots_from_dict(monkeypatch)
+    menu = fm.Menu(dev)  # 缺省：写编成用的
+    menu.ensure_set(1)
+    n = _count_ocr(dev)
+    menu.ensure_set(2)
+    assert n["ocr"] >= 3  # 照旧：等号变 ≥1 + 读稳 2
+
+
+def test_dot_fast_step_catches_a_late_second_flip(game, monkeypatch):
+    """复核（12-09）：一下点击被游戏算成两次、第二次晚一会儿才生效：到号后观察窗口太短会把 18 当到了、实际停在 19。
+    现在圆点要连续 ≥ 0.5 s 是目标号、认页后再看一眼圆点：第二次翻号在这期间生效就看得出来、照旧走读稳 + 回弹核对。"""
+    g, dev = game
+    _dots_from_dict(monkeypatch)
+    menu = fm.Menu(dev)
+    menu.fast_steps = True
+    menu.ensure_set(17)
+    late = {"armed": False, "t": 0.0, "done": False}
+    real_click, real_shoot, real_sleep = dev.click, dev.shoot, dev.sleep
+
+    def flip_if_due():
+        if late["armed"] and late["t"] >= 0.4:  # 号变后约 0.4 s 第二次翻号才生效
+            g.number = min(20, g.number + 1)
+            late["armed"] = False
+
+    def click(x, y):
+        real_click(x, y)
+        if (x, y) == fm.ARROWS["next"] and not late["done"]:
+            late.update(armed=True, t=0.0, done=True)
+
+    def sleep(sec):
+        late["t"] += sec
+        real_sleep(sec)
+
+    def shoot():
+        flip_if_due()
+        return real_shoot()
+
+    dev.click, dev.shoot, dev.sleep = click, shoot, sleep
+    got = menu.ensure_set(18)["number"]
+    late["t"] = 9.0
+    flip_if_due()  # 返回之后时间照样走：第二次翻号该生效还是会生效
+    assert got == 18 and g.number == 18
+
+
+def test_dot_fast_step_needs_two_frames_and_matching_page_read(game, monkeypatch):
+    g, dev = game
+    menu = fm.Menu(dev)
+    menu.fast_steps = True
+    menu.ensure_set(1)
+    seq = iter([2, 1, 2] + [2] * 20)  # 先闪一下 2、又回 1：不能凭一帧就认
+    monkeypatch.setattr(fm, "_dot_number", lambda img: next(seq) if isinstance(img, dict) else None)
+    assert menu.ensure_set(2)["number"] == 2 and g.number == 2
+    # 圆点到号、但认页读到的号不是（read_menu 给别的号）：回退，不多点箭头
+    menu2 = fm.Menu(dev)
+    menu2.fast_steps = True
+    menu2.ensure_set(2)
+    monkeypatch.setattr(fm, "_dot_number", lambda img: 3 if isinstance(img, dict) else None)
+    real = fm.read_menu
+    reads = {"n": 0}
+
+    def flaky(img, texts):
+        m = real(img, texts)
+        reads["n"] += 1
+        return {**m, "number": 9} if m and reads["n"] == 1 else m
+
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    clicks = len(g.clicks)
+    assert menu2._dots_reached(3, None) is None and len(g.clicks) == clicks
+
+
+def test_dot_fast_step_rejects_other_page_with_matching_dots(monkeypatch):
+    """非编成页（获得页 acquire-gold-bar）底部圆点也读成 15：同页带对不上，不认（认页那一步就算读出 15 也不认）。"""
+    import os
+    from pathlib import Path
+
+    import cv2
+
+    fix = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+    a, b = fix / "formation_menu" / "hajime-support7-acct3.jpg", fix / "pages" / "acquire-gold-bar.jpg"
+    if not (a.exists() and b.exists()):
+        pytest.skip("需要实机截图")
+    menu_img, other = (cv2.resize(cv2.imread(str(p)), (720, 1280)) for p in (a, b))
+    assert fm._dot_number(other) == 15
+
+    class Dev:
+        ocr = staticmethod(lambda img: [])
+
+        def shoot(self):
+            return other
+
+        def sleep(self, s):
+            pass
+
+    monkeypatch.setattr(fm, "read_menu", lambda img, texts: {"number": 15, "mode": "hajime", "tab": "support"})
+    menu = fm.Menu(Dev())
+    assert menu._dots_reached(15, menu_img) is None
+    assert menu._dots_reached(15, other.copy()) is not None  # 同一页（带一样）才认：确认上面是同页检查挡下的
