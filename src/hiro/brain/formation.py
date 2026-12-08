@@ -394,6 +394,25 @@ def _core_counts(rows: list) -> dict:
     return dict(out)
 
 
+def _slice_rivals(rows: list) -> dict:
+    """同一片里「卡、强化、入手时机」一样的回忆各自的能力数字（多重集）：{(片, 三项): [(id(raw), 数字), …]}。
+    N284 / N285（12-08 Windows）：写编成时选择页只列这一片，别的片里的同卡回忆根本不会出现；方案里记下同片另几份的数字，
+    写编成时读到数字差一点的那份，能判断它更像方案那份（OCR 多读 / 少读一个数字）还是同片的另一份。"""
+    from hiro.produce.memory_picker import entry_key
+    from hiro.produce.memory_sig import ability_numbers
+
+    out: dict = {}
+    for raw in rows:
+        if not (_scan_record(raw) and raw.get("slice")):
+            continue
+        try:
+            core = tuple(json.loads(entry_key(raw))[:3])
+        except (TypeError, ValueError):
+            continue
+        out.setdefault((raw["slice"], core), []).append((id(raw), ability_numbers(raw.get("abilities"))))
+    return out
+
+
 def _scan_record(raw) -> bool:
     # 只认 hiro.memory_scan（memory_picker.scan）的记录：cell 是全局行号、stats 是 dict；tools.memory_inventory 的 cell 是屏内行号，不能用
     return isinstance(raw, dict) and "cell" in raw and isinstance(raw.get("stats"), dict) and "slot" in raw
@@ -459,7 +478,8 @@ def content_index(rows: list) -> dict[int, dict]:
     return out
 
 
-def _inventory_position(raw: dict, core_counts: dict | None = None, content: dict | None = None) -> dict:
+def _inventory_position(raw: dict, core_counts: dict | None = None, content: dict | None = None,
+                        rivals: dict | None = None) -> dict:  # fmt: skip
     """库存扫描记录（memory_picker.scan 的 entry）的位置和内容键：开局自动编成（produce.formation_writer）按它找回这份回忆。
     没有扫描位置、但有 content（content_index 给的）时：locate=content，写编成时在这一片里按内容逐格找（#455）。
     都不是（手写 / 旧格式）时返回空。"""
@@ -489,6 +509,9 @@ def _inventory_position(raw: dict, core_counts: dict | None = None, content: dic
             core = None
         # 只在这一片（分片库存）或整个库存里数：分片时 rows 已经是全部库存，宁可算多（不唯一就照旧逐格比）
         pos["core_unique"] = core is not None and None not in core and core_counts.get(core) == 1
+        if rivals is not None and raw.get("slice") and core is not None:
+            # 同片三项一样的另几份的能力数字（N284 / N285，见 _slice_rivals）；空列表 = 这一片里只有这一份
+            pos["rivals"] = [n for k, n in rivals.get((raw["slice"], core), []) if k != id(raw)]
     return pos
 
 
@@ -508,6 +531,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
 
     rows = (inventory.get("memories") or inventory.get("entries") or []) if isinstance(inventory, dict) else inventory
     core_counts = _core_counts(rows)
+    rivals = _slice_rivals(rows)
     located = content_index(rows)  # 没有扫描位置的（导入的）：写编成时按内容找（#455）
     mems, skipped = [], []
     for raw in rows:
@@ -574,7 +598,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         return {"id": m["id"], "card_id": m["card_id"], "name": e.get("name") or m["name"], "upgrade": m["upgrade"],
                 "timing": m["timing"], "weight": s["weight"], "quality": round(s.get("quality_shown", s["quality"]), 1), "role": e.get("role"),
                 "slot": e.get("slot"),
-                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"], core_counts, located.get(id(m["raw"]))),
+                "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"], core_counts, located.get(id(m["raw"])), rivals),
                 **({"share": s.get("share"), "share_eff": s.get("share_eff")} if by_rate else {}),
                 "vs_same_card": (f"同卡另一份 {alt['id']}：质量 {scored[id(alt)].get('quality_shown', scored[id(alt)]['quality']):.1f}"
                                  f"（{'；'.join(scored[id(alt)]['why']) or '无'}）"
