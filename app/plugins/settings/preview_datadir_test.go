@@ -50,9 +50,4 @@ func TestPreviewDataDir(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 	})
-	shot("datadir-old-left", "", &moveFake{}, func(h *plugintest.Host, _ *ui.Tester) {
-		dir := t.TempDir()
-		_ = os.WriteFile(filepath.Join(dir, moveNoteFile), []byte(`旧的数据目录 C:\Users\x\AppData\Roaming\hiro-console 没删干净（另一个程序正在使用此文件）。数据已经在新位置了，可以关掉初星助手后手动删掉它。`), 0o644)
-		h.HomeDir = dir
-	})
 }

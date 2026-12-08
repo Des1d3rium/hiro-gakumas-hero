@@ -6,8 +6,6 @@ package settings
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,9 +59,8 @@ type storageState struct {
 	saveErr string // 「保存什么」没存上的原因
 	live    string // 上次画的时候在跑的任务：变了（任务开始 / 结束）就重读占用
 	stale   bool   // 读占用的途中任务开始 / 结束了：这次读回来的作废，再读一次（CodeRabbit #215）
-	// 换数据目录（设计 2026-12-07 2.2）：movePick 是选好的新位置（非空 = 确认卡开着），moveDel 是「搬完删除旧目录」
+	// 换数据目录（设计 2026-12-07 2.2，12-08 改为只改路径）：movePick 是选好的新位置（非空 = 确认卡开着）
 	movePick string
-	moveDel  bool
 	moveBusy bool
 	moveErr  string
 	prefs    bool // 「自动保存与清理设置」展开了（缺省收起：来这页多半是要腾空间，11-30 critique）
@@ -234,22 +231,11 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, "资料库、扫描结果、设置、编成方案不在这里删。")
 }
 
-// moveNoteFile 是主程序 finishHomeMove 写的「旧目录没删干净」提示（同 app/movehome.go 的 moveNoteFile）。
-const moveNoteFile = "move-old-left.txt"
-
-// storageHome 是「数据目录」一节：在哪、所在盘还剩多少、更改…（选文件夹 → 确认卡 → 停后台服务、搬、重启）。
+// storageHome 是「数据目录」一节：在哪、所在盘还剩多少、更改…（选文件夹 → 确认卡 → 记下新位置、重启；不复制数据）。
 func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 	st := &s.storage
 	kit.Section(c, "数据目录")
-	// 上次换目录时旧目录没删干净（主程序 finishHomeMove 写的，终审 Important 2）
-	if h.Home() != "" {
-		notePath := filepath.Join(h.Home(), moveNoteFile)
-		if raw, err := os.ReadFile(notePath); err == nil && len(raw) > 0 {
-			kit.Callout(c, "storage-move-left", kit.CalloutWarn, "旧目录还在", string(raw), false,
-				kit.Act{Label: "知道了", Do: func() { _ = os.Remove(notePath) }})
-		}
-	}
-	if s.d.MoveHome == nil || s.d.PickFolder == nil {
+	if s.d.SwitchHome == nil || s.d.PickFolder == nil {
 		ui.Text(c, d.Home).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Selectable()
 		return
 	}
@@ -271,7 +257,7 @@ func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 						st.moveErr = err.Error()
 						return
 					}
-					st.movePick, st.moveDel = dir, false
+					st.movePick = dir
 				}
 			})
 		}
@@ -280,23 +266,23 @@ func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 		kit.Note(c, "有任务在跑，结束后才能换。")
 	}
 	if st.moveErr != "" {
-		kit.Callout(c, "storage-move-err", kit.CalloutBad, "没搬成", st.moveErr, false, kit.Act{Label: "知道了", Do: func() { st.moveErr = "" }})
+		kit.Callout(c, "storage-move-err", kit.CalloutBad, "没换成", st.moveErr, false, kit.Act{Label: "知道了", Do: func() { st.moveErr = "" }})
 	}
 	if st.movePick == "" {
 		return
 	}
 	kit.Card(c).Key("storage-move-ask").Children(func() {
 		ui.Column(c).Gap(kit.S2).Children(func() {
-			ui.Text(c, "把数据搬到 "+st.movePick+"？").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Ink).Wrap()
-			ui.Text(c, "要复制 "+SizeText(d.Total)+"。搬的时候会先关掉后台服务，复制完逐个文件核对，然后重启初星助手。"+
-				"选的文件夹里已经有别的东西时，会放进它下面的「初星助手数据」。出错时旧目录不动。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
-			ui.Checkbox(c, &st.moveDel, "搬完删除旧目录")
+			ui.Text(c, "改用 "+st.movePick+" 存放数据？").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Ink).Wrap()
+			ui.Text(c, "只改位置，不会复制现有数据：资料库、对局记录、设置都还留在 "+d.Home+"。"+
+				"新文件夹是空的话，重启后要重新准备运行环境、重新设置；要带上现有数据，先关掉初星助手，把里面除了 src 以外的东西都拷过去（src 是运行环境，换了位置要重新准备），再选拷过去的那个文件夹。"+
+				"选的文件夹里已经有别的东西时，会用它下面的「初星助手数据」。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 			ui.Row(c).Gap(kit.S2).Children(func() {
-				if kit.Primary(c, "搬过去并重启").Key("storage-move-go").Disabled(st.moveBusy || live).Clicked() {
-					dest, del := st.movePick, st.moveDel
+				if kit.Primary(c, "改用这里并重启").Key("storage-move-go").Disabled(st.moveBusy || live).Clicked() {
+					dest := st.movePick
 					st.moveBusy = true
 					h.Go(func() func() {
-						err := s.d.MoveHome(context.Background(), dest, del)
+						err := s.d.SwitchHome(dest)
 						return func() {
 							st.moveBusy = false
 							if err != nil {
@@ -309,9 +295,6 @@ func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 					st.movePick = ""
 				}
 			})
-			if st.moveBusy {
-				kit.Loading(c, "正在搬…数据多时要几分钟，别关初星助手")
-			}
 		})
 	})
 }

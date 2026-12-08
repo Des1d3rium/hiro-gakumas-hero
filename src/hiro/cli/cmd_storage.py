@@ -49,28 +49,3 @@ def _clear_cache(a: dict) -> dict:
 )
 def _prune(a: dict) -> dict:
     return storage.prune(ensure_home())
-
-
-@command(
-    "storage move-home",
-    Risk.READ,
-    "把整个数据目录搬到别的文件夹（复制、核对、改写运行环境里的路径）。初星助手「存储空间 · 数据目录」调它，调之前先停后台服务、调完重启。",
-    args=(
-        Arg("dest", "新位置：空文件夹或不存在的路径；选的文件夹不是空的就放进它下面的「初星助手数据」"),
-        Arg("--write-pointer", "记下新位置，下次启动用它（自定义 HIRO_HOME 的环境不要带）", type="bool"),
-        Arg("--delete-old", "搬完删掉旧目录（初星助手下次启动时删）", type="bool"),
-        Arg("--app-dir", "初星助手的安装目录（Windows）：数据只许放在它下面的 data，别处卸载时会被删"),
-    ),
-    agent=False,
-)
-def _move_home(a: dict) -> dict:
-    from pathlib import Path
-
-    return storage.move_home(
-        ensure_home(),
-        Path(a["dest"]),
-        write_pointer=bool(a.get("write_pointer")),
-        delete_old=bool(a.get("delete_old")),
-        # 不传的话「只许安装目录下 data」不生效（#452 review）
-        app_dir=Path(a["app_dir"]) if a.get("app_dir") else None,
-    )

@@ -362,3 +362,8 @@ def test_prune_cap_also_clears_press_frames(home, monkeypatch):
     monkeypatch.setattr(storage, "GB", 1)  # 上限 1 字节：都要清
     storage.prune(home)
     assert not press.exists()
+
+
+def test_usage_reports_free_space(home):
+    """存储空间「数据目录」一节写所在盘还剩多少（设计 2026-12-07 2.2）。"""
+    assert storage.usage(home)["free"] > 0

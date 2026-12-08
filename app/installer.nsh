@@ -64,12 +64,17 @@ FunctionEnd
 
 !macro customUnInstall
   IfFileExists "$INSTDIR\data\*.*" 0 hiro_keep_done
-  MessageBox MB_YESNO|MB_ICONQUESTION "要保留初星助手的数据吗？$\r$\n$\r$\n资料库、对局记录、截图和设置都在：$\r$\n$INSTDIR\data$\r$\n$\r$\n选「是」：挪到 $INSTDIR-数据，以后重新安装会接着用。$\r$\n选「否」：和程序一起删掉，不能恢复。" /SD IDYES IDNO hiro_keep_done
-  ; 搬家后留下的旧副本（设置里换过数据目录、旧目录没删掉，hiro storage move-home 写了「已搬走.txt」）：
-  ; 保留也只挪出来，不改指向文件，免得重装后读到这份旧的、真正在用的那份没人指（终审 Important 3）
+  ; 不再用的旧数据（设置里改过数据目录，初星助手在旧目录写了「已搬走.txt」，app/sethome.go）：换一句问法，讲清正在用的数据在别处、卸载不动它；
+  ; 保留也只挪出来，不改指向文件，免得重装后读到这份旧的、真正在用的那份没人指（终审 Important 3，CodeRabbit #500）
   StrCpy $R4 0
   IfFileExists "$INSTDIR\data\已搬走.txt" 0 +2
     StrCpy $R4 1
+  StrCmp $R4 1 hiro_ask_old
+  MessageBox MB_YESNO|MB_ICONQUESTION "要保留初星助手的数据吗？$\r$\n$\r$\n资料库、对局记录、截图和设置都在：$\r$\n$INSTDIR\data$\r$\n$\r$\n选「是」：挪到 $INSTDIR-数据，以后重新安装会接着用。$\r$\n选「否」：和程序一起删掉，不能恢复。" /SD IDYES IDNO hiro_keep_done
+  Goto hiro_keep_start
+  hiro_ask_old:
+  MessageBox MB_YESNO|MB_ICONQUESTION "$INSTDIR\data 是改数据目录之前的旧数据，初星助手已经不用它了。正在用的数据在别的文件夹，卸载不会动它。$\r$\n$\r$\n要保留这份旧数据吗？$\r$\n$\r$\n选「是」：挪到 $INSTDIR-数据。重新安装后不会自动用它，要用时在「存储空间 · 数据目录」里选它。$\r$\n选「否」：删掉这份旧数据，不能恢复。" /SD IDYES IDNO hiro_keep_done
+  hiro_keep_start:
   StrCpy $R0 "$INSTDIR-数据"
   StrCpy $R1 1
   hiro_keep_name:

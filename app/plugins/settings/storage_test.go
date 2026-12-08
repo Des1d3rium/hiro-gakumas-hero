@@ -1,11 +1,8 @@
 package settings
 
 import (
-	"context"
 	"errors"
 	"image/color"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -267,12 +264,11 @@ func TestStorageBarShowsSegments(t *testing.T) {
 // 数据目录可配置（设计稿 2026-12-07-data-dir-setting-design.md 2.2）：存储空间页「数据目录 · 更改…」。
 
 type moveFake struct {
-	picked    string
-	pickErr   error
-	moveErr   error
-	movedTo   string
-	deleteOld bool
-	moves     int
+	picked   string
+	pickErr  error
+	moveErr  error
+	movedTo  string
+	switches int
 }
 
 func moveTester(t *testing.T, live string, mf *moveFake) (*plugintest.Host, *ui.Tester) {
@@ -280,9 +276,9 @@ func moveTester(t *testing.T, live string, mf *moveFake) (*plugintest.Host, *ui.
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
 	d := f.deps()
 	d.PickFolder = func() (string, error) { return mf.picked, mf.pickErr }
-	d.MoveHome = func(_ context.Context, dest string, deleteOld bool) error {
-		mf.moves++
-		mf.movedTo, mf.deleteOld = dest, deleteOld
+	d.SwitchHome = func(dest string) error {
+		mf.switches++
+		mf.movedTo = dest
 		return mf.moveErr
 	}
 	p := New(d).Plugin()
@@ -316,7 +312,8 @@ func TestStorageMoveDisabledWhileJobRuns(t *testing.T) {
 	}
 }
 
-func TestStorageMoveAsksThenMoves(t *testing.T) {
+// 12-08 用户定：换数据目录只改路径、不复制。确认卡要讲清楚旧数据留在原处，不再有「搬完删除旧目录」。
+func TestStorageSwitchAsksThenSwitches(t *testing.T) {
 	mf := &moveFake{picked: "D:/Games/初星助手数据"}
 	_, tt := moveTester(t, "", mf)
 	if err := plugintest.ClickButton(tt, "更改数据目录…"); err != nil {
@@ -324,37 +321,38 @@ func TestStorageMoveAsksThenMoves(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if mf.moves != 0 || !tt.HasText("把数据搬到 D:/Games/初星助手数据？") || !tt.HasText("要复制 1.10 GB") {
+	if mf.switches != 0 || !tt.HasText("改用 D:/Games/初星助手数据 存放数据？") {
 		t.Fatalf("选完文件夹要先问：%q", tt.Texts())
 	}
-	a, ok := tt.AccessByRole(ui.RoleCheckBox, "搬完删除旧目录")
-	if !ok {
-		t.Fatal("没有「搬完删除旧目录」勾选")
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "不会复制") || !strings.Contains(joined, "C:/hiro") || !strings.Contains(joined, "除了 src 以外") {
+		t.Fatalf("要写清楚不复制、旧数据留在哪：%q", joined)
 	}
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
-	tt.Frame()
-	if err := plugintest.ClickButton(tt, "搬过去并重启"); err != nil {
+	if _, ok := tt.AccessByRole(ui.RoleCheckBox, "搬完删除旧目录"); ok {
+		t.Fatal("不再有删除旧目录的选项")
+	}
+	if err := plugintest.ClickButton(tt, "改用这里并重启"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if mf.moves != 1 || mf.movedTo != "D:/Games/初星助手数据" || !mf.deleteOld {
-		t.Fatalf("搬家参数不对：%+v", mf)
+	if mf.switches != 1 || mf.movedTo != "D:/Games/初星助手数据" {
+		t.Fatalf("参数不对：%+v", mf)
 	}
 }
 
-func TestStorageMoveFailureShowsReason(t *testing.T) {
-	mf := &moveFake{picked: "D:/x", moveErr: errors.New("新位置所在的盘只剩 0.1 GB")}
+func TestStorageSwitchFailureShowsReason(t *testing.T) {
+	mf := &moveFake{picked: "D:/x", moveErr: errors.New("D:/x 写不进去")}
 	_, tt := moveTester(t, "", mf)
 	_ = plugintest.ClickButton(tt, "更改数据目录…")
 	tt.Frame()
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "搬过去并重启"); err != nil {
+	if err := plugintest.ClickButton(tt, "改用这里并重启"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("没搬成") || !tt.HasText("新位置所在的盘只剩 0.1 GB") {
+	if !tt.HasText("没换成") || !tt.HasText("D:/x 写不进去") {
 		t.Fatalf("要写原因：%q", tt.Texts())
 	}
 }
@@ -365,30 +363,7 @@ func TestStorageMoveCancelledPickDoesNothing(t *testing.T) {
 	_ = plugintest.ClickButton(tt, "更改数据目录…")
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText("搬过去并重启") || mf.moves != 0 {
+	if tt.HasText("改用这里并重启") || mf.switches != 0 {
 		t.Fatal("取消选文件夹：什么都不做")
-	}
-}
-
-// 终审 Important 2：旧目录要等重启后才删，删不掉时初星助手写 move-old-left.txt，这里要让人看到。
-func TestStorageShowsOldDirLeftNote(t *testing.T) {
-	h, tt := moveTester(t, "", &moveFake{})
-	dir := t.TempDir()
-	note := filepath.Join(dir, "move-old-left.txt")
-	if err := os.WriteFile(note, []byte("旧的数据目录 C:/old 没删干净（被占用）。"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h.HomeDir = dir
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("旧目录还在") || !tt.HasText("旧的数据目录 C:/old 没删干净（被占用）。") {
-		t.Fatalf("要显示提示：%q", tt.Texts())
-	}
-	if err := plugintest.ClickButton(tt, "知道了"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, err := os.Stat(note); err == nil {
-		t.Fatal("点了知道了要去掉提示文件")
 	}
 }

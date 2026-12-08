@@ -27,6 +27,8 @@ func TestInstallerAsksToKeepData(t *testing.T) {
 		"FileWriteUTF16LE /BOM",
 		"Abort",                                // 挪不出来就不卸载，数据不能跟着 RMDir 走
 		`IfFileExists "$INSTDIR\data\已搬走.txt"`, // 搬家留下的旧副本：保留也不改指向文件（终审 Important 3）
+		"hiro_ask_old:",                        // 旧副本换一句问法：正在用的数据在别处、卸载不动它（CodeRabbit #500）
+		"正在用的数据在别的文件夹，卸载不会动它",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("installer.nsh 少了 %q", want)

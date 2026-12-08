@@ -31,8 +31,6 @@ func main() {
 	// 定下来的数据目录写回环境：子进程（hiro 命令、后台服务、外部插件）、应用内更新 / 提权重开都按它走（设计 2026-12-07 2.1）
 	_ = os.Setenv("HIRO_HOME", home)
 	logToHome(home)
-	// 上次在设置里换了数据目录、勾了「搬完删除旧目录」：旧进程已经退出，现在删（设计 2026-12-07 2.2，终审 Important 2）
-	go finishHomeMove(home, os.RemoveAll)
 	// 应用内 agent 的 AGENTS.md 和 skills 写到 HIRO_HOME/agent/（hiro skill read、Claude / Codex 命令行从这里读；设计 2026-12-04）
 	if err := agentdocs.Sync(home); err != nil {
 		log.Printf("写 agent 说明失败：%v", err)

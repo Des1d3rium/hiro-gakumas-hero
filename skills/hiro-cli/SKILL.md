@@ -88,7 +88,6 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hiro usage recent [--limit N]` | 最近几局各花了多少（每局一行） |
 | `hiro storage usage` | 本机占用：截图 / 日志 / 缓存 / 复盘页 / 对局记录各多少，每个任务的截图和记录多大（删除、清缓存只在初星助手的「存储空间」页做） |
 | `hiro storage delete --jobs <任务号,…> --what shots\|all` / `hiro storage clear-cache` / `hiro storage prune` | 初星助手「存储空间」页调的：删任务的截图（或整局）、清识别缓存、按设置清理。会删文件，agent 不调（对话里不给） |
-| `hiro storage move-home <新位置> [--write-pointer] [--delete-old]` | 初星助手「存储空间 · 数据目录」调的：整个数据目录搬到别处（复制、核对、改写运行环境里的路径，失败回滚）；有任务在跑时不搬。会搬 / 删文件，agent 不调 |
 
 ## 开局和扫描（会动游戏：待确认）
 
