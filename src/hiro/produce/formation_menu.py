@@ -497,6 +497,11 @@ class Menu:
                     return m
             if at_home(texts) or _find(texts, "プロデュース編成") is not None:
                 break
+            # CodeRabbit #494：点了 ⌂ 后截到过场空帧，上面的循环就退出了；确认框晚一拍出来时在这里点 OK（认不出的画面照旧不点）
+            if start_taps < START_CONFIRM_TRIES and (ok := _home_move_ok(texts)) is not None:
+                logger.info("编成菜单：ホーム移動確認（过场后才弹出），点 OK %s 回首页", ok)
+                self.dev.click(*ok)
+                start_taps += 1
             if i < HOME_TRIES - 1:
                 self.dev.sleep(WAIT_GAP * 2)
         if not at_home(texts) and _find(texts, "プロデュース編成") is None:

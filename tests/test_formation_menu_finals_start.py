@@ -98,6 +98,24 @@ def test_slow_home_move_dialog_does_not_use_up_back_tries():
     assert dev.clicks[:3] == [fm.HOME_ICON, fm.HOME_ICON, (505, 1160)]  # 之后是首页 → 点「アイドル」进编成菜单
 
 
+class TransitDev(Dev):
+    """点了 ⌂ 之后先截到过场空帧，再自己换到确认框（不靠点击）：模拟 DMM 回首页的过场。"""
+
+    def shoot(self):
+        if self.screens[self.i] == [] and self.i < len(self.screens) - 1:
+            img = self.i
+            self.i += 1  # 空帧只出现一拍，下一拍确认框弹出来
+            return img
+        return self.i
+
+
+def test_blank_transition_frame_then_home_move_dialog_still_tapped():
+    """CodeRabbit #494：点 ⌂ 后一拍 OCR 是空的（过场），原来主循环直接退出、后面只等首页，确认框出来没人点 OK。"""
+    dev = TransitDev([FINALS_START, [], HOME_MOVE, HOME, MENU])
+    assert fm.Menu(dev).open() == {"mode": "hif"}
+    assert dev.clicks[:2] == [fm.HOME_ICON, (505, 1160)]
+
+
 def test_other_start_confirm_without_selection_memory_is_not_touched():
     """只有页头「開始確認」、没有选拔回忆概要（比如别的确认框）：不当成本战开始页，照旧停下。"""
     dev = Dev([[("開始確認", (20, 30, 180, 66)), ("開始する", (300, 1060, 440, 1094))]])
