@@ -1782,16 +1782,6 @@
                 }
             }
         ],
-        "./src/hiro/exec/schedule_probe.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 30,
-                    "endColumn": 39,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/hiro/loop/ap_refill.py": [
             {
                 "code": "reportOptionalOperand",

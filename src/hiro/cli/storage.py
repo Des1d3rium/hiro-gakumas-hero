@@ -348,7 +348,22 @@ def after_job(home: Path, jid: str, ok: bool) -> int:
     j = next((x for x in _jobs(home) if x.id == jid), None)
     if j is None or (not ok and p["keep_error"]):
         return 0
-    return sum(_rm(x) for x in j.shot_paths() if x not in j.daily_dirs)  # 日常截图由 run_daily 自己按每项成败删
+    # 日常截图由 run_daily 自己按每项成败删；关键点击失败 / 补点过的前后帧（calib/*-press-*）留着，按总量上限清（#460）
+    return sum(_rm(x) for x in _shots_but_press(j) if x not in j.daily_dirs)
+
+
+def _shots_but_press(j: Job) -> list[Path]:
+    """任务的截图，排查截图目录里换成「除关键点击前后帧以外的子目录 / 文件」。"""
+    from hiro import shots
+
+    out: list[Path] = []
+    for x in j.shot_paths():
+        kids = list(x.iterdir()) if x.is_dir() and x.parent == j.dir else []
+        if any(shots.is_press_frames(k) for k in kids):
+            out += [k for k in kids if not shots.is_press_frames(k)]
+        else:
+            out.append(x)
+    return out
 
 
 def prune(home: Path, now: float | None = None) -> dict:

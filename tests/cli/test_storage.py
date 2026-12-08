@@ -325,3 +325,40 @@ def test_delete_shots_also_drops_agent_frame_copies(home):
     assert r["freed"] == 5700
     assert not (af / "20261127-100000-aaaa-00002.jpg").exists()
     assert (af / "20261127-100000-bbbb-00001.jpg").exists()  # 别的任务的不动
+
+
+def _press_frames(d, name="20261208-101010-press-schedule_probe_open", pairs=1):
+    p = d / "calib" / name
+    p.mkdir(parents=True)
+    for i in range(pairs):
+        (p / f"{2 * i + 1:02d}-{i + 1}-before.jpg").write_bytes(b"p" * 100)
+        (p / f"{2 * i + 2:02d}-{i + 1}-after.jpg").write_bytes(b"p" * 100)
+    return p
+
+
+def test_after_job_keeps_press_frames_when_shots_off(home):
+    """#460（matto 12-08）：截图「不保存」、任务正常结束时，失败 / 补点过的关键点击前后帧（calib/*-press-*）单独留下；
+    别的截图（任务帧、trace 帧、calib 里别的排查截图）照删。"""
+    d = _job(home, "20261208-100000-aaaa", ended=time.time())
+    press = _press_frames(d, pairs=2)
+    other = d / "calib" / "20261208-101500-换卡"
+    other.mkdir()
+    (other / "01-x.jpg").write_bytes(b"o" * 100)
+    freed = storage.after_job(home, "20261208-100000-aaaa", ok=True)
+    assert press.is_dir() and len(list(press.iterdir())) == 4
+    assert not other.exists() and not (d / "frames").exists()
+    assert not (home / "work/traces/20261208-100000-aaaa/frames").exists()
+    assert freed == 5000 + 100
+
+
+def test_prune_cap_also_clears_press_frames(home, monkeypatch):
+    """留下的关键点击帧算进占用，按总量上限清理时和别的截图一起清（hiro storage prune）。"""
+    d = _job(home, "20261208-100000-aaaa", ended=time.time())
+    press = _press_frames(d)
+    storage.after_job(home, "20261208-100000-aaaa", ok=True)
+    assert press.is_dir()
+    assert storage.usage(home)["jobs"][0]["shots"] == 200
+    (home / "settings.json").write_text(json.dumps({"storage_cap": "1"}), encoding="utf-8")
+    monkeypatch.setattr(storage, "GB", 1)  # 上限 1 字节：都要清
+    storage.prune(home)
+    assert not press.exists()
