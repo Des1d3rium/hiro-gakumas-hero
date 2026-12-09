@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import hiro  # noqa: F401
 from hiro.produce import memory_picker as mp
@@ -531,6 +532,95 @@ def test_cancel_finds_button_by_ocr():
 
     p = mp.Picker(lambda: None, click, lambda *a: None, ocr=boxes, sleep=lambda s: None)
     assert p.cancel() is True and taps == [(220, 1160)]
+
+
+PICKER_BOXES = [
+    ("キャンセル", 1.0, (180, 1145, 260, 1175)),
+    ("決定", 1.0, (440, 1145, 510, 1175)),
+    ("編成詳細", 1.0, (80, 1040, 200, 1060)),
+]
+DETAIL_BOXES = [("プロデュース振り返り", 1.0, (20, 470, 200, 490)), ("プロデュース履歴", 1.0, (500, 520, 640, 540))]
+
+
+class DetailScreen:
+    """回忆选择页 / 回忆详情页 / 关掉三种画面。点「《」(DETAIL_BACK) 回选择页（back_works=False 时点了没反应），
+    选择页上点 キャンセル 关掉；详情页上点别处（如 CANCEL_TAP，正落在「H.I.F 専用アビリティ」卡片上）记成误点。"""
+
+    def __init__(self, screen="detail", back_works=True):
+        self.screen, self.back_works, self.taps, self.stray = screen, back_works, [], []
+
+    def ocr(self, img):
+        return {"picker": PICKER_BOXES, "detail": DETAIL_BOXES, "closed": []}[self.screen]
+
+    def click(self, x, y):
+        self.taps.append((x, y))
+        if self.screen == "detail":
+            if (x, y) == mp.DETAIL_BACK:
+                self.screen = "picker" if self.back_works else "detail"
+            else:
+                self.stray.append((x, y))
+        elif self.screen == "picker" and (x, y) == (220, 1160):
+            self.screen = "closed"
+
+
+def test_cancel_on_detail_page_goes_back_first():
+    """N300（12-09 Windows 第 62 张）：停在回忆详情页时 OCR 找不到 キャンセル，原来点缺省坐标 (211,1162)，正落在详情页的
+    「H.I.F 専用アビリティ」卡片上、弹出 アビリティ詳細。现在先点「《」退回选择页再按 OCR 点 キャンセル。"""
+    s = DetailScreen()
+    p = mp.Picker(lambda: s.screen, s.click, lambda *a: None, ocr=s.ocr, sleep=lambda t: None)
+    assert p.cancel() is True
+    assert s.taps == [mp.DETAIL_BACK, (220, 1160)] and not s.stray
+
+
+def test_cancel_on_detail_page_that_will_not_go_back_taps_nothing_else():
+    """「《」点了退不回：不再盲点 キャンセル 的缺省坐标，返回没关。formation_writer._cancel 也不把详情页当成「关了」。"""
+    from hiro.produce import formation_writer as fw
+
+    s = DetailScreen(back_works=False)
+    p = mp.Picker(lambda: s.screen, s.click, lambda *a: None, ocr=s.ocr, sleep=lambda t: None)
+    assert p.cancel() is False
+    assert not s.stray and set(s.taps) == {mp.DETAIL_BACK}
+    assert fw._cancel(p) is False and not s.stray
+
+
+def _drift_picker(s, monkeypatch) -> Any:
+    frames = iter(range(1000))
+
+    class P:
+        ocr = staticmethod(s.ocr)
+        click = staticmethod(s.click)
+
+        def shoot(self):
+            return next(frames)
+
+        def scroll(self, rows=None, **kw):
+            return next(frames)
+
+        def sleep(self, t):
+            pass
+
+    monkeypatch.setattr(mp, "to_top", lambda p: next(frames))
+    monkeypatch.setattr(mp, "page_rows", lambda img: [[{"rect": (0, 600 + 140 * i, 10, 10)}] for i in range(3)])
+    monkeypatch.setattr(mp, "scroll_moved", lambda p, before, px: (True, next(frames)))
+    monkeypatch.setattr(mp, "align", lambda prev, cur: None)
+    return P()
+
+
+def test_iter_rows_drift_on_detail_page_goes_back_to_picker(monkeypatch):
+    """N300：行号对不上时停在回忆详情页（滑动被当成长按）：结束前先点「《」退回选择页，调用方接着点的都在选择页上。"""
+    s = DetailScreen()
+    p = _drift_picker(s, monkeypatch)
+    list(mp.iter_rows(p, max_pages=3))
+    assert p.iter_end == "drift" and s.screen == "picker" and s.taps == [mp.DETAIL_BACK]
+
+
+def test_iter_rows_drift_on_detail_page_that_will_not_go_back_stops(monkeypatch):
+    """退不回选择页：按「离开选择页」停（打 left_picker 标记，收尾什么都不点）。"""
+    s = DetailScreen(back_works=False)
+    p = _drift_picker(s, monkeypatch)
+    with pytest.raises(mp.LeftPicker):
+        list(mp.iter_rows(p, max_pages=3))
+    assert p.left_picker is True and not s.stray
 
 
 @pytest.mark.fixtures
