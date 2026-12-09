@@ -26,7 +26,8 @@ TB = ["Traceback (most recent call last):", '  File "x.py", line 1, in <module>'
             "游戏画面截出来是全黑的",
         ),
         ("hiro.devices.base.DeviceGone: adb 设备 127.0.0.1:5555 不在了：offline", "和游戏设备的连接出了问题"),
-        ("hiro.devices.adb.AdbTimeout: adb 超时（8.0s）：exec-out screencap", "和模拟器的 adb 连接断了"),  # N297
+        ("hiro.devices.adb.AdbTimeout: adb 超时（8.0s）：exec-out screencap", "和设备的 adb 连接断了"),  # N297
+        ("hiro.daily.common.TaskTimeout: 超时 600s", "程序出错停下了（TaskTimeout）：超时 600s"),  # #522 review：不退化
         (
             "hiro.devices.base.DeviceUnavailable: 截图失败（printwindow）：[WinError 5] PrintWindow 失败（错误码 5）",
             "系统拒绝了初星助手操作游戏",
@@ -104,4 +105,4 @@ def test_adb_timeout_truncated_traceback_n297():
         "hiro.devices.adb.AdbTimeout: adb 超时（8.0s）：exec-out screencap",
     ]
     why = failure_reason(lines)
-    assert why is not None and why.startswith("和模拟器的 adb 连接断了") and "「重试」" in why
+    assert why is not None and why.startswith("和设备的 adb 连接断了") and "「重试」" in why
