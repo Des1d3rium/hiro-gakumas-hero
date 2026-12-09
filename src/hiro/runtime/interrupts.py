@@ -104,7 +104,8 @@ def save_stop_frame(img, tag: str, env=None) -> str | None:
 
 
 def _shot_note(shot: str | None) -> str:
-    return f"（出错时的画面：{shot}）" if shot else ""
+    # 「（截图在 …）」：任务的出错原因（jobs.failure_reason 的 _SHOT_SUFFIX）会去掉这段，路径只留在日志里，原因不被截断（#521 review）
+    return f"（截图在 {shot}）" if shot else ""
 
 
 def _comm_title_y(frame) -> int | None:
