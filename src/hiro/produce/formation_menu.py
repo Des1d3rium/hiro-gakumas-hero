@@ -451,7 +451,7 @@ class Menu:
         img = self.dev.shoot()
         self._last_img = img  # ensure_set 缓存确认时存下这一帧底部页签那条带（_same_menu_page）
         texts = _texts(img, self.dev.ocr)
-        if dw.is_download(t for t, _ in texts):
+        if dw.is_loading(t for t, _ in texts):
             # N288（12-08 MuMu 新装）：第一次进菜单游戏还要下资源，整屏「データダウンロード中」；原来几秒后就「游戏不在首页」
             holder: dict = {}
 
