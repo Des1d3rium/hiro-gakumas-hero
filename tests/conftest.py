@@ -412,6 +412,24 @@ def _no_real_hiro_home(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _idol_thumbs_never_touch_real_home(monkeypatch):
+    """开局选偶像按名字认出卡时会记一览缩略图（hiro.state.idol_thumbs，N304）：没设 HIRO_HOME 的用例只记在内存里，
+    不读写开发者真的数据目录。用例自己 setenv HIRO_HOME 或传 home 就照常读写。"""
+    import os
+
+    from hiro.state import idol_thumbs
+
+    real = idol_thumbs._home
+
+    def guarded():
+        if not os.environ.get("HIRO_HOME"):
+            raise RuntimeError("测试没设 HIRO_HOME，不碰真实的数据目录")
+        return real()
+
+    monkeypatch.setattr(idol_thumbs, "_home", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _unlocks_never_touch_real_home(monkeypatch):
     """开放档案会在切模式成功 / 撞锁时回写（hiro.state.unlocks.record）：没设 HIRO_HOME 的用例不能写进开发者真的 hiro.db。
     这时 _open_store 直接报错（record / load 都吞掉，只记日志）；用例自己 setenv HIRO_HOME 就照常读写。"""

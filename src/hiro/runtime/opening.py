@@ -255,7 +255,7 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
                              swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
                              tap=rt.device.tap,
                              ocr=lambda: [(t.text, tuple(int(v) for v in t.rect)) for t in rt.screen.shot().texts],
-                             by_name=by_name)  # fmt: skip
+                             by_name=by_name, learned=idol_select.load_learned())  # fmt: skip
     if pos is None:
         why = "" if idol_select.has_image(skin_id) else "（这张卡偶像卡图库里没有图，按名字也没认出）"
         raise ResumeBlocked(f"偶像一览里找不到 {skin_id}{why}")

@@ -10,11 +10,16 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from itertools import pairwise
+from typing import TYPE_CHECKING
 
 from hiro.devices.active import sleep as _sleep
 from hiro.vision import idols
 from hiro.vision.ocr import Box
 from hiro.vision.ui_templates import box
+
+if TYPE_CHECKING:
+    from hiro.state.idol_thumbs import LearnedThumbs
 
 logger = logging.getLogger(__name__)
 
@@ -179,18 +184,83 @@ def _tap_points():
     return [(x + CARD_W // 2, y) for y in range(y0 + 60, y0 + h - 60, TAP_STEP) for x in COLS]
 
 
+# 记一览缩略图（N304）要对齐到卡：点击点为中心的裁剪图一般错位半张卡，下次滚动位置不同就对不上。按卡之间的空白行量卡的上下边：
+# 空白行在格子中段（左右各去 GAP_EDGE，选中卡的橙色角框伸到格外）灰度标准差 < GAP_STD、均值 > GAP_BRIGHT。
+# 实测（12-09 Windows 账号 1 一览 7 帧）：空白 0–3；卡面里的浅色行放宽到 8 会被当成空白（换算出的卡高对不上就不学）
+GAP_EDGE = 40
+GAP_STD = 4.0
+GAP_BRIGHT = 225
+GAP_MIN_RUN = 4  # 连续这么多行才算一道空白
+CELL_H_TOL = 8  # 量出的卡高（实测 194–197）和 CARD_H 差这么多以内才算量准了
+
+
+def _gap_runs(img, col: int) -> list[tuple[int, int]]:
+    """第 col 列（左边缘 x）一览区域里的空白行段 [(起, 止)]（含两端），从上到下。"""
+    import numpy as np
+
+    _x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
+    top = max(0, y0 - ROW_STEP)
+    strip = img[top : y0 + h, col + GAP_EDGE : col + CARD_W - GAP_EDGE]
+    if strip.size == 0:
+        return []
+    gray = strip.astype(np.float32).mean(axis=2) if strip.ndim == 3 else strip.astype(np.float32)
+    flat = (gray.std(axis=1) < GAP_STD) & (gray.mean(axis=1) > GAP_BRIGHT)
+    runs: list[tuple[int, int]] = []
+    start = None
+    for i, v in enumerate([*flat.tolist(), False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start >= GAP_MIN_RUN:
+                runs.append((top + start, top + i - 1))
+            start = None
+    return runs
+
+
+def cell_at(img, x: int, y: int) -> tuple[int, int] | None:
+    """点击点 (x, y) 所在那张卡的 (左边缘, 上边缘)：按上下两道空白量；卡被上下盖住、空白读不出、量出的卡高不对时 None（不学）。
+    同一行的卡上下边一样，这一列量不出时借别的列量。"""
+    col = x - CARD_W // 2
+    if col not in COLS:
+        return None
+    for c in (col, *(c for c in COLS if c != col)):
+        runs = _gap_runs(img, c)
+        for (_a0, a1), (b0, _b1) in pairwise(runs):
+            if a1 < y < b0 and abs((b0 - a1 - 1) - CARD_H) <= CELL_H_TOL:
+                return col, a1 + 1
+    return None
+
+
+def _learn(img, x: int, y: int, want: str, learned: LearnedThumbs) -> None:
+    """按名字认出 want 在 (x, y)：把对齐的那一格记下来（N304），下次按图就认得出。"""
+    cell = cell_at(img, x, y)
+    if cell is None:
+        logger.info("偶像 %s 的卡位量不准（卡被盖住 / 卡间空白读不出），这次不记缩略图", want)
+        return
+    cx, cy = cell
+    learned.learn(want, idols.descriptor(img[cy : cy + CARD_H, cx : cx + CARD_W]))
+    logger.info("记下偶像 %s 在一览里的缩略图（卡位 (%d, %d)），下次按图找", want, cx, cy)
+
+
+def _extra(learned: LearnedThumbs | None):
+    return learned.table() if learned is not None else None
+
+
 def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, sleep: Callable,
-                 tried: list, want: str | None = None) -> Box | None:  # fmt: skip
+                 tried: list, want: str | None = None, learned: LearnedThumbs | None = None) -> Box | None:  # fmt: skip
     """图库认不出的卡挨个点开，读顶部卡名 / 角色名（同 idol_scan 扫描）；是目标就返回卡位。
     认得出的卡（图库里有，肯定不是目标）不点；点过的卡（描述子和 tried 里的很近）也不再点。
-    want：目标的 card_key（目标本身在图库里有图时给，按名字找 / 按图没找到的兜底）——认出来是目标的格照样点开读名字核对。"""
+    want：目标的 card_key（目标本身在图库里有图时给，按名字找 / 按图没找到的兜底）——认出来是目标的格照样点开读名字核对。
+    learned：记下的一览缩略图（N304）——记下的别的卡同图库一样当「认得出」不点；认出目标时把那一格记进去（要给 want）。"""
     from hiro.produce.idol_scan import read_header
 
+    extra = _extra(learned)
     for x, y in _tap_points():
         crop = img[max(0, y - CARD_H // 2) : y + CARD_H // 2, x - CARD_W // 2 : x + CARD_W // 2]
         if crop.shape[0] < MIN_H:
             continue
-        known = idols.query(crop, threshold=KNOWN_SURE)
+        # 没有记下的缩略图时照原来只传两个参数（测试替身、插件包装的 query 签名不变）
+        known = idols.query(crop, threshold=KNOWN_SURE) if extra is None else idols.query(crop, KNOWN_SURE, extra)
         if known is not None and card_key(known[0]) != want:
             continue
         desc = idols.descriptor(crop)
@@ -201,16 +271,21 @@ def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, s
         sleep(TAP_SETTLE)
         head = read_header(ocr())
         if head is not None and names_match([head["title"], head["character"]], names):
-            logger.info("偶像 %s（图库没有）按名字认出：【%s】%s，在 (%d, %d)", "/".join(names), head["title"],
+            # N304：want 有图库图时（换了衣装 / 卡面对不上）原来也写「图库没有」，误导排查
+            why = "按图没认出" if want is not None and has_image(want) else "图库没有"
+            logger.info("偶像 %s（%s）按名字认出：【%s】%s，在 (%d, %d)", "/".join(names), why, head["title"],
                         head["character"], x, y)  # fmt: skip
+            if learned is not None and want is not None:
+                _learn(img, x, y, want, learned)
             return Box(x - CARD_W // 2, y - CARD_H // 2, x + CARD_W // 2, y + CARD_H // 2)
     return None
 
 
-def find_on_page(img, skin_id: str, *, sure: bool = False) -> Box | None:
+def find_on_page(img, skin_id: str, *, sure: bool = False, learned: LearnedThumbs | None = None) -> Box | None:
     """这一屏里 skin_id 那张卡的位置（整帧坐标）；没有 None。skin_id 带不带 skin- 都行（资料库和初星助手传的是不带的）。
-    sure：只认确定的命中（SURE_HIT / MIN_MARGIN，N253）。"""
+    sure：只认确定的命中（SURE_HIT / MIN_MARGIN，N253）。learned：记下的一览缩略图（N304），和图库一起比、阈值相同。"""
     want = card_key(skin_id)
+    extra = _extra(learned)
     _x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
     bottom = y0 + h
     best = None  # (距离, x, y, 高)：所有窗口里这张卡距离最小的（对得最齐的）
@@ -219,7 +294,7 @@ def find_on_page(img, skin_id: str, *, sure: bool = False) -> Box | None:
             crop = img[y : min(y + CARD_H, bottom), x : x + CARD_W]
             if crop.shape[0] < MIN_H:
                 continue
-            hit = idols.query_margin(crop)
+            hit = idols.query_margin(crop) if extra is None else idols.query_margin(crop, extra)
             if hit is None or card_key(hit[0]) != want or hit[1] >= MATCH_THRESHOLD:
                 continue
             if sure and hit[1] >= SURE_HIT and hit[2] - hit[1] < MIN_MARGIN:  # 哪张都不太像、只是恰好最小
@@ -237,18 +312,20 @@ def find_on_page(img, skin_id: str, *, sure: bool = False) -> Box | None:
 
 def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[float], None] = _sleep,
            progress: Callable[[str], None] = lambda why: None, tap: Callable | None = None,
-           ocr: Callable | None = None, by_name: bool = False) -> Box | None:  # fmt: skip
+           ocr: Callable | None = None, by_name: bool = False,
+           learned: LearnedThumbs | None = None) -> Box | None:  # fmt: skip
     """从当前画面开始逐页上滑找 skin_id；找到返回卡位（整帧坐标）。偶像一览打开时就在最上面（11-27 用户：原来每次先往下拉
     TOP_SWIPES 下回顶部，毫无必要），所以先不回顶；翻到底还没有，才回顶部再从头找一遍（万一打开时不在顶上）。
     翻到底 / 翻满 MAX_PAGES 页仍没有返回 None。swipe(x1, y1, x2, y2, duration)。
-    图库里没有这张卡的图时（新卡），给了 tap(x, y) 和 ocr()（→ [(文字, (x1, y1, x2, y2))]）就把图库认不出的卡点开读名字。"""
+    图库里没有这张卡的图时（新卡），给了 tap(x, y) 和 ocr()（→ [(文字, (x1, y1, x2, y2))]）就把图库认不出的卡点开读名字。
+    learned：记下的一览缩略图（N304，load_learned()）——按图时一起比；按名字认出目标时记下那一格，下次按图就认得出。"""
     x0, y0, w, h = box("Produce.BoxIdolOverviewIdols").xywh
     cx, bottom = x0 + w // 2, y0 + h
     names = None
     if by_name and tap is not None and ocr is not None and (names := card_names(skin_id)) is not None:
         # 上一次按图选到的不是它（N141）：这次直接点开读名字
         logger.info("偶像 %s 按名字找（上一次按图选错了）：%s", skin_id, " / ".join(names))
-    elif not has_image(skin_id):
+    elif not has_image(skin_id) and not (learned is not None and learned.has(card_key(skin_id))):
         names = card_names(skin_id) if tap is not None and ocr is not None else None
         if names is None:
             logger.warning("偶像卡图库里没有 %s 的图，又没法按名字认（主数据没这张卡或没给点击 / OCR）", skin_id)
@@ -274,11 +351,13 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
         last_sig = None
         for page in range(MAX_PAGES):
             img = shoot()
-            if names is None and (hit := find_on_page(img, skin_id, sure=sure)) is not None:
+            if names is None and (hit := find_on_page(img, skin_id, sure=sure, learned=learned)) is not None:
                 return hit, False, page
             if names is not None and tap is not None and ocr is not None:
                 n0 = len(tried)
-                if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried, want=card_key(skin_id)):
+                if hit := tap_and_read(
+                    img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried, want=card_key(skin_id), learned=learned
+                ):
                     return hit, False, page
                 if len(tried) > n0:  # 点过卡：选中框变了，按点完的画面判到没到底（11-28 review）
                     img = shoot()
@@ -314,3 +393,10 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     if hit is None:
         logger.info("偶像列表从头翻到底仍未找到 %s", skin_id)
     return hit
+
+
+def load_learned() -> LearnedThumbs:
+    """当前账号记下的一览缩略图（HIRO_HOME/learned-idol-thumbs.json，N304）；读不了时是空表（照原来的找法）。"""
+    from hiro.state import idol_thumbs
+
+    return idol_thumbs.load(dim=idols.DIM)
