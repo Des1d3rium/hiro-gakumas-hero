@@ -842,14 +842,16 @@ CANCEL_TRIES = 3
 def _cancel(picker) -> bool:
     """点キャンセル关选择页，没关就再点（最多 CANCEL_TRIES 次；11-29 审查：点丢了选择页还开着，回读读到选择页的图案报「还差」）。
     再点之前先截一帧看选择页还开着没有（关的动画慢时，第二下会落在编成页底部的页签上）。"""
-    from hiro.produce.memory_picker import picker_open
+    from hiro.produce.memory_picker import detail_open, picker_open
 
     for attempt in range(CANCEL_TRIES):
         if attempt:
             if not hasattr(picker, "ocr"):  # 看不了画面（测试替身）：不盲点
                 return False
             picker.sleep(1.0)
-            if not picker_open(picker.ocr(picker.shoot())):
+            boxes = picker.ocr(picker.shoot())
+            # N300：停在回忆详情页不算关了（picker.cancel 会先退回再点）
+            if not picker_open(boxes) and not detail_open(boxes):
                 return True
         if picker.cancel():
             return True

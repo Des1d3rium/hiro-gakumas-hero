@@ -548,9 +548,17 @@ class Picker:
     def cancel(self) -> bool:
         """点「キャンセル」关掉选择页（按 OCR 找：编成菜单的选择页在 (211,1162)，开局第 3 步的多了 所持メモリー / レンタル 页签、
         在 (220,1160) 附近；找不到才点 CANCEL_TAP）。返回选择页关了没有。"""
-        boxes = self.ocr(self.shoot())
-        pos = find_text(boxes, "キャンセル", region=(0, 1080, 720, 1280)) or CANCEL_TAP
-        self.click(*pos)
+        img = self.shoot()
+        boxes = self.ocr(img)
+        pos = find_text(boxes, "キャンセル", region=(0, 1080, 720, 1280))
+        if pos is None and detail_open(boxes):
+            # N300：停在回忆详情页（长按误开）时，CANCEL_TAP 落在详情页的「H.I.F 専用アビリティ」卡片上、弹出 アビリティ詳細：
+            # 先点「《」退回选择页再找キャンセル；退不回就不点，返回没关
+            back = back_to_picker(self, img)
+            if back is None:
+                return False
+            pos = find_text(self.ocr(back), "キャンセル", region=(0, 1080, 720, 1280))
+        self.click(*(pos or CANCEL_TAP))
         self.sleep(1.0)
         return not picker_open(self.ocr(self.shoot()))
 
@@ -793,6 +801,13 @@ def iter_rows(picker: "Picker", *, max_pages: int = 600):
                 snap(first, f"{tag}-first")
                 snap(img, f"{tag}-after-back")
             _set_end(picker, "drift")
+            # N300（12-09 Windows 第 62 张）：对不上多半是滑动被当成长按、进了回忆详情页（回滑在详情页里滑，当然对不上）。
+            # 原来直接结束、留在详情页，调用方接着点「キャンセル」找不到按钮，点了缺省坐标 (211,1162)，正落在详情页的
+            # 「H.I.F 専用アビリティ」卡片上，弹出 アビリティ詳細。结束前先退回选择页，退不回就按「离开选择页」停
+            if hasattr(picker, "ocr") and back_to_picker(picker, img) is None:
+                raise _left_picker(
+                    picker, "回忆列表行号对不上时停在了回忆详情页、退不回选择页，停止（没点过格子，编成没被改）"
+                )
             return
         base, start = base + len(prev) - 1 - k, k + 1
     _set_end(picker, "pages")
