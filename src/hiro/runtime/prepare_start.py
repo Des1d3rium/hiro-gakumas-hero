@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -221,6 +222,55 @@ def difficulty_locked(mode: str, inner: list[str]) -> str | None:
     )
 
 
+# 开局命令的模式 / 难度 → 主数据的培育编号（ProduceCharacter 按它列可选角色）；不知道难度时查这个模式的全部档
+MODE_PRODUCES = {
+    "hajime": {"regular": "produce-001", "pro": "produce-002", "master": "produce-003", "legend": "produce-006"},
+    "nia": {"pro": "produce-004", "master": "produce-005"},
+    "hif": {"qualify": "produce-007", "main": "produce-008"},
+}
+
+
+def roster_reason(mode: str, inner: list[str]) -> str | None:
+    """N302（12-09 Windows 第 63 张【憧れを抱いて一歩ずつ】氷渡香名江 N.I.A PRO）：偶像不在这个模式的可选名单里（主数据
+    ProduceCharacter）时开局前就停。原来先写了编成、再在偶像一览里按图 / 放宽 / 点开读名字翻三遍到底（约 10 分钟）才报找不到。
+    难度不知道时，这个模式的每一档都没有才停；主数据不可用 / 卡认不出角色就不拦（照旧到第 1 步再说）。"""
+    idol = _flag(inner, "--idol")
+    if not idol:
+        return None
+    produces = MODE_PRODUCES.get(mode) or {}
+    level = _flag(inner, "--difficulty")
+    pids = [produces[level]] if mode != "hif" and level in produces else list(produces.values())
+    m = re.match(r"i_card-(?:skin-)?([a-z]+)-", idol)
+    if not m or not pids:
+        return None
+    char = m.group(1)
+    try:
+        from hiro.state.context import catalog
+
+        rows = catalog().rows_merged("ProduceCharacter")
+    except Exception as e:  # noqa: BLE001  主数据不在：不拦
+        logger.info("可选偶像名单查不了（%s），不拦", e)
+        return None
+    allowed = {r.get("characterId") for r in rows if r.get("produceId") in pids}
+    if not allowed or char in allowed:
+        return None
+    if char not in {r.get("characterId") for r in rows}:
+        # 主数据里哪个模式都没有这个角色：多半是主数据还没跟上游戏更新（新偶像），不拦（#531 review）
+        logger.info("可选偶像名单：角色 %s 不在主数据的任何模式里（主数据可能落后），不拦", char)
+        return None
+    from hiro.cli import catalog as cat
+
+    name = cat.idol_name(idol)
+    where = MODE_NAMES.get(mode, mode) + (f" {LEVEL_NAMES[level]}" if mode != "hif" and level in LEVEL_NAMES else "")
+    logger.warning(
+        "可选偶像名单：%s（角色 %s）不在 %s 的可选偶像里（%s），写编成之前就停", idol, char, where, "、".join(pids)
+    )
+    return (
+        f"「{name}」不在 {where} 的可选偶像里（游戏这个模式没有这位偶像），请换一张偶像卡。"
+        "如果游戏刚更新、这个模式新加了这位偶像，请先更新游戏数据再试"
+    )
+
+
 def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> str | None:
     """N197：这张偶像卡最近在这个模式里认出锁着（opening.step1 记的）就返回停下的原因，写编成之前就停。"""
     import time
@@ -297,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main_with_opts(opts, inner: list[str]) -> int:
+    if why := roster_reason(opts.mode, inner):
+        return _stop(why, 7)
     if why := locked_reason(opts.mode, inner):
         return _stop(why, 7)
     if why := difficulty_locked(opts.mode, inner):
