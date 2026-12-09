@@ -489,6 +489,35 @@ def test_drive_does_not_count_interrupt_time():
     assert clock.now <= 5 * (1 + loop.INTERRUPT_EXTRA) + 3
 
 
+def test_drive_does_not_count_now_loading_time():
+    """12-09 Windows 第 66 张 H.I.F 选拔：选完租借卡回编成页游戏读取了 25 秒以上，「第 2 步点次へ」的 20 秒全花在 NOW LOADING 上，
+    一下都没点就停机。读取画面（整屏浅色、上方只剩一两种颜色）的时间不算超时，读取完照常走到下一步。"""
+    from hiro.runtime import loop
+
+    pale = frame(fill=250)  # NOW LOADING 花纹底：二值化后只剩白色
+    page = frame([T("次へ", 300, 1080)], fill=120)
+    rt, clock = runtime([pale] * 90 + [page])  # 一拍 0.3 s，读取约 27 秒
+    calls = []
+    assert rt.drive(lambda f: calls.append(f) or (True if f is page else None), 20, "第 2 步点次へ") is True
+    assert clock.now > 20 and len(calls) == 91  # 读取那几拍步骤照样调（认得出就结束）
+    assert loop._loading_beat(pale) and not loop._loading_beat(page)
+
+
+def test_drive_loading_forever_still_stops():
+    """一直在读取：最多顺延 LOADING_STEP_MAX_S，之后照常超时停；全黑帧不算读取（照原来按 timeout 停）。"""
+    from hiro.loop.errors import ResumeBlocked
+    from hiro.runtime import loop
+
+    rt, clock = runtime([frame(fill=250)])
+    with pytest.raises(ResumeBlocked, match="没完成"):
+        rt.drive(lambda f: None, 5, "x")
+    assert loop.LOADING_STEP_MAX_S <= clock.now <= loop.LOADING_STEP_MAX_S + 5 + 1
+    rt, clock = runtime([frame(fill=0)])
+    with pytest.raises(ResumeBlocked, match="没完成"):
+        rt.drive(lambda f: None, 5, "x")
+    assert clock.now <= 5 + 1 and not loop._loading_beat(frame(fill=0))
+
+
 def test_step_dispatches_handler_and_stop_raises():
     seen = []
 
