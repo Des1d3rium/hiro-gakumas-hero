@@ -205,3 +205,56 @@ def test_startup_writer_waits_before_its_next_device_input(setup, monkeypatch, t
         assert result.result(timeout=3) == (3 if takeover else 0)
     assert not ready.exists() and not job.pause_ready()
     assert calls == ([("tap", 2, 2)] if takeover else [("tap", 2, 2), ("type_text", "Hiro"), ("swipe",)])
+
+
+def test_stop_saves_a_frame_before_pointing_to_the_calib_dir(setup, monkeypatch, tmp_path, capsys):
+    """N292（12-09 Windows 第 61 张）：停下时日志写「截图在 …\\calib\\…-编成菜单」，但那条报错路径没存过帧，目录根本不存在。
+    现在停下先把当前画面存一帧再报路径；存不了（截图都失败）就不写路径。"""
+    import hiro.produce.formation_menu as fm
+    import hiro.tool_device as td
+    from hiro.produce.formation_writer import FormationWriteError
+
+    import numpy as np
+
+    monkeypatch.setenv("HIRO_CALIB_DIR", str(tmp_path / "calib"))
+    frame = np.full((1280, 720, 3), 90, np.uint8)
+    monkeypatch.setattr(
+        td,
+        "open_tool_device",
+        lambda **_kw: type("D", (), {"screenshot": staticmethod(lambda: frame), "tap": None, "swipe": None})(),
+    )
+
+    def run(*a, **k):
+        raise FormationWriteError("支援卡选择列表中途消失")
+
+    monkeypatch.setattr(fm, "run", run)
+    assert _run(["--mode", "hajime"], monkeypatch) == 3
+    err = capsys.readouterr().err
+    folders = list((tmp_path / "calib").glob("*-编成菜单"))
+    assert folders and list(folders[0].glob("*.jpg"))  # 存了停下那一帧
+    assert str(folders[0]) in err
+
+
+def test_stop_without_any_frame_does_not_claim_a_path(setup, monkeypatch, tmp_path, capsys):
+    import hiro.produce.formation_menu as fm
+    import hiro.tool_device as td
+    from hiro.produce.formation_writer import FormationWriteError
+
+    monkeypatch.setenv("HIRO_CALIB_DIR", str(tmp_path / "calib"))
+
+    def boom():
+        raise RuntimeError("截图失败")
+
+    monkeypatch.setattr(
+        td,
+        "open_tool_device",
+        lambda **_kw: type("D", (), {"screenshot": staticmethod(boom), "tap": None, "swipe": None})(),
+    )
+
+    def run(*a, **k):
+        raise FormationWriteError("支援卡选择列表中途消失")
+
+    monkeypatch.setattr(fm, "run", run)
+    assert _run(["--mode", "hajime"], monkeypatch) == 3
+    err = capsys.readouterr().err
+    assert "截图在" not in err and "支援卡选择列表中途消失" in err

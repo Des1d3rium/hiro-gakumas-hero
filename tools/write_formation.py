@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -88,6 +89,13 @@ def main() -> int:
                  ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=time.sleep,
                  calib=calib, type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None))  # fmt: skip
 
+    def shot_note() -> str:
+        """停下时先把当前画面存一帧，再报截图目录（N292，12-09 Windows：报错路径没存过帧、目录不存在，日志却写了路径）；
+        截图失败 / 目录没建成就不写路径。"""
+        with contextlib.suppress(Exception):  # 存帧失败不影响报错
+            calib(d.screenshot(), "stop")
+        return f"（截图在 {calib_dir}）" if calib_dir.is_dir() and any(calib_dir.iterdir()) else ""
+
     def make_picker():  # 回忆列表慢滑 + 终点停住，不带惯性（同开局第 3 步、hiro.memory_scan）
         return Picker(
             d.screenshot,
@@ -114,13 +122,13 @@ def main() -> int:
         print("停下：手动接管后编成页面可能已变，请确认游戏画面后重新写编成", file=sys.stderr)
         return 3
     except FormationWriteError as e:
-        print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
+        print(f"停下：{e}{shot_note()}", file=sys.stderr)
         return 3
     except Exception as e:  # noqa: BLE001
         # 回忆筛选（MemoryFilterError）、设备断了、读数异常…：原来带 traceback 以码 1 退出，没有「停下：」那一行，
         # 任务失败原因和截图目录到不了界面（11-29 审查）。traceback 照样打进日志
         logging.getLogger("write_formation").exception("写编成出错")
-        print(f"停下：写编成出错（{type(e).__name__}: {e}）（截图在 {calib_dir}）", file=sys.stderr)
+        print(f"停下：写编成出错（{type(e).__name__}: {e}）{shot_note()}", file=sys.stderr)
         return 3
     names = {"renamed": "编成名改好了", "same": "编成名本来就是这个"}
     for kind in what:
