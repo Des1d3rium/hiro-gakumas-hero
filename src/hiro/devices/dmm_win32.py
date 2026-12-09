@@ -266,7 +266,7 @@ class DmmWin32Device:
     name = "dmm-win32"
 
     def __init__(self, *, capture: str | None = None, title: str = WINDOW_TITLE, api=None,
-                 sleep: Callable[[float], None] = time.sleep) -> None:  # fmt: skip
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
         self.capture = (capture or os.environ.get("HIRO_DMM_CAPTURE") or "printwindow").strip().lower()
         if self.capture not in CAPTURES:
             if capture:  # 代码里直接传错：照旧报错
@@ -282,6 +282,7 @@ class DmmWin32Device:
         self._api = None
         self._hwnd: int | None = None
         self._sleep = sleep
+        self._clock = clock  # 滑动按真实时间推进（N300）；测试注入假时钟
         self.screen = LogicalScreen()
         self._stuck: threading.Thread | None = None  # 卡在游戏窗口线程上、还没返回的截图线程（N190）
         self._fg_warned_at: float | None = None
@@ -605,17 +606,30 @@ class DmmWin32Device:
             if self._uncover(hwnd):
                 self._align(hwnd, a1, b1)
             a.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, _lparam(a1, b1))
+            # 按真实时间推进（N300）：原来按步数每步睡 1/60 s，可 Windows 上 Python 3.10 的 time.sleep 按系统时钟 15.6 ms 取整
+            # （12-09 实测 sleep(1/60) 每次 31.3 ms），再加上每步挪窗口（_align），名义 1.0 s + 停 0.4 s 的滑动实际 4.3 s，
+            # 起步太慢被游戏当成长按、打开起点那张卡的详情页（12-09 Windows 第 62 张：支援卡 N291、回忆 N300）。
+            # 现在每步按已过的时间算该到的位置、睡到下一步的时刻（睡过头了下一步就不睡）：总时长贴近名义 duration，
+            # 每步耗时短时和原来一样一步 1/60 s；步数上限不变（时钟不走时也会结束）
             steps = max(2, int(duration * SWIPE_FPS))
+            start = self._clock()
             for i in range(1, steps + 1):
-                t = i / steps
+                t = min(1.0, max(i / steps, (self._clock() - start) / duration))
                 px, py = round(a1 + (a2 - a1) * t), round(b1 + (b2 - b1) * t)
                 a.post(hwnd, WM_MOUSEMOVE, MK_LBUTTON, _lparam(px, py))
                 self._align(hwnd, px, py)
-                self._sleep(duration / steps)
-            for _ in range(int(hold * SWIPE_FPS)):  # 原地停：继续发同一位置的移动，让滚动列表的速度衰减到 0
+                if t >= 1.0:
+                    break
+                self._sleep(max(0.0, start + (i + 1) * duration / steps - self._clock()))
+            # 原地停：继续发同一位置的移动，让滚动列表的速度衰减到 0；同样按真实时间停够 hold 秒
+            start = self._clock()
+            for k in range(int(hold * SWIPE_FPS)):
                 a.post(hwnd, WM_MOUSEMOVE, MK_LBUTTON, _lparam(a2, b2))
                 self._align(hwnd, a2, b2)
-                self._sleep(1 / SWIPE_FPS)
+                left = start + hold - self._clock()
+                if left <= 0:
+                    break
+                self._sleep(min(left, max(0.0, start + (k + 1) / SWIPE_FPS - self._clock())))
             a.post(hwnd, WM_LBUTTONUP, 0, _lparam(a2, b2))
 
         self._input("滑动", go)
