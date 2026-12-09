@@ -117,6 +117,22 @@ def _list_to_top(dev: Device, read_list) -> dict:
     return read_list(dev.shoot()) or r
 
 
+SUPPORT_DETAIL_BACK = (300, 1212)  # 支援卡详情页底部「⌂ ? ≪」那一条的「≪」（12-09 Windows DMM 实机帧）
+LIST_DETAIL_RECOVER_MAX = 2  # 列表里滑动被当成长按、误开详情页：最多退回几次
+
+
+def support_detail_open(dev: Device, img) -> bool:
+    """画面是支援卡详情页（列表里长按一张卡打开的：「Lv強化」「上限解放」按钮 + サポートイベント / アビリティ）。"""
+    if dev.ocr is None or img is None:
+        return False
+    texts = [t for t, *_ in dev.ocr(img)]
+
+    def has(word: str) -> bool:
+        return any(word in t for t in texts)
+
+    return has("上限解放") and (has("強化") or has("サポートアビリティ") or has("サポートイベント"))
+
+
 def find_support_tile(cards: list[dict], target: str) -> dict | None:
     """一屏列表读数里找目标卡（完整显示、不被盖住的那张）。"""
     return next(
@@ -129,12 +145,22 @@ def pick_support(dev: Device, target: str, *, read_list) -> None:
     r = _list_to_top(dev, read_list)
     controls = r["controls"]
     pages = r.get("pages") or 1
+    recovers = 0
     for page in range(1, pages + 1):
         seen_screens, last = 0, None
         while seen_screens < LIST_MAX_SCREENS:
             img = dev.shoot()
             r = read_list(img)
+            if r is None and recovers < LIST_DETAIL_RECOVER_MAX and support_detail_open(dev, img):
+                # N291（12-09 Windows 第 61 张）：游戏卡顿时列表里的滑动被当成长按，打开了另一张卡的详情页。点「≪」回列表接着找
+                recovers += 1
+                dev.snap(img, f"support-detail-longpress-{recovers}")
+                logger.warning("支援卡列表：滑动被当成长按、打开了卡的详情页，点「≪」回列表（第 %d 次）", recovers)
+                dev.click(*SUPPORT_DETAIL_BACK)
+                img, r = _wait(dev, read_list, lambda r: True, tries=6, delay=0.5)
+                last = None  # 那一下没滑动：回来多半还是原来这一屏，别当成「到底」，重滑
             if r is None:
+                dev.snap(img, "support-list-gone")
                 raise FormationWriteError("支援卡选择列表中途消失")
             tile = find_support_tile(r["cards"], target)
             if tile is not None:

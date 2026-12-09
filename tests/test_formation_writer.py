@@ -1010,3 +1010,93 @@ def test_empty_formation_menu_real_frame_counts_as_on_menu():
     ocr = lambda im: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(im)]  # noqa: E731
     assert not any(r.get("known") for r in fm.read_memory_icons(img))
     assert fw._on_menu(fw.Device(shoot=None, click=None, swipe=None, ocr=ocr), img)
+
+
+# ---------------------------------------------------------------- N291：列表里滑动被当成长按、误开支援卡详情页
+
+
+def _longpress_list(monkeypatch, *, detail_frames=1, detail_texts=("Lv強化", "上限解放", "サポートアビリティ")):
+    """支援卡列表两屏：第 1 屏没有目标，往下滑一次；那一下被当成长按，打开了另一张卡的详情页（detail_frames 次），
+    点「≪」回到列表（这时已经滑到第 2 屏）。"""
+    clicks, swipes = [], []
+    state = {"view": "list1", "detail_left": detail_frames}
+    controls = {"cancel": (130, 1180), "decide": (590, 1180), "next": (680, 700)}
+    screens = {
+        "list1": [{"support_card_id": "s_card-x", "center": (140, 700), "partial": False, "selected": False}],
+        "list2": [{"support_card_id": "s_card-2-0007", "center": (360, 700), "partial": False, "selected": False}],
+    }
+
+    def read_list(img):
+        if img not in screens:
+            return None
+        sel = state.get("picked")
+        cards = [{**c, "selected": c["support_card_id"] == sel} for c in screens[img]]
+        return {"cards": cards, "controls": controls, "pages": 1}
+
+    def shoot():
+        return state["view"]
+
+    def swipe(*a):
+        swipes.append(a)
+        if state["view"] == "list1":
+            state["view"] = "detail" if state["detail_left"] > 0 else "list2"
+
+    def click(x, y):
+        clicks.append((x, y))
+        if state["view"] == "detail" and (x, y) == fw.SUPPORT_DETAIL_BACK:
+            state["detail_left"] -= 1
+            state["view"] = "list2" if state["detail_left"] <= 0 else "list1"
+        elif (x, y) == (360, 700):
+            state["picked"] = "s_card-2-0007"
+
+    def ocr(img):
+        return [(t, 1.0, (0, 0, 1, 1)) for t in detail_texts] if img == "detail" else []
+
+    monkeypatch.setattr(fw, "_list_to_top", lambda dev, rl: {"controls": controls, "pages": 1})
+    dev = fw.Device(shoot=shoot, click=click, swipe=swipe, ocr=ocr, sleep=lambda s: None)
+    return dev, read_list, clicks, state
+
+
+def test_pick_support_backs_out_of_a_detail_page_opened_by_long_press(monkeypatch):
+    """N291（12-09 Windows 第 61 张）：写支援卡第 2 格时在列表里往下滑找卡，这一下被游戏当成长按，打开了另一张卡的详情页
+    （Lv強化 / 上限解放），原来直接报「支援卡选择列表中途消失」停下。认出详情页就点「≪」回列表接着找。"""
+    dev, read_list, clicks, _ = _longpress_list(monkeypatch)
+    fw.pick_support(dev, "s_card-2-0007", read_list=read_list)
+    assert fw.SUPPORT_DETAIL_BACK in clicks and (360, 700) in clicks and clicks[-1] == (590, 1180)
+
+
+def test_pick_support_stops_when_detail_keeps_coming_back(monkeypatch):
+    """误开详情页最多退回 2 次；再开就照旧停下（不在详情页上反复点）。"""
+    dev, read_list, clicks, _ = _longpress_list(monkeypatch, detail_frames=5)
+    with pytest.raises(fw.FormationWriteError, match="中途消失"):
+        fw.pick_support(dev, "s_card-2-0007", read_list=read_list)
+    assert clicks.count(fw.SUPPORT_DETAIL_BACK) == fw.LIST_DETAIL_RECOVER_MAX
+
+
+def test_pick_support_does_not_tap_back_on_an_unknown_screen(monkeypatch):
+    """列表不见了、但画面不像支援卡详情页（别的弹窗 / 回到了编成页）：不点「≪」的位置，照旧停下。"""
+    dev, read_list, clicks, _ = _longpress_list(monkeypatch, detail_texts=("お知らせ",))
+    with pytest.raises(fw.FormationWriteError, match="中途消失"):
+        fw.pick_support(dev, "s_card-2-0007", read_list=read_list)
+    assert fw.SUPPORT_DETAIL_BACK not in clicks
+
+
+def test_support_detail_page_recognized_on_real_frame():
+    import os
+    from pathlib import Path
+
+    from hiro.vision.ocr import screen_texts
+
+    import cv2
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "support"
+        / "support-detail-longpress-dmm-20261209.jpg"
+    )
+    if not p.exists():
+        pytest.skip("需要实机截图 support/support-detail-longpress-dmm-20261209.jpg")
+    img = cv2.resize(cv2.imread(str(p)), (720, 1280))
+    dev = fw.Device(shoot=lambda: img, click=lambda *a: None, swipe=lambda *a: None,
+                    ocr=lambda im: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(im)], sleep=lambda s: None)  # fmt: skip
+    assert fw.support_detail_open(dev, img)
