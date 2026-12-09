@@ -559,6 +559,20 @@ def acquire_session(
         package=package,
         env=src,
     )
+    if (
+        eff_display == "virtual"
+        and find_active_session(
+            env=src,
+            serial=serial,
+            display_mode=eff_display,
+            new_display=eff_new_display,
+            codec=eff_codec,
+            package=package,
+        )
+        is None
+    ):
+        # N294：要新起会话时先在本进程查是不是模拟器；放在会话锁外面（adb 卡住时别让别的进程等锁超时，#520 review）
+        _precheck_emulator(src, serial=serial, adb=adb)
     with _session_lock(target):
         if found := find_active_session(
             env=src,
@@ -570,7 +584,7 @@ def acquire_session(
         ):
             path, info = found
             if eff_display == "virtual":  # N294：升级前在模拟器上开着的虚拟屏会话不复用（只按序列号判，不多跑 adb）
-                _refuse_emulator_serial(str(info.get("serial") or ""), src)
+                _refuse_emulator_serial(info, src)
             if pin and not info.get("persistent"):
                 _pin_session(info, owner_pid, persistent)
             return path, info, False
@@ -591,12 +605,12 @@ def acquire_session(
                         f"scrcpy 会话（{live.get('serial')}/{live.get('display_mode')}/{live.get('new_display')}）"
                         "与当前请求配置不匹配，请取消 HIRO_SCRCPY_SESSION 或先执行 --session stop"
                     )
+                if eff_display == "virtual":
+                    _refuse_emulator_serial(live, src)
                 if pin and not live.get("persistent"):
                     _pin_session(live, owner_pid, persistent)
                 return target, live, False
             raise DeviceUnavailable(f"已有 scrcpy 会话进程（pid={raw['pid']}）未响应，请先结束或执行 --session stop")
-        if eff_display == "virtual":
-            _precheck_emulator(src, serial=serial, adb=adb)
         info = _spawn_hub(
             target,
             env=src,
@@ -618,11 +632,17 @@ def acquire_session(
         return target, info, True
 
 
-def _refuse_emulator_serial(serial: str, env: Mapping[str, str]) -> None:
+def _refuse_emulator_serial(info: Mapping, env: Mapping[str, str]) -> None:
+    """复用已有会话前按序列号判。会话进程自己是放行开着的（emulator_ok，经本机端口转发的真机）就照常复用。"""
     from .scrcpy import EmulatorUnsupported, emulator_message, emulator_ok, emulator_reason
 
-    if serial and not emulator_ok(env) and (why := emulator_reason(serial)) is not None:
-        raise EmulatorUnsupported(emulator_message(why))
+    serial = str(info.get("serial") or "")
+    if not serial or info.get("emulator_ok") or emulator_ok(env):
+        return
+    if (why := emulator_reason(serial)) is not None:
+        raise EmulatorUnsupported(
+            emulator_message(why) + "；已有的 scrcpy 会话可用 python -m hiro.devices.scrcpy --session stop 关掉"
+        )
 
 
 def _precheck_emulator(env: Mapping[str, str], *, serial: str, adb: str) -> None:
@@ -633,9 +653,12 @@ def _precheck_emulator(env: Mapping[str, str], *, serial: str, adb: str) -> None
 
     if emulator_ok(env):
         return
-    dev = ScrcpyDevice(
-        serial or env.get("HIRO_ADB") or None, adb=adb or env.get("HIRO_ADB_PATH") or None, display="virtual"
-    )
+    try:
+        dev = ScrcpyDevice(
+            serial or env.get("HIRO_ADB") or None, adb=adb or env.get("HIRO_ADB_PATH") or None, display="virtual"
+        )
+    except ValueError:  # 码率 / 帧率环境变量填错：交给会话进程照原样报（#520 review）
+        return
     with contextlib.suppress(DeviceError, OSError):
         dev._select_device()  # ip:port 先 adb connect，没设 HIRO_ADB 时选唯一在线设备
     dev.check_emulator(env=env)
@@ -782,6 +805,8 @@ class ScrcpySessionHub:
         self._srv.settimeout(0.5)
 
     def info(self) -> dict:
+        from .scrcpy import emulator_ok
+
         return {
             "pid": os.getpid(),
             "port": self.port,
@@ -794,6 +819,7 @@ class ScrcpySessionHub:
             "adb": self.dev.adb,
             "virtual": self.dev.virtual,
             "persistent": self._persistent,
+            "emulator_ok": emulator_ok(),  # N294：放行开着起的会话，别的进程复用时不按模拟器拒
         }
 
     def _ensure_owner_watcher(self) -> None:

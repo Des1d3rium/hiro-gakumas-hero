@@ -24,7 +24,9 @@ scrcpy 后端只给**安卓真机 / 平板**用。2026-12-09 在 Windows MuMu 12
 | 其它（夜神、BlueStacks 等） | `HIRO_DEVICE=adb` + `HIRO_ADB` |
 
 判断依据：adb 序列号是 `emulator-N` 或本机地址（`127.0.0.1:端口`，模拟器都这样连），或系统属性里有 `ro.kernel.qemu=1`、
-MuMu / BlueStacks 等模拟器自有属性、模拟器的硬件名或品牌名。经本机端口转发连接的真机会被误认，这时设 `HIRO_SCRCPY_EMULATOR_OK=1`。
+MuMu / BlueStacks 等模拟器自有属性、模拟器的硬件名或品牌名、`ro.build.hv.platform`（虚拟化平台），或 CPU 是 x86（`ro.product.cpu.abi`）。
+MuMu 12 会把品牌型号装成华为等真机（2026-12-09 实测 HUAWEI DCO-AL00），靠的是后两条。
+经本机端口转发连接的真机、x86 的安卓设备（x86 Chromebook 的 ARC、Intel 平板等）会被误认，这时设 `HIRO_SCRCPY_EMULATOR_OK=1`。
 `HIRO_SCRCPY_DISPLAY=main`（主屏模式，不建虚拟屏、不挪游戏）不受这条限制，但在模拟器上没有实测过。
 `hiro doctor`（设置页「检测连接」）在这种情况下也直接给出上面的提示。
 

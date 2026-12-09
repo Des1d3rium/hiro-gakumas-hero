@@ -237,3 +237,21 @@ def test_real_mumu_getprop_is_emulator():
     assert len(props) > 100
     assert props.get("ro.product.brand") == "HUAWEI"  # 伪装成真机品牌：品牌 / 型号规则抓不到
     assert emulator_reason("192.168.5.99:5555", props) is not None
+
+
+def test_reuse_keeps_session_started_with_override(monkeypatch, tmp_path):
+    """#520 review：经本机端口转发的真机用放行开关起的会话，别的进程（没设开关）复用时照常复用。"""
+    from hiro.devices import scrcpy_session
+
+    live = {"serial": "127.0.0.1:5555", "display_mode": "virtual", "pid": 1, "emulator_ok": True}
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: (tmp_path / "s.json", live))
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(lambda argv, t: pytest.fail(f"不该调 adb：{argv}")))
+    assert scrcpy_session.acquire_session(env={}, display="virtual", session_file=tmp_path / "s.json")[1] is live
+
+
+def test_precheck_bad_bitrate_env_left_to_hub(monkeypatch):
+    """码率环境变量填错：预检不抛裸 ValueError，交给会话进程照原样报。"""
+    from hiro.devices import scrcpy_session
+
+    monkeypatch.setenv("HIRO_SCRCPY_BITRATE", "abc")
+    scrcpy_session._precheck_emulator({}, serial="R52W300TEST", adb="adb")
