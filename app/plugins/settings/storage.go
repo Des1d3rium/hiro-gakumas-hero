@@ -276,7 +276,7 @@ func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 			ui.Text(c, "改用 "+st.movePick+" 存放数据？").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Ink).Wrap()
 			ui.Text(c, "只改位置，不会复制现有数据：资料库、对局记录、设置都还留在 "+d.Home+"。"+
 				"新文件夹是空的话，重启后要重新准备运行环境、重新设置；要带上现有数据，先关掉初星助手，把里面除了 src 以外的东西都拷过去（src 是运行环境，换了位置要重新准备），再选拷过去的那个文件夹。"+
-				"选的文件夹里已经有别的东西时，会用它下面的「初星助手数据」。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
+				"选的文件夹里本来就是初星助手的数据（以前用过的目录、自己拷过去的）就直接用它；里面是别的东西时，会用它下面的「初星助手数据」。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 			ui.Row(c).Gap(kit.S2).Children(func() {
 				if kit.Primary(c, "改用这里并重启").Key("storage-move-go").Disabled(st.moveBusy || live).Clicked() {
 					dest := st.movePick

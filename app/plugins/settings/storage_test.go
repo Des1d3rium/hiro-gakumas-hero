@@ -325,7 +325,8 @@ func TestStorageSwitchAsksThenSwitches(t *testing.T) {
 		t.Fatalf("选完文件夹要先问：%q", tt.Texts())
 	}
 	joined := strings.Join(tt.Texts(), "\n")
-	if !strings.Contains(joined, "不会复制") || !strings.Contains(joined, "C:/hiro") || !strings.Contains(joined, "除了 src 以外") {
+	if !strings.Contains(joined, "不会复制") || !strings.Contains(joined, "C:/hiro") || !strings.Contains(joined, "除了 src 以外") ||
+		!strings.Contains(joined, "本来就是初星助手的数据") {
 		t.Fatalf("要写清楚不复制、旧数据留在哪：%q", joined)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleCheckBox, "搬完删除旧目录"); ok {
