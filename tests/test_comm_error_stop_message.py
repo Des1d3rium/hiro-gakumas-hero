@@ -47,7 +47,7 @@ def test_real_frame_stop_message_and_frame_saved(tmp_path, monkeypatch):
     msg = _drive_to_stop(frame, _rt(frame, taps, clock), clock)
     assert len(taps) == interrupts.COMM_RETRY_MAX and all(abs(y - 1160) <= 15 for _, y in taps)  # 只点リトライ
     assert "连不上服务器" in msg and "检查网络" in msg and "「重试」" in msg
-    assert "None" not in msg and "帧" not in msg
+    assert "None" not in msg and "帧" not in msg and "截图在" in msg
     saved = list((job / "stop").glob("comm-*.jpg"))
     assert len(saved) == 1 and str(saved[0]) in msg
 
@@ -64,7 +64,7 @@ def test_no_job_dir_message_has_no_frame_clause(monkeypatch):
     with pytest.raises(ResumeBlocked) as ei:
         interrupts.comm(rt.screen.shot(), rt)
     msg = str(ei.value)
-    assert "连不上服务器" in msg and "None" not in msg and "画面" not in msg
+    assert "连不上服务器" in msg and "None" not in msg and "截图在" not in msg
 
 
 def test_save_stop_frame_bad_dir_returns_none(tmp_path):
@@ -77,3 +77,18 @@ def test_save_stop_frame_bad_dir_returns_none(tmp_path):
         interrupts.save_stop_frame(np.zeros((4, 4, 3), np.uint8), "comm", {"HIRO_LIVE_DIR": str(blocker / "live")})
         is None
     )
+
+
+def test_job_reason_drops_frame_path_and_is_not_truncated():
+    """#521 review：原因里带长路径会超过 REASON_MAX 被截成「…」；路径按「（截图在 …）」写，任务原因里去掉，提示完整。"""
+    from hiro.cli.jobs import REASON_MAX, failure_reason
+
+    shot = (
+        "C:\\Users\\someone\\AppData\\Roaming\\hiro-console\\jobs\\20261209-153306-94df\\stop\\comm-20261209-153345.jpg"
+    )
+    msg = (
+        "游戏连不上服务器（通信エラー）：自动点了 10 次「リトライ」、40 秒还是失败，已停下。"
+        f"请检查网络（Wi-Fi、代理或加速器），确认游戏能正常联网后点「重试」{interrupts._shot_note(shot)}"
+    )
+    why = failure_reason([f"停下：{msg}"])
+    assert why is not None and why.endswith("后点「重试」") and len(why) <= REASON_MAX and "stop" not in why
