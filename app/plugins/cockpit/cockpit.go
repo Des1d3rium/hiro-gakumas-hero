@@ -78,7 +78,8 @@ func title(v *plugin.JobView, id string) string {
 		}
 		return labels.Kind(v.Job.Kind)
 	}
-	return "对局 " + id
+	// N298（12-09 MuMu）：任务详情还没读到时（刚点「重试」）原来一律叫「对局 <id>」，扫描 / 读首页数值也这么叫
+	return "任务 " + id
 }
 
 func elapsed(h plugin.Host, v *plugin.JobView) string {
