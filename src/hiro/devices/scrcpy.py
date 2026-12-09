@@ -118,6 +118,11 @@ def emulator_reason(serial: str, props: dict[str, str] | None = None) -> str | N
             return f"{key}=1"
     if key := next((k for k in props if k.lower().startswith(_EMU_PROP_PREFIXES)), None):
         return f"系统属性 {key}"
+    # MuMu 12（12-09 实机 getprop）把自己装成华为 DCO-AL00，没有 qemu / mumu 字样；露馅的是虚拟化平台和 x86 CPU（带 ARM 转译）
+    if hv := props.get("ro.build.hv.platform", "").strip():
+        return f"ro.build.hv.platform={hv}"
+    if (abi := props.get("ro.product.cpu.abi", "").strip().lower()).startswith("x86"):
+        return f"ro.product.cpu.abi={abi}（x86 安卓基本都是模拟器）"
     if (hw := props.get("ro.hardware", "").strip().lower()) in _EMU_HARDWARE:
         return f"ro.hardware={hw}"
     for key in _EMU_PROP_KEYS:

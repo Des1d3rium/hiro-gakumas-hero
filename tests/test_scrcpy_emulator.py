@@ -49,6 +49,8 @@ def test_real_phone_serials(serial):
         {"ro.product.model": "MuMu"},
         {"ro.build.flavor": "sdk_gphone64_arm64-userdebug"},
         {"bst.version": "5.21"},
+        {"ro.build.hv.platform": "vbox"},
+        {"ro.product.cpu.abi": "x86_64"},
     ],
 )
 def test_emulator_props(props):
@@ -227,9 +229,11 @@ def test_doctor_hint_for_emulator(monkeypatch):
 
 
 def test_real_mumu_getprop_is_emulator():
-    """实机：MuMu 12 实例 2 的 getprop 全量输出（12-09 抓）——只看属性（序列号当成局域网地址）也认得出是模拟器。"""
+    """实机：MuMu 12 实例 2 的 getprop 全量输出（12-09 抓，535 行）——装成华为 DCO-AL00、没有 qemu / mumu 字样；
+    只看属性（序列号当成局域网地址）也认得出是模拟器（ro.build.hv.platform=vbox）。"""
     if not MUMU_GETPROP.exists():
         pytest.skip("需要实机 getprop 输出 devices/mumu12-getprop.txt")
     props = parse_getprop(MUMU_GETPROP.read_text(encoding="utf-8", errors="replace"))
     assert len(props) > 100
+    assert props.get("ro.product.brand") == "HUAWEI"  # 伪装成真机品牌：品牌 / 型号规则抓不到
     assert emulator_reason("192.168.5.99:5555", props) is not None
