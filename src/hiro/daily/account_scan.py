@@ -121,7 +121,12 @@ def _run_once(rt) -> dict:
 
     prof = rt.drive(step, TIMEOUT, "进プロフィール读プロデューサーID", every=0.5)
     logger.info("账号：プロデューサーID %s（%s）", prof["producer_id"], prof["name"] or "?")
-    go_home(rt)  # ID 已经读到：收尾回首页时日切换就回标题再进首页，不重读
+    from hiro.loop.date_change import DateChanged
+
+    try:
+        go_home(rt)  # ID 已经读到：收尾回首页时日切换就回标题再进首页，不重读
+    except DateChanged as e:  # 回标题后也回不到首页：读到的照样返回，不让外层再恢复一遍、重读（#519 review）
+        logger.warning("读完账号后没回到首页（%s），读到的结果照样返回", e)
     return {**{k: vals.get(k) for k in ("plv", "ap", "ap_max", "jewel")}, **prof}
 
 

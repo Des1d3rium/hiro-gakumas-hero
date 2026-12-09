@@ -191,3 +191,52 @@ def test_date_change_real_frame_raises_in_home_nav():
 
     with pytest.raises(DateChanged):
         interrupts.date_changed(Frame(cv2.imread(str(DATE_FRAME)), 0.0), NS())
+
+
+def test_run_end_home_recover_fails_returns_result_once(monkeypatch):
+    """#519 review：收尾回首页时日切换、回标题也回不到首页——ID 已读到，照样返回，只恢复一次、不重读。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import nav
+
+    calls = {"home": 0, "recover": 0}
+
+    def goto_home():
+        calls["home"] += 1
+        if calls["home"] >= 2:
+            raise DateChanged("日付変更")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: calls.update(recover=calls["recover"] + 1) or False)
+    assert account_scan.run(rt)["producer_id"] == "QWER5678"
+    assert calls == {"home": 2, "recover": 1}
+
+
+def test_run_date_change_every_time_gives_up(monkeypatch):
+    """每次恢复后又碰到日切换：最多恢复 MAX_DATE_CHANGES 次，之后照抛，不死循环。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import nav
+
+    recovers = []
+
+    def goto_home():
+        raise DateChanged("日付変更")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: recovers.append(1) or True)
+    with pytest.raises(DateChanged):
+        account_scan.run(rt)
+    assert len(recovers) == account_scan.MAX_DATE_CHANGES
+
+
+def test_run_resume_blocked_not_swallowed(monkeypatch):
+    """停机信号（ResumeBlocked）照常往外抛，不当日切换处理。"""
+    from hiro.loop.errors import ResumeBlocked
+    from hiro.runtime import nav
+
+    def goto_home():
+        raise ResumeBlocked("danger")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: pytest.fail("不该恢复"))
+    with pytest.raises(ResumeBlocked):
+        account_scan.run(rt)
