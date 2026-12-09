@@ -639,10 +639,21 @@ def _refuse_emulator_serial(info: Mapping, env: Mapping[str, str]) -> None:
     serial = str(info.get("serial") or "")
     if not serial or info.get("emulator_ok") or emulator_ok(env):
         return
+    stop_hint = "；已有的 scrcpy 会话可用 python -m hiro.devices.scrcpy --session stop 关掉"
     if (why := emulator_reason(serial)) is not None:
-        raise EmulatorUnsupported(
-            emulator_message(why) + "；已有的 scrcpy 会话可用 python -m hiro.devices.scrcpy --session stop 关掉"
-        )
+        raise EmulatorUnsupported(emulator_message(why) + stop_hint)
+    if "emulator_ok" not in info:
+        # 升级前开的会话（没有 emulator_ok 字段）没经过检查：局域网地址连的模拟器只能读属性认（CodeRabbit #520），按进程缓存
+        from .base import DeviceError
+        from .scrcpy import ScrcpyDevice
+
+        try:
+            dev = ScrcpyDevice(serial, adb=str(info.get("adb") or "") or None, display="virtual")
+            dev.check_emulator(env=env)
+        except EmulatorUnsupported as e:
+            raise EmulatorUnsupported(str(e) + stop_hint) from None
+        except (ValueError, DeviceError):
+            return
 
 
 def _precheck_emulator(env: Mapping[str, str], *, serial: str, adb: str) -> None:

@@ -255,3 +255,27 @@ def test_precheck_bad_bitrate_env_left_to_hub(monkeypatch):
 
     monkeypatch.setenv("HIRO_SCRCPY_BITRATE", "abc")
     scrcpy_session._precheck_emulator({}, serial="R52W300TEST", adb="adb")
+
+
+def test_reuse_old_lan_session_checks_props(monkeypatch, tmp_path):
+    """CodeRabbit #520：升级前开的会话（info 里没有 emulator_ok）走局域网地址时补读属性；新版会话（有字段）不多跑 adb。"""
+    from hiro.devices import scrcpy_session
+
+    calls = []
+
+    def adb(argv, _t):
+        calls.append(argv[1:])
+        return 0, b"[ro.build.hv.platform]: [vbox]\n", b""
+
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(adb))
+    old = {"serial": "192.168.5.99:5555", "display_mode": "virtual", "pid": 1, "adb": "adb"}
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: (tmp_path / "s.json", old))
+    with pytest.raises(EmulatorUnsupported, match="--session stop"):
+        scrcpy_session.acquire_session(env={}, display="virtual", session_file=tmp_path / "s.json")
+    assert ["-s", "192.168.5.99:5555", "shell", "getprop"] in calls
+
+    calls.clear()
+    new = {**old, "serial": "192.168.5.98:5555", "emulator_ok": False}
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: (tmp_path / "s.json", new))
+    assert scrcpy_session.acquire_session(env={}, display="virtual", session_file=tmp_path / "s.json")[1] is new
+    assert calls == []
