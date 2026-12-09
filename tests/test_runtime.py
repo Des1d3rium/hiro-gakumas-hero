@@ -343,7 +343,7 @@ def test_comm_error_retry_cap_stops_and_saves_frame():
     )
     for _ in range(interrupts.COMM_RETRY_MAX):
         assert interrupts.comm(rt.screen.shot(), rt) == "通信エラー：retry"
-    with pytest.raises(ResumeBlocked, match="通信エラー.*停机.*00009"):  # noqa: RUF043
+    with pytest.raises(ResumeBlocked, match="连不上服务器.*已停下.*检查网络.*00009"):  # noqa: RUF043
         interrupts.comm(rt.screen.shot(), rt)
     assert len(rt.raw_device.taps) == interrupts.COMM_RETRY_MAX and saved
     rt, clock = runtime([_comm_frame()])
@@ -384,7 +384,7 @@ def test_comm_error_unknown_buttons_stop_after_a_while():
     for _ in range(3):  # 每 50 秒见一次（短于 COMM_RESET_S，不重新计时），到 150 秒超过 COMM_UNKNOWN_MAX_S
         assert "unknown" in interrupts.comm(rt.screen.shot(), rt)
         clock.now += 50
-    with pytest.raises(ResumeBlocked, match="没读到.*00007"):  # noqa: RUF043
+    with pytest.raises(ResumeBlocked, match="没找到「リトライ」.*00007"):  # noqa: RUF043
         interrupts.comm(rt.screen.shot(), rt)
     assert rt.raw_device.taps == []
 

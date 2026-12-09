@@ -73,10 +73,38 @@ COMM_UNKNOWN_MAX_S = 120.0  # 认出通信エラー、两种按钮都读不到�
 
 
 def _comm_frame(rt, f) -> str | None:
+    """停机前存一帧：有对局记录（trace）存进 trace；扫描等没有 trace 的任务存进任务目录 stop/（N295：原来这类任务一律「帧 None」）。"""
     try:
-        return rt.session.trace.save_frame(rt.session.trace.next_seq(), f.img) if rt.session is not None else None
+        if getattr(rt, "session", None) is not None:
+            return rt.session.trace.save_frame(rt.session.trace.next_seq(), f.img)
     except Exception:  # noqa: BLE001
+        pass
+    return save_stop_frame(f.img, "comm")
+
+
+def save_stop_frame(img, tag: str, env=None) -> str | None:
+    """没有 trace 的任务（扫描 / 读首页数值等）停机时把画面存进任务目录 stop/<tag>-<时间>.jpg，返回路径；
+    任务目录按任务服务设的 HIRO_LIVE_DIR（<任务目录>/live）找，没设（命令行直接跑）或存不下来返回 None。"""
+    import os
+    import time
+    from pathlib import Path
+
+    import cv2
+
+    live = (os.environ if env is None else env).get("HIRO_LIVE_DIR")
+    if not live or img is None:
         return None
+    try:
+        d = Path(live).parent / "stop"
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{tag}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+        return str(path) if cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90]) else None
+    except Exception:  # noqa: BLE001  存帧失败不能盖掉停机原因
+        return None
+
+
+def _shot_note(shot: str | None) -> str:
+    return f"（出错时的画面：{shot}）" if shot else ""
 
 
 def _comm_title_y(frame) -> int | None:
@@ -135,7 +163,11 @@ def comm(frame, rt) -> str | None:
         first = st[0] if st else now
         if n > COMM_RETRY_MAX or now - first > COMM_RETRY_MAX_S:
             shot = _comm_frame(rt, f2)
-            raise ResumeBlocked(f"通信エラー 点了 {n - 1} 次リトライ（{now - first:.0f}s）还在，停机（帧 {shot}）")
+            # N295（12-09 MuMu 断网实测）：原来是「通信エラー 点了 10 次リトライ（40s）还在，停机（帧 None）」，玩家看不懂该做什么
+            raise ResumeBlocked(
+                f"游戏连不上服务器（通信エラー）：自动点了 {n - 1} 次「リトライ」、{now - first:.0f} 秒还是失败，已停下。"
+                f"请检查网络（Wi-Fi、代理或加速器），确认游戏能正常联网后点「重试」{_shot_note(shot)}"
+            )
         rt._comm_retry = (first, now, n)
     if e2["kind"] == "unknown":
         kick = next((t.text for t in f2.texts if any(w in t.text.replace(" ", "") for w in KICK_WORDS)), None)
@@ -152,7 +184,10 @@ def comm(frame, rt) -> str | None:
         first = st[0] if st else now
         if now - first > COMM_UNKNOWN_MAX_S:
             shot = _comm_frame(rt, f2)
-            raise ResumeBlocked(f"通信エラー 框 {now - first:.0f}s 没读到「リトライ」/「閉じる」，停机（帧 {shot}）")
+            raise ResumeBlocked(
+                f"游戏弹出了通信错误框（通信エラー），{now - first:.0f} 秒都没找到「リトライ」/「閉じる」按钮，已停下。"
+                f"请在游戏里手动关掉这个框、确认能正常联网后点「重试」{_shot_note(shot)}"
+            )
         rt._comm_unknown = (first, now)
     r = comm_error.handle(f2.boxes, rt.device.tap, sleep=rt.sleep)
     return f"通信エラー：{r}" if r else None
