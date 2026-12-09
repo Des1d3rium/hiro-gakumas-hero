@@ -11,6 +11,13 @@ import pytest
 MUMU_GETPROP = Path(__file__).with_name("fixtures") / "devices" / "mumu12-getprop.txt"
 
 
+@pytest.fixture(autouse=True)
+def _check_on(monkeypatch):
+    """conftest 给别的用例放行了（HIRO_SCRCPY_EMULATOR_OK=1）；这里要测拦截，去掉放行、清掉按进程的判定缓存。"""
+    monkeypatch.delenv(scrcpy.EMULATOR_OK_ENV, raising=False)
+    monkeypatch.setattr(scrcpy, "_EMU_SEEN", {})
+
+
 @pytest.mark.parametrize(
     "serial",
     ["emulator-5554", "127.0.0.1:16448", "127.0.0.1:16384", "localhost:5555", "127.0.0.1:7555", "[::1]:5555"],
@@ -128,16 +135,82 @@ def test_real_phone_passes_and_getprop_failure_is_not_refused(monkeypatch):
 
 
 def test_session_path_refuses_before_spawning_hub(monkeypatch):
-    """桌面 / 任务走的会话路径：在起会话进程之前就拦，报错类型保留（doctor / 界面能给出专门提示）。"""
+    """任务 / 桌面走的会话路径（acquire_session → 起会话进程）：起进程之前在本进程就拦，报错类型保留。"""
     from hiro.devices import scrcpy_session
 
-    monkeypatch.delenv(scrcpy.EMULATOR_OK_ENV, raising=False)
     monkeypatch.setenv("HIRO_ADB", "127.0.0.1:16448")
-    monkeypatch.setattr(scrcpy_session, "connect_client", lambda **kw: pytest.fail("不该起会话"))
-    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(lambda argv, t: pytest.fail(f"不该调 adb：{argv}")))
-    dev = ScrcpyDevice(display="virtual")
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: None)
+    monkeypatch.setattr(scrcpy_session, "_spawn_hub", lambda *a, **kw: pytest.fail("不该起会话进程"))
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(lambda argv, t: (0, b"already connected\n", b"")))
     with pytest.raises(EmulatorUnsupported):
-        dev.connect()
+        scrcpy_session.acquire_session(display="virtual")
+    with pytest.raises(EmulatorUnsupported):  # ScrcpyDevice.connect（非直连）也走这条
+        ScrcpyDevice(display="virtual").connect()
+
+
+def test_session_path_refuses_by_props_on_lan_serial(monkeypatch):
+    """局域网地址连的模拟器（序列号看不出）：先 adb connect 再读属性，按属性拦。"""
+    from hiro.devices import scrcpy_session
+
+    seen = []
+
+    def adb(argv, _t):
+        seen.append(argv[1:])
+        if "connect" in argv:
+            return 0, b"connected to 192.168.5.99:5555\n", b""
+        if "get-state" in argv:
+            return 0, b"device\n", b""
+        if argv[-2:] == ["shell", "getprop"]:
+            return 0, b"[nemud.player_engine]: [MACRO]\n", b""
+        return 0, b"", b""
+
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: None)
+    monkeypatch.setattr(scrcpy_session, "_spawn_hub", lambda *a, **kw: pytest.fail("不该起会话进程"))
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(adb))
+    with pytest.raises(EmulatorUnsupported, match="nemud"):
+        scrcpy_session.acquire_session(env={"HIRO_ADB": "192.168.5.99:5555", "HIRO_ADB_PATH": "adb"}, display="virtual")
+    assert ["connect", "192.168.5.99:5555"] in seen
+
+
+def test_session_path_does_not_reuse_emulator_hub(monkeypatch, tmp_path):
+    """升级前在模拟器上开着的虚拟屏会话（旧代码，结束会 force-stop 游戏）：不复用。"""
+    from hiro.devices import scrcpy_session
+
+    live = {"serial": "127.0.0.1:16448", "display_mode": "virtual", "pid": 1}
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **kw: (tmp_path / "s.json", live))
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(lambda argv, t: pytest.fail(f"不该调 adb：{argv}")))
+    with pytest.raises(EmulatorUnsupported):
+        scrcpy_session.acquire_session(env={}, display="virtual", session_file=tmp_path / "s.json")
+    monkeypatch.setenv(scrcpy.EMULATOR_OK_ENV, "1")  # 放行时照常复用
+    assert scrcpy_session.acquire_session(display="virtual", session_file=tmp_path / "s.json")[1] is live
+
+
+def test_getprop_read_once_per_device():
+    """同一进程同一台设备只读一次属性（会话复用时每次 connect 不多跑 adb）。"""
+    dev, calls = _fake_device("R52W300TEST", b"[ro.product.brand]: [samsung]\n", display="virtual")
+    dev.check_emulator()
+    dev.check_emulator()
+    assert calls.count(["-s", "R52W300TEST", "shell", "getprop"]) == 1
+
+
+def test_doctor_real_probe_on_emulator(monkeypatch):
+    """doctor 的 scrcpy 探测（不替换 _scrcpy_probe）：连到 127.0.0.1:16448 就给改用 HIRO_DEVICE=mumu 的提示，不截图。"""
+    from hiro.cli import cmd_doctor
+    from hiro.devices import scrcpy_session
+
+    monkeypatch.setenv("HIRO_DEVICE", "scrcpy")
+    monkeypatch.setenv("HIRO_ADB", "127.0.0.1:16448")
+    monkeypatch.setattr(scrcpy, "resolve_server_path", lambda *a: None)
+    monkeypatch.setattr(scrcpy, "_import_av", lambda: None)
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **_: None)
+
+    def adb(argv, _t):
+        assert "screencap" not in argv
+        return (0, b"device\n", b"") if "get-state" in argv else (0, b"already connected\n", b"")
+
+    monkeypatch.setattr(ScrcpyDevice, "_subprocess", staticmethod(adb))
+    it = cmd_doctor._platform(True)
+    assert it["ok"] is False and "模拟器" in it["detail"] and "mumu" in it["next"]
 
 
 def test_doctor_hint_for_emulator(monkeypatch):

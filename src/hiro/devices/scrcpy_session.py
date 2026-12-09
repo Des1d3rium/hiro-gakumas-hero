@@ -569,6 +569,8 @@ def acquire_session(
             package=package,
         ):
             path, info = found
+            if eff_display == "virtual":  # N294：升级前在模拟器上开着的虚拟屏会话不复用（只按序列号判，不多跑 adb）
+                _refuse_emulator_serial(str(info.get("serial") or ""), src)
             if pin and not info.get("persistent"):
                 _pin_session(info, owner_pid, persistent)
             return path, info, False
@@ -593,6 +595,8 @@ def acquire_session(
                     _pin_session(live, owner_pid, persistent)
                 return target, live, False
             raise DeviceUnavailable(f"已有 scrcpy 会话进程（pid={raw['pid']}）未响应，请先结束或执行 --session stop")
+        if eff_display == "virtual":
+            _precheck_emulator(src, serial=serial, adb=adb)
         info = _spawn_hub(
             target,
             env=src,
@@ -612,6 +616,29 @@ def acquire_session(
             persistent=persistent,
         )
         return target, info, True
+
+
+def _refuse_emulator_serial(serial: str, env: Mapping[str, str]) -> None:
+    from .scrcpy import EmulatorUnsupported, emulator_message, emulator_ok, emulator_reason
+
+    if serial and not emulator_ok(env) and (why := emulator_reason(serial)) is not None:
+        raise EmulatorUnsupported(emulator_message(why))
+
+
+def _precheck_emulator(env: Mapping[str, str], *, serial: str, adb: str) -> None:
+    """N294：起会话进程之前在本进程里查是不是模拟器，报错类型（EmulatorUnsupported）原样给任务 / 界面。
+    选设备失败（没连 / 多台）不在这里报，交给会话进程照原样报。"""
+    from .base import DeviceError
+    from .scrcpy import ScrcpyDevice, emulator_ok
+
+    if emulator_ok(env):
+        return
+    dev = ScrcpyDevice(
+        serial or env.get("HIRO_ADB") or None, adb=adb or env.get("HIRO_ADB_PATH") or None, display="virtual"
+    )
+    with contextlib.suppress(DeviceError, OSError):
+        dev._select_device()  # ip:port 先 adb connect，没设 HIRO_ADB 时选唯一在线设备
+    dev.check_emulator(env=env)
 
 
 def ensure_session(**kwargs) -> tuple[Path, dict]:

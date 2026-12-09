@@ -127,6 +127,15 @@ def emulator_reason(serial: str, props: dict[str, str] | None = None) -> str | N
     return None
 
 
+_EMU_SEEN: dict[tuple[str, str], str | None] = {}  # (adb, 序列号) → 读属性后的判定
+
+
+def emulator_ok(env=None) -> bool:
+    """设了 HIRO_SCRCPY_EMULATOR_OK=1：认成模拟器也照样开虚拟屏。"""
+    on = ("1", "true", "yes", "on")
+    return any((src.get(EMULATOR_OK_ENV) or "").strip().lower() in on for src in (os.environ, env or {}))
+
+
 class EmulatorUnsupported(DeviceUnavailable):
     """认成安卓模拟器：scrcpy 虚拟屏不开（N294）。"""
 
@@ -342,33 +351,29 @@ class ScrcpyDevice:
                 f"HIRO_SCRCPY_DISPLAY 不认识：{self.display_mode!r}（可选 virtual / main / 数字 ID）"
             )
 
-    def check_emulator(self, serial: str | None = None) -> None:
+    def check_emulator(self, serial: str | None = None, env=None) -> None:
         """虚拟屏模式下认成模拟器就抛 EmulatorUnsupported（N294），在推 server、唤醒、force-stop 游戏之前调用，什么都不动。
-        serial 缺省用 self.serial；读系统属性失败当真机（不拦）。主屏 / 指定显示 ID 模式不拦（不挪游戏）。"""
+        serial 缺省用 self.serial；读系统属性失败当真机（不拦）。主屏 / 指定显示 ID 模式不拦（不挪游戏）。
+        同一进程里同一台设备只读一次属性（_EMU_SEEN），会话复用时不每次多跑 adb。"""
         serial = (serial if serial is not None else self.serial).strip()
-        if not self.virtual or not serial or os.environ.get(EMULATOR_OK_ENV, "").strip() in ("1", "true", "yes", "on"):
+        if not self.virtual or not serial or emulator_ok(env):
             return
         why = emulator_reason(serial)
         if why is None:
-            props: dict[str, str] = {}
-            with contextlib.suppress(DeviceError, OSError):
-                code, out, _ = self._run([self.adb, "-s", serial, "shell", "getprop"], 8.0)
-                if code == 0:
-                    props = parse_getprop((out or b"").decode("utf-8", "replace"))
-            why = emulator_reason(serial, props)
+            key = (self.adb, serial)
+            if key in _EMU_SEEN:
+                why = _EMU_SEEN[key]
+            else:
+                props: dict[str, str] | None = None
+                with contextlib.suppress(DeviceError, OSError):
+                    code, out, _ = self._run([self.adb, "-s", serial, "shell", "getprop"], 5.0)
+                    if code == 0:
+                        props = parse_getprop((out or b"").decode("utf-8", "replace"))
+                why = emulator_reason(serial, props)
+                if props:  # 读到了才记；读失败下次再试
+                    _EMU_SEEN[key] = why
         if why is not None:
             raise EmulatorUnsupported(emulator_message(why))
-
-    def _peek_serial(self) -> str:
-        """不改状态地看会连哪台：设了 HIRO_ADB 用它，否则 adb devices 只有一台在线时用那台，看不出返回空串。"""
-        if self.serial:
-            return self.serial
-        with contextlib.suppress(DeviceError, OSError):
-            code, out, _ = self._run([self.adb, "devices"], 10.0)
-            online = parse_online_devices((out or b"").decode("utf-8", "replace")) if code == 0 else []
-            if len(online) == 1:
-                return online[0]
-        return ""
 
     def _server_args(self, scid: str) -> list[str]:
         args = [
@@ -426,9 +431,6 @@ class ScrcpyDevice:
         if not self._direct:
             from .scrcpy_session import connect_client
 
-            if self.virtual:  # N294：在起会话进程之前就拦，报错类型保留（会话进程里还会再查一遍）
-                self.check_emulator(self._peek_serial())
-
             client = connect_client(
                 serial=self.serial,
                 adb=self.adb,
@@ -461,9 +463,9 @@ class ScrcpyDevice:
 
     def _connect_stream(self, *, start_app: bool) -> None:
         self.validate_stream_config()
-        server_path = resolve_server_path(self._server_path_arg)
         self._select_device()
         self.check_emulator()  # N294：模拟器不开虚拟屏；在唤醒 / 推 server / force-stop 游戏之前
+        server_path = resolve_server_path(self._server_path_arg)
         scid = f"{secrets.randbits(31):08x}"
         server_args = self._server_args(scid)
         av = _import_av()
