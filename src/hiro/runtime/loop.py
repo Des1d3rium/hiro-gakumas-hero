@@ -56,6 +56,11 @@ ERROR_LIMIT = (
 )
 # （用户 11-15 测稳定性：一处识别异常不能让整局退出，Mac h8 read_dialog 空图那次 exit 1）
 LIVE_MAX_S = 600.0  # LIVE 演出（含黑屏切全屏）最多不受看门狗管这么久；一直黑 / 横着超过这个就照常停机
+# drive：读取画面（NOW LOADING 花纹底）的时间不算这一段的超时，最多顺延这么久（12-09 Windows 第 66 张 H.I.F 选拔：选完租借卡
+# 回编成页读取了 25 秒以上，「第 2 步点次へ」的 20 秒全花在 NOW LOADING 上，一下都没点就停机）
+LOADING_STEP_MAX_S = 120.0
+# 读取画面整屏偏白（实机 248）；全黑帧也满足 classify.loading 的「上方只剩 ≤2 种颜色」，不算读取
+LOADING_BRIGHT_MIN = 200
 INTERRUPT_FRAME_GAP_S = 60.0  # 同一句中断说明这么久内只存一帧
 STALL_S = 180.0  # 页面没变、画面也没变（缩略图差 < repeat_guard.SCREEN_DIFF）这么久就停机；认不出的画面同样适用
 # 进程 / 系统被卡住（N225）：空闲 / 冻结 / 认不出 / LOADING 计时从恢复时重算。两拍之间的间隔从 tick() 开头（截图前、暂停检查点前）
@@ -167,6 +172,17 @@ class _Rescuer(Protocol):
 
 class ExecStalled(HandBack):
     """处理器 EXEC_STALL_S 秒没有进展：Runtime.checkpoint 抛，打断处理器里的执行层循环。"""
+
+
+def _loading_beat(f) -> bool:
+    """这一拍是读取画面（右下 NOW LOADING、整屏浅色花纹底）：classify.loading（上方 35% 二值化后只剩 ≤2 种颜色，同 KAA）且整屏偏白。
+    私有样例 888 张竖屏帧只命中 3 张，都是读取 / 下载页（12-09 核对）。"""
+    img = getattr(f, "img", None)
+    if not isinstance(img, np.ndarray) or img.ndim != 3 or img.size == 0:
+        return False
+    from hiro.vision.classify import loading
+
+    return float(img.mean()) > LOADING_BRIGHT_MIN and loading(img)
 
 
 @dataclass
@@ -323,7 +339,7 @@ class Runtime:
     def drive(self, step: Callable[[Frame], object], timeout: float, what: str, *, every: float = TICK):
         """多步流程的一段：每拍过检查点和中断层后调 step(帧)（可以点），返回非 None 就结束并返回它；
         超时抛 ResumeBlocked（what 写进原因）。开局 / 续跑这类「看画面 → 点 → 等下一页」的步骤都用它。"""
-        t0, paused, live = self.clock(), 0.0, 0.0
+        t0, paused, live, loading = self.clock(), 0.0, 0.0, 0.0
         while True:
             t1 = self.clock()
             f, done = self.tick()
@@ -332,7 +348,7 @@ class Runtime:
                 # 演出的时间不算这一段的超时（最多 LIVE_MAX_S）
                 live = min(live + self.clock() - t1 + every, LIVE_MAX_S)
                 self.exec_progress()  # 演出在播：处理器里调 drive 时，执行层看门狗不算没进展
-                if self.clock() - t0 - paused - live >= timeout:
+                if self.clock() - t0 - paused - live - loading >= timeout:
                     raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
                 self.sleep(every)
                 continue
@@ -346,11 +362,21 @@ class Runtime:
                     continue
                 if r is not None:
                     return r
+                if loading < LOADING_STEP_MAX_S and _loading_beat(f):
+                    # 读取画面：步骤照常调（认得出就结束），但这一拍不算超时；读取本身不是卡住，执行层看门狗也重新计时
+                    if not loading:
+                        logger.info(
+                            "%s：游戏在读取（NOW LOADING），读取的时间不算超时（最多 %.0f 秒）",
+                            what,
+                            LOADING_STEP_MAX_S,
+                        )
+                    loading = min(loading + self.clock() - t1 + every, LOADING_STEP_MAX_S)
+                    self.exec_progress()
             if done is not None:
                 paused = min(
                     paused + self.clock() - t1 + every, timeout * INTERRUPT_EXTRA
                 )  # 处理中断的那拍不算这一段的时间
-            if self.clock() - t0 - paused - live >= timeout:
+            if self.clock() - t0 - paused - live - loading >= timeout:
                 raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
             self.sleep(every)
 
