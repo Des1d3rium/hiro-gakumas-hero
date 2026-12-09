@@ -97,3 +97,97 @@ def test_parse_profile_ignores_pid_inside_other_text():
     noise = [("Rapid 12345678", 1.0, (40, 300, 300, 330))]
     assert account_scan.parse_profile(noise + list(PROFILE_BOXES))["producer_id"] == "QWER5678"
     assert account_scan.parse_profile(noise) is None
+
+
+DATE_FRAME = Path(__file__).with_name("fixtures") / "date_change" / "date-change-20261030.png"
+
+
+def _fake_run_env(monkeypatch, goto_home):
+    from hiro.runtime import nav
+
+    home = [("ホーム", 0.9, (329, 1185, 389, 1204))]
+    menu = [("プロフィール", 0.9, (60, 430, 170, 455)), ("名刺", 0.9, (420, 430, 470, 455))]
+    screens = {"now": home}
+
+    def tap(x, y):
+        if (x, y) == account_scan.MENU_TAP:
+            screens["now"] = menu
+        elif screens["now"] is menu:
+            screens["now"] = PROFILE_BOXES
+
+    def drive(step, timeout, what, every=0.5):
+        for _ in range(10):
+            if (r := step(NS(boxes=screens["now"], img=None))) is not None:
+                return r
+        raise AssertionError(what)
+
+    monkeypatch.setattr(nav, "goto_home", lambda rt: goto_home() or screens.update(now=home))
+    monkeypatch.setattr(account_scan, "read_home_values", lambda img: {"plv": 81, "ap": 47, "ap_max": 100, "jewel": 1})
+    monkeypatch.setattr(account_scan.common, "frame", lambda rt: NS(boxes=screens["now"], img=None))
+    return NS(device=NS(tap=tap), sleep=lambda s: None, drive=drive)
+
+
+def test_run_recovers_from_date_change(monkeypatch):
+    """12-09 DMM 账号 1 读账号 ad3f：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败。
+    现在回标题再进首页（nav.recover_date_change_home），从头再读一遍。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import nav
+
+    calls = {"home": 0, "recover": 0}
+
+    def goto_home():
+        calls["home"] += 1
+        if calls["home"] == 1:
+            raise DateChanged("日付変更")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: calls.update(recover=calls["recover"] + 1) or True)
+    out = account_scan.run(rt)
+    assert out["producer_id"] == "QWER5678" and out["plv"] == 81
+    assert calls == {"home": 3, "recover": 1}  # 第一次抛、恢复后重读：开头回首页 + 读完回首页
+
+
+def test_run_date_change_end_home_does_not_reread(monkeypatch):
+    """ID 已经读到、收尾回首页时日切换：回标题进首页就行，不再重读一遍。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import nav
+
+    calls = {"home": 0, "recover": 0}
+
+    def goto_home():
+        calls["home"] += 1
+        if calls["home"] == 2:
+            raise DateChanged("日付変更")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: calls.update(recover=calls["recover"] + 1) or True)
+    assert account_scan.run(rt)["producer_id"] == "QWER5678"
+    assert calls == {"home": 2, "recover": 1}
+
+
+def test_run_date_change_recover_fails_raises(monkeypatch):
+    """回标题后回不到首页（要データ連携等）：照样抛 DateChanged，不假装读成功。"""
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import nav
+
+    def goto_home():
+        raise DateChanged("日付変更")
+
+    rt = _fake_run_env(monkeypatch, goto_home)
+    monkeypatch.setattr(nav, "recover_date_change_home", lambda rt: False)
+    with pytest.raises(DateChanged):
+        account_scan.run(rt)
+
+
+def test_date_change_real_frame_raises_in_home_nav():
+    """实机帧（日付変更 框）：回首页路上的打断处理认出它、抛 DateChanged——也就是 run 要接住的那个异常。"""
+    if not DATE_FRAME.exists():
+        pytest.skip("需要实机截图 date_change/date-change-20261030.png")
+    from hiro.loop.date_change import DateChanged
+    from hiro.runtime import interrupts
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    with pytest.raises(DateChanged):
+        interrupts.date_changed(Frame(cv2.imread(str(DATE_FRAME)), 0.0), NS())

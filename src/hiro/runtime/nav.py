@@ -214,14 +214,14 @@ def back_home(device, timeout: float = HOME_TIMEOUT) -> bool:
             "回首页时游戏%s：回标题再进首页",
             "通信错误回标题" if type(e).__name__ == "CommErrorToTitle" else "日切换（日付変更）",
         )
-        return _recover_date_change_home(rt)
+        return recover_date_change_home(rt)
     except (ResumeBlocked, DeviceError) as e:  # 收尾时设备断了也不能盖掉调用方原来的错误（#108 review）
         logger.warning("回首页没成功：%s", e)
         return False
     return True
 
 
-def _recover_date_change_home(rt) -> bool:
+def recover_date_change_home(rt) -> bool:
     """日切换后回首页（hiro.loop.date_change.recover_to_home，首页按自有判页认）；回不去 / 设备出错返回 False，不抛异常。"""
     from hiro.devices.base import DeviceError
     from hiro.loop.date_change import DataLinkBlocked, recover_to_home
