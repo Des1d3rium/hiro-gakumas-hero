@@ -48,11 +48,12 @@ _SHOT_SUFFIX = re.compile(r"（截图在 [^）]*）\s*$")
 # 没接住的异常：traceback 最后一行「模块.异常名: 说明」（G1 §8 错误文案：游戏没开时任务直接抛 DeviceUnavailable，
 # 日志里没有「停下：」也没有 ERROR，原因是空的）
 _EXC_LINE = re.compile(
-    r"^(?:[A-Za-z_][\w]*\.)*((?:[A-Za-z_]\w*)?(?:Error|Exception|Gone|Unavailable|Blocked|Page)): (.+)$"
+    r"^(?:[A-Za-z_][\w]*\.)*((?:[A-Za-z_]\w*)?(?:Error|Exception|Gone|Unavailable|Blocked|Page|Timeout)): (.+)$"
 )
 
 _TB_END = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?:: (.*))?$")
-_EXC_SUFFIX = re.compile(r"(?:Error|Exception|Gone|Unavailable|Blocked|Page)$")
+# Timeout：N297（12-09 MuMu 开飞行模式 adb 断开）AdbTimeout 截断后只剩最后一行，原来认不出、原因为空（界面「无详细原因」）
+_EXC_SUFFIX = re.compile(r"(?:Error|Exception|Gone|Unavailable|Blocked|Page|Timeout)$")
 
 
 # 已经自己恢复了的 ERROR（N40，G2 11-26：「Apple Vision 连续 3 次失败…这个进程改用 RapidOCR」之后程序因别的原因崩了，
