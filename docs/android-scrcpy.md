@@ -10,6 +10,26 @@
   - 桌面育成会话独立持有：任务完成、出错、暂停、停止或后台服务退出均不关闭应用与虚拟屏；只有明确关闭游戏才释放。独立命令行任务链仅在正常完成时释放临时会话，出错或异常中断时同样保留现场。
 - `screenshot()` 直接读内存最新解码帧（< 1 ms），`tap()` / `swipe()` 走持久控制 socket（~5–15 ms）。
 
+## 模拟器不要用 scrcpy（MuMu 等）
+
+scrcpy 后端只给**安卓真机 / 平板**用。2026-12-09 在 Windows MuMu 12 上实测（N294）：虚拟屏截图整屏白图，扫描全部失败；
+虚拟屏模式开头会先关掉游戏再拉到虚拟屏，结束时又关掉游戏，主屏只剩安卓桌面，要手动重新打开游戏。
+
+所以连到模拟器时，`HIRO_DEVICE=scrcpy` 在建虚拟屏、关游戏之前就停下，并提示改用对应的 ADB 后端：
+
+| 模拟器 | 用这个 |
+| --- | --- |
+| MuMu 12 | `HIRO_DEVICE=mumu`（多开再设 `HIRO_EMULATOR_INSTANCE`） |
+| 雷电 | `HIRO_DEVICE=leidian` |
+| 其它（夜神、BlueStacks 等） | `HIRO_DEVICE=adb` + `HIRO_ADB` |
+
+判断依据：adb 序列号是 `emulator-N` 或本机地址（`127.0.0.1:端口`，模拟器都这样连），或系统属性里有 `ro.kernel.qemu=1`、
+MuMu / BlueStacks 等模拟器自有属性、模拟器的硬件名或品牌名、`ro.build.hv.platform`（虚拟化平台），或 CPU 是 x86（`ro.product.cpu.abi`）。
+MuMu 12 会把品牌型号装成华为等真机（2026-12-09 实测 HUAWEI DCO-AL00），靠的是后两条。
+经本机端口转发连接的真机、x86 的安卓设备（x86 Chromebook 的 ARC、Intel 平板等）会被误认，这时设 `HIRO_SCRCPY_EMULATOR_OK=1`。
+`HIRO_SCRCPY_DISPLAY=main`（主屏模式，不建虚拟屏、不挪游戏）不受这条限制，但在模拟器上没有实测过。
+`hiro doctor`（设置页「检测连接」）在这种情况下也直接给出上面的提示。
+
 ## 桌面实时预览与接管
 
 以 `HIRO_DEVICE=scrcpy` 启动桌面客户端后，「运行状态」及对话侧栏直接显示同一 scrcpy 会话的视频，
@@ -83,3 +103,4 @@ python -m hiro.devices.scrcpy --probe --wait 10 --out cache/scrcpy-probe.png
 | `HIRO_SCRCPY_FPS` | `30` | 最大帧率 |
 | `HIRO_SCRCPY_WAKE` | `1` | `1` = 连接前唤醒并保持亮屏，`0` = 关闭 |
 | `HIRO_SCRCPY_START_APP` | `1` | `1` = 虚拟屏自动拉起游戏，`0` = 不自动启动 |
+| `HIRO_SCRCPY_EMULATOR_OK` | 不设 | `1` = 认成模拟器也照样开虚拟屏（只给经本机端口转发连接的真机用，见上文「模拟器不要用 scrcpy」） |

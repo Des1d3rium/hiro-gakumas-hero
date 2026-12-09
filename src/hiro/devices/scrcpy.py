@@ -11,6 +11,7 @@
     HIRO_SCRCPY_FPS         最大帧率（缺省 30）
     HIRO_SCRCPY_START_APP   虚拟屏连接后自动启动游戏（缺省 1；设 0 关闭）
     HIRO_SCRCPY_WAKE        连接前唤醒设备并保持亮屏（缺省 1；设 0 关闭）
+    HIRO_SCRCPY_EMULATOR_OK 认成模拟器也照样开虚拟屏（缺省不开；N294，见 emulator_reason）
 
 工作方式：
 - 通过 `adb push` 把官方 scrcpy-server 推到 `/data/local/tmp/scrcpy-server.jar`，用 `app_process` 启动；
@@ -82,6 +83,74 @@ def parse_online_devices(text: str) -> list[str]:
         if len(parts) >= 2 and parts[1] == "device":
             out.append(parts[0])
     return out
+
+
+# N294（12-09 Windows MuMu 12 实例 2，A/B 实测）：scrcpy 虚拟屏在 MuMu 上整屏白图，扫描全失败；虚拟屏模式开头会
+# force-stop 游戏再拉到虚拟屏，结束又 force-stop，主屏只剩安卓桌面。模拟器一律不开虚拟屏，提示改用 HIRO_DEVICE=mumu / adb。
+EMULATOR_OK_ENV = "HIRO_SCRCPY_EMULATOR_OK"
+# 模拟器的 adb 都在本机端口（MuMu 16384+32·N / 7555、雷电、夜神…）
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+# 模拟器自有属性前缀：MuMu / BlueStacks / 雷电 / 夜神 / 逍遥
+_EMU_PROP_PREFIXES = ("nemud.", "ro.mumu", "mumu.", "bst.", "ro.ld.", "ro.nox", "ro.memu")
+_EMU_HARDWARE = ("goldfish", "ranchu", "vbox86", "nox", "ttvm_x86", "android_x86")
+_EMU_WORDS = ("mumu", "netease", "bluestacks", "ldplayer", "leidian", "genymotion", "sdk_gphone", "nox", "memu")
+_EMU_PROP_KEYS = ("ro.product.brand", "ro.product.manufacturer", "ro.product.model", "ro.product.name",
+                  "ro.product.device", "ro.build.product", "ro.build.flavor")  # fmt: skip
+_GETPROP_LINE = re.compile(r"^\[([^\]]+)\]:\s*\[(.*)\]\s*$")
+
+
+def parse_getprop(text: str) -> dict[str, str]:
+    """`adb shell getprop` 的「[key]: [value]」输出 → dict。"""
+    return {m.group(1): m.group(2) for line in text.splitlines() if (m := _GETPROP_LINE.match(line.strip()))}
+
+
+def emulator_reason(serial: str, props: dict[str, str] | None = None) -> str | None:
+    """像安卓模拟器就返回依据（给人看的一句），真机返回 None。先看 adb 序列号（emulator-N / 本机地址:端口），
+    再看系统属性（qemu 标记、模拟器自有属性前缀、硬件名、品牌 / 型号里的模拟器名字）。"""
+    s = (serial or "").strip().lower()
+    if re.fullmatch(r"emulator-\d+", s):
+        return f"adb 序列号 {serial}"
+    if ":" in s and s.rsplit(":", 1)[0] in _LOCAL_HOSTS:
+        return f"adb 地址是本机 {serial}"
+    props = props or {}
+    for key in ("ro.kernel.qemu", "ro.boot.qemu"):
+        if props.get(key, "").strip() == "1":
+            return f"{key}=1"
+    if key := next((k for k in props if k.lower().startswith(_EMU_PROP_PREFIXES)), None):
+        return f"系统属性 {key}"
+    # MuMu 12（12-09 实机 getprop）把自己装成华为 DCO-AL00，没有 qemu / mumu 字样；露馅的是虚拟化平台和 x86 CPU（带 ARM 转译）
+    if hv := props.get("ro.build.hv.platform", "").strip():
+        return f"ro.build.hv.platform={hv}"
+    if (abi := props.get("ro.product.cpu.abi", "").strip().lower()).startswith("x86"):
+        return f"ro.product.cpu.abi={abi}（x86 安卓基本都是模拟器）"
+    if (hw := props.get("ro.hardware", "").strip().lower()) in _EMU_HARDWARE:
+        return f"ro.hardware={hw}"
+    for key in _EMU_PROP_KEYS:
+        v = props.get(key, "").lower()
+        if any(re.search(rf"(?<![a-z]){w}(?![a-z])", v) for w in _EMU_WORDS):
+            return f"{key}={props[key]}"
+    return None
+
+
+_EMU_SEEN: dict[tuple[str, str], str | None] = {}  # (adb, 序列号) → 读属性后的判定
+
+
+def emulator_ok(env=None) -> bool:
+    """设了 HIRO_SCRCPY_EMULATOR_OK=1：认成模拟器也照样开虚拟屏。"""
+    on = ("1", "true", "yes", "on")
+    return any((src.get(EMULATOR_OK_ENV) or "").strip().lower() in on for src in (os.environ, env or {}))
+
+
+class EmulatorUnsupported(DeviceUnavailable):
+    """认成安卓模拟器：scrcpy 虚拟屏不开（N294）。"""
+
+
+def emulator_message(why: str) -> str:
+    return (
+        f"这台像是安卓模拟器（{why}）：scrcpy 虚拟屏在模拟器上是白屏（MuMu 实测），还会把游戏关掉挪走，所以不开。"
+        "MuMu 请改用 HIRO_DEVICE=mumu，雷电用 HIRO_DEVICE=leidian，其它模拟器用 HIRO_DEVICE=adb；"
+        f"确定是真机（比如经本机端口转发连的手机）可设 {EMULATOR_OK_ENV}=1"
+    )
 
 
 def default_server_path() -> Path:
@@ -287,6 +356,30 @@ class ScrcpyDevice:
                 f"HIRO_SCRCPY_DISPLAY 不认识：{self.display_mode!r}（可选 virtual / main / 数字 ID）"
             )
 
+    def check_emulator(self, serial: str | None = None, env=None) -> None:
+        """虚拟屏模式下认成模拟器就抛 EmulatorUnsupported（N294），在推 server、唤醒、force-stop 游戏之前调用，什么都不动。
+        serial 缺省用 self.serial；读系统属性失败当真机（不拦）。主屏 / 指定显示 ID 模式不拦（不挪游戏）。
+        同一进程里同一台设备只读一次属性（_EMU_SEEN），会话复用时不每次多跑 adb。"""
+        serial = (serial if serial is not None else self.serial).strip()
+        if not self.virtual or not serial or emulator_ok(env):
+            return
+        why = emulator_reason(serial)
+        if why is None:
+            key = (self.adb, serial)
+            if key in _EMU_SEEN:
+                why = _EMU_SEEN[key]
+            else:
+                props: dict[str, str] | None = None
+                with contextlib.suppress(DeviceError, OSError):
+                    code, out, _ = self._run([self.adb, "-s", serial, "shell", "getprop"], 5.0)
+                    if code == 0:
+                        props = parse_getprop((out or b"").decode("utf-8", "replace"))
+                why = emulator_reason(serial, props)
+                if props:  # 读到了才记；读失败下次再试
+                    _EMU_SEEN[key] = why
+        if why is not None:
+            raise EmulatorUnsupported(emulator_message(why))
+
     def _server_args(self, scid: str) -> list[str]:
         args = [
             f"CLASSPATH={REMOTE_SERVER}",
@@ -375,8 +468,9 @@ class ScrcpyDevice:
 
     def _connect_stream(self, *, start_app: bool) -> None:
         self.validate_stream_config()
-        server_path = resolve_server_path(self._server_path_arg)
         self._select_device()
+        self.check_emulator()  # N294：模拟器不开虚拟屏；在唤醒 / 推 server / force-stop 游戏之前
+        server_path = resolve_server_path(self._server_path_arg)
         scid = f"{secrets.randbits(31):08x}"
         server_args = self._server_args(scid)
         av = _import_av()

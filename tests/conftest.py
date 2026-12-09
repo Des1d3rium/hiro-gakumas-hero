@@ -367,6 +367,8 @@ def _sim_test_defaults(request, monkeypatch):
     monkeypatch.setenv("HIRO_PRODUCE_LLM", "off")
     # 开局前核账号（N218）缺省开：会在对局命令外面多包一层 hiro.account_guard。测命令形状的用例统一关，要测的用例自己 delenv / setenv
     monkeypatch.setenv("HIRO_ACCOUNT_CHECK", "0")
+    # scrcpy 认模拟器（N294）会多跑 adb devices / getprop：别的用例统一放行，免得碰开发机上真连着的设备；要测的用例自己 delenv
+    monkeypatch.setenv("HIRO_SCRCPY_EMULATOR_OK", "1")
     try:
         from hiro.brain import deciders, drinks
         from hiro.sim import interval as iv

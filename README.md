@@ -134,6 +134,7 @@
 > **MuMu 用户先设环境变量**：桌面程序在 Windows 上缺省连 DMM 版，界面里还不能选 MuMu（设备选择在做，见 #414）。
 > 在 PowerShell 里执行 `[Environment]::SetEnvironmentVariable('HIRO_DEVICE', 'mumu', 'User')`；MuMu 多开时再设
 > `HIRO_EMULATOR_INSTANCE`（MuMu 多开器里的实例编号，缺省 `0`），然后完全退出初星助手再打开。MuMu 自带的 adb 和实例端口程序会自己找。
+> MuMu 不要用 `HIRO_DEVICE=scrcpy`：scrcpy 虚拟屏在 MuMu 上是白屏，还会把游戏关掉（程序认出模拟器会直接拒绝，见 [docs/android-scrcpy.md](docs/android-scrcpy.md)）。
 
 > 安卓设备 / 其他模拟器（ADB）代码和离线测试已有，但尚未实机打过整局，详情见 [AGENTS.md](AGENTS.md)。
 
