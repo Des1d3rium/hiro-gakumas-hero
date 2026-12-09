@@ -24,6 +24,17 @@ def is_download(texts: Iterable[str]) -> bool:
     return any(w in t.replace(" ", "") for t in texts for w in DOWNLOAD_WORDS)
 
 
+def _now_loading(t: str) -> bool:
+    return "NOWLOADING" in t.upper().replace(" ", "").replace(".", "").replace("…", "")
+
+
+def is_loading(texts: Iterable[str]) -> bool:
+    """下载页（データダウンロード中）或普通读取页（右下 NOW LOADING，没有百分比）。N293（12-09 Mac 5d09）：扫完偶像卡点首页后
+    游戏在读取，编成菜单只等约 6 秒就报「游戏不在首页」；OCR 常读成「NoW LOAdING..」，比较前去空格、点、统一大写。"""
+    texts = list(texts)
+    return is_download(texts) or any(_now_loading(t) for t in texts)
+
+
 def percent(texts: Iterable[str]) -> float | None:
     """下载页上的「12.53%」；不是下载页 / 读不到返回 None。"""
     texts = [t.replace(" ", "") for t in texts]
@@ -70,22 +81,25 @@ def wait_out(shoot: Callable[[], object], read: Callable[[object], list[str]], s
         img = shoot()
     if texts is None:
         texts = read(img)
-    if not is_download(texts) or budget.spent:
+    if not is_loading(texts) or budget.spent:
         return img, texts
-    if budget.best is None:
-        budget.see(percent(texts))
-        budget.stall = 0
-    logger.info("游戏在下载资源（%s%%），等它下完", budget.best if budget.best is not None else "?")
+    if (p0 := percent(texts)) is not None and (budget.best is None or p0 > budget.best):
+        budget.best = p0  # 起点：只记新高，不动「连续没进展」计数（#518 review：原来每次进来都清零，读取页没有百分比、额度等于不共用）
+    logger.info("游戏在%s，等它完", f"下载资源（{budget.best}%）" if is_download(texts) else "读取（NOW LOADING）")
     while not budget.spent:
         sleep(POLL_S)
         budget.polls += 1
         img = shoot()
         texts = read(img)
-        if not is_download(texts):
-            logger.info("资源下载完了，接着走")
+        if not is_loading(texts):
+            logger.info("下载 / 读取完了，接着走")
+            budget.stall = 0  # 这一段真读完了，算进展：下一段读取页重新计「连续没进展」（总上限 MAX_POLLS 照旧）
             return img, texts
         budget.see(percent(texts))
-    logger.warning("资源下载等不动了（最高 %s%%，等了 %d 次），不再等", budget.best, budget.polls)
+    if budget.best is not None:
+        logger.warning("资源下载等不动了（最高 %s%%，等了 %d 次），不再等", budget.best, budget.polls)
+    else:
+        logger.warning("读取页（NOW LOADING）等了 %d 次还没过去，不再等", budget.polls)
     return img, texts
 
 
