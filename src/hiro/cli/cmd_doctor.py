@@ -74,6 +74,7 @@ def _scrcpy_probe() -> tuple[int, int, bool]:
             client.close()
 
     device._select_device()
+    device.check_emulator()  # N294：模拟器上虚拟屏白屏，诊断时就说清楚，别等开任务才失败
     png = device._adb("exec-out", "screencap", "-p")
     img = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
     if img is None:
@@ -122,6 +123,16 @@ def _platform(probe: bool) -> dict:
             d.close()
     except Exception as e:  # noqa: BLE001 连不上的原因都转成白话
         if dev == "scrcpy":
+            from hiro.devices.scrcpy import EmulatorUnsupported
+
+            if isinstance(e, EmulatorUnsupported):  # N294
+                return _item(
+                    "platform",
+                    "游戏平台",
+                    False,
+                    f"{label}{suffix}：连的是安卓模拟器，scrcpy 虚拟屏在模拟器上是白屏，不能用",
+                    "MuMu 请把 HIRO_DEVICE 改成 mumu（雷电改成 leidian，其它模拟器改成 adb），然后完全退出初星助手再打开",
+                )
             return _item(
                 "platform",
                 "游戏平台",

@@ -161,6 +161,7 @@ def test_scrcpy_probe_without_session_only_reads_adb_screenshot(monkeypatch):
     replies = {
         ("devices",): b"List of devices attached\nUSB\tdevice\n",
         ("-s", "USB", "get-state"): b"device\n",
+        ("-s", "USB", "shell", "getprop"): b"[ro.product.brand]: [vivo]\n",  # N294 查是不是模拟器
         ("-s", "USB", "exec-out", "screencap", "-p"): png.tobytes(),
     }
 
