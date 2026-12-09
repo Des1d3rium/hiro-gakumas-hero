@@ -411,8 +411,11 @@ class _RentalDevice:
     def click(self, x, y):
         self.rt.device.tap(x, y)
 
-    def swipe(self, x1, y1, x2, y2, duration=None):
-        self.rt.device.swipe(x1, y1, x2, y2, duration=0.3 if duration is None else duration)
+    def swipe(self, x1, y1, x2, y2, duration=None, hold=None):
+        # hold：formation_writer 的支援卡列表滑动要终点停一下再松手（N291 重开，#527）；不收这个参数开局自动编成会 TypeError
+        self.rt.device.swipe(
+            x1, y1, x2, y2, duration=0.3 if duration is None else duration, hold=0.0 if hold is None else hold
+        )
 
 
 def _next_enabled(f, name: str):

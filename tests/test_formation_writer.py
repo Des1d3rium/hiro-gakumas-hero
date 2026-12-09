@@ -95,7 +95,7 @@ class FakeGame:
             if hit and self.select_works:
                 self.selected = hit
 
-    def swipe(self, x1, y1, x2, y2, dur=None):
+    def swipe(self, x1, y1, x2, y2, dur=None, hold=None):
         if y1 > y2:
             self.screen = min(self.screen + 1, len(self.pages[self.page]) - 1)
         else:
@@ -1100,3 +1100,80 @@ def test_support_detail_page_recognized_on_real_frame():
     dev = fw.Device(shoot=lambda: img, click=lambda *a: None, swipe=lambda *a: None,
                     ocr=lambda im: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(im)], sleep=lambda s: None)  # fmt: skip
     assert fw.support_detail_open(dev, img)
+
+
+# ---------------------------------------------------------------- N291 重开：列表滑动太慢被当成长按
+
+
+def test_support_list_swipes_fast_with_hold(monkeypatch):
+    """N291 重开（12-09 第 62 张；066c17a 实机：DMM 上名义 1.0 s 的滑动实际 2–3 s，起步太慢被当成长按、打开详情页；
+    0.3 s + 终点停 0.3 s 正常滚、不开详情页）。写编成在支援卡列表里的滑动（回顶 + 往下找）一律 0.3 s + hold。"""
+    g = FakeGame(["a", "b", "x", "y", "e"], [[["c", "d"], ["f", "g"]]])
+    calls = []
+    real = g.swipe
+
+    def swipe(x1, y1, x2, y2, dur=None, hold=None):
+        calls.append((dur, hold))
+        real(x1, y1, x2, y2, dur)
+
+    g.swipe = swipe
+    g.view, g.open_slot = "list", 0  # 列表已经从第 1 格打开（pick_support 的前提）
+    dev = g.device()
+    fw.pick_support(dev, "g", read_list=g.read_list)
+    assert calls and all(c == (fw.LIST_SWIPE_DURATION, fw.LIST_SWIPE_HOLD) for c in calls)
+    assert fw.LIST_SWIPE_DURATION <= 0.3 and fw.LIST_SWIPE_HOLD > 0
+
+
+def test_tool_device_passes_hold_through():
+    """写编成的设备包装把 hold 传给真设备（原来只传 duration，hold 丢了）。"""
+    from types import SimpleNamespace
+
+    from hiro.produce import formation_menu as fm
+
+    got = []
+    d = SimpleNamespace(screenshot=lambda: None, tap=lambda x, y: None, swipe=lambda *a, **k: got.append(k))
+    dev = fm.tool_device(d)
+    dev.swipe(1, 2, 3, 4, 0.3, 0.3)
+    dev.swipe(1, 2, 3, 4)
+    assert got[0] == {"duration": 0.3, "hold": 0.3} and got[1] == {"duration": 0.3, "hold": 0.0}
+
+
+def test_list_to_top_keeps_swiping_until_the_list_stops():
+    """N291 重开：滑动改成 0.3 s + hold 后没有惯性，一下只滚约 1.8 行（066c17a 实机：滚动 ≈ 拖动 × 0.89），
+    原来固定往回滑 6 下（约 11 行）回不到一页 20 来行的列表顶。现在一直往回滑到列表不动为止（有上限）。"""
+    state = {"screen": 15}
+    controls = {"cancel": (130, 1180), "decide": (590, 1180), "next": (680, 700)}
+
+    def read_list(img):
+        return {"cards": [{"support_card_id": f"s{state['screen']}"}], "controls": controls, "pages": 1, "page": 1}
+
+    def swipe(x1, y1, x2, y2, dur=None, hold=None):
+        if y1 < y2:  # 往回滑
+            state["screen"] = max(0, state["screen"] - 1)
+
+    dev = fw.Device(shoot=lambda: state["screen"], click=lambda *a: None, swipe=swipe, sleep=lambda s: None)
+    r = fw._list_to_top(dev, read_list)
+    assert state["screen"] == 0 and r["cards"][0]["support_card_id"] == "s0"
+
+
+def test_opening_rental_device_passes_hold_to_runtime_device():
+    """开局第 2 步自动编成（HIRO_FORMATION_AUTOFIX=1）用 opening._RentalDevice 包一层：支援卡列表滑动带 hold（#527），
+    原来它的 swipe 只收 duration，fix_support → pick_support 一滑就 TypeError。"""
+    from types import SimpleNamespace
+
+    from hiro.produce import formation_writer as fw
+    from hiro.runtime.opening import _RentalDevice
+
+    calls = []
+    rt = SimpleNamespace(
+        device=SimpleNamespace(swipe=lambda *a, **k: calls.append((a, k))),
+        screen=SimpleNamespace(shot=lambda: SimpleNamespace(img=None)),
+    )
+    dev = _RentalDevice(rt)
+    wd = fw.Device(shoot=dev.screenshot, click=dev.click, swipe=dev.swipe, sleep=lambda _: None)
+    wd.swipe(*fw.LIST_SWIPE, fw.LIST_SWIPE_DURATION, fw.LIST_SWIPE_HOLD)
+    wd.swipe(1, 2, 3, 4)
+    assert calls == [
+        (fw.LIST_SWIPE, {"duration": fw.LIST_SWIPE_DURATION, "hold": fw.LIST_SWIPE_HOLD}),
+        ((1, 2, 3, 4), {"duration": 0.3, "hold": 0.0}),
+    ]
