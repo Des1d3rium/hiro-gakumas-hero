@@ -1177,3 +1177,21 @@ def test_opening_rental_device_passes_hold_to_runtime_device():
         (fw.LIST_SWIPE, {"duration": fw.LIST_SWIPE_DURATION, "hold": fw.LIST_SWIPE_HOLD}),
         ((1, 2, 3, 4), {"duration": 0.3, "hold": 0.0}),
     ]
+
+
+def test_numbers_do_not_turn_hif_into_a_one():
+    """N301（12-09 Windows 第 62 张，066c17a 定位）：OCR 纠错把「H.I.F」的 I（前面是「.」）纠成 1 →「H.1.F」→ 每个 H.I.F
+    多算一个 '1'。H.I.F 专用能力的回忆，读没读到角标就差一个数字（库存 7 个、写编成读到 6 个，真实 5 个）。
+    「.」只在前面是数字时才算数字旁边；后面跟「.」也要再往后是数字。真正的数字旁错字照纠。"""
+    assert fw._numbers("H.I.F専用重複発動不可") == []
+    # OCR 直接把 I 读成 1 / l / 全角点（#530 CodeRabbit）：一样不出数字，前面紧挨的真实数字照留
+    assert fw._numbers("H.1.F専用重複発動不可") == []
+    assert fw._numbers("H.l.F専用") == []
+    assert fw._numbers("H．I．F専用") == []
+    assert fw._numbers("スキルカード使用数追加+1H.1.F専用") == ["1"]
+    assert fw._numbers("試験ごとに、以降2回まで、スキルカード使用数追加+1H.I.F専用") == ["2", "1"]
+    assert fw._numbers("H.l.F専用") == [] and fw._numbers("H.|.F") == []
+    assert fw._numbers("ボーナス+2.I%") == ["2.1"]
+    assert fw._numbers("上昇+2O") == ["20"]
+    assert fw._numbers("ボーナス+I.4%") == ["1.4"]
+    assert fw._numbers("+I0") == ["10"]

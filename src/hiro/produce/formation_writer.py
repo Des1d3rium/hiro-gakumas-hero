@@ -362,10 +362,19 @@ def _core_exact(got, want) -> bool:
 _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "〇": "0", "I": "1", "l": "1", "|": "1"})
 
 
+# 「H.I.F」及 OCR 读成「H.1.F」「H.l.F」、全角点等（N301 / #530 CodeRabbit）
+_HIF = re.compile(r"H\s*[.．・]\s*[I1l|ｌＩ１]\s*[.．・]\s*F")
+
+
 def _numbers(text: str) -> list[str]:
     """能力文字里的数字（同一张卡的几份回忆，能力文字常常只差几个数字：「+20」「40%」「2.1%」）。
     先把 OCR 常见的读错纠回来（「+2O」→「+20」），只纠数字旁边的，不动别的字。"""
-    fixed = re.sub(r"(?<=[\d+.])[OoI〇l|]|[OoI〇l|](?=[\d%.])", lambda m: m.group().translate(_DIGIT_FIX), text)
+    text = _HIF.sub("HIF", text)  # 先把 H.I.F 收成一个词：OCR 直接读成「H.1.F」时也不多出一个 '1'
+    # 「.」只在前面是数字时算数字旁边（「2.I」→「2.1」），后面跟「.」也要再往后是数字（「I.4」→「1.4」）：
+    # N301（12-09）原来「H.I.F」的 I 前后都是「.」，被纠成「H.1.F」、每个 H.I.F 多算一个 '1'
+    fixed = re.sub(
+        r"(?:(?<=[\d+])|(?<=\d\.))[OoI〇l|]|[OoI〇l|](?=\d|%|\.\d)", lambda m: m.group().translate(_DIGIT_FIX), text
+    )
     return re.findall(r"\d+(?:\.\d+)?", fixed)
 
 
