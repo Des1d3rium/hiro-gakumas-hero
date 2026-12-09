@@ -70,3 +70,34 @@ def test_now_loading_forever_gives_up(monkeypatch):
     with pytest.raises(fm.FormationWriteError, match="首页"):
         fm.Menu(dev).open()
     assert dev.sleeps.count(dw.POLL_S) == 4
+
+
+def test_stall_not_reset_by_reentering_on_loading(monkeypatch):
+    """#518 review：读取页没有百分比时，同一份额度里重进 wait_out 不清零「连续没进展」——卡住的读取页总共只等 STALL_POLLS 次。"""
+    monkeypatch.setattr(dw, "STALL_POLLS", 5)
+    b = dw.Budget()
+    texts = [t for t, _ in LOADING]
+    sleeps = []
+    for _ in range(3):  # 调用方重试 3 次，每次都还是读取页
+        dw.wait_out(lambda: 0, lambda img: texts, sleeps.append, budget=b)
+    assert b.spent and len(sleeps) == 5
+
+
+def test_finished_loading_resets_stall_for_next_one(monkeypatch):
+    """一段读取真读完了算进展：下一段读取页重新计。"""
+    monkeypatch.setattr(dw, "STALL_POLLS", 5)
+    b = dw.Budget()
+    seq = iter([["NOW LOADING"]] * 3 + [["ホーム"]] + [["NOW LOADING"]] * 3 + [["ホーム"]])
+    dw.wait_out(lambda: 0, lambda img: next(seq), lambda s: None, budget=b)
+    assert b.stall == 0 and not b.spent
+    dw.wait_out(lambda: 0, lambda img: next(seq), lambda s: None, budget=b)
+    assert b.stall == 0 and not b.spent
+
+
+def test_wait_marks_waits_through_now_loading():
+    """扫偶像卡等详情页：读取页的帧不占 tries。"""
+    shots = iter([0] * 6 + [1])
+    screens = {0: ["NoW LOAdING.."], 1: ["一覧"]}
+    ok = dw.wait_marks(lambda: next(shots), lambda img: [(t, (0, 0, 1, 1)) for t in screens[img]], ("一覧",),
+                       sleep=lambda s: None, tries=2)  # fmt: skip
+    assert ok

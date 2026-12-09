@@ -83,9 +83,8 @@ def wait_out(shoot: Callable[[], object], read: Callable[[object], list[str]], s
         texts = read(img)
     if not is_loading(texts) or budget.spent:
         return img, texts
-    if budget.best is None:
-        budget.see(percent(texts))
-        budget.stall = 0
+    if (p0 := percent(texts)) is not None and (budget.best is None or p0 > budget.best):
+        budget.best = p0  # 起点：只记新高，不动「连续没进展」计数（#518 review：原来每次进来都清零，读取页没有百分比、额度等于不共用）
     logger.info("游戏在%s，等它完", f"下载资源（{budget.best}%）" if is_download(texts) else "读取（NOW LOADING）")
     while not budget.spent:
         sleep(POLL_S)
@@ -94,9 +93,13 @@ def wait_out(shoot: Callable[[], object], read: Callable[[object], list[str]], s
         texts = read(img)
         if not is_loading(texts):
             logger.info("下载 / 读取完了，接着走")
+            budget.stall = 0  # 这一段真读完了，算进展：下一段读取页重新计「连续没进展」（总上限 MAX_POLLS 照旧）
             return img, texts
         budget.see(percent(texts))
-    logger.warning("资源下载等不动了（最高 %s%%，等了 %d 次），不再等", budget.best, budget.polls)
+    if budget.best is not None:
+        logger.warning("资源下载等不动了（最高 %s%%，等了 %d 次），不再等", budget.best, budget.polls)
+    else:
+        logger.warning("读取页（NOW LOADING）等了 %d 次还没过去，不再等", budget.polls)
     return img, texts
 
 
