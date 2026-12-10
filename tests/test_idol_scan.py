@@ -98,6 +98,29 @@ def test_attach_ids_matches_heart_variants(monkeypatch):
     assert got[0]["idol_card_id"] == "i_card-fktn-2-000"
 
 
+def test_attach_ids_matches_hime_variant(monkeypatch):
+    """12-10 Windows 一键全收集：角色名「姫崎莉波」OCR 读成中文字形「姬崎莉波」，没对上编号（入库又和上次带编号的那条并存）。"""
+
+    class Cat:
+        def rows_merged(self, table):
+            if table == "Character":
+                return [{"id": "hrnm", "lastName": "姫崎", "firstName": "莉波"}]
+            return [
+                {
+                    "id": "i_card-hrnm-2-000",
+                    "name": "『私らしさ』のはじまり",
+                    "characterId": "hrnm",
+                    "rarity": "IdolCardRarity_Sr",
+                }
+            ]
+
+    monkeypatch.setattr("hiro.state.context.catalog", lambda: Cat())
+    got = m.attach_ids({"idols": [{"title": "『私らしさ』のはじまり", "character": "姬崎莉波", "rarity": None}]})[
+        "idols"
+    ]
+    assert got[0]["idol_card_id"] == "i_card-hrnm-2-000" and got[0]["rarity"] == "SR"
+
+
 def test_attach_ids_fills_rarity_from_master(monkeypatch):
     """稀有度 OCR 常读不到（R 卡的「学園生活」几乎全空）：对上 id 后按主数据补；读到了的不改。"""
     monkeypatch.setattr("hiro.state.context.catalog", lambda: _IdolCat())
