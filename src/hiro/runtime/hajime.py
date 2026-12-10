@@ -25,6 +25,7 @@ import os
 import time
 from pathlib import Path
 
+from hiro import outcome
 from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.runtime import opening
 
@@ -518,14 +519,12 @@ def run(args) -> int:
         try:
             targets = farm.check_targets()  # 转写目标解析不出就开局前停下，不让相談删卡删掉它（审查 #198 第 2 条）
         except ResumeBlocked as e:
-            logger.error("%s", e)
-            print(str(e))
-            return 3
+            return outcome.stop_for(e)
         logger.info("刷回忆：转写目标 %s", "、".join(sorted(targets)))
     support_set = sup_arg if sup_arg is not None else formation_env.SUPPORT_SET
     memory_set = mem_arg if mem_arg is not None else formation_env.MEMORY_SET
     if args.command == "new" and (support_set is None or memory_set is None):
-        logger.error("new 开局要编成号：--support-set / --memory-set，或开局编成方案")
+        outcome.stop("new 开局要编成号：--support-set / --memory-set，或开局编成方案", kind="usage")
         return 2
     from hiro.runtime.segments import resume_difficulty, trace_name
 
@@ -590,14 +589,8 @@ def run(args) -> int:
         play.segment_with_date_changes(rt, session, new=start_new if args.command == "new" else None, resume=resume,
                                        play_until=play_until)  # fmt: skip
         return 0
-    except ResumeBlocked as e:
-        logger.error("%s", e)
-        print(str(e))
-        return 3
-    except DeviceError as e:
-        logger.error("设备出错，停机：%s: %s", type(e).__name__, e)
-        print(f"设备出错，停机：{e}")
-        return 3
+    except (ResumeBlocked, DeviceError) as e:  # 停机交给人（设备没了 / 连续空帧也是），不带着 traceback 整个崩掉
+        return outcome.stop_for(e)
     finally:
         active.use(None)
         device.close()
@@ -631,4 +624,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

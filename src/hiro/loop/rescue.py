@@ -29,7 +29,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from hiro import imgio
+from hiro import imgio, outcome
 from hiro.brain.llm import NO_JSON
 from hiro.vision.textnorm import contains, contains_any
 
@@ -369,6 +369,7 @@ class Rescuer:
         a = rec["action"]
         if a["action"] == "stop":
             self.gave_up = _thumb(img)
+        outcome.degraded("画面识别", f"认不出 {rec.get('page') or '这个画面'}", fallback="LLM 兜底")
         logger.warning("LLM 兜底（同屏第 %d 次）：%s → %s%s（%s）%s", rec["attempts"], rec.get("page"), a.get("action"),
                        f"「{a.get('text')}」" if a.get("text") else "", rec.get("blocked") or rec.get("reason"),
                        f"；{rec['skipped']}" if rec.get("skipped") else "")  # fmt: skip
@@ -384,7 +385,7 @@ class Rescuer:
                     json.dumps(rec, ensure_ascii=False, indent=1, default=str), encoding="utf-8"
                 )
             except Exception:
-                logger.warning("LLM 兜底留档失败", exc_info=True)
+                logger.warning("LLM 兜底留档失败", exc_info=True)  # 不算降级
         self.log.append(rec)
         return rec
 

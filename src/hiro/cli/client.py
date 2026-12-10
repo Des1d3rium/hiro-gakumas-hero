@@ -85,6 +85,7 @@ def _wait_alive(home) -> dict:
 def _start_process(home) -> None:
     src = str(Path(__file__).resolve().parents[2])
     env = os.environ.copy()
+    env.pop("HIRO_OUTCOME", None)  # 服务活得比拉起它的任务长：不带那个任务的结果文件（审查 #11）
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     log = open(home / "service.log", "ab")  # noqa: SIM115 交给子进程
     kw: dict = (

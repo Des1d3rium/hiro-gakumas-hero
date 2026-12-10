@@ -153,9 +153,11 @@ class RemoteUINet:
                 from gkbench.algos.base import Decision  # type: ignore[import-not-found]
 
                 return Decision(tuple(result["action"]), result["meta"])
+            from hiro import outcome
             from hiro.bench_bridge.advisor import load_algo
 
             logger.info("常驻 UINet 已不可用，回退到当前任务加载")
+            outcome.degraded("常驻 UINet", "已不可用", fallback="当前任务加载")
             self.local = load_algo()
         return self.local.decide(ctx)
 

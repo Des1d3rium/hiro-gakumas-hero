@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import replace
 from functools import cache, lru_cache  # noqa: F401
 
+from hiro import outcome
 from hiro.brain.llm import LLMAdapter, load_prompt, prompt_version
 from hiro.brain.state import IdolProfile
 from hiro.contracts import Action, ActionKind, Candidate, Decision, GameState, llm_trace_from_call
@@ -3661,7 +3662,7 @@ class ProduceDeciders:
                                      drink_capacity=ps.drink_capacity, wappen_left=None if "wappen_left" in unknown else ps.wappen_left,
                                      extra_drinks=ledger["drinks"], extra_cards=ledger["cards"], upgraded=ledger["upgraded"])  # fmt: skip
             except Exception as e:  # 模拟器不支持本场牌组等：走兜底
-                logger.warning("轮间模拟失败，走兜底规则：%s", e)
+                outcome.degraded("轮间模拟", f"{type(e).__name__}: {e}", fallback="兜底规则")
                 res = None
             if res is None:
                 self._interval_plan = None

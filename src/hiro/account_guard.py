@@ -64,7 +64,9 @@ def _exec(argv: list[str]) -> int:
 
 
 def _stop(why: str, code: int) -> int:
-    print(f"停下：{why}", file=sys.stderr, flush=True)
+    from hiro import outcome
+
+    outcome.stop(why)
     return code
 
 
@@ -77,15 +79,16 @@ def _try_read() -> dict:
     except ResumeBlocked:
         raise
     except Exception as e:  # noqa: BLE001  读不出来不拦开局
-        logger.warning("开局前没读出游戏账号（%s），照常开局", e)
+        logger.warning("开局前没读出游戏账号（%s），照常开局", e)  # 不算降级：返回空，main 里记「账号核对没做成」
         return {}
 
 
 def main(argv: list[str] | None = None) -> int:
+    from hiro import outcome
+
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args or not args[args.index("--") + 1 :]:
-        print("用法：python -m hiro.account_guard -- <开局命令…>", file=sys.stderr)
-        return 2
+        return _stop("用法：python -m hiro.account_guard -- <开局命令…>", 2)
     inner = args[args.index("--") + 1 :]
     keep_going = "--continue" in args[: args.index("--")]
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
@@ -124,9 +127,15 @@ def main(argv: list[str] | None = None) -> int:
                     again or "没读出",
                     before,
                 )
+                outcome.degraded(
+                    "开局前账号核对",
+                    f"两次读到的プロデューサーID 不一致（{pid} / {again or '没读出'}）",
+                    fallback="照常开局",
+                )
                 return _exec(inner)
     if not pid:
         logger.warning("开局前没读出プロデューサーID，照常开局（信息库账号 %s）", before or "未识别")
+        outcome.degraded("开局前账号核对", "没读出プロデューサーID", fallback="照常开局")
         return _exec(inner)
     import time
 
@@ -147,4 +156,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from hiro import outcome
+
+    raise SystemExit(outcome.main(main))

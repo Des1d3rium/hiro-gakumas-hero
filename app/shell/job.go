@@ -217,11 +217,13 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 			} else {
 				text = "「" + name + "」已完成，编成已写入游戏。可前往「开局」发起培育。"
 			}
-		case v.DoneText() != "":
-			// 日常等任务的「结果：」（每项做了什么）
-			text = "「" + name + "」已完成：" + v.DoneText() + "。"
 		default:
 			text = "「" + name + "」已完成。"
+			if v.DoneText() != "" {
+				// 日常、扫描等任务的「结果：」（每项做了什么）
+				text = "「" + name + "」已完成：" + v.DoneText() + "。"
+			}
+			// 扫描 / 一键全收集有结果行时照样给下一步（12-09 日志重构后它们都写结果行）
 			// N31（G1 第 3 轮 11-26）：第一次三项扫描都做完后对话停在「做完了」，没说下一步能做什么。
 			// 扫描类做完、后面没有排队的扫描了，补一句（notify 在 continueBatch 之前调，这时还看得到排队）
 			// N59（G1 第 5 轮 11-26）：一键全收集（collect-all）做完也要给下一步，原来只认 scan- 开头的
@@ -266,6 +268,10 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 		text = "「" + name + "」已停止。"
 	default:
 		text = "「" + name + "」" + labels.State(v.State) + "。"
+	}
+	if lines := v.DegradedLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
+		// 12-09 日志重构：没用上的功能（出牌搜索退回 uinet 等）也要在对话里看得到，原来只在日志里
+		text += fmt.Sprintf("另外有 %d 项功能没用上：%s。", len(lines), strings.Join(lines, "；"))
 	}
 	t := a.ownerThread(id)
 	if t != a.pages {

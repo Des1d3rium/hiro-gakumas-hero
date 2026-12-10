@@ -262,8 +262,16 @@ func TestJobNoticeTexts(t *testing.T) {
 		{"hajime", "stopped", ``, `[]`, "已停止", "原因"},
 		{"scan-memories", "done", ``, `[]`, "已完成", "成绩与复盘"},
 		{"scan-idols", "done", ``, `[]`, "资料扫描完成，可前往侧栏", ""},
+		// 12-09 日志重构：扫描 / 一键全收集也写「结果：」（完成事件带文字），下一步提示照样要有
+		{"scan-supports", "done", ``, `[{"seq":1,"t":1,"type":"done","text":"支援卡扫描完成：120 张"}]`, "已完成：支援卡扫描完成：120 张。资料扫描完成，可前往侧栏", ""},
+		{"collect-all", "done", ``, `[{"seq":1,"t":1,"type":"done","text":"一键全收集：完成 5 步"}]`, "已完成：一键全收集：完成 5 步。资料扫描完成，可前往侧栏", ""},
 		{"write-formation", "done", `"params":{"scenario":"hajime"}`, `[]`, "前往「开局」", ""},
 		{"hajime", "done", ``, `[]`, "成绩与复盘", ""},
+		// 12-09 日志重构：没用上的功能也写进通知（偶像之路整场退回 uinet，原来对话里一个字都没有）
+		{"tower", "done", `"degraded":[{"what":"出牌搜索","fallback":"uinet","count":3,"why":{"不知道这一层的考试设置":3},"where":["tower-6"]}]`, `[]`,
+			"另外有 1 项功能没用上：出牌搜索没用上 3 次，改用 uinet：不知道这一层的考试设置（tower-6）。", ""},
+		{"tower", "failed", `"reason":"第 11 层 3 次都没过关","degraded":[{"what":"出牌搜索","fallback":"uinet","count":1}]`, `[]`,
+			"运行出错：第 11 层 3 次都没过关。另外有 1 项功能没用上：出牌搜索没用上 1 次，改用 uinet。", ""},
 	}
 	for _, c := range cases {
 		call := liveCall("running")
@@ -870,6 +878,13 @@ func TestCollectAllRetryAlsoRedoesStepsLeftUnfinished(t *testing.T) {
 		plugin.JobEvent{Type: "log", Text: "一键全收集：完成 3 步，失败 1 步（偶像卡）"})
 	if got := resumeCollectAll(map[string]any{}, done); got["only"] != "account,idols" {
 		t.Errorf("已有汇总行：只重做失败的第 2 步：%v", got)
+	}
+	// 12-09 日志重构后汇总行走 hiro.outcome.result：日志里是「结果：一键全收集：完成 …」（有一步失败时任务按失败结束，没有完成事件）
+	now := append(append([]plugin.JobEvent{}, ev...), plugin.JobEvent{Type: "log", Text: "一键全收集：第 5/5 步 回忆"},
+		plugin.JobEvent{Type: "log", Text: "结果：一键全收集：完成 3 步，失败 1 步（偶像卡）"},
+		plugin.JobEvent{Type: "failed", Text: "偶像卡运行出错"})
+	if got := resumeCollectAll(map[string]any{}, now); got["only"] != "account,idols" {
+		t.Errorf("新格式的汇总行也要认：只重做失败的第 2 步：%v", got)
 	}
 	if got := resumeCollectAll(map[string]any{"only": "idols,memories"}, ev); got["only"] != "idols,memories" {
 		t.Errorf("原来只做几步时取交集：%v", got)

@@ -2159,7 +2159,7 @@ class HifCore:
             )  # 弹「スキップ確認」就点「選択せず次へ」（不点会回选卡页再来）
             result = self.s.verify(d.action, page_before=page, taps=[], retries=0)
             self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
-            logger.info("%s：%s → 点キャンセル 退回", page, d.reason)
+            logger.info("%s：%s → 点キャンセル 退回", page, d.reason)  # 不算降级：界面上退出这个框
             return
         execute = getattr(card_ops, executor_name, None)
         if execute is None:
@@ -2185,7 +2185,9 @@ class HifCore:
                     "tap_no_effect",
                     f"{executor_name} 连续 {len(failed)} 张做不成，点キャンセル 退回（{sorted(failed)}）",
                 )
-                logger.warning("%s 连续做不成，点キャンセル 退回", executor_name)
+                logger.warning(
+                    "%s 连续做不成，点キャンセル 退回", executor_name
+                )  # 不算降级：界面上退出这个框（随后停机）
                 return
             self._stop(page, f"{executor_name}({card_id}) 没完成（读不出 / 选中不符）", decision=d)
 

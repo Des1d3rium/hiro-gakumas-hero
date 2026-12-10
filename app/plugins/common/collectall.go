@@ -26,7 +26,8 @@ func ResumeCollectAll(params map[string]any, events []plugin.JobEvent) map[strin
 		if m := reCollectStep.FindStringSubmatch(e.Text); m != nil {
 			at, _ = strconv.Atoi(m[1])
 		}
-		if strings.HasPrefix(e.Text, "一键全收集：完成 ") {
+		// 12-09 起汇总行走 hiro.outcome.result，日志里带「结果：」前缀
+		if strings.HasPrefix(strings.TrimPrefix(e.Text, "结果："), "一键全收集：完成 ") {
 			summary = true
 		}
 		if m := reCollectFailed.FindStringSubmatch(e.Text); m != nil {

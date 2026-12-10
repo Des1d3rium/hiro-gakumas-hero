@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from hiro import outcome
 from hiro.loop import pause_flag
 from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.progress import report as report_progress
@@ -617,7 +618,7 @@ class Runtime:
         except Exception as e:  # noqa: BLE001  兜底出错：照旧按空闲计时；设备没了 / 停机类照常传出主循环（CodeRabbit #312）
             if isinstance(e, _pass_through()):
                 raise
-            logger.warning("LLM 兜底出错：%r", e)
+            outcome.degraded("LLM 兜底", f"出错：{type(e).__name__}: {e}", where=hit.name)
             return False
         a = (rec.get("action") or {}).get("action")
         return a in ("tap_box", "tap_blank", "tap_close", "wait") and not rec.get("blocked") and not rec.get("skipped")

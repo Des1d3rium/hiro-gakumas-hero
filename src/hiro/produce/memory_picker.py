@@ -296,7 +296,7 @@ def back_to_picker(picker: "Picker", img: np.ndarray) -> np.ndarray | None:
     boxes = picker.ocr(img)
     if not detail_open(boxes):
         return img
-    logger.warning("回忆扫描：滑动被当成长按，打开了回忆详情页，点「《」退回选择页")
+    logger.warning("回忆扫描：滑动被当成长按，打开了回忆详情页，点「《」退回选择页")  # 不算降级：导航
     for _ in range(2):
         picker.click(*DETAIL_BACK)
         picker.sleep(1.2)

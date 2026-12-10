@@ -552,6 +552,27 @@ func nowBlock(c *ui.Context, v *plugin.JobView, e plugin.JobEvent, wide bool) {
 	})
 }
 
+// resultParts 把完成结果按「；」拆成一项一行，括号（（）「」）里的「；」不拆（复审 2 #3：一键全收集
+// 「跳过 2 项（H.I.F 编成：未解锁；回忆：未解锁）」原来从括号中间断开）。
+func resultParts(done string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range done {
+		switch r {
+		case '（', '「':
+			depth++
+		case '）', '」':
+			depth = max(0, depth-1)
+		case '；':
+			if depth == 0 {
+				parts = append(parts, done[start:i])
+				start = i + len("；")
+			}
+		}
+	}
+	return append(parts, done[start:])
+}
+
 // resultBlock 是结束后的结果：做完的每项一行、出错的红底原因、停下的一句话。
 func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 	switch {
@@ -589,7 +610,7 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			if done == "" {
 				done = "做完了"
 			}
-			for _, part := range strings.Split(done, "；") {
+			for _, part := range resultParts(done) {
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
 					ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(kit.GoodInk).Shrink(0).Margin(kit.S0, 0, 0, 0)
 					ui.Text(c, part).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
@@ -601,6 +622,24 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			ui.Text(c, "已手动停止。").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		})
 	}
+	degradedBlock(c, v)
+}
+
+// degradedBlock 是这个任务里没用上、换了做法的功能（出牌搜索退回 uinet、LLM 兜底、Vision 改用 RapidOCR…），一项一行、黄色提示。
+// 单独一块，不混进结果（结果每项打绿勾）和出错原因（12-09：偶像之路整场退回 uinet，任务结果里一个字都没有）。
+func degradedBlock(c *ui.Context, v *plugin.JobView) {
+	lines := v.DegradedLines()
+	if len(lines) == 0 || plugin.LiveStates[v.State] { // 没有降级（含 v == nil）
+		return
+	}
+	block(c, "没用上的功能", func() {
+		for _, line := range lines {
+			ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
+				ui.Icon(c, kit.IcAlert).FontSize(kit.IconS).TextColor(kit.WarnInk).Shrink(0).Margin(kit.S0, 0, 0, 0)
+				ui.Text(c, line).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
+			})
+		}
+	})
 }
 
 // retryArgs 是出错卡上「重试」要发的命令（照样走确认 / 权限档）：只给出错（不是中断）、不是培育类的任务——

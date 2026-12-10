@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 
+from hiro import outcome
 from hiro.daily import common
 from hiro.runtime import nav
 
@@ -187,9 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     rt = make_runtime(dev, popup=Popup())
     result = run(rt, chapter=args.chapter, until=args.until)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"初星コミュ {args.chapter}章：看了 {result['watched'] or '无'}，下一话（锁着）{result['next_locked']}")
+    outcome.result(
+        f"初星コミュ {args.chapter}章：看了 {result['watched'] or '无'}，下一话（锁着）{result['next_locked']}"
+    )
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

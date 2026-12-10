@@ -21,7 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
-from hiro import master
+from hiro import master, outcome
 from hiro.brain.battle import BattleBrain
 from hiro.brain.cards import card_view, drink_view
 from hiro.brain.rules import Decision
@@ -1626,11 +1626,11 @@ def seed_max_hp(memory: ExamMemory, session, rec=None, profile=None) -> int | No
     elif (
         known := (getattr(profile, "known_max_hp", None) or {}).get(_exam_family(memory.exam, session))
     ) and memory.set_max_hp(known, "profile_known"):
-        logger.warning(
-            "[%s] 培育页没读出体力上限：最大体力按构筑表兜底 %s（%s 的已知值）",
-            memory.exam,
-            memory.max_hp,
-            getattr(profile, "name", "?"),
+        outcome.degraded(
+            "体力上限读数",
+            f"培育页没读出，按 {getattr(profile, 'name', '?')} 的已知值 {memory.max_hp}",
+            fallback="构筑表",
+            where=str(memory.exam),
         )
     else:
         logger.warning("[%s] 最大体力未读到（培育页没读出体力上限）：半血 / 道具判断按未知处理", memory.exam)
@@ -1906,7 +1906,9 @@ def run_exam(
                                                swipe=lambda *a: device.swipe(*a), total_turns=frame.remaining)  # fmt: skip
                 if (fixed := schedule_probe.exam_from_panel(exam, got.get("panel"))) is not None:
                     # 面板写着这是第几场选拔，和标签不符：以面板为准，局面来源 / 出招重新开这一场（第 1 回合，还没出牌）
-                    logger.warning("[%s] 审查日程面板写的是 %s：改用 %s", exam, got["panel"].get("pass_text"), fixed)
+                    logger.warning(
+                        "[%s] 审查日程面板写的是 %s：改用 %s", exam, got["panel"].get("pass_text"), fixed
+                    )  # 不算降级（换成更准的场次）
                     if session is not None:
                         session.note(f"场次以审查日程面板为准：{exam} → {fixed}（{got['panel'].get('pass_text')}）")
                         session.state.exam_session.label = fixed

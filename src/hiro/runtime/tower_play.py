@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+from hiro import outcome
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.runtime import nav, tower_cache
@@ -497,7 +498,7 @@ class TowerPlay:
             logger.info("偶像之路编成：卡名读成「%s」，%s → %s", p1.get("idol_card_title"), how, card)
         if card is None:
             logger.warning(
-                "偶像之路编成：认不出偶像卡（卡名读成「%s」，偶像 %s，牌组里也没有专属卡），出牌搜索开不了局、会退回 uinet",
+                "偶像之路编成：认不出偶像卡（卡名读成「%s」，偶像 %s，牌组里也没有专属卡），出牌搜索开不了局、会退回 uinet",  # 不算降级：真退回时开局失败那里记
                 p1.get("idol_card_title"),
                 self.idol_name,
             )
@@ -969,25 +970,13 @@ def run(args) -> int:
     try:
         play_segment(rt, session, tp, start=lambda: ensure_start_page(rt))
         return 0
-    except ResumeBlocked as e:
-        logger.error("%s", e)
-        print(str(e))
-        return 3
-    except DeviceError as e:  # 设备没了 / 连续空帧（hiro.devices）：停机交给人，不带着 traceback 整个崩掉
-        logger.error("设备出错，停机：%s: %s", type(e).__name__, e)
-        print(f"设备出错，停机：{e}")
-        return 3
+    except (ResumeBlocked, DeviceError) as e:  # 停机交给人（设备没了 / 连续空帧也是），不带着 traceback 整个崩掉
+        return outcome.stop_for(e)
     finally:
         active.use(None)
         device.close()
         logger.info("偶像之路这一段：%s", tp.run.summary())
-        from hiro.bench_bridge.advisor import START_FAILURES
-
-        for line in dict.fromkeys(START_FAILURES):  # N196：搜索开局失败任务结束时再列一遍，不只留在中间的日志里
-            try:  # 写不出去也不能盖掉这一段的退出结果（CodeRabbit #346）
-                print(f"⚠ 出牌搜索没用上：{line}")
-            except (OSError, ValueError):
-                logger.warning("出牌搜索没用上：%s", line)
+        # N196 的「搜索开局失败任务结束时再列一遍」改由结果文件汇总（hiro.outcome.degraded → 任务结果）
 
 
 def main(argv=None) -> int:
@@ -1007,4 +996,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

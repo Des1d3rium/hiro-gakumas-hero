@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 
+from hiro import outcome
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
 
@@ -334,13 +335,12 @@ def run(args, session) -> int:
     # 界面上看是「点了开始没反应 / 要填编成号」（群友 12-03 群反馈）
     needs_sets = args.command == "new" and getattr(args, "mode", "qualify") != "main"
     if needs_sets and (formation_env.SUPPORT_SET is None or formation_env.MEMORY_SET is None):
-        logger.error("new 开局要编成号：设 HIRO_SUPPORT_SET / HIRO_MEMORY_SET，或先生成开局编成方案")
+        outcome.stop("new 开局要编成号：设 HIRO_SUPPORT_SET / HIRO_MEMORY_SET，或先生成开局编成方案", kind="usage")
         return 2
     device = open_device()
     device.connect()
     if (err := fit_dmm_window(device, session)) is not None:
-        logger.error("%s", err)
-        print(err)
+        outcome.stop(err)
         device.close()
         return 3
     _core, rt = build(args, session, device)
@@ -369,14 +369,8 @@ def run(args, session) -> int:
                 logger.warning("日切换（第 %d 次，%s）：回首页后%s", attempt + 1, "已开局" if started else "还没开局",
                                "续跑" if started else "重新开局")  # fmt: skip
                 recover_date_change(rt, session)
-    except ResumeBlocked as e:
-        logger.error("%s", e)
-        print(str(e))
-        return 3
-    except DeviceError as e:  # 设备没了 / 连续空帧（hiro.devices）：停机交给人，不带着 traceback 整个崩掉
-        logger.error("设备出错，停机：%s: %s", type(e).__name__, e)
-        print(f"设备出错，停机：{e}")
-        return 3
+    except (ResumeBlocked, DeviceError) as e:  # 设备没了 / 连续空帧也停机交给人，不带着 traceback 整个崩掉
+        return outcome.stop_for(e)
     finally:
         active.use(None)
         device.close()

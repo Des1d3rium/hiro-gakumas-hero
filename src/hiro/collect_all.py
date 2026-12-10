@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hiro import outcome
+
 STEPS = (
     ("account", "scan-account", "首页数值"),
     ("idols", "scan-idols", "偶像卡"),
@@ -47,6 +49,7 @@ def _run_steps(
     steps = [s for s in STEPS if not only or s[0] in only]
     done, failed, skipped, first, menu_gone = 0, [], [], 0, False
     interrupted: list[str] = []
+    whys: list[str] = []  # 每个没做成的步骤的原因（子任务写进结果文件的停下原因），任务没做完时汇总成结束原因
     for i, (kind, job_kind, label) in enumerate(STEPS, 1):
         if (kind, job_kind, label) not in steps:
             continue
@@ -54,6 +57,7 @@ def _run_steps(
             skipped.append("回忆：跳过（编成菜单进不去）")
             continue
         flag = job_dir / f"{i}-{kind}" / "danger"
+        off = outcome.mark()
         rc = _one(job_dir, i, kind, job_kind, label, runner, importer, flag)
         skipped += _skipped(kind, job_dir / f"{i}-{kind}" / "out.json")
         menu_gone = menu_gone or (kind == "formations" and any("编成菜单进不去" in s for s in skipped))
@@ -64,6 +68,7 @@ def _run_steps(
         if rc == 0:
             done += 1
             continue
+        whys.append(f"{label}：{outcome.stop_since(off) or f'退出码 {rc}'}")
         failed.append(label)
         first = first or rc
         if kind == "account":
@@ -85,8 +90,10 @@ def _run_steps(
             # 写「中断、已读 N 份」，不算进「失败」；任务照旧以非 0 结束（没做完）
             failed.pop()
             interrupted.append(f"{label}：{part}")
+            outcome.handled()  # 这一步的停下原因已记进 whys，接着做下一步
             print(f"一键全收集：第 {i} 步（{label}）中断（退出码 {rc}）：{part}，接着做下一步", flush=True)
             continue
+        outcome.handled()
         print(f"一键全收集：第 {i} 步（{label}）运行出错（退出码 {rc}），已入库的照样保留，接着做下一步", flush=True)
     parts = [f"完成 {done} 步"]
     if skipped:
@@ -95,7 +102,9 @@ def _run_steps(
         parts.append(f"中断 {len(interrupted)} 步（{'；'.join(interrupted)}）")
     if failed:
         parts.append(f"失败 {len(failed)} 步（{'、'.join(failed)}）")
-    print("一键全收集：" + "，".join(parts), flush=True)
+    outcome.result("一键全收集：" + "，".join(parts))
+    if first:
+        outcome.stop("一键全收集没做完：" + "；".join(whys))
     return first
 
 
@@ -172,7 +181,7 @@ def _one_step(
         try:
             inv = json.loads(out.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
-            print(f"一键全收集：第 {i} 步（{label}）的结果读不出来，没能入库：{e}", flush=True)
+            outcome.stop(f"第 {i} 步（{label}）的结果读不出来，没能入库：{e}")
             return r.returncode or 1
         # 出错时只导入按片逐片落盘的回忆（带 slices）；整表扫描的半截结果不存成最新快照（设计 I2，#116 第三轮）
         if kind == "formations" and inv.get("modes") == []:
@@ -182,7 +191,7 @@ def _one_step(
             try:
                 res = importer(k.output, inv, source=f"collect:{job_dir.name}:{kind}")
             except (OSError, ValueError, KeyError) as e:  # 导入失败让任务失败，不能吞掉后报完成（#116 第三轮）
-                print(f"一键全收集：第 {i} 步（{label}）没能入库：{e}", flush=True)
+                outcome.stop(f"第 {i} 步（{label}）没能入库：{e}")
                 return r.returncode or 1
             print(
                 f"一键全收集：{label}已入库 {res.get('count')} 条" + ("（没做完的部分）" if r.returncode else ""),
@@ -210,29 +219,30 @@ def _one_step(
             try:
                 whole = json.loads(out2.read_text(encoding="utf-8"))
             except (OSError, ValueError) as e:
-                print(f"一键全收集：第 {i} 步（{label}）整表扫描的结果读不出来：{e}", flush=True)
+                outcome.stop(f"第 {i} 步（{label}）整表扫描的结果读不出来：{e}")
                 return 1
             if not whole.get("complete"):
                 # 退出码 0 不等于扫完（翻页对不上会写 complete=False 正常退出）：半截不当最新库存（#173 review）
-                print(
-                    f"一键全收集：第 {i} 步（{label}）整表扫描没扫完（翻页对不上），没有入库，可以再扫一次",
-                    flush=True,
-                )
+                outcome.stop(f"第 {i} 步（{label}）整表扫描没扫完（翻页对不上），没有入库，可以再扫一次")
                 return 1
             try:
                 res = importer(k.output, whole, source=f"collect:{job_dir.name}:{kind}:whole")
             except (OSError, ValueError, KeyError) as e:
-                print(f"一键全收集：第 {i} 步（{label}）整表扫描的结果没能入库：{e}", flush=True)
+                outcome.stop(f"第 {i} 步（{label}）整表扫描的结果没能入库：{e}")
                 return 1
             print(f"一键全收集：{label}已入库 {res.get('count')} 条（整表扫描）", flush=True)
+            # 按片扫描子进程写下的停下原因已由整表扫描补上：不再算结束原因（复审），另记一条没用上
+            outcome.handled()
+            why = _filter_error(out)
+            outcome.degraded("回忆按片扫描", f"设筛选出错{f'（{why}）' if why else ''}", fallback="整表扫描")
     if r.returncode == SLICE_FILTER_EXIT and kind == "memories" and not _filter_reset(out):
-        print("停下：分组扫描回忆时筛选异常且未能确认重置；"
-              "请在游戏回忆选择页点击「ソート・フィルタ」→「フィルタをリセット」后重试", flush=True)  # fmt: skip
+        outcome.stop("分组扫描回忆时筛选异常且未能确认重置；"
+                     "请在游戏回忆选择页点击「ソート・フィルタ」→「フィルタをリセット」后重试")  # fmt: skip
     if r.returncode != 0:
         return r.returncode or 1
     if kind == "memories" and (left := _pending(out)):
         # 退出码 0 但还有片没扫完（选择页中途被关、重开后接着扫，N218，#380 CodeRabbit）：不算完成，重试会补这几片
-        print(f"一键全收集：第 {i} 步（{label}）还有 {len(left)} 片没扫完：{'、'.join(left)}，重试会补", flush=True)
+        outcome.stop(f"第 {i} 步（{label}）还有 {len(left)} 片没扫完：{'、'.join(left)}，重试会补")
         return 1
     return 0
 
@@ -245,6 +255,14 @@ def _pending(out: Path) -> list[str]:
 
 
 SLICE_FILTER_EXIT = 6  # 同 hiro.memory_scan.SLICE_FILTER_EXIT（这里不导入 memory_scan：它会拉起设备、视觉等模块）
+
+
+def _filter_error(out: Path) -> str | None:
+    """按片扫描设筛选出错的说明（out.json 的 filter_error）；没有返回 None。"""
+    try:
+        return json.loads(out.read_text(encoding="utf-8")).get("filter_error") or None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _filter_reset(out: Path) -> bool:
@@ -272,4 +290,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(outcome.main(main))

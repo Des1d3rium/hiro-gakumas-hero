@@ -189,7 +189,9 @@ def change_stage1(self, index: int = 0, cancel: bool = False, x: float | None = 
     from hiro.vision.ui_templates import find_enabled, tpl
 
     if cancel:
-        logger.info("换卡阶段 1：决策不换，但阶段 1 没有取消键——照常进入阶段 2，在阶段 2 取消")
+        logger.info(  # 不算降级：正常流程（阶段 2 才有取消键）
+            "换卡阶段 1：决策不换，但阶段 1 没有取消键——照常进入阶段 2，在阶段 2 取消"
+        )
     deadline = time.monotonic() + CHANGE_STAGE_TIMEOUT
     while time.monotonic() < deadline:
         img = device.screenshot()

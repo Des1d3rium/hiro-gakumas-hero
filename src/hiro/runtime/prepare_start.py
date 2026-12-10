@@ -89,7 +89,7 @@ def _go_home() -> None:
         dev.connect()
         nav.goto_home(make_runtime(dev, popup=Popup()))
     except Exception as e:  # noqa: BLE001
-        logger.warning("停下前退回首页没成功：%s", e)
+        logger.warning("停下前退回首页没成功：%s", e)  # 不算降级：导航
     finally:
         if dev is not None and hasattr(dev, "close"):
             dev.close()
@@ -165,7 +165,9 @@ def _full_hint(mode: str, what: str, rows: list) -> str:
 
 
 def _stop(why: str, code: int) -> int:
-    print(f"停下：{why}", file=sys.stderr, flush=True)
+    from hiro import outcome
+
+    outcome.stop(why)
     return code
 
 
@@ -314,8 +316,7 @@ def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> s
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args:
-        print("用法：python -m hiro.runtime.prepare_start --mode <模式> [--out 文件] -- <开局命令…>", file=sys.stderr)
-        return 2
+        return _stop("用法：python -m hiro.runtime.prepare_start --mode <模式> [--out 文件] -- <开局命令…>", 2)
     i = args.index("--")
     ap = argparse.ArgumentParser(description="开局前准备：挑空白编成位、写编成，再开局")
     ap.add_argument("--mode", required=True, choices=["hajime", "nia", "hif"])
@@ -375,7 +376,8 @@ def _main_with_opts(opts, inner: list[str]) -> int:
         # N65：玩家点了确认、任务开始了，才把方案改用玩家同意的号（开局检查只在内存里套，玩家点「先不」时方案不变）
         _save_home_or_file(path, plan, mode)
         logger.info(
-            "开局前准备：编成方案改用玩家同意覆盖的 %s", "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in consent.items())
+            "开局前准备：编成方案改用玩家同意覆盖的 %s",
+            "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in consent.items()),  # 不算降级：玩家自己同意的
         )
     rec: dict = {"mode": mode, "picked": {}, "wrote": False}
     homed = False  # 这次准备里已经先回过首页（读编成位或写编成之前各要一次，回过就不再回）
@@ -466,7 +468,7 @@ def _main_with_opts(opts, inner: list[str]) -> int:
             return _stop(stop, 6)
         rc = _write(mode, todo, guard)
         if rc != 0:
-            # 具体原因写编成那一步已经以「停下：…」打过（任务失败原因取最后一条「停下」）：这里只记一行普通日志，不再盖掉它
+            # 具体原因写编成那一步（tools/write_formation，同一个结果文件）已经写过：这里只记一行普通日志，不再盖掉它
             # （G3 11-26：对话卡只显示「写编成没成功，没有开局（原因见上面的日志）」，界面里看不到日志）
             print("写编成没成功，没有开局", file=sys.stderr, flush=True)
             return rc
@@ -478,4 +480,6 @@ def _main_with_opts(opts, inner: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from hiro import outcome
+
+    sys.exit(outcome.main(main))

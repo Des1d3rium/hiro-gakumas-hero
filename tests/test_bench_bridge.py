@@ -763,17 +763,26 @@ def test_tower_falls_back_to_hif_algo_and_says_so(monkeypatch, tmp_path, spec, f
 @pytest.mark.bench_on
 def test_tower_without_loadout_skips_tower_algo_and_says_why(monkeypatch, tmp_path):
     """12-08 Mac 偶像之路 8fad：编成页没读到、HIRO_TOWER_LOADOUT 也没设时，TowerGnrpa 每步开局 KeyError 'tower_id' 再退 uinet。
-    没有整份编成就不去开局，这一场直接用兜底算法、写明原因（不报开局失败）。"""
+    没有整份编成就不去开局，这一场直接用兜底算法、写明原因（不报开局失败）；任务结果里记一条降级（12-09）。"""
+    from hiro import outcome
+
     adv, hif, tower = _tower_advisor(monkeypatch, tmp_path, None)
     monkeypatch.delenv("HIRO_TOWER_LOADOUT", raising=False)
-    A.START_FAILURES.clear()
+    monkeypatch.setenv(outcome.ENV, str(tmp_path / "outcome.jsonl"))
+    outcome._reset_for_tests()
     adv.on_round_start(1, {"exam": "tower-15", "idol": None, "deck": [("p_card-a", 1)]})
     assert adv.tower_loadout is None
     st, mem = _state([_card(0, "p_card-a", 1)], remaining=15, turn=1)
     d = adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
     assert len(hif.seen) == 1 and not tower.seen
     assert "兜底" in d.reason and "编成" in d.reason
-    assert not A.START_FAILURES
+    [deg] = outcome.read(tmp_path / "outcome.jsonl").degraded
+    assert (
+        deg["what"] == "出牌搜索"
+        and "没有这一层的编成" in next(iter(deg["why"]))
+        and "开局失败" not in next(iter(deg["why"]))
+    )
+    assert deg["where"] == ["tower-15"]
 
 
 @pytest.mark.bench_on

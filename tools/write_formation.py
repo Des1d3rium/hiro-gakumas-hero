@@ -21,9 +21,10 @@ import contextlib
 import json
 import logging
 import os
-import sys
 import time
 from pathlib import Path
+
+from hiro import outcome
 
 
 def main() -> int:
@@ -55,7 +56,7 @@ def main() -> int:
 
     plan_path = Path(os.environ.get("HIRO_FORMATION_PLAN") or "conf/formation-plan.json")
     if not plan_path.exists():
-        print(f"没有方案文件 {plan_path}（python -m hiro.brain.formation_plan 生成）", file=sys.stderr)
+        outcome.stop(f"没有方案文件 {plan_path}（python -m hiro.brain.formation_plan 生成）", kind="usage")
         return 2
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     from hiro.brain import formation_names as fnames
@@ -66,13 +67,13 @@ def main() -> int:
     name = None if args.name.strip().lower() == "off" else (args.name.strip() or fnames.auto_name(
         (plan.get("idol") or {}).get("idol_card_id"), args.mode, plan.get("main_attr")))  # fmt: skip
     if name and (why := fnames.check_name(name)):
-        print(f"编成名不行：{why}", file=sys.stderr)
+        outcome.stop(f"编成名不行：{why}", kind="usage")
         return 2
 
     try:
         d = open_tool_device(pausable=True)
     except Exception as e:  # noqa: BLE001  设备连不上（游戏没开 / 窗口最小化截出全黑…）：打出原因停下，不带 traceback（11-29）
-        print(f"停下：连不上游戏（{e}）", file=sys.stderr)
+        outcome.stop(f"连不上游戏（{e}）", kind="device")
         return 3
     from hiro.imgio import calib_root, imwrite
 
@@ -119,16 +120,16 @@ def main() -> int:
                                  on_write=on_write, name=name,
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
     except TakeoverInterrupted:
-        print("停下：手动接管后编成页面可能已变，请确认游戏画面后重新写编成", file=sys.stderr)
+        outcome.stop("手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
         return 3
     except FormationWriteError as e:
-        print(f"停下：{e}{shot_note()}", file=sys.stderr)
+        outcome.stop(f"{e}{shot_note()}")
         return 3
     except Exception as e:  # noqa: BLE001
-        # 回忆筛选（MemoryFilterError）、设备断了、读数异常…：原来带 traceback 以码 1 退出，没有「停下：」那一行，
-        # 任务失败原因和截图目录到不了界面（11-29 审查）。traceback 照样打进日志
+        # 回忆筛选（MemoryFilterError）、设备断了、读数异常…：原来带 traceback 以码 1 退出，没写原因，
+        # 任务失败原因和截图目录到不了界面（11-29 审查）。traceback 照样打进日志；这里接住是为了带上截图目录
         logging.getLogger("write_formation").exception("写编成出错")
-        print(f"停下：写编成出错（{type(e).__name__}: {e}）{shot_note()}", file=sys.stderr)
+        outcome.stop(f"写编成出错（{type(e).__name__}: {e}）{shot_note()}", kind="crash")
         return 3
     names = {"renamed": "编成名改好了", "same": "编成名本来就是这个"}
     for kind in what:
@@ -153,4 +154,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

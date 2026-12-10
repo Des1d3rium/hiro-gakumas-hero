@@ -502,3 +502,15 @@ def _no_catalog_network(monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(catalog, "_auto_sync_at", None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_outcome(monkeypatch):
+    """hiro.outcome 的进程级状态（已提示过的降级、记下的错误日志）每个测试重来；不往外面带进来的 HIRO_OUTCOME
+    （在任务进程里跑 pytest 时）写东西。要结果文件的测试自己 setenv（审查 #10）。"""
+    from hiro import outcome
+
+    monkeypatch.delenv(outcome.ENV, raising=False)
+    outcome._reset_for_tests()
+    yield
+    outcome._reset_for_tests()

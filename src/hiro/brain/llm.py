@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, cast, runtime_checkable
 
+from hiro import outcome
+
 PROMPTS = Path(__file__).parent / "prompts"
 REPO = Path(__file__).resolve().parents[3]
 _VERSION = re.compile(r"<!--\s*version:\s*([\w.\-]+)\s*-->")
@@ -148,7 +150,10 @@ class ClaudeCLI:
             ClaudeCLI.usage_limit_hits += 1
             res.error = f"usage_limit: {reason}"
             if waited >= self.USAGE_LIMIT_MAX_WAIT:
-                logger.error("Claude 用量上限：已等待 %.0f 分钟仍未恢复，本步退回规则兜底", waited / 60)
+                logger.error(
+                    "Claude 用量上限：已等待 %.0f 分钟仍未恢复，本步退回规则兜底", waited / 60
+                )  # watch_job 认 ERROR
+                outcome.degraded("LLM", f"Claude 用量上限，等了 {waited / 60:.0f} 分钟仍未恢复", fallback="规则")
                 return res
             logger.error(
                 "Claude 用量上限（%s）：暂停 %.0f 分钟后重试，已等 %.0f 分钟。游戏停在原地等待。",
@@ -487,8 +492,10 @@ class Metered:
         if self._cooldown and result.error != NO_JSON and result.seconds >= SLOW_FAIL_S:
             object.__setattr__(self, "_down_until", time.monotonic() + COOLDOWN_S)
             object.__setattr__(self, "_down_why", f"上次 {result.seconds:.0f} 秒后失败：{(result.error or '')[:40]}")
-            logger.warning(
-                "LLM %.0f 秒后才失败：之后 %.0f 分钟内的调用直接走兜底，不再干等", result.seconds, COOLDOWN_S / 60
+            outcome.degraded(
+                "LLM",
+                f"{result.seconds:.0f} 秒后才失败，之后 {COOLDOWN_S / 60:.0f} 分钟内的调用直接走兜底",
+                fallback="规则",
             )
         return result
 

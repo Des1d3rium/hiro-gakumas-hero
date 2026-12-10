@@ -22,6 +22,8 @@ import logging
 import time
 from pathlib import Path
 
+from hiro import outcome
+
 import cv2
 
 TILE_KEYS = ("support_card_id", "name", "type", "attr", "rarity", "level", "breaks")
@@ -120,7 +122,7 @@ def list_scan(_status: dict | None = None, *, batched: bool = False) -> list[dic
 
         r = read()
         if r is None:
-            print("停下：不在支援卡「選択」列表", flush=True)
+            _why(_status, "不在支援卡「選択」列表")
             return screens
         # 顶部的 1/2 页码属于上方选中卡详情，不是下方库存网格的分页。
         idle = 0
@@ -144,10 +146,17 @@ def list_scan(_status: dict | None = None, *, batched: bool = False) -> list[dic
             if _status is not None:
                 _status["completed"] = True
         else:
-            print("停下：读不到キャンセル，保留当前画面", flush=True)
+            _why(_status, "读不到キャンセル，保留当前画面")
         return screens
     finally:
         _close_device(d)
+
+
+def _why(status: dict | None, why: str) -> None:
+    """扫描没做完的原因：记进状态（结束时写进结果），日志里也打一行。"""
+    print(f"支援卡扫描没做完：{why}", flush=True)
+    if status is not None:
+        status["why"] = why
 
 
 def _close_device(d) -> None:
@@ -186,7 +195,7 @@ def _list_batched(d, *, _status: dict | None = None) -> list[dict]:
 
     img, meta = capture()
     if img is None or meta is None:
-        print("停下：不在支援卡「選択」列表", flush=True)
+        _why(_status, "不在支援卡「選択」列表")
         return []
     with ScanQueue() as queue:
         prev_img, prev_keys = None, None
@@ -224,7 +233,7 @@ def _list_batched(d, *, _status: dict | None = None) -> list[dict]:
         if _status is not None:
             _status["completed"] = True
     else:
-        print("停下：读不到キャンセル，保留当前画面", flush=True)
+        _why(_status, "读不到キャンセル，保留当前画面")
     return entries
 
 
@@ -293,7 +302,7 @@ def main() -> None:
     from hiro.devices.scrcpy_session import is_scrcpy_device, scrcpy_session
     from hiro.produce.scan_pipeline import enabled
 
-    completed = False
+    completed, why = False, None
     scope = nullcontext() if (a.offline or a.list_offline) else scrcpy_session(preserve_if=lambda: not completed)
     with scope:
         if a.list or a.list_offline:
@@ -334,6 +343,7 @@ def main() -> None:
                         _close_device(d_home)
             inv = {"generated": time.time(), "source": "list", **aggregate_list(screens)}
             completed = not a.list or list_status["completed"]
+            why = list_status.get("why")
         else:
             live_status = {}
             formations = offline(a.offline) if a.offline else live(a.formations, _status=live_status)
@@ -344,12 +354,13 @@ def main() -> None:
                 **aggregate(formations),
             }
             completed = bool(a.offline) or live_status["completed"]
+            why = live_status.get("why")
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8")
-    outcome = "完成" if completed else "中止（已保存部分结果）"
-    print(f"支援卡扫描{outcome}：{len(inv['cards'])} 张", flush=True)
+    state = "完成" if completed else f"中止（{why + '；' if why else ''}已保存部分结果）"
+    outcome.result(f"支援卡扫描{state}：{len(inv['cards'])} 张")
     logger.info("写入 %s", a.out)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(outcome.main(main))

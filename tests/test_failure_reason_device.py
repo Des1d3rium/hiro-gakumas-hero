@@ -90,8 +90,21 @@ def test_pump_keeps_traceback_tail(tmp_path):
 
 
 def test_pump_keeps_trailing_stop(tmp_path):
-    """G1-F2：工具把「停下」写在句尾（扫偶像卡「没进到偶像详情页（…），停下」），原来也进不了 failure_reason。"""
+    """G1-F2：没接 outcome 的旧工具 / 外部插件把「停下」写在句尾、非 0 退出（没有结果文件）：仍从日志认出原因（#537 复审）。"""
     script = "import sys\nprint('没进到偶像详情页（找不到「一覧」），停下', flush=True)\nsys.exit(3)\n"
+    j = _run_job(tmp_path, script)
+    assert j.state == "failed" and j.reason == "没进到偶像详情页（找不到「一覧」）", j.reason
+
+
+def test_tool_stop_reason_reaches_job(tmp_path):
+    """G1-F2：扫偶像卡停下的原因（原来句尾写「…，停下」，靠猜）。12-09 起工具用 outcome.stop 写进结果文件，任务原因照它。"""
+    script = (
+        "from hiro import outcome\n"
+        "def run():\n"
+        "    outcome.stop('没进到偶像详情页（找不到「一覧」）')\n"
+        "    return 3\n"
+        "raise SystemExit(outcome.main(run))\n"
+    )
     j = _run_job(tmp_path, script)
     assert j.state == "failed" and j.reason == "没进到偶像详情页（找不到「一覧」）", j.reason
 
