@@ -104,7 +104,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `scan-supports` | — | 扫描支援卡（只读，不改编成） |
 | `scan-idols` | — | 扫描偶像卡（只读：偶像一览里逐张点开读卡名，最后点「<<」退出，不点決定），结果进 `hiro info idols` |
 | `scan-memories` | — | 扫描回忆（只读，不改编成） |
-| `scan-formations` | `--scenario hif\|hajime\|nia` | 读编成位现状（只读：翻 1–20 号、读图，不点格子），结果进 `hiro info formations` |
+| `scan-formations` | `--scenario hif\|hajime\|nia\|open`（缺省 open） | 读编成位现状（只读：翻 1–20 号、读图，不点格子），结果进 `hiro info formations`。缺省一次读完所有已开放的模式（没开放的跳过），玩家点名某个模式时才传 |
 | `write-formation` | `--scenario hif\|hajime\|nia`、`--what support,memory`、`--dry-run` | 把编成方案写进游戏的编成位，写完回读核对。**先用 `--dry-run`** 看差在哪几格（不改），再正式写；没有方案时直接报 `no_plan`；方案文件在但读不出来报 `plan_unreadable`（别当成没方案去重新生成，那会覆盖它，先让玩家看错误里的路径） |
 | `check-settings` | — | 检查游戏设置的快进 / 跳过演出（只读：打开菜单看完回首页，不点开关），结果进 `hiro info game-settings` |
 | `fit-window` | — | 只在 Windows DMM 版：把游戏窗口调成适合识别的大小 |

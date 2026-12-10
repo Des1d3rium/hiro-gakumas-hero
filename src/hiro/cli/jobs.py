@@ -30,6 +30,10 @@ from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
 from hiro.state.modes import DEFAULT_FAMILY
 
+# 读编成位缺省读所有已开放的模式（N246，12-10：同一句「扫描一下游戏里的编成」AI 有时只传初、有时初 + N.I.A，
+# 第 29 / 43 / 69 张只读了初）。玩家点名某个模式时才传 scenario；写编成仍缺省初（DEFAULT_FAMILY）
+SCAN_FORMATIONS_DEFAULT = "open"
+
 logger = logging.getLogger(__name__)
 
 REPO = Path(hiro.__file__).resolve().parents[2]  # 仓库根（tools/ 下的脚本从这里找）
@@ -689,12 +693,12 @@ KINDS: dict[str, Kind] = {
             "-m",
             "hiro.produce.formation_survey",
             "--mode",
-            p.get("scenario") or DEFAULT_FAMILY,
+            p.get("scenario") or SCAN_FORMATIONS_DEFAULT,
             "--out",
             str(d / "out.json"),
         ],
         lambda p: (
-            f"读取{({'hif': ' H.I.F ', 'hajime': ' 初 ', 'nia': ' N.I.A ', 'open': '所有已开放模式的'}).get(p.get('scenario') or DEFAULT_FAMILY)}编成位"
+            f"读取{({'hif': ' H.I.F ', 'hajime': ' 初 ', 'nia': ' N.I.A ', 'open': '所有已开放模式的'}).get(p.get('scenario') or SCAN_FORMATIONS_DEFAULT)}编成位"
         ),
         output="formations",
         pausable=False,

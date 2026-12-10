@@ -66,7 +66,10 @@ def _params(a: dict) -> dict:
     out = {k: a[k] for k in PARAMS if a.get(k) not in (None, False)}
     if a.get("kind") in SCENARIO_JOBS:
         # 把实际用的模式写进 job.json：以后判断「写过哪个模式的编成」不靠当时的缺省值去猜（#360 CodeRabbit）
-        out.setdefault("scenario", DEFAULT_FAMILY)
+        # 读编成位缺省读所有已开放的模式（N246）；写编成缺省初
+        from hiro.cli.jobs import SCAN_FORMATIONS_DEFAULT
+
+        out.setdefault("scenario", SCAN_FORMATIONS_DEFAULT if a.get("kind") == "scan-formations" else DEFAULT_FAMILY)
     return out
 
 
@@ -78,6 +81,13 @@ def _precheck(a: dict) -> None:
 
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
         raise CliError("windows_only", "调窗口大小只用于 Windows DMM 版", "Mac 上 PlayCover 的窗口不用调")
+    if a["kind"] == "write-formation" and a.get("scenario") == "open":
+        raise CliError(
+            "bad_args",
+            "写编成要指定一个模式（hif / hajime / nia），open 只用于读编成位",
+            "写哪个模式的编成就传哪个，例如 --scenario hajime",
+            exit_code=2,
+        )
     if a["kind"] == "write-formation":
         from hiro.cli import paths
         from hiro.cli.home import hiro_home
@@ -909,8 +919,9 @@ def _first_reason(out: str) -> str:
         Arg("--no-llm", "决策只用规则和算法，不调用模型", type="bool"),
         Arg(
             "--scenario",
-            "write-formation / scan-formations：哪个模式的编成（缺省 hajime 初）",
-            choices=("hif", "hajime", "nia"),
+            "write-formation：写哪个模式的编成（缺省 hajime 初）；scan-formations：读哪个模式的编成位，"
+            "缺省 open = 一次读完所有已开放的模式（初 / N.I.A / H.I.F，没开放的跳过）。玩家没点名模式时不要传",
+            choices=("hif", "hajime", "nia", "open"),
         ),
         Arg("--what", "write-formation：写哪些（support / memory，逗号分隔，缺省都写）"),
         Arg(
