@@ -276,7 +276,8 @@ def _locked_recently(arch: dict, feature: str) -> bool:
     if unlocks.state_of(arch, feature) != unlocks.LOCKED:
         return False
     at = unlocks.checked_at_of(arch, feature)
-    return at is not None and time.time() - at < idol_locks.TTL_DAYS * 86400
+    # 时刻在未来（本机时钟往回调过）超过 FUTURE_SLACK_S 按没有记录，同 idol_locks.locked（#535 review）
+    return at is not None and -idol_locks.FUTURE_SLACK_S <= time.time() - at < idol_locks.TTL_DAYS * 86400
 
 
 def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:

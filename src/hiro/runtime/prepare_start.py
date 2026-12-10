@@ -210,7 +210,8 @@ def difficulty_locked(mode: str, inner: list[str]) -> str | None:
         return None
     at = unlocks.checked_at_of(arch, feature)
     age = None if at is None else time.time() - at
-    if age is None or age >= idol_locks.TTL_DAYS * 86400:
+    # 时刻在未来（本机时钟往回调过）超过 FUTURE_SLACK_S 也按过期，同 idol_locks.locked（#535 review）
+    if age is None or not -idol_locks.FUTURE_SLACK_S <= age < idol_locks.TTL_DAYS * 86400:
         return None
     hint = unlocks.hint_of(arch, feature)
     name = f"{MODE_NAMES.get(mode, mode)} {LEVEL_NAMES.get(level, level)}"

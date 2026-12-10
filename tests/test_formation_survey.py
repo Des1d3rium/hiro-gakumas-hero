@@ -127,7 +127,7 @@ def test_survey_modes_skips_locked_in_archive_without_touching(monkeypatch):
     assert out["skipped"] == [{"mode": "hif", "reason": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}]
 
 
-@pytest.mark.parametrize("checked_at", [None, "stale"])
+@pytest.mark.parametrize("checked_at", [None, "stale", "future"])
 def test_survey_modes_rechecks_stale_locked_mode(monkeypatch, checked_at):
     """#535 CodeRabbit：档案里的锁过期（超过 idol_locks.TTL_DAYS 天）或没有记录时刻：照常去切一次，
     玩家已经解锁了就读到、回写 open；还锁着由 ModeLocked 接住跳过（另见 test_survey_modes_mode_locked_at_runtime_is_recorded）。"""
@@ -140,6 +140,8 @@ def test_survey_modes_rechecks_stale_locked_mode(monkeypatch, checked_at):
     node: dict[str, object] = {"state": "locked", "hint": "親愛度Lv27で解放"}
     if checked_at == "stale":
         node["checked_at"] = time.time() - (idol_locks.TTL_DAYS + 1) * 86400
+    elif checked_at == "future":  # 本机时钟往回调过：超前 FUTURE_SLACK_S 以上按没有记录
+        node["checked_at"] = time.time() + idol_locks.FUTURE_SLACK_S + 3600
     called = []
     out = m.survey_modes(
         None,
