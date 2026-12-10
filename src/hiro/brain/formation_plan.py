@@ -370,7 +370,11 @@ def format_report(plan: dict) -> str:
     if sup.get("error"):
         lines.append(f"没有方案：{sup['error']}")
     else:
+        from hiro.brain import support_upgrade
+
         rate = sup.get("method") == "rate"
+        upgrade = support_upgrade.upgrade_items(sup) if rate else []
+        pt_of = {u["support_card_id"]: u["pt"] for u in upgrade}
         for i, o in enumerate(sup["own"], 1):
             if rate:
                 sp = f"，{'/'.join(o['sp_attrs'])} SP" if o.get("sp_attrs") else ""
@@ -380,7 +384,8 @@ def format_report(plan: dict) -> str:
                 now = o["level_now"] if o.get("level_now") is not None else o["level"]
                 reach = o.get("level_reach") or o["level"]  # 旧方案没有 level_reach、level 是能升到的等级
                 if now < reach:
-                    lv = f"Lv{now}（能升到 {reach}，先升级）"
+                    pt = pt_of.get(str(o.get("support_card_id")))
+                    lv = f"Lv{now}（能升到 {reach}" + (f"，约 {pt:,} Pt" if pt is not None else "") + "，先升级）"
                 lines.append(f"{i}. {o['attr']} **{o['name']}** {lv}，{share}{sp}{swapped}")
             else:
                 lines.append(
@@ -407,6 +412,8 @@ def format_report(plan: dict) -> str:
             lines.append("SP 卡：" + "，".join(f"{a} {have.get(a, 0)} / {n}" for a, n in need.items()))
             for w in sup.get("swaps") or []:
                 lines.append(f"为补 {w['for']} SP：{w['out']} → {w['in']}")
+            if upgrade and (total := support_upgrade.total_pt(upgrade)) is not None:
+                lines.append(f"先升级的卡合计约 {total:,} Pt（支援卡强化 Pt，升到当前突破上限）")
         if sup.get("missing"):
             lines += ["", "### 缺的卡（推荐率高，你没有或要重复卡才能升上去）", ""]
             for m in sup["missing"]:

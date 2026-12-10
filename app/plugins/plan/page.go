@@ -557,8 +557,15 @@ func attentionItems(h plugin.Host, p *Summary, pn planNames) []attnItem {
 	if p.Support.Method == "rate" {
 		for _, o := range p.Support.Own {
 			if now, reach := levels(o.Level, o.LevelNow, o.LevelReach); now != nil && reach != nil && *now < *reach {
-				out = append(out, attnItem{warn: true, text: fmt.Sprintf("%s 现在 Lv%d，开局前先升到 Lv%d。", pn.zh(o.ID, o.Name), *now, *reach)})
+				pt := ""
+				if n := upgradePt(p, o.ID, *reach); n != nil {
+					pt = "（约 " + thousands(*n) + " Pt）"
+				}
+				out = append(out, attnItem{warn: true, text: fmt.Sprintf("%s 现在 Lv%d，开局前先升到 Lv%d%s。", pn.zh(o.ID, o.Name), *now, *reach, pt)})
 			}
+		}
+		if n := len(p.Support.Upgrade); n > 1 && p.Support.UpgradePt != nil {
+			out = append(out, attnItem{warn: true, text: fmt.Sprintf("%d 张卡先升级合计约 %s Pt。", n, thousands(*p.Support.UpgradePt))})
 		}
 	}
 	for _, x := range p.Support.Shortages {
@@ -743,6 +750,9 @@ func (s *state) supportList(c *ui.Context, h plugin.Host, p *Summary, pn planNam
 		now, reach := levels(o.Level, o.LevelNow, o.LevelReach)
 		if now != nil && reach != nil && *now < *reach {
 			lv = "Lv" + intStr(now) + "，能升到 " + intStr(reach)
+			if n := upgradePt(p, o.ID, *reach); n != nil {
+				lv += "，约 " + thousands(*n) + " Pt"
+			}
 			if rate {
 				r.tags = append(r.tags, rowTag{"先升级", kit.WarnT, kit.WarnInk})
 			}
@@ -791,6 +801,34 @@ func (s *state) supportList(c *ui.Context, h plugin.Host, p *Summary, pn planNam
 			})
 		})
 	}
+}
+
+// upgradePt 是这张卡升到 target 级要多少支援卡强化 Pt（plan show 的 support.upgrade）；没有这张卡、目标等级对不上或查不到消耗给 nil。
+func upgradePt(p *Summary, id string, target int) *int {
+	for _, u := range p.Support.Upgrade {
+		if u.ID == id && u.LevelTarget == target {
+			return u.Pt
+		}
+	}
+	return nil
+}
+
+// thousands 把整数写成千分位：207700 → "207,700"。
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
 }
 
 // levels 是支援卡现在的等级和不用重复卡能升到的等级（没写的取 Level：新方案 Level 同现在的等级，旧方案 Level 是能升到的）。

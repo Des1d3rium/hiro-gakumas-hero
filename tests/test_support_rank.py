@@ -193,3 +193,24 @@ def test_tries_next_candidate_when_first_cannot_swap_in(cards):
     r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=4, need_sub=2)
     assert r["sp_cards"]["Da"] == 4 and r["sp_cards"]["Vi"] == 2 and not r["shortages"]
     assert [w["in_id"] for w in r["swaps"]] == ["s_card-3-0007"]
+
+
+def test_summarize_carries_upgrade(monkeypatch):
+    """N278：方案摘要带出要先升级的自有卡和合计 Pt（界面编成页、agent 用；support_upgrade.upgrade_items）。"""
+    import hiro.state.context as ctx
+    from hiro.brain import support_upgrade as su
+    from hiro.cli import cmd_plan
+
+    def no_master():
+        raise RuntimeError("没有主数据")
+
+    monkeypatch.setattr(ctx, "catalog", no_master)  # 稀有度按卡号认
+    monkeypatch.setattr(su, "cost", lambda cid, now, target: {"s_card-3-0001": 207_700}.get(cid))
+    own = [{"support_card_id": "s_card-3-0001", "name": "A", "level": 1, "level_now": 1, "level_reach": 60},
+           {"support_card_id": "s_card-3-0002", "name": "B", "level": 60, "level_now": 60, "level_reach": 60}]  # fmt: skip
+    s = cmd_plan.summarize({"support": {"method": "rate", "own": own}, "memory": {}})["support"]
+    assert s["upgrade"] == [{"support_card_id": "s_card-3-0001", "name": "A", "rarity": "SSR", "level_now": 1,
+                             "level_target": 60, "pt": 207_700}]  # fmt: skip
+    assert s["upgrade_pt"] == 207_700
+    s = cmd_plan.summarize({"support": {"own": own[1:]}, "memory": {}})["support"]
+    assert s["upgrade"] == [] and s["upgrade_pt"] == 0

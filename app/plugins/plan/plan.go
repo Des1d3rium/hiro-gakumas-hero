@@ -71,6 +71,13 @@ type Summary struct {
 			Attr      string `json:"attr"`
 			Estimated bool   `json:"estimated"`
 		} `json:"rental"`
+		// N278：要先升级的自有卡（现在等级 < 不用重复卡能升到的等级）和要多少支援卡强化 Pt；查不到消耗时 Pt 为 nil
+		Upgrade []struct {
+			ID          string `json:"support_card_id"`
+			LevelTarget int    `json:"level_target"`
+			Pt          *int   `json:"pt"`
+		} `json:"upgrade"`
+		UpgradePt *int `json:"upgrade_pt"` // 合计；有一张查不到就是 nil
 	} `json:"support"`
 	Memory struct {
 		Set    *int   `json:"set"`

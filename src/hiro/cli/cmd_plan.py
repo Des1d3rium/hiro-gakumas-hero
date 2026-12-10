@@ -29,10 +29,12 @@ def _plain_note(note: str) -> str:
 def summarize(plan: dict) -> dict:
     """方案 → 界面编成卡和 agent 用的摘要。"""
     from hiro.brain import formation_plan as fp
+    from hiro.brain import support_upgrade
     from hiro.brain.formation import RANKED_MIN_SHARE
 
     info, sup, mem = plan.get("idol") or {}, plan.get("support") or {}, plan.get("memory") or {}
     rental = sup.get("rental")
+    upgrade = support_upgrade.upgrade_items(sup)  # 要先升级的自有卡和 Pt（N278；只给信息，选卡、开局不变）
 
     return {
         "created": plan.get("created"),
@@ -74,6 +76,8 @@ def summarize(plan: dict) -> dict:
             "swaps": sup.get("swaps") or [],
             "shortages": sup.get("shortages") or [],
             "missing": sup.get("missing") or [],
+            "upgrade": upgrade,
+            "upgrade_pt": support_upgrade.total_pt(upgrade),  # 有一张查不到消耗就是 None
             "rental": None
             if not rental and not sup.get("rental_rule")
             else {
