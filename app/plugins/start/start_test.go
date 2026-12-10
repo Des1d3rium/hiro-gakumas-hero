@@ -769,3 +769,83 @@ func TestExplainHifMainNoFormationRow(t *testing.T) {
 		t.Errorf("本战的编成行 %+v", e.Rows)
 	}
 }
+
+// N278：开局确认卡的支援卡格子只在这一局开局前真要升级时写「Lv1→60」（现在等级 → 升到的等级）；
+// 开关关着（没问、不升级）、玩家选了不升级、写入游戏编成时都只写现在等级，不暗示会升（review #2）。
+func TestExplainSupportLevelReach(t *testing.T) {
+	h, p := host(), New()
+	snap := `{"idol":{"name":"月村手毬"},"support":{"set":2,"levels":%q,"own":[` +
+		`{"id":"s_card-2-0001","name":"A","level":1,"level_now":1,"level_reach":60},` +
+		`{"id":"s_card-3-0012","name":"B","level":50,"level_now":50,"level_reach":50},` +
+		`{"id":"s_card-3-0013","name":"C","level":20,"level_now":20,"level_reach":40}],"rental":null},"memory":{"set":1,"chosen":[]}}`
+	notes := func(levels string, extra map[string]any) string {
+		args := map[string]any{"kind": "hajime", "idol": "i_card-skin-ttmr-3-0012"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		pd := hiroapi.Pending{Command: "run start", Plan: planSnap(t, fmt.Sprintf(snap, levels)), Args: args}
+		e, _ := p.Explain(h, pd)
+		if len(e.Groups) == 0 {
+			t.Fatalf("没有支援卡组：%+v", e)
+		}
+		var out []string
+		for _, it := range e.Groups[0].Items {
+			out = append(out, it.Note)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := notes("reach", nil); got != "Lv1,Lv50,Lv20" {
+		t.Errorf("开关关着、没选升级：不该写升到几级：%v", got)
+	}
+	if got := notes("now", map[string]any{"support_upgrade": "no"}); got != "Lv1,Lv50,Lv20" {
+		t.Errorf("按现在等级排的方案（不升级）：%v", got)
+	}
+	up := map[string]any{"support_upgrade": "yes", "prepare": true, "prepare_upgrade": "s_card-2-0001:60,s_card-3-0013:40"}
+	if got := notes("reach", up); got != "Lv1→60,Lv50,Lv20→40" {
+		t.Errorf("选了升级：%v", got)
+	}
+	// 清单里只有一张：只给那张写箭头
+	up["prepare_upgrade"] = "s_card-2-0001:60"
+	if got := notes("reach", up); got != "Lv1→60,Lv50,Lv20" {
+		t.Errorf("只升清单里的卡：%v", got)
+	}
+	// 写入游戏编成（check-settings 没有升级这一步）：只写现在等级
+	pd := hiroapi.Pending{Command: "run write-formation", Plan: planSnap(t, fmt.Sprintf(snap, "reach")),
+		Args: map[string]any{"kind": "write-formation", "scenario": "hajime"}}
+	e, _ := p.Explain(h, pd)
+	if len(e.Groups) == 0 {
+		t.Fatalf("写入游戏编成没有支援卡组：%+v", e)
+	}
+	for _, it := range e.Groups[0].Items {
+		if strings.Contains(it.Note, "→") {
+			t.Errorf("写入游戏编成不该写升级：%+v", e.Groups[0].Items)
+		}
+	}
+}
+
+// N278：玩家在问卡上点了「不升级」，重新发起的开局确认卡写明这件事；CLI 已经写进「开局前」时不重复。
+func TestExplainSupportUpgradeNoRow(t *testing.T) {
+	h, p := host(), New()
+	rows := func(args map[string]any) []string {
+		e, _ := p.Explain(h, hiroapi.Pending{Command: "run start", Plan: planSnap(t, planJSON), Args: args})
+		var out []string
+		for _, r := range e.Rows {
+			out = append(out, r[0]+"="+r[1])
+		}
+		return out
+	}
+	const no = "没有升级支援卡：按现在的等级重排了方案"
+	args := map[string]any{"kind": "hajime", "idol": "i_card-skin-ttmr-3-0012", "support_upgrade": "no"}
+	if got := strings.Join(rows(args), "\n"); strings.Count(got, no) != 1 {
+		t.Errorf("不升级没写明：%q", got)
+	}
+	args["prepare"], args["prepare_note"] = true, "把编成方案写进支援卡编成 18 号；"+no
+	if got := strings.Join(rows(args), "\n"); strings.Count(got, no) != 1 {
+		t.Errorf("CLI 已写进开局前时不该再写一遍：%q", got)
+	}
+	yes := map[string]any{"kind": "hajime", "idol": "i_card-skin-ttmr-3-0012", "support_upgrade": "yes", "prepare": true,
+		"prepare_note": "开局前：把 A Lv1→60 升级（约 207,700 Pt）"}
+	if got := strings.Join(rows(yes), "\n"); strings.Contains(got, no) || !strings.Contains(got, "开局前=开局前：把 A Lv1→60 升级（约 207,700 Pt）") {
+		t.Errorf("升级：%q", got)
+	}
+}

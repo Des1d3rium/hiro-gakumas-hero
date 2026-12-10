@@ -78,6 +78,7 @@ func (a *App) View(c *ui.Context) {
 	})
 	a.reg.Overlays(c, a) // 插件自己的弹窗（首页「开始培育」「领日常奖励」），在确认框下面
 	a.pageConfirm(c)     // 页面上发起、还没确认的那一项：切到问 AI 也照样弹出来（CodeRabbit #198）
+	a.pageAsk(c)         // 页面上开局时问的升不升级支援卡（N278）：同上
 }
 
 func (a *App) header(c *ui.Context) {

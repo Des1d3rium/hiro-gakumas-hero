@@ -19,6 +19,7 @@ import (
 
 	agentdocs "github.com/matto49/hiro-gakumas-hero/app/agent"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/shell"
 	"github.com/matto49/hiro-gakumas-hero/app/usagelog"
 )
 
@@ -653,7 +654,11 @@ func (c CLIAgent) Ask(ctx context.Context, history []Turn, text string) (Reply, 
 		case r.Pending != nil:
 			cards = append(cards, map[string]any{"type": "confirm", "pending": r.Pending.Map(), "status": "waiting"})
 		case !r.OK && r.Error != nil:
-			cards = append(cards, map[string]any{"type": "error", "error": r.Error})
+			if card, ok := shell.AskCard(r.Error); ok { // N278：要问升不升级支援卡：出问卡
+				cards = append(cards, card)
+			} else {
+				cards = append(cards, map[string]any{"type": "error", "error": r.Error})
+			}
 		}
 	}
 	reply = strings.TrimSpace(actionLine.ReplaceAllString(reply, ""))

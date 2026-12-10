@@ -400,7 +400,11 @@ func (a *App) RunArgs(label string, args []string) { a.runArgs(label, args, nil)
 
 // runArgs 同 RunArgs；done（可以是 nil）在结果回到界面线程后调，带上这次命令成没成。
 func (a *App) runArgs(label string, args []string, done func(ok bool)) {
-	t := a.actionThread()
+	a.runArgsIn(a.actionThread(), label, args, done)
+}
+
+// runArgsIn 同 runArgs，只是写到指定的记录 t（页面上发起的卡在对话界面弹出来时，结果仍回页面记录）。
+func (a *App) runArgsIn(t *Thread, label string, args []string, done func(ok bool)) {
 	a.addTo(t, "user", label, nil)
 	a.save(t)
 	finish := func(r hiroapi.Result) {

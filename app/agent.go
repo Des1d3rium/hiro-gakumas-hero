@@ -21,6 +21,7 @@ import (
 
 	agentdocs "github.com/matto49/hiro-gakumas-hero/app/agent"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/shell"
 	"github.com/matto49/hiro-gakumas-hero/app/usagelog"
 )
 
@@ -343,6 +344,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		var pendings []*Pending
 		var frames []string
 		chose := false
+		asked := false // 出了支援卡升级问卡（N278）
 		for _, c := range m.ToolCalls {
 			a.last = nil
 			if used >= MaxToolCalls {
@@ -381,6 +383,9 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			}
 			if card != nil {
 				cards = append(cards, card)
+				if card["type"] == "support_upgrade" {
+					asked = true
+				}
 			}
 			if pending != nil {
 				pendings = append(pendings, pending)
@@ -391,6 +396,15 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		}
 		if chose && len(pendings) == 0 {
 			return Reply{Text: strings.TrimSpace(m.Content), Cards: withoutInfo(cards, text)}, nil
+		}
+		if asked && len(pendings) == 0 {
+			// N278：升不升级支援卡由玩家在问卡上点，这一轮就此结束：不让模型在同一轮里自己带 --support-upgrade 重发
+			// （重发出的确认卡在「全自动」下会被直接开始，等于替玩家选了）。模型没说话时补一句，下一轮的对话历史里才知道问过
+			msg := strings.TrimSpace(m.Content)
+			if msg == "" {
+				msg = askUpgradeSay
+			}
+			return Reply{Text: msg, Cards: withoutInfo(cards, text)}, nil
 		}
 		if len(pendings) > 0 {
 			cards = withoutInfo(cards, text)
@@ -403,6 +417,9 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	}
 	return Reply{Text: "调用步数已达上限，未完成该请求。请简化指令后重试。", Cards: cards}, nil
 }
+
+// askUpgradeSay 是出了支援卡升级问卡、模型又没说话时这一轮的那句话。
+const askUpgradeSay = "编成方案里有支援卡还没升满：升不升级请在下面的卡上选。"
 
 // confirmNudge：模型没调工具却说「请确认以下操作」时补的一句（N152）。
 const confirmNudge = "（系统提示：你上一条回复没有调用工具，所以不会出现确认卡。要开局 / 发起任务，请调用 run_start 等工具；不需要确认就直接回答。）"
@@ -563,6 +580,11 @@ func (a *Agent) runTool(ctx context.Context, byName map[string]ToolSpec, c toolC
 		return content, map[string]any{"type": "confirm", "pending": r.Pending, "status": "waiting"}, r.Pending
 	case !r.OK && r.Error != nil && (r.Error.Code == "hiro_missing" || r.Error.Code == "bad_output" || r.Error.Code == "service_down"):
 		return content, map[string]any{"type": "error", "error": r.Error}, nil
+	case !r.OK && r.Error != nil && r.Error.Code == shell.SupportUpgradeAsk:
+		// N278：开局要问升不升级支援卡：出问卡让玩家点（不替玩家选）；data 不全（旧 CLI）时只把结果交给模型
+		if card, ok := shell.AskCard(r.Error); ok {
+			return content, card, nil
+		}
 	case r.OK && (t.Name == "plan formation" || t.Name == "plan show"):
 		var plan map[string]any
 		if json.Unmarshal(r.Data, &plan) == nil {
