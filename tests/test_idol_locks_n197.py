@@ -385,6 +385,11 @@ def test_difficulty_locked_expires_after_ttl(monkeypatch):
         ({"checked_at": time.time() - (idol_locks.TTL_DAYS + 1) * day}, False),
         ({}, False),  # 旧记录没有 checked_at
         ({"checked_at": "garbage"}, False),
+        ({"checked_at": time.time() + 30}, True),  # 时钟误差以内（FUTURE_SLACK_S）照常拦
+        (
+            {"checked_at": time.time() + idol_locks.FUTURE_SLACK_S + 3600},
+            False,
+        ),  # 时钟往回调过：未来时刻按没有记录（#535 review）
     ):
         arch = _arch(**node)
         monkeypatch.setattr(unlocks, "load", lambda arch=arch: arch)

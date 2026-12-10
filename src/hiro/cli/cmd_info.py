@@ -333,14 +333,21 @@ def _affection(a: dict) -> dict:
     return _listing("affection")
 
 
-@command("info formations", Risk.READ, "编成位现状（最近一次读的那个模式）：每个编成号几格有东西、是哪些卡；0 是空的。")
+@command(
+    "info formations",
+    Risk.READ,
+    "编成位现状（最近一次读的结果；读了几个模式时每行带 mode）：每个编成号几格有东西、是哪些卡；0 是空的。",
+)
 def _formations(a: dict) -> dict:
     out = _listing("formations")
     # 空位直接算好给出来：11-25 助手里的模型自己从 40 行里数，把回忆的空位说成 7–14（实际 7–18，支援卡是 11–18）
+    # 一次读了几个模式（N246：读编成位缺省读所有已开放模式）：键带上模式（hajime.support），各模式的空位不混在一起
+    multi = len({r.get("mode") for r in out["items"]}) > 1
     empty: dict[str, list[int]] = {}
     for r in out["items"]:
         if r.get("filled") == 0 and r.get("kind") and r.get("set") is not None:
-            empty.setdefault(r["kind"], []).append(r["set"])
+            key = f"{r.get('mode')}.{r['kind']}" if multi else r["kind"]
+            empty.setdefault(key, []).append(r["set"])
     out = {**out, "empty": {k: {"sets": sorted(v), "text": _ranges(sorted(v))} for k, v in empty.items()}}
     return out
 
