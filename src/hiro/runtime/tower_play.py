@@ -138,7 +138,9 @@ def loadout(fields: dict, tower_id: str | None, layer: int | None) -> dict:
     """编成页字段 → HIRO_TOWER_LOADOUT（gkms.exam_loadout.v1；读不到的不写，8a3a1e7 11-14）。"""
     lo = {"produce_id": "tower", "tower_id": tower_id, "layer": layer, "turns": fields.get("turns"),
           "score_bonus_permils": fields.get("score_bonus_permils"), "max_stamina": fields.get("max_stamina"),
-          "idol_card_id": fields.get("idol_card_id")}  # fmt: skip
+          "idol_card_id": fields.get("idol_card_id"),
+          # 编成页三属性（进考试的参数）：没有层绑定时按它和倍率反推考试设置（N243，hiro.search.tower.complete_loadout）
+          "stage_params": fields.get("params")}  # fmt: skip
     return {k: v for k, v in lo.items() if v is not None}
 
 
