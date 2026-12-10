@@ -56,6 +56,8 @@ def test_real_greyed_button():
 
 
 def test_click_retry_skips_greyed_button(monkeypatch):
+    # 固定上限 3：环境里的 HIRO_RETRY_MAX 若更小，_retries_so_far=2 时会先按「次数到顶」返回，走不到灰按钮这一支（#546 CodeRabbit）
+    monkeypatch.setenv("HIRO_RETRY_MAX", "3")
     clicks, notes = [], []
     monkeypatch.setattr(
         hif, "device", NS(click=lambda *r: clicks.append(r), screenshot=lambda: _frame((175, 175, 175)))
