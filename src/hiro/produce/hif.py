@@ -3252,6 +3252,21 @@ class HifCore:
                 self.s.note(f"{label} 再挑戦确认框{why}：已取消、没再挑戦（不确定时不点，防花ジュエル）")
             logger.warning("%s 再挑戦确认框%s，已取消", label, why)
             return None
+        if not clicks and any(
+            button_text(t.text, "再挑戦") and t.rect.center.y > 900 for t in screen_texts(device.screenshot())
+        ):
+            # 等满 RETRY_CONFIRM_WAIT 确认框都没弹、还停在结算页（「再挑戦」按钮还在）：这次没再挑戦。按钮变灰（这一局的次数
+            # 用完，游戏按整局算）时点了没反应。原来照样当成免费再挑戦，初不核对重开，停在不合格页 180s 停机（第 75 张 12-10）
+            if self.s is not None:
+                self.s.note(
+                    f"{label} 点了「再挑戦」{self.RETRY_CONFIRM_WAIT:.0f}s 没弹确认框（按钮灰 / 次数用完）：没再挑戦"
+                )
+            logger.warning(
+                "%s 点了「再挑戦」%.0fs 没弹确认框，还在结算页（按钮灰 / 次数用完）：没再挑戦",
+                label,
+                self.RETRY_CONFIRM_WAIT,
+            )
+            return None
         kind = kind or "free"
         # 记账（协调 2026-11-04）：这一次用的是免费还是券、券还剩几张，写进日志和 trace（复盘报告读 note）。
         # N221：这里只记「点了決定」，考试真的重开后（_retry_took_effect → _retry_used）才记「用了」：点完紧接着日切换，次数其实没扣
