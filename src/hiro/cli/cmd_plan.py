@@ -69,6 +69,9 @@ def summarize(plan: dict) -> dict:
                 for o in sup.get("own") or []
             ],
             "method": sup.get("method") or "value",
+            # 推荐率选法按哪个等级排：reach = 能升到的等级（缺省 / 旧方案），now = 玩家选了不升级、按现在的等级；
+            # 估值选法本来就按现在的等级算，没有这一说，给 None
+            "levels": (sup.get("levels") or "reach") if sup.get("method") == "rate" else None,
             "share_source": sup.get("share_source"),
             "sub_attr": sup.get("sub_attr"),
             "sp_cards": sup.get("sp_cards"),
@@ -133,6 +136,7 @@ def _written(plan: dict) -> dict | None:
 
 
 MODES = ("hajime", "nia", "hif")
+SUPPORT_LEVELS = ("reach", "now")  # 同 support_rank.LEVELS（本模块的 brain 依赖都在函数里才 import）
 
 
 def memory_inventory(st, style: str | None):
@@ -171,6 +175,13 @@ def _plan_style(fp, idol: str) -> str | None:
         Arg("--difficulty", "难度（初 regular / pro / master / legend，N.I.A pro / master），查攻略用；不给按默认难度"),
         Arg("--sp-main", "支援卡里主属性 SP 卡至少几张（缺省 2；全属性 SP 两边都算）", type="int"),
         Arg("--sp-sub", "副属性 SP 卡至少几张（缺省 1）", type="int"),
+        Arg(
+            "--support-levels",
+            "支援卡按哪个等级排：reach = 不用重复卡能升到的等级（缺省，照例拉满）；now = 现在的等级（不升级），"
+            "补 SP 不用等级低的卡",
+            choices=SUPPORT_LEVELS,
+            default="reach",
+        ),
     ),
 )
 def _formation(a: dict) -> dict:
@@ -179,7 +190,8 @@ def _formation(a: dict) -> dict:
     home = ensure_home()
     plan, path = make_plan(home, a["idol"], a.get("mode"), difficulty=a.get("difficulty"), support_set=a["support_set"],
                            memory_set=a["memory_set"], main_attr=a["main_attr"], fixed_main=a["fixed_main"],
-                           sp_main=a.get("sp_main"), sp_sub=a.get("sp_sub"))  # fmt: skip
+                           sp_main=a.get("sp_main"), sp_sub=a.get("sp_sub"),
+                           support_levels=a.get("support_levels") or "reach")  # fmt: skip
     from hiro.brain import formation_plan as fp
 
     return {**summarize(plan), "path": str(path), "report": fp.format_report(plan)}
@@ -187,9 +199,10 @@ def _formation(a: dict) -> dict:
 
 def make_plan(home, idol: str, fam: str | None, *, difficulty: str | None = None, support_set: int | None = None,
               memory_set: int | None = None, main_attr: str | None = None, fixed_main: bool = False,
-              source: str | None = None, sp_main: int | None = None, sp_sub: int | None = None) -> tuple[dict, object]:  # fmt: skip
+              source: str | None = None, sp_main: int | None = None, sp_sub: int | None = None,
+              support_levels: str = "reach") -> tuple[dict, object]:  # fmt: skip
     """读信息库里最新的库存 → 出方案 → 存（给了模式按「偶像卡 × 模式」存并设为当前方案，没给只写当前方案）。
-    plan formation 和开局前自动出方案（hiro run start）共用。"""
+    plan formation 和开局前自动出方案（hiro run start）共用。support_levels 见 formation_plan.build（"now" = 不升级、按现在的等级）。"""
     st = open_store()
     paths.apply_to_process(home)  # 主数据路径
     from hiro.brain import formation_plan as fp
@@ -215,6 +228,7 @@ def make_plan(home, idol: str, fam: str | None, *, difficulty: str | None = None
             mode=fp.produce_of(fam, difficulty) if fam else None,
             sp_main=sp_main,
             sp_sub=sp_sub,
+            support_levels=support_levels,
         )
     except CatalogUnavailable:
         raise CliError(
