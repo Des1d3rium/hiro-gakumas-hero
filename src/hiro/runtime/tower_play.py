@@ -225,12 +225,20 @@ def exam_over(img) -> bool:
     return page is not None and page[0] in ("TOWER_RANKING", "TOWER_RESULT")
 
 
+def my_row(ranking: dict, idol_name: str | None) -> dict | None:
+    """名次页里自己那行：按名字认（名字去空格），名字没读到用徽章名次。"""
+    rows = ranking.get("rows") or []
+    name = (idol_name or "").replace(" ", "")
+    mine = next((r for r in rows if name and r.get("name") == name), None)
+    if mine is None and ranking.get("my_rank"):
+        mine = next((r for r in rows if r.get("rank") == ranking["my_rank"]), None)
+    return mine
+
+
 def rivals(ranking: dict, idol_name: str | None) -> list[int]:
     """名次页 → 对手分数（名次从高到低，去掉自己那行；按名字认，名字没读到用徽章名次）。有一行分数没读到返回空（不猜）。"""
     rows = ranking.get("rows") or []
-    mine = next((r for r in rows if idol_name and r.get("name") == idol_name), None)
-    if mine is None and ranking.get("my_rank"):
-        mine = next((r for r in rows if r.get("rank") == ranking["my_rank"]), None)
+    mine = my_row(ranking, idol_name)
     if mine is None:
         return []
     others = [r.get("score") for r in rows if r is not mine]
@@ -719,13 +727,14 @@ class TowerPlay:
         没过关（左上「不合格」，4–6 位）时没有「次へ」也没有结果页：在这一页按 TowerRun 的规则定再挑戦 / 回列表。"""
         fields = hit.fields
         if fields.get("failed"):
-            return self._on_failed_ranking(rt, fields)
+            return self._on_failed_ranking(rt, f, fields)
         self.result_handled = False
         if self._just_acted(rt, "TOWER_RANKING"):
             return STAY  # 刚记过、点过次へ：同一张名次页不再记一次
         layer = self.layer
         self.run.rankings.setdefault(layer, []).append({"my_rank": fields.get("my_rank"), "rows": fields.get("rows")})
         logger.info("偶像之路第 %s 层名次：第 %s 名（%s）", layer, fields.get("my_rank"), fields.get("rows"))
+        self._observe_result(f, fields, fields.get("my_rank"), passed=True)
         if self.exam_draws is not None:
             self._save_draws(rivals(fields, self.idol_name))
             self.exam_draws = None
@@ -734,19 +743,41 @@ class TowerPlay:
             self._mark_acted(rt, "TOWER_RANKING")
         return out
 
-    def _on_failed_ranking(self, rt, fields):
+    def _observe_result(self, f, fields: dict, my_rank, *, passed: bool) -> None:
+        """名次页的结算分记进 trace（scene=TOWER_EXAM_RESULT，score 为自己那行的分数）。复盘页 / 成绩摘要按结算页取这场的最终分；
+        名次页原来只记在 TowerRun 里，trace 里没有结算页，最终分退回考试最后一步的画面分（N306：比名次页少 5,478）。
+        不用培育的 HIF_EXAM_RESULT：它回 HIF_EXAM 要防抖，下一层 / 再挑戦的头两帧会被并进上一场（d23553b #541 review）。
+        字段已经是契约字段（ready=True）；页名不登记进 FIELD_CATALOG（那是插件市场的数据来源页面允许列表，插件不该给这一页供数）。"""
+        mine = my_row({**fields, "my_rank": my_rank}, self.idol_name)
+        if mine is None or mine.get("score") is None:
+            return  # 自己那行没认出 / 分数没读到：不猜，复盘页照旧用最后一步的分
+        if my_rank is not None and mine.get("rank") is not None and mine["rank"] != my_rank:
+            logger.warning(
+                "偶像之路名次页：按名字认出的自己那行是第 %s 名，徽章是第 %s 名，对不上，不记结算分",
+                mine["rank"],
+                my_rank,
+            )
+            return
+        entries = [{"name": r.get("name"), "score": r.get("score"), "me": r is mine} for r in fields.get("rows") or []]
+        try:
+            self.core.s.observe(scene="TOWER_EXAM_RESULT", img=getattr(f, "img", None), save_frame=f is not None, ready=True,
+                                fields={"score": mine["score"], "rank": mine.get("rank"), "passed": passed,
+                                        "entries": entries})  # fmt: skip
+        except Exception:  # noqa: BLE001  记录失败不影响往下打
+            logger.exception("偶像之路：结算分记录失败")
+
+    def _on_failed_ranking(self, rt, f, fields):
         if self.result_handled:
             return STAY  # 刚点过再挑戦 / 一覧に戻る：确认框 / 下一页还没出来，不再算一次
         if self._counted is not None and self._counted[0] == self.exam_no:
             return self._redo_result(rt, fields)  # 这一场已经记过（名次也记过）：不再记
-        mine = next(
-            (r for r in fields.get("rows") or [] if r.get("name") == (self.idol_name or "").replace(" ", "")), None
-        )
+        mine = my_row({"rows": fields.get("rows")}, self.idol_name)  # 不合格页没有名次徽章：只按名字认
         my_rank = mine["rank"] if mine else None
         self.run.rankings.setdefault(self.layer, []).append(
             {"my_rank": my_rank, "rows": fields.get("rows"), "failed": True}
         )
         logger.info("偶像之路第 %s 层不合格：第 %s 名（%s）", self.layer, my_rank, fields.get("rows"))
+        self._observe_result(f, fields, my_rank, passed=False)
         if self.exam_draws is not None:
             self._save_draws(rivals({**fields, "my_rank": my_rank}, self.idol_name))
             self.exam_draws = None

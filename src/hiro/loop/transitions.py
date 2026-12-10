@@ -94,6 +94,11 @@ _NEXT["HIF_EXAM_BRIEFING"] = {"HIF_EXAM", "HIF_FINALS_RANKING"}
 _NEXT["HIF_FINALS_RANKING"] = {"HIF_EXAM", "ACTION_SELECT", "HIF_ROUND_INTERVAL", "PRODUCE_END"}
 _NEXT["ACTION_SELECT"].add("HIF_FINALS_RANKING")
 _NEXT["HIF_EXAM_RESULT"].add("HIF_FINALS_RANKING")
+# 偶像之路（N306）：名次页的结算分记成 TOWER_EXAM_RESULT（tower_play._observe_result）。偶像之路的会话只看得到考试帧，
+# 结算之后紧接着就是下一层 / 再挑戦的考试，要能直接回 HIF_EXAM；不在 EXAM_PAGES 里，回考试时清掉上一场的考试数据。
+# 培育的 HIF_EXAM_RESULT → HIF_EXAM 仍要防抖（test_reduce.test_exam_entry_resets_and_counts_turns），不全局放开。
+_NEXT["HIF_EXAM"].add("TOWER_EXAM_RESULT")
+_NEXT["TOWER_EXAM_RESULT"] = {"HIF_EXAM"}
 _NEXT["HIF_EXAM"].add("HIF_FINALS_RANKING")
 # 本战开始确认（e5e48d5）：结算 / 首页 → HIF_FINALS_START →（设置弹窗）→ 本战选行动
 _NEXT["HIF_FINALS_START"] = {"ACTION_SELECT", "DIALOG", "home"}
