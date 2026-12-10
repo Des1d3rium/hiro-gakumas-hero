@@ -267,6 +267,18 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
             "complete": all(r["filled"] is not None for r in out), "sets": _by_set(out, kinds)}  # fmt: skip
 
 
+def _locked_recently(arch: dict, feature: str) -> bool:
+    """档案里记着锁、而且是最近（idol_locks.TTL_DAYS 天内）确认的：不去切，直接跳过。
+    记录过期或没有时刻（旧记录）就照常去切一次（#535 CodeRabbit：玩家后来解锁了，原来永远跳过、一直报「未解锁」）；
+    还锁着时切模式抛 ModeLocked，下面接住、回写新的时刻再跳过，不会让整个任务停下。同 prepare_start.difficulty_locked。"""
+    from hiro.state import idol_locks, unlocks
+
+    if unlocks.state_of(arch, feature) != unlocks.LOCKED:
+        return False
+    at = unlocks.checked_at_of(arch, feature)
+    return at is not None and time.time() - at < idol_locks.TTL_DAYS * 86400
+
+
 def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
     """读几个模式的编成位（低等级账号设计 5.1）：档案里锁着的不去切；切的时候撞到锁（ModeLocked）回写档案、跳过；
     切不过去（原因认不出）截帧后跳过，接着读下一个模式。每行带 mode；skipped 写明哪个模式、为什么（locked / failed）。
@@ -278,7 +290,7 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
     survey_fn = survey_fn or survey
     rows, read, skipped, complete = [], [], [], True
     for mode in modes:
-        if unlocks.state_of(arch, f"modes.{mode}") == unlocks.LOCKED:
+        if _locked_recently(arch, f"modes.{mode}"):
             skipped.append({"mode": mode, "reason": "locked", "hint": unlocks.hint_of(arch, f"modes.{mode}")})
             logger.info("编成位：%s 没解锁，跳过", fm.MODE_NAMES[mode])
             continue

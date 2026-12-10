@@ -5,6 +5,8 @@ import json
 from hiro.produce import formation_menu as fm
 from hiro.produce import formation_survey as m
 
+import pytest
+
 
 def test_survey_reads_every_set(monkeypatch):
     monkeypatch.setenv(
@@ -108,8 +110,14 @@ def _rows(mode):
 
 
 def test_survey_modes_skips_locked_in_archive_without_touching(monkeypatch):
+    import time
+
     called = []
-    arch = {"modes": {"hif": {"state": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}}}
+    arch = {
+        "modes": {
+            "hif": {"state": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放", "checked_at": time.time() - 3600}
+        }
+    }
     out = m.survey_modes(
         None, ("hajime", "nia", "hif"), arch, survey_fn=lambda dev, mode, **kw: called.append(mode) or _rows(mode)
     )
@@ -117,6 +125,30 @@ def test_survey_modes_skips_locked_in_archive_without_touching(monkeypatch):
     assert out["modes"] == ["hajime", "nia"] and out["complete"] is True
     assert {r["mode"] for r in out["sets"]} == {"hajime", "nia"}
     assert out["skipped"] == [{"mode": "hif", "reason": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}]
+
+
+@pytest.mark.parametrize("checked_at", [None, "stale"])
+def test_survey_modes_rechecks_stale_locked_mode(monkeypatch, checked_at):
+    """#535 CodeRabbit：档案里的锁过期（超过 idol_locks.TTL_DAYS 天）或没有记录时刻：照常去切一次，
+    玩家已经解锁了就读到、回写 open；还锁着由 ModeLocked 接住跳过（另见 test_survey_modes_mode_locked_at_runtime_is_recorded）。"""
+    import time
+
+    from hiro.state import idol_locks, unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    node: dict[str, object] = {"state": "locked", "hint": "親愛度Lv27で解放"}
+    if checked_at == "stale":
+        node["checked_at"] = time.time() - (idol_locks.TTL_DAYS + 1) * 86400
+    called = []
+    out = m.survey_modes(
+        None,
+        ("hajime", "hif"),
+        {"modes": {"hif": node}},
+        survey_fn=lambda dev, mode, **kw: called.append(mode) or _rows(mode),
+    )
+    assert called == ["hajime", "hif"] and out["modes"] == ["hajime", "hif"] and out["skipped"] == []
+    assert ("modes.hif", "open", None) in rec
 
 
 def test_survey_modes_mode_locked_at_runtime_is_recorded(monkeypatch):
@@ -203,6 +235,7 @@ def test_survey_modes_menu_unreachable_collapses_to_one_skip():
 def test_main_open_reads_every_mode_and_skips_locked(tmp_path, monkeypatch, capsys):
     """N246：不传模式（scan-formations 缺省 open）时初 / N.I.A / H.I.F 都去读；档案里锁着的跳过、不报错，结果里写明。"""
     import sys
+    import time
 
     from hiro.state import unlocks
 
@@ -210,7 +243,11 @@ def test_main_open_reads_every_mode_and_skips_locked(tmp_path, monkeypatch, caps
     monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
     monkeypatch.setattr(fm, "tool_device", lambda d: d)
     monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
-    monkeypatch.setattr(unlocks, "load", lambda: {"modes": {"hif": {"state": unlocks.LOCKED, "hint": "PLv 不够"}}})
+    monkeypatch.setattr(
+        unlocks,
+        "load",
+        lambda: {"modes": {"hif": {"state": unlocks.LOCKED, "hint": "PLv 不够", "checked_at": time.time()}}},
+    )
     monkeypatch.setattr(unlocks, "record", lambda *a, **kw: None)
     called = []
 
