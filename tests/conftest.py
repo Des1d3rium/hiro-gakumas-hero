@@ -369,6 +369,8 @@ def _sim_test_defaults(request, monkeypatch):
     monkeypatch.setenv("HIRO_ACCOUNT_CHECK", "0")
     # scrcpy 认模拟器（N294）会多跑 adb devices / getprop：别的用例统一放行，免得碰开发机上真连着的设备；要测的用例自己 delenv
     monkeypatch.setenv("HIRO_SCRCPY_EMULATOR_OK", "1")
+    # 游戏数据检查会顺带查上游 gakumasu-diff（N319，联网）：测试一律不查，要测的用例自己 setenv 并给 _api_json 打桩
+    monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "")
     try:
         from hiro.brain import deciders, drinks
         from hiro.sim import interval as iv
