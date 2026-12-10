@@ -40,6 +40,7 @@ SECTION = {
     "SELECT_CARD": None,
     "SELECT_DRINK": None,
     "HIF_EXAM_RESULT": None,
+    "TOWER_EXAM_RESULT": None,
 }
 # 考试页面里整段替换（不逐项合并）的列表 / 字典字段
 REPLACE_WHOLE = {"hand", "drinks", "buffs", "pitems", "params", "growth_permil", "deck"}
@@ -98,7 +99,7 @@ def _enter(s: GameState, page: str, area: str, seq: int, *, frames: int = 1) -> 
         s.exam_session.last_remaining = None
         for k in [k for k in s.sources if k.startswith("exam.")]:
             del s.sources[k]
-    if page == "HIF_EXAM_RESULT":
+    if page in ("HIF_EXAM_RESULT", "TOWER_EXAM_RESULT"):
         s.exam_session.brief_permil = (
             None  # 一场考试结束：说明页倍率作废（下一场没拍到说明页时不拿旧值比，数据确认 a41939a）
         )

@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = Path(__file__).with_name("exam_view.html")
 THUMB_W = 270
 EXAM_PAGES = {"HIF_EXAM"}
-RESULT_PAGES = {"HIF_EXAM_RESULT", "HIF_FINALS_RANKING"}
+# TOWER_EXAM_RESULT：偶像之路名次页的结算分（N306）
+RESULT_PAGES = {"HIF_EXAM_RESULT", "HIF_FINALS_RANKING", "TOWER_EXAM_RESULT"}
 
 
 def exam_name(label: str | None) -> str:

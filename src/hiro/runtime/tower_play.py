@@ -742,15 +742,24 @@ class TowerPlay:
         return out
 
     def _observe_result(self, f, fields: dict, my_rank, *, passed: bool) -> None:
-        """名次页的结算分记进 trace（同 hajime：scene=HIF_EXAM_RESULT，my_score 为自己那行的分数）。复盘页 / 成绩摘要按结算页取
-        这场的最终分；名次页原来只记在 TowerRun 里，trace 里没有结算页，最终分退回考试最后一步的画面分（N306：比名次页少 5,478）。"""
+        """名次页的结算分记进 trace（scene=TOWER_EXAM_RESULT，score 为自己那行的分数）。复盘页 / 成绩摘要按结算页取这场的最终分；
+        名次页原来只记在 TowerRun 里，trace 里没有结算页，最终分退回考试最后一步的画面分（N306：比名次页少 5,478）。
+        不用培育的 HIF_EXAM_RESULT：它回 HIF_EXAM 要防抖，下一层 / 再挑戦的头两帧会被并进上一场（d23553b #541 review）。
+        字段已经是契约字段（ready=True）；页名不登记进 FIELD_CATALOG（那是插件市场的数据来源页面允许列表，插件不该给这一页供数）。"""
         mine = my_row({**fields, "my_rank": my_rank}, self.idol_name)
         if mine is None or mine.get("score") is None:
             return  # 自己那行没认出 / 分数没读到：不猜，复盘页照旧用最后一步的分
+        if my_rank is not None and mine.get("rank") is not None and mine["rank"] != my_rank:
+            logger.warning(
+                "偶像之路名次页：按名字认出的自己那行是第 %s 名，徽章是第 %s 名，对不上，不记结算分",
+                mine["rank"],
+                my_rank,
+            )
+            return
         entries = [{"name": r.get("name"), "score": r.get("score"), "me": r is mine} for r in fields.get("rows") or []]
         try:
-            self.core.s.observe(scene="HIF_EXAM_RESULT", img=getattr(f, "img", None), save_frame=f is not None,
-                                fields={"my_score": mine["score"], "rank": mine.get("rank"), "passed": passed,
+            self.core.s.observe(scene="TOWER_EXAM_RESULT", img=getattr(f, "img", None), save_frame=f is not None, ready=True,
+                                fields={"score": mine["score"], "rank": mine.get("rank"), "passed": passed,
                                         "entries": entries})  # fmt: skip
         except Exception:  # noqa: BLE001  记录失败不影响往下打
             logger.exception("偶像之路：结算分记录失败")

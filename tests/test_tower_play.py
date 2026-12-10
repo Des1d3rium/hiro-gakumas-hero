@@ -317,7 +317,7 @@ def test_ranking_records_and_taps_next(tmp_path):
     assert p.run.summary()["rankings"] == {15: [{"my_rank": 3, "rows": rows}]}
     # N306：自己那行的分数记成结算页（复盘页 / 成绩摘要按它取这场的最终分，不退回考试最后一步的画面分）
     (obs,) = p.core.s.observed
-    assert obs["scene"] == "HIF_EXAM_RESULT" and obs["fields"]["my_score"] == 54009 and obs["fields"]["rank"] == 3
+    assert obs["scene"] == "TOWER_EXAM_RESULT" and obs["fields"]["score"] == 54009 and obs["fields"]["rank"] == 3
     assert obs["fields"]["passed"] is True and [e["me"] for e in obs["fields"]["entries"]] == [False, True]
 
 
@@ -327,6 +327,16 @@ def test_ranking_without_my_row_records_no_result(tmp_path):
     p.layer = 15
     rt, _taps = _rt()
     rows = [{"rank": 1, "name": "白草四音", "score": 105438}, {"rank": 2, "name": None, "score": 54009}]
+    assert p.on_ranking(rt, None, NS(fields={"my_rank": 3, "rows": rows, "next": [361, 1160]})) is DONE
+    assert p.core.s.observed == []
+
+
+def test_ranking_name_row_disagreeing_with_badge_records_no_result(tmp_path):
+    """按名字认出的自己那行和徽章名次对不上（OCR 错行）：不记结算分。"""
+    p = _play(tmp_path)
+    p.layer = 15
+    rt, _taps = _rt()
+    rows = [{"rank": 1, "name": "白草四音", "score": 105438}, {"rank": 2, "name": "月村手毬", "score": 54009}]
     assert p.on_ranking(rt, None, NS(fields={"my_rank": 3, "rows": rows, "next": [361, 1160]})) is DONE
     assert p.core.s.observed == []
 
@@ -349,7 +359,7 @@ def test_failed_ranking_retries_on_the_same_page(tmp_path):
     assert h["TOWER_RANKING"](rt, None, page) is tp.STAY and taps == [(127, 1160)] and p.run.tries[15] == 1
     assert p.run.rankings[15] == [{"my_rank": 4, "rows": rows, "failed": True}] and 15 not in p.run.cleared
     (obs,) = p.core.s.observed  # 同一页第二次被认出不再记
-    assert obs["fields"]["my_score"] == 45231 and obs["fields"]["rank"] == 4 and obs["fields"]["passed"] is False
+    assert obs["fields"]["score"] == 45231 and obs["fields"]["rank"] == 4 and obs["fields"]["passed"] is False
     h["TOWER_RETRY_CONFIRM"](rt, None, NS(fields={"cost": None, "same": [492, 1037], "ok": [509, 1160]}))
     p.exam_no += 1
     assert h["TOWER_RANKING"](rt, None, page) is DONE and p.run.tries[15] == 2  # 第二次不合格：照样再挑戦
