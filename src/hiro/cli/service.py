@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import threading
@@ -217,10 +218,10 @@ class Manager:
     def events(self, jid: str | None, since: int) -> dict:
         job = self._job(jid)
         if job is None and jid:  # 服务重启前的任务：直接读文件
-            p = jobs_dir(self.home) / Path(jid).name / "events.jsonl"
-            rec_p = p.parent / "job.json"
-            if not p.is_file():
+            p = _job_file(self.home, jid, "events.jsonl")
+            if p is None or not p.is_file():
                 return _err("not_found", f"没有这个任务：{jid}", "hiro run status 看最近的任务")
+            rec_p = p.parent / "job.json"
             evs = [e for e in map(json.loads, p.read_text(encoding="utf-8").splitlines()) if e["seq"] >= since]
             state = json.loads(rec_p.read_text(encoding="utf-8")).get("state") if rec_p.is_file() else None
             return {"ok": True, "data": {"job": jid, "state": state, "events": evs}}
@@ -269,6 +270,20 @@ class Manager:
             # 这一行又把它盖回 stopping，任务一直停在「停止中」（CI 上 test_second_job_is_busy 时好时坏就是它）
             threading.Thread(target=job.stop, daemon=True).start()
         return {"ok": True, "data": {"job": job.describe()}}
+
+
+_JOB_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,63}")  # 任务号（20261210-153448-5268）：不收「.」「..」和带斜杠的
+
+
+def _job_file(home: Path, jid: str, name: str) -> Path | None:
+    """jobs/<jid>/<name>。jid 来自请求（CodeQL py/path-injection）：只收任务号的写法，解析后还得在 jobs 目录里，否则 None。"""
+    if not isinstance(jid, str) or not _JOB_ID.fullmatch(jid):
+        return None
+    root = os.path.realpath(jobs_dir(home))
+    path = os.path.realpath(os.path.join(root, jid, name))
+    if not path.startswith(root + os.sep):
+        return None
+    return Path(path)
 
 
 def _err(code: str, message: str, hint: str = "") -> dict:
