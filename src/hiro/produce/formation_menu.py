@@ -51,7 +51,8 @@ SET_MAX_TAPS = 20
 SET_NUMBER_LEFT = 70  # 「/20」左边裁多宽去补读编号（两位数「20」约 40 像素宽）
 WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
-FORCED_TITLE_MAX = 2  # N311：一个菜单对象最多为日付変更 / データ更新 回标题几次
+FORCED_TITLE_MAX = 2  # N311：一次 open() 最多为日付変更 / データ更新 回标题几次
+TO_TITLE_WORD, TO_TITLE_Y_MIN = "タイトルへ", 900  # 强制回标题框的按钮在下半屏
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
 SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
@@ -485,12 +486,16 @@ class Menu:
         """画面上是日付変更 / データ更新 这类强制回标题的框时，走回首页那一层的恢复（nav.recover_forced_title：タイトルへ →
         TAP TO START → 登录奖励 → 首页），恢复了返回 True；不是这个框返回 False；恢复不了抛 FormationWriteError 说清原因。
         N311（12-10 MuMu 一键全收集 0462）：扫完偶像卡游戏推「データ更新」，扫支援卡进菜单时不认，6 秒后「游戏不在首页」。
-        一个菜单对象只恢复 FORCED_TITLE_MAX 次，免得反复回标题打转。"""
+        一次 open() 最多恢复 FORCED_TITLE_MAX 次，免得反复回标题打转。"""
         from hiro.loop.date_change import forced_title_dialog
         from hiro.produce.formation_writer import FormationWriteError
         from hiro.runtime import nav
 
-        if not forced_title_dialog(t for t, _ in texts):
+        # 「タイトルへ」按钮在弹框下半部（实机 y≈1159）：首页公告里恰好提到「データ更新」不算（#551 review）
+        if (
+            not forced_title_dialog(t for t, _ in texts)
+            or _find(texts, TO_TITLE_WORD, y_min=TO_TITLE_Y_MIN, y_max=100_000) is None
+        ):
             return False
         n = getattr(self, "_forced_titles", 0)
         if n >= FORCED_TITLE_MAX:
@@ -508,6 +513,7 @@ class Menu:
         别的页面停下。11-17 Mac 第一次实机：面板上的「プロデュース編成・スキルカード」(243,832) 也含「プロデュース編成」，
         原来点了它就去等编成页，没点弹出的子菜单里的「プロデュース編成」(198,579)。"""
         self._confirmed = None
+        self._forced_titles = 0  # 每次 open() 重新计（#551 review：同一个菜单对象会反复 open）
 
         def at_home(texts) -> bool:
             return bool(_find(texts, "ホーム", y_min=1050) and _find(texts, "コンテスト", y_min=1050))
@@ -516,11 +522,13 @@ class Menu:
         img, texts, m = self.look()
         backs = start_taps = 0
         while backs < BACK_TRIES and start_taps < START_CONFIRM_TRIES:
-            if m is not None:
-                return m
-            if self._forced_title(texts):  # N311：日付変更 / データ更新 框，回标题再进首页后接着开菜单
+            # N311：日付変更 / データ更新 框，回标题再进首页后接着开菜单。排在认编成页前面：
+            # 框盖在编成页上时底下的字还读得到（#551 review）
+            if self._forced_title(texts):
                 img, texts, m = self.look()
                 continue
+            if m is not None:
+                return m
             if (_find(texts, "ホーム", y_min=1050) and _find(texts, "コンテスト", y_min=1050)) or _find(
                 texts, "プロデュース編成"
             ) is not None:
@@ -556,12 +564,10 @@ class Menu:
         for i in range(HOME_TRIES):
             if i:
                 img, texts, m = self.look()
-                if m is not None:
-                    return m
             if self._forced_title(texts):  # N311：过场后才弹出来的也认
                 img, texts, m = self.look()
-                if m is not None:
-                    return m
+            if m is not None and not self._forced_title(texts):
+                return m
             if at_home(texts) or _find(texts, "プロデュース編成") is not None:
                 break
             # CodeRabbit #494：点了 ⌂ 后截到过场空帧，上面的循环就退出了；确认框晚一拍出来时在这里点 OK（认不出的画面照旧不点）

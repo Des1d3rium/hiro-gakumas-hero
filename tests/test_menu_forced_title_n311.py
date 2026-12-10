@@ -83,7 +83,7 @@ def test_menu_open_recovers_then_opens(monkeypatch, dialog):
     calls = _recovery(monkeypatch, dev)
     assert fm.Menu(cast(Any, dev)).open() == {"mode": "hif"}
     assert calls == [0]  # 在框那一屏交给回首页那一层，一次
-    assert not any(1420 <= y <= 1480 for _, y in dev.clicks[:1])  # Menu 自己不去点「タイトルへ」
+    assert dev.clicks == [] or dev.clicks[0] != (475, 1450)  # Menu 自己不去点「タイトルへ」（由恢复那一层点）
 
 
 def test_dialog_after_transition_frame(monkeypatch):
@@ -161,3 +161,38 @@ def test_back_home_still_uses_shared_recovery(monkeypatch):
     rt = NS(screen=NS(shot=lambda: NS(img="IMG")), device=NS(tap=tap))
     assert nav.recover_date_change_home(rt) is True
     assert seen == [("IMG", tap)]
+
+
+def test_dialog_over_menu_page_still_recovers(monkeypatch):
+    """#551 review：框盖在编成页上，底下「プロデュース編成」等字还读得到（read_menu 认得出），也要先恢复，不能直接返回。"""
+    over_menu = MENU + DATA_UPDATE
+    dev = Dev([over_menu, MENU])
+    calls = []
+
+    def fake(shoot, tap):
+        calls.append(shoot())
+        dev.i = 1
+        return True
+
+    monkeypatch.setattr(nav, "recover_forced_title", fake)
+    assert fm.Menu(cast(Any, dev)).open() == {"mode": "hif"}
+    assert calls == [0]
+
+
+def test_unrelated_notice_mentioning_data_update_is_not_a_dialog(monkeypatch):
+    """首页公告里提到「データ更新」、按钮不在下半屏：不当强制回标题框，不回标题。"""
+    notice = [*HOME, ("データ更新のお知らせ", (60, 300, 400, 330)), ("タイトルへ", (300, 420, 420, 450))]
+    dev = Dev([notice, MENU])
+    monkeypatch.setattr(nav, "recover_forced_title", lambda shoot, tap: pytest.fail("不该回标题"))
+    monkeypatch.setattr(fm.Menu, "_tap_idol_panel", lambda self, *a, **k: None, raising=False)
+    menu = fm.Menu(cast(Any, dev))
+    assert menu._forced_title(notice) is False
+
+
+def test_counter_resets_each_open(monkeypatch):
+    """同一个菜单对象多次 open()（formation_survey）：每次 open 各自最多恢复 FORCED_TITLE_MAX 次。"""
+    menu = fm.Menu(cast(Any, Dev([DATA_UPDATE, HOME, MENU])))
+    monkeypatch.setattr(nav, "recover_forced_title", lambda shoot, tap: (setattr(menu.dev, "i", 2), True)[1])
+    for _ in range(fm.FORCED_TITLE_MAX + 1):
+        menu.dev.i = 0
+        assert menu.open() == {"mode": "hif"}
