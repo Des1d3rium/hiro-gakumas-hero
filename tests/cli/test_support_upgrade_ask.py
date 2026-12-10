@@ -3,7 +3,7 @@
 推荐率方案里有自有卡现在等级 < 不用重复卡能升到的等级（level_reach），开局又没带 --support-upgrade：不出开局确认卡，
 报 support_upgrade_ask，error.data 带要升级的卡、合计 Pt 和能直接重发的开局参数。玩家选了以后带 --support-upgrade 重发：
 - no：按现在的等级重排方案（编成号沿用原方案的）、存盘，确认卡「开局前」写明没升级；
-- yes：方案不动，强制开局前准备，确认卡写明升哪几张、约多少 Pt，任务把 --upgrade 传给 prepare_start（这一版只记日志）。"""
+- yes：方案不动，强制开局前准备，确认卡写明升哪几张、约多少 Pt，任务把 --upgrade 传给 prepare_start（PR 5 起在开局前真的升级）。"""
 
 import json
 import logging
@@ -335,22 +335,28 @@ def test_no_upgrade_flag_without_choice(tmp_path):
     assert "--upgrade" not in argv
 
 
-def test_prepare_start_accepts_and_logs_upgrade(hiro_home, monkeypatch, caplog):
+def test_prepare_start_upgrades_before_start(hiro_home, monkeypatch, caplog):
+    """PR 5 起 prepare_start 真的升级（hiro.produce.support_upgrade，假设备的流程测试见 tests/test_support_upgrade_flow.py）：
+    编成已写也要升；升完接着开局。这里只看参数接上了：卡、现在等级（方案里的）、目标、主数据消耗。"""
     from hiro.runtime import prepare_start as ps
 
     path = _plan(hiro_home)
     monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    monkeypatch.setenv("HIRO_DEVICE", "dmm")  # 升级只在 DMM 上放开
     for name in ("roster_reason", "locked_reason", "difficulty_locked"):
         monkeypatch.setattr(ps, name, lambda mode, inner: None)
-    ran = []
+    ran, ups = [], []
     monkeypatch.setattr(ps, "_exec", lambda argv: ran.append(argv) or 0)
     monkeypatch.setattr(ps, "_write", lambda *a, **k: pytest.fail("编成已写，不该再写"))
+    monkeypatch.setattr(ps, "_ensure_home", lambda: None)
+    monkeypatch.setattr(ps, "_run_upgrade", lambda items: ups.append([(i.card_id, i.level_now, i.target, i.pt) for i in items])
+                        or [{"support_card_id": i.card_id, "from": i.level_now, "to": i.target, "pt": i.pt} for i in items])  # fmt: skip
     caplog.set_level(logging.INFO)
     opts = ps.argparse.Namespace(mode="hajime", what="support,memory", overwrite="", out=None,
                                  upgrade="s_card-3-0001:60,s_card-2-0002:40")  # fmt: skip
     assert ps._main_with_opts(opts, ["x"]) == 0
     assert ran == [["x"]]
-    assert "s_card-3-0001:60,s_card-2-0002:40" in caplog.text
+    assert ups == [[("s_card-3-0001", 1, 60, 207700), ("s_card-2-0002", 20, 40, 15520)]]
 
 
 def test_prepare_start_cli_parses_upgrade(monkeypatch):

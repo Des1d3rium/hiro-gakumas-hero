@@ -4,6 +4,9 @@
 
     python -m hiro.runtime.prepare_start --mode hajime --out <任务目录>/prepare.json -- <原来的开局命令…>
 
+0. 玩家在开局检查里选了先升级支援卡（--upgrade 卡:目标等级，N278）：回首页后在编成菜单的支援卡「選択」列表里逐张长按进详情页、
+   Lv強化 升到目标（hiro.produce.support_upgrade），最后点列表キャンセル（不点決定，编成不变）；升好的卡改方案等级、补一份支援卡快照。
+   Pt 不够一张都不升，退出码 8；其他没升成（库存过期、读不出…）退出码 9。编成已经写好也要做。
 1. 方案没定编成号：进编成菜单读这个模式的编成位现状（只读，同 scan-formations），结果写进信息库；
    每样挑空着的最小号写进方案。都满了就停下（不替玩家覆盖已有编成），退出码 4。
    固定编成位（11-29 用户本人定，formation_plan.reserved_on，缺省开）：不读编成位，直接在 18–20 号里挑
@@ -21,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -313,6 +317,124 @@ def locked_reason(mode: str, inner: list[str], *, home: Path | None = None) -> s
     )
 
 
+def _write_rec(out: str | None, rec: dict) -> None:
+    if out:
+        Path(out).write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+
+
+def _upgrade_items(spec: str, plan: dict) -> list:
+    """--upgrade「卡:目标等级,…」+ 方案 → 要升级的卡（hiro.produce.support_upgrade.Item）：现在等级取方案里记的，
+    消耗按主数据 totalExp 差（hiro.brain.support_upgrade.cost，查不到 None，升级前会停）。参数写错抛 ValueError；
+    方案里没有这张卡（开局检查之后方案重出过）抛 UpgradeStop。"""
+    from hiro.brain import support_upgrade as cost_of
+    from hiro.produce.support_upgrade import Item, UpgradeStop, parse_spec
+
+    own = {
+        str(o.get("support_card_id")): o for o in (plan.get("support") or {}).get("own") or [] if not o.get("rental")
+    }
+    items = []
+    for cid, target in parse_spec(spec):
+        o = own.get(cid)
+        now = None if o is None else (o.get("level_now") if o.get("level_now") is not None else o.get("level"))
+        if o is None or now is None:
+            raise UpgradeStop(f"开局编成方案里没有支援卡 {cid}（开局检查之后方案可能重新出过），没有升级；请重新开局")
+        # 卡名用来核对长按打开的详情页是不是这张卡：游戏里显示的是主数据的名字，主数据查不到才用方案里记的
+        name = cost_of.card_name(cid) or o.get("name")
+        items.append(Item(card_id=cid, target=target, level_now=int(now), pt=cost_of.cost(cid, int(now), target),
+                          name=name))  # fmt: skip
+    return items
+
+
+def _run_upgrade(items: list) -> list[dict]:
+    """连游戏、进编成菜单的支援卡「選択」列表，把 items 升到目标等级（hiro.produce.support_upgrade.upgrade）。"""
+    from hiro.produce import formation_menu
+    from hiro.produce.support_upgrade import upgrade
+    from hiro.tool_device import open_tool_device
+    from hiro.vision.support_screens import read_support_formation, read_support_list
+
+    raw = open_tool_device(pausable=True)
+    try:
+        dev = formation_menu.tool_device(raw)
+
+        def open_list() -> None:
+            formation_menu.open_picker(
+                dev,
+                "support",
+                ready=lambda img: read_support_list(img) is not None,  # pyright: ignore[reportArgumentType]
+                read_formation=read_support_formation,
+            )
+
+        return upgrade(dev, items, open_list=open_list, read_list=read_support_list)
+    finally:
+        if hasattr(raw, "close"):
+            raw.close()
+
+
+def _upgrade(items: list, path: Path, mode: str) -> tuple[int, list[dict]]:
+    """升级支援卡（N278 PR 5）。升好的卡（停下前已经升好的也算）把方案里的等级、信息库的支援卡快照改成新等级。
+    返回 (退出码, 每张卡的结果)：0 = 都升好了（或本来就到了）；8 = Pt 不够、一张没升；9 = 其他没升成的情况。"""
+    from hiro.produce.formation_writer import FormationWriteError
+    from hiro.produce.support_upgrade import UPGRADE_FAIL_EXIT, UpgradeStop
+
+    names = "、".join(f"{i.label} Lv{i.level_now}→{i.target}" for i in items)
+    logger.info("开局前准备：升级支援卡 %s", names)
+    try:
+        done = _run_upgrade(items)
+    except UpgradeStop as e:
+        _record_upgrades(path, mode, e.done)
+        return _stop(e.message, e.code), e.done
+    except FormationWriteError as e:  # 进编成菜单 / 选择列表时出错
+        _record_upgrades(path, mode, getattr(e, "done", None) or [])
+        return _stop(f"开局前升级支援卡：{e}，没有升级", UPGRADE_FAIL_EXIT), getattr(e, "done", None) or []
+    except Exception as e:  # 设备断了 / 被接管等：先把已经升好的卡记进方案和库存，再照原样往上抛（CodeRabbit #549）
+        if done := getattr(e, "done", None):
+            _record_upgrades(path, mode, done)
+        raise
+    _record_upgrades(path, mode, done)
+    ups = [d for d in done if not d.get("skipped")]
+    logger.info(
+        "开局前准备：支援卡升级做完（升了 %d 张，花 %s Pt；%d 张本来就到了）",
+        len(ups),
+        f"{sum(int(d.get('pt') or 0) for d in ups):,}",
+        len(done) - len(ups),
+    )
+    return 0, done
+
+
+def _record_upgrades(path: Path, mode: str, done: list[dict]) -> None:
+    """升好的卡记下来：方案里 level_now / level 改成新等级（下次开局检查不再问，考试搜索按新等级算），
+    信息库补一份支援卡快照（最新快照的原样拷贝、只改这几张的等级，来源 support_upgrade；扫描时间沿用原来的）。
+    记不成只记警告：卡已经在游戏里升好了，不因为这个不开局。"""
+    levels = {str(d["support_card_id"]): int(d["to"]) for d in done if d.get("to") is not None}
+    if not levels:
+        return
+    from hiro.brain import formation_plan as fp
+
+    try:
+        plan = fp.load(path)
+        if plan:
+            for o in (plan.get("support") or {}).get("own") or []:
+                if (lv := levels.get(str(o.get("support_card_id")))) is not None and not o.get("rental"):
+                    o["level_now"] = o["level"] = lv
+            _save_home_or_file(path, plan, mode)
+    except OSError as e:
+        logger.warning("支援卡升好了，但方案里的等级没改成（%s）：下次开局检查可能还会问", e)
+    try:
+        from hiro.cli.cmd_info import import_inventory
+        from hiro.cli.store import open_store
+
+        raw = open_store().latest_raw("supports")
+        cards = raw.get("cards") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or not isinstance(cards, dict) or not any(cid in cards for cid in levels):
+            logger.info("信息库里没有这几张支援卡的扫描记录，只改了方案里的等级")
+            return
+        new = {**raw, "cards": {cid: dict(c, level=levels.get(cid, c.get("level"))) for cid, c in cards.items()},
+               "upgraded": {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "levels": levels}}  # fmt: skip
+        import_inventory("supports", new, source="support_upgrade")
+    except Exception as e:  # noqa: BLE001  信息库写不成不影响开局（卡已经升好）
+        logger.warning("支援卡升好了，但信息库的支援卡等级没改成（%s）：下次出方案前请重扫支援卡", e)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args:
@@ -332,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--upgrade",
         default="",
-        help="玩家选了开局前先升级的支援卡（卡:目标等级，逗号分隔，N278）；自动升级还没做，现在只记日志",
+        help="玩家选了开局前先升级的支援卡（卡:目标等级，逗号分隔，N278）：读 / 写编成之前在编成菜单的选择列表里升好",
     )
     opts = ap.parse_args(args[:i])
     inner = args[i + 1 :]
@@ -361,12 +483,6 @@ def _main_with_opts(opts, inner: list[str]) -> int:
     if why := difficulty_locked(opts.mode, inner):
         return _stop(why, 7)
 
-    if upgrade := opts.upgrade:
-        # N278 PR 3：开局检查已经让玩家选了「升级」，这里先接住参数；任务里真正升级在 PR 5（开关 HIRO_SUPPORT_UPGRADE_ASK 缺省关），
-        # 在那之前记一条降级，任务结果里看得到「玩家选了升级、这次没升」
-        from hiro import outcome
-
-        outcome.degraded("开局前升级支援卡", f"自动升级还没做，玩家选的 {upgrade} 没有升", fallback="按现在的等级开局")
     from hiro.brain import formation_plan as fp
 
     mode = opts.mode
@@ -391,7 +507,35 @@ def _main_with_opts(opts, inner: list[str]) -> int:
             "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in consent.items()),  # 不算降级：玩家自己同意的
         )
     rec: dict = {"mode": mode, "picked": {}, "wrote": False}
-    homed = False  # 这次准备里已经先回过首页（读编成位或写编成之前各要一次，回过就不再回）
+    homed = False  # 这次准备里已经先回过首页（升级、读编成位或写编成之前各要一次，回过就不再回）
+    if opts.upgrade:
+        # N278 PR 5：玩家在开局检查里选了「升级」（开关 HIRO_SUPPORT_UPGRADE_ASK，PR 3）。读 / 写编成之前做，
+        # 不挂在下面「有没写的编成」里：编成早就写好了也要升级
+        from hiro.produce.support_upgrade import UpgradeStop
+
+        try:
+            items = _upgrade_items(opts.upgrade, plan)
+        except ValueError as e:
+            return _stop(f"开局前升级支援卡：{e}", 2)
+        except UpgradeStop as e:
+            return _stop(e.message, e.code)
+        from hiro.devices import device_name
+        from hiro.produce.support_upgrade import UPGRADE_DEVICES, UPGRADE_FAIL_EXIT
+
+        if (dn := device_name()) not in UPGRADE_DEVICES:
+            return _stop(
+                f"开局前自动升级支援卡目前只在 Windows DMM 上实机验过（这台设备是 {dn}），没有升级；"
+                "请先在游戏里手动升级，或在开局检查里选「不升级」",
+                UPGRADE_FAIL_EXIT,
+            )
+        if stop := _ensure_home():
+            return _stop(stop, 6)
+        homed = True
+        rc, rec["upgraded"] = _upgrade(items, path, mode)
+        _write_rec(opts.out, rec)
+        if rc:
+            return rc
+        plan = fp.load(path) or plan
     what = [w for w in ("support", "memory") if w in opts.what.split(",")]
     missing = [w for w in what if (plan.get(w) or {}).get("set") is None]
     reserved = fp.reserved_on(hiro_home())
@@ -411,7 +555,7 @@ def _main_with_opts(opts, inner: list[str]) -> int:
         logger.info(
             "开局前准备：方案还没定%s编成号，先读%s的编成位", "、".join(LABEL[w] for w in missing), MODE_NAME[mode]
         )
-        if stop := _ensure_home():
+        if not homed and (stop := _ensure_home()):
             return _stop(stop, 6)
         homed = True
         out = _survey(mode, missing)
@@ -484,8 +628,7 @@ def _main_with_opts(opts, inner: list[str]) -> int:
             print("写编成没成功，没有开局", file=sys.stderr, flush=True)
             return rc
         rec["wrote"] = True
-    if opts.out:
-        Path(opts.out).write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    _write_rec(opts.out, rec)
     logger.info("开局前准备做完，开局")
     return _exec(inner)
 

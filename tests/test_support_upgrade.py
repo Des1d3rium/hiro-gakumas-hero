@@ -26,7 +26,7 @@ class FakeCatalog:
         if key not in CARDS:
             raise KeyError(f"{table}:{key} 找到 0 行")
         rarity, lid = CARDS[key]
-        return {"id": key, "rarity": rarity, "supportCardLevelId": lid}
+        return {"id": key, "name": f"卡{key[-4:]}", "rarity": rarity, "supportCardLevelId": lid}
 
     def by_id(self, table, key):
         assert table == "SupportCardLevel"
@@ -59,6 +59,12 @@ def test_cost_unknown_returns_none(fake_master):
     assert su.cost("s_card-3-0001", 1, 55) is None  # 等级表里没有目标等级
 
 
+def test_card_name(fake_master):
+    """N278 PR 5：长按打开的详情页拿主数据卡名核对；查不到给 None。"""
+    assert su.card_name("s_card-3-0001") == "卡0001"
+    assert su.card_name("s_card-4-9999") is None
+
+
 def test_cost_without_master_returns_none(monkeypatch):
     import hiro.state.context as ctx
 
@@ -67,6 +73,7 @@ def test_cost_without_master_returns_none(monkeypatch):
 
     monkeypatch.setattr(ctx, "catalog", boom)
     assert su.cost("s_card-3-0001", 1, 60) is None
+    assert su.card_name("s_card-3-0001") is None
 
 
 def _own(cid, name, now, reach, **kw):
@@ -159,3 +166,4 @@ def test_real_master_costs():
     sup = {"own": [_own("s_card-3-0001", "x", 1, 60), _own("s_card-1-0001", "y", 1, 20)]}
     items = su.upgrade_items(sup)
     assert [(i["rarity"], i["pt"]) for i in items] == [("SSR", 207_700), ("R", 6_080)]
+    assert su.card_name("s_card-3-0079") == "やっと見つけたぞ！"  # 12-10 实机详情页右上角就是这个名字

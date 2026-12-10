@@ -19,6 +19,12 @@ def _card(card_id: str) -> dict | None:
         return None
 
 
+def card_name(card_id: str) -> str | None:
+    """主数据里的卡名（游戏里详情页右上角显示的就是它）；查不到 None。"""
+    card = _card(card_id)
+    return str(card["name"]) if card and card.get("name") else None
+
+
 def exp_table(rarity_level_id: str) -> dict[int, int]:
     """等级表（SupportCard.supportCardLevelId）→ {等级: 累计经验 totalExp}；查不到给 {}。"""
     try:

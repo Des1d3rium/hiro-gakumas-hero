@@ -169,6 +169,28 @@ def find_support_tile(cards: list[dict], target: str) -> dict | None:
 
 def pick_support(dev: Device, target: str, *, read_list, label: str = "目标支援卡") -> None:
     """在已打开的支援卡选择列表里找到 target、点中、按「決定」。找不到就キャンセル并报错。"""
+    tile, controls = locate_support(dev, target, read_list=read_list, label=label)
+    dev.click(*tile["center"])
+    dev.sleep(0.8)
+    img2 = dev.shoot()
+    r2 = read_list(img2)
+    if r2 is None:
+        # 游戏点卡就直接放进编成格、关了列表（11-23 Mac 初）：不点 cancel / 決定，交给写完后的回读核对
+        dev.snap(img2, f"support-picked-closed-{target}")
+        return
+    hit = find_support_tile(r2.get("cards") or [], target)
+    if hit is None or not hit.get("selected"):
+        dev.snap(img2, f"support-pick-unconfirmed-{target}")
+        dev.click(*controls["cancel"])
+        raise FormationWriteError(f"点了 {target} 但列表里没显示为选中")
+    dev.snap(img2, f"support-picked-{target}")
+    dev.click(*controls["decide"])
+    dev.sleep(1.5)
+
+
+def locate_support(dev: Device, target: str, *, read_list, label: str = "目标支援卡") -> tuple[dict, dict]:
+    """在已打开的支援卡选择列表里从顶往下找 target（不点它）：返回 (这一屏里那张卡的读数, 列表按钮位置)。
+    找不到就キャンセル并报错。写编成（pick_support）和开局前升级支援卡（hiro.produce.support_upgrade，N278）共用。"""
     r = _list_to_top(dev, read_list)
     controls = r["controls"]
     pages = r.get("pages") or 1
@@ -195,23 +217,7 @@ def pick_support(dev: Device, target: str, *, read_list, label: str = "目标支
                 raise FormationWriteError("支援卡选择列表中途消失")
             tile = find_support_tile(r["cards"], target)
             if tile is not None:
-                dev.click(*tile["center"])
-                dev.sleep(0.8)
-                img2 = dev.shoot()
-                r2 = read_list(img2)
-                if r2 is None:
-                    # 游戏点卡就直接放进编成格、关了列表（11-23 Mac 初）：不点 cancel / 決定，交给写完后的回读核对
-                    dev.snap(img2, f"support-picked-closed-{target}")
-                    return
-                hit = find_support_tile(r2.get("cards") or [], target)
-                if hit is None or not hit.get("selected"):
-                    dev.snap(img2, f"support-pick-unconfirmed-{target}")
-                    dev.click(*controls["cancel"])
-                    raise FormationWriteError(f"点了 {target} 但列表里没显示为选中")
-                dev.snap(img2, f"support-picked-{target}")
-                dev.click(*controls["decide"])
-                dev.sleep(1.5)
-                return
+                return tile, controls
             ids = [c.get("support_card_id") for c in r["cards"]]
             if ids == last:
                 break  # 到底
