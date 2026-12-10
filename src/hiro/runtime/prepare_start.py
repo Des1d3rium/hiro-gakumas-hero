@@ -324,7 +324,8 @@ def _write_rec(out: str | None, rec: dict) -> None:
 
 def _upgrade_items(spec: str, plan: dict) -> list:
     """--upgrade「卡:目标等级,…」+ 方案 → 要升级的卡（hiro.produce.support_upgrade.Item）：现在等级取方案里记的，
-    消耗按主数据 totalExp 差（hiro.brain.support_upgrade.cost，查不到 None，升级前会停）。参数写错抛 ValueError；
+    消耗按主数据 totalExp 差（hiro.brain.support_upgrade.cost，查不到 None，升级前会停；游戏里已经手动升过一点时，
+    升级流程按游戏里的实际等级重算）。参数写错抛 ValueError；
     方案里没有这张卡（开局检查之后方案重出过）抛 UpgradeStop。"""
     from hiro.brain import support_upgrade as cost_of
     from hiro.produce.support_upgrade import Item, UpgradeStop, parse_spec

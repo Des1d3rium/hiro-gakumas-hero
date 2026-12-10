@@ -568,3 +568,132 @@ def test_parse_spec():
     for bad in ("s_card-3-0079", "s_card-3-0079:x", ":40", "s_card-3-0079:61"):
         with pytest.raises(ValueError):
             up.parse_spec(bad)
+
+
+# ---------------------------------------------------------------- 游戏里已经手动升过一点（12-10 第 78 张：方案 Lv1、游戏 Lv2、目标 40）
+# 面板帧都是 Lv1 上拍的：按 Lv2 改写读数（+1 是 Lv2→3、160 Pt；「>>」是 Lv2→40、75,900 − 80 = 75,820 Pt）
+LV2_PANEL = {"panel-plus1-dmm.jpg": (3, 160), "panel-max-dmm.jpg": (40, 75_820)}
+MASTER_0079 = {(1, 2): 80, (1, 3): 240, (1, 40): 75_900, (2, 3): 160, (2, 40): 75_820}  # s_card-3-0079 的 totalExp 差
+
+
+def _lv2_panel(g, held=None):
+    def read(img, texts):
+        p = g.read_panel(img, texts)
+        hit = LV2_PANEL.get(g.name_of(img))
+        if p is None or p.get("capped") or hit is None or g.card != A:
+            return p if p is None or held is None else {**p, "held": held}
+        have = p["held"] if held is None else held
+        return {**p, "from": 2, "to": hit[0], "cost": hit[1], "held": have, "left": have - hit[1]}
+
+    return read
+
+
+@pytest.fixture
+def master_0079(monkeypatch):
+    from hiro.brain import support_upgrade as cost_of
+
+    asked = []
+
+    def cost(cid, now, target):
+        asked.append((cid, now, target))
+        return MASTER_0079.get((now, target))
+
+    monkeypatch.setattr(cost_of, "cost", cost)
+    return asked
+
+
+def _lv2_card():
+    return Card(detail="detail-lv2of40-dmm.jpg", after_confirm=("after-confirm-anim-dmm.jpg", "detail-capped-dmm.jpg"))
+
+
+def test_game_level_above_plan_continues_from_actual_level(master_0079):
+    """方案 Lv1、游戏里已经手动升到 Lv2、目标 40：按游戏里的 Lv2 接着升，消耗按主数据 Lv2→40 重算（75,820），
+    面板「Lv2 → Lv40」、75,820 Pt 才确认；结果记 from=2、pt=75,820。"""
+    g = Game({A: _lv2_card()})
+    done = g.run([item(A, 1, 40, 75_900)], read_panel=_lv2_panel(g))
+    assert [(d["support_card_id"], d["from"], d["to"], d["pt"]) for d in done] == [(A, 2, 40, 75_820)]
+    assert (A, 2, 40) in master_0079
+    assert g.confirms == [A] and ("panel", su.PANEL_MAX) in g.taps
+    g.check_left_list()
+
+
+def test_panel_from_plan_level_while_game_is_higher_stops_before_max(master_0079):
+    """详情页读到 Lv2（方案 Lv1）、面板却还是「Lv1 → …」（真实 Lv1 面板帧）：面板和详情页对不上，按「>>」前就停，不确认。"""
+    g = Game({A: _lv2_card()})
+    with pytest.raises(up.UpgradeStop, match="对不上"):
+        g.run([item(A, 1, 40, 75_900)])
+    assert ("panel", su.PANEL_MAX) not in g.taps and g.confirms == []
+    g.check_left_list()
+
+
+@pytest.mark.master  # 真主数据：s_card-3-0079 totalExp Lv40 75,900 − Lv2 80 = 75,820
+def test_game_level_above_plan_uses_real_master_cost():
+    g = Game({A: _lv2_card()})
+    done = g.run([item(A, 1, 40, 75_900)], read_panel=_lv2_panel(g))
+    assert [(d["from"], d["to"], d["pt"]) for d in done] == [(2, 40, 75_820)]
+
+
+def test_actual_level_pt_check_uses_recomputed_total(master_0079):
+    """持有 75,850：按方案 Lv1 算要 75,900（不够），按游戏里的 Lv2 重算只要 75,820（够）——照升。"""
+    g = Game({A: _lv2_card()})
+    done = g.run([item(A, 1, 40, 75_900)], read_panel=_lv2_panel(g, held=75_850))
+    assert [(d["from"], d["pt"]) for d in done] == [(2, 75_820)] and g.confirms == [A]
+    g.check_left_list()
+
+
+def test_actual_level_pt_total_includes_remaining_cards(master_0079):
+    """第一张真要升的卡按实际等级重算后，合计还要加上后面的卡：75,820 + 80 = 75,900 > 持有 75,850 → 一张不升，退出码 8。"""
+    g = Game({A: _lv2_card(), B: Card()})
+    with pytest.raises(up.UpgradeStop) as e:
+        g.run([item(A, 1, 40, 75_900), item(B, 1, 2, 80)], read_panel=_lv2_panel(g, held=75_850))
+    assert e.value.code == up.PT_SHORT_EXIT
+    assert e.value.message.startswith(up.pt_short_message(75_900, 75_850))
+    assert g.confirms == [] and e.value.done == [] and ("panel", su.PANEL_MAX) not in g.taps
+    g.check_left_list()
+
+
+def test_actual_level_cost_unknown_stops_before_panel(monkeypatch):
+    """游戏等级在方案和目标之间、但主数据查不到实际等级的消耗：不开面板，停下。"""
+    from hiro.brain import support_upgrade as cost_of
+
+    monkeypatch.setattr(cost_of, "cost", lambda cid, now, target: None)
+    g = Game({A: _lv2_card()})
+    with pytest.raises(up.UpgradeStop, match="主数据查不到") as e:
+        g.run([item(A, 1, 40, 75_900)], read_panel=_lv2_panel(g))
+    assert e.value.code == up.UPGRADE_FAIL_EXIT
+    assert ("detail", su.DETAIL_UPGRADE) not in g.taps and g.confirms == []
+    g.check_left_list()
+
+
+def test_game_level_below_plan_is_stale(master_0079):
+    """游戏 Lv1 比方案的 Lv2 还低：库存过期，不开面板、不花 Pt。"""
+    g = Game({A: Card()})
+    with pytest.raises(up.UpgradeStop, match="库存过期，请重扫支援卡") as e:
+        g.run([item(A, 2, 40, 75_820)])
+    assert "方案里是 Lv2，游戏里是 Lv1" in e.value.message
+    assert ("detail", su.DETAIL_UPGRADE) not in g.taps and g.confirms == [] and master_0079 == []
+    g.check_left_list()
+
+
+def test_game_level_above_target_is_stale(master_0079):
+    """游戏 Lv40 比目标 Lv30 还高：库存过期，不开面板。"""
+    g = Game({C: Card(detail="detail-capped-dmm.jpg")})
+    with pytest.raises(up.UpgradeStop, match="库存过期，请重扫支援卡") as e:
+        g.run([item(C, 1, 30, 21_000, GUNUNU)])
+    assert "游戏里是 Lv40" in e.value.message
+    assert ("detail", su.DETAIL_UPGRADE) not in g.taps and g.confirms == [] and master_0079 == []
+    g.check_left_list()
+
+
+def test_device_error_while_leaving_after_stop_keeps_done(monkeypatch):
+    """第 1 张升好、第 2 张库存过期停下，收尾退出列表时设备又出错：新异常也要带上 done（第 1 张要记进方案和库存）。"""
+    from hiro.devices.base import DeviceUnavailable
+
+    def broken_leave(self):
+        raise DeviceUnavailable("测试：收尾时设备断了")
+
+    monkeypatch.setattr(up._Flow, "leave", broken_leave)
+    g = Game({A: Card(), B: Card()})
+    with pytest.raises(DeviceUnavailable) as e:
+        g.run([item(A, 1, 2, 80), item(B, 5, 40, 75_000)])
+    assert [(d["support_card_id"], d["to"]) for d in getattr(e.value, "done", [])] == [(A, 2)]

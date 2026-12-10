@@ -8,8 +8,10 @@
    已经是详情页（晚到了）或列表里找不到这张卡就停，不按旧坐标）。长按会把这张卡设成列表的选中项：全部做完一律点列表「キャンセル」离开，绝不点「決定」，编成不变。
 3. 详情页右上角卡名对主数据卡名（长按可能按到旁边同稀有度、同等级、同上限的卡，等级和消耗都比不出来），对不上「≪」回列表、停下
    （点「≪」前都重截一张核对还是详情页）。
-   读详情页「Lv a/上限」：a 已经是目标就跳过；a 和方案的现在等级对不上、上限比目标低就停（库存过期）。
-4. 点「Lv強化」升起面板（默认 +1）：先拿持有 Pt 比（第一张真要升的卡比全部卡的合计，之后的卡比自己的消耗），不够就停（退出码 8）；
+   读详情页「Lv a/上限」：a 已经是目标就跳过；a 在方案的现在等级和目标之间（玩家手动升过一点）就从 a 接着升，
+   消耗按主数据 a → 目标重算（hiro.brain.support_upgrade.cost）；a 比方案的现在等级低、比目标高，或上限比目标低就停（库存过期）。
+4. 点「Lv強化」升起面板（默认 +1）：先拿持有 Pt 比（第一张真要升的卡比全部卡的合计——这张按实际等级重算，后面的卡按方案；
+   之后的卡比自己的消耗），不够就停（退出码 8）；
    再按「>>」（目标是当前上限）或「>」补够（每次点之前都要有新截图上的面板读数，点了以后读不到面板就停）；
    读「Lv a → Lv b」、持有 / 剩余 Pt。
    b 到不了目标、消耗（持有 − 剩余）和主数据 totalExp 差值不一样：点面板キャンセル、停下，不花 Pt。
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import NoReturn
 
+from hiro.brain import support_upgrade as cost_of
 from hiro.produce.formation_writer import Device, FormationWriteError, find_support_tile, locate_support
 from hiro.vision import support_upgrade_screens as su
 
@@ -288,8 +291,9 @@ class _Flow:
         )
 
     # ---------------------------------------------------------------- 一张卡
-    def one(self, item: Item, need_total: int | None) -> dict:
-        """升一张卡。need_total 不是 None 时（第一张要真正升级的卡）先核对持有 Pt 够不够 need_total。"""
+    def one(self, item: Item, rest_total: int | None) -> dict:
+        """升一张卡。rest_total 不是 None 时（第一张要真正升级的卡）持有 Pt 要够「这张的消耗 + rest_total（后面的卡）」，
+        这张的消耗按游戏里的实际等级算。"""
         tile, _controls = locate_support(self.dev, item.card_id, read_list=self.read_list, label=item.label)
         d = self.open_detail(tile, item)
         a, cap = int(d["level"]), int(d["cap"])
@@ -297,7 +301,7 @@ class _Flow:
             logger.info("升级支援卡：%s已经是 Lv%d，跳过", item.label, a)
             self.back_to_list()
             return {"support_card_id": item.card_id, "from": a, "to": a, "pt": 0, "skipped": "already"}
-        if a != item.level_now:
+        if not item.level_now <= a < item.target:
             self.back_to_list()
             raise UpgradeStop(f"{STALE}：{item.label}方案里是 Lv{item.level_now}，游戏里是 Lv{a}，没有升级")
         if cap < item.target:
@@ -305,6 +309,19 @@ class _Flow:
             raise UpgradeStop(
                 f"{STALE}：{item.label}游戏里的等级上限是 Lv{cap}，升不到方案的 Lv{item.target}（要先上限解放），没有升级"
             )
+        pt = item.pt
+        if a != item.level_now:  # 玩家在游戏里手动升过一点：从实际等级接着升，消耗按主数据重算
+            pt = cost_of.cost(item.card_id, a, item.target)
+            if pt is None:
+                self.back_to_list()
+                raise UpgradeStop(
+                    f"主数据查不到{item.label} Lv{a}→{item.target} 的升级消耗，没有升级（先更新游戏数据）"
+                )
+            logger.info(
+                "升级支援卡：%s方案里是 Lv%d，游戏里已经是 Lv%d，从 Lv%d 接着升（%s Pt）",
+                item.label, item.level_now, a, a, f"{pt:,}",
+            )  # fmt: skip
+        pt = int(pt or 0)
         p = self.open_panel(item)
         if p.get("capped"):
             logger.info("升级支援卡：%s已到当前上限（面板只有 MAX Lv%s），跳过", item.label, p.get("to"))
@@ -312,7 +329,7 @@ class _Flow:
             self.back_to_list()
             # 详情页说还没到上限、面板却说到了：读数自相矛盾，等级不记（to = None，方案和库存都不改）
             return {"support_card_id": item.card_id, "from": a, "to": None, "pt": 0, "skipped": "capped"}
-        need = need_total if need_total is not None else int(item.pt or 0)
+        need = pt + rest_total if rest_total is not None else pt
         # 先在默认 +1 的面板上比持有 Pt：Pt 不够时「>>」可能只跳到买得起的等级、剩余可能读不出，等调完再比就成了「到不了」
         if (held := p.get("held")) is None:
             self.stop_in_panel(f"{item.label}强化面板上的持有 Pt 读不出来，没有升级")
@@ -322,15 +339,15 @@ class _Flow:
         held, cost = p.get("held"), p.get("cost")
         if held is None or cost is None:
             self.stop_in_panel(f"{item.label}强化面板上的 Pt 读不出来，没有升级")
-        if cost != item.pt:
+        if cost != pt:
             self.stop_in_panel(
-                f"{item.label} Lv{a}→{item.target} 面板上要 {cost:,} Pt，主数据算的是 {item.pt:,} Pt，对不上，没有升级"
+                f"{item.label} Lv{a}→{item.target} 面板上要 {cost:,} Pt，主数据算的是 {pt:,} Pt，对不上，没有升级"
             )
         if held < need:
             self.stop_in_panel(pt_short_message(need, held), PT_SHORT_EXIT)
 
         def as_checked(q: dict) -> bool:
-            return not q.get("capped") and (q.get("from"), q.get("to"), q.get("cost")) == (a, item.target, item.pt)
+            return not q.get("capped") and (q.get("from"), q.get("to"), q.get("cost")) == (a, item.target, pt)
 
         # 确认前再读：连按「>」时晚到的点击会让面板在核对之后又变（确认的等级比核对过的高、花得多）。
         # 要连着两张新截图都是面板、读数都是核对过的那样才确认
@@ -352,11 +369,11 @@ class _Flow:
             if as_checked(r):
                 self.stop_in_panel(
                     f"{item.label}确认前强化面板没有连着 {CONFIRM_STABLE} 次读到核对过的 Lv{a}→{item.target}、"
-                    f"{item.pt:,} Pt，没有升级"
+                    f"{pt:,} Pt，没有升级"
                 )
             self.stop_in_panel(
                 f"{item.label}确认前再读强化面板是 Lv{r.get('from')}→{r.get('to')}、消耗 {r.get('cost')}，"
-                f"和核对过的 Lv{a}→{item.target}、{item.pt:,} Pt 不一样，没有升级"
+                f"和核对过的 Lv{a}→{item.target}、{pt:,} Pt 不一样，没有升级"
             )
         logger.info(
             "升级支援卡：%s Lv%d → Lv%d，花 %s Pt（持有 %s）", item.label, a, item.target, f"{cost:,}", f"{held:,}"
@@ -450,10 +467,10 @@ def upgrade(
         flow.list_open = True
         checked = False
         for k, item in enumerate(items):
-            need = None if checked else sum(int(i.pt or 0) for i in items[k:])
+            rest = None if checked else sum(int(i.pt or 0) for i in items[k + 1 :])
             flow.verified = None
             try:
-                res = flow.one(item, need)
+                res = flow.one(item, rest)
             except FormationWriteError as e:  # 列表里没找到卡（locate_support 已经点了キャンセル）、列表中途消失
                 flow.list_open = False
                 raise UpgradeStop(f"升级支援卡：{e}，没有升级{item.label}") from e
@@ -468,7 +485,13 @@ def upgrade(
         if ups := [d for d in done if not d.get("skipped")]:
             got = [f"{labels.get(d['support_card_id'])}Lv{d['from']}→{d['to']}（{int(d['pt']):,} Pt）" for d in ups]
             e.message += f"（停下前已经升好：{'、'.join(got)}）"
-        if not flow.leave():
+        try:
+            left = flow.leave()
+        except Exception as e2:  # 收尾时设备又出错：新异常也带上 done（调用方先记进方案和库存，d23553b 12-10）
+            with contextlib.suppress(AttributeError):
+                e2.done = done  # pyright: ignore[reportAttributeAccessIssue]
+            raise
+        if not left:
             e.message += "（没能退出支援卡选择列表，没点決定；请到游戏里点キャンセル）"
         raise
     except Exception as e:
