@@ -62,6 +62,8 @@ type Settings struct {
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	ExamUINetOff      bool   `json:"exam_uinet_off,omitempty"`
+	ExamUINetResident bool   `json:"exam_uinet_resident,omitempty"`
 	// ExamEngineGakumas：使用独立考试引擎（gakumas-engine，可选的实验功能，12-03 用户定缺省关；hiro.cli.play_prefs 变成 HIRO_GAKUMAS_ENGINE）。
 	// ExamEngineSeedlock：它的子开关「种子还原」（反推随机种子、提前知道抽牌，缺省关；用了的对局单独标记、不算进正常战绩；只在上一项开着时生效）。
 	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
@@ -852,12 +854,32 @@ func (s *S) permNote(c *ui.Context) {
 const (
 	examEngineLabel         = "使用独立考试引擎（实验功能）"
 	examEngineSeedlockLabel = "种子还原（会提前知道抽牌）"
+	examUINetLabel          = "使用 UINet 出牌"
+	examUINetResidentLabel  = "在后台常驻 UINet"
 )
+
+func (s *S) examUINetSection(c *ui.Context, st *Settings, changed *bool) {
+	on := !st.ExamUINetOff
+	ui.Row(c).Key("exam-uinet").Children(func() { ui.Checkbox(c, &on, examUINetLabel) })
+	resident := on && st.ExamUINetResident
+	shown := resident
+	ui.Row(c).Key("exam-uinet-resident").Children(func() {
+		ui.Checkbox(c, &resident, examUINetResidentLabel).Disabled(!on)
+	})
+	kit.Note(c, "开启后在后台预载 UINet 模型供后续培育复用，约占 240 MB 内存。")
+	if !on != st.ExamUINetOff {
+		st.ExamUINetOff, *changed = !on, true
+	}
+	if on && resident != shown {
+		st.ExamUINetResident, *changed = resident, true
+	}
+}
 
 // examEngineSection：独立考试出牌引擎（gakumas-engine）的两个开关。12-03 用户定：默认关、作为可选项；
 // 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
 func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
-	kit.Section(c, "考试出牌（实验）")
+	kit.Section(c, "考试出牌")
+	s.examUINetSection(c, st, changed)
 	on := st.ExamEngineGakumas
 	// 子开关只在引擎开着时生效（Python 端也忽略）：引擎关着时置灰、显示成未勾，存着的值保持不动。
 	// 只有玩家真点了子开关（显示值变了）才改存着的值；开关引擎都不隐式改它。

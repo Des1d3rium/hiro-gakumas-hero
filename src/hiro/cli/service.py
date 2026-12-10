@@ -276,9 +276,17 @@ def _err(code: str, message: str, hint: str = "") -> dict:
 
 
 def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
+    from hiro.bench_bridge.resident import ResidentUINet, use_local
+
     token = secrets.token_hex(16)
     mgr = Manager(home)
     prepare_start_lock = threading.Lock()
+    uinet = ResidentUINet(home)
+
+    class Server(ThreadingHTTPServer):
+        def server_close(self):
+            uinet.close()
+            super().server_close()
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
@@ -311,12 +319,38 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                     return self._send(400, _err("bad_request", "开局参数必须是字符串列表"))
                 from hiro.cli.main import run
 
+                streaming = False
+
+                def show_preview(update: dict) -> None:
+                    nonlocal streaming
+                    if not streaming:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                        self.end_headers()
+                        streaming = True
+                    self._write_preview(update)
+
                 # 编成使用进程内共享的选卡参数；不要阻塞 status / events。
-                with prepare_start_lock:
-                    code, res = run(["run", "start", *args])
+                with prepare_start_lock, use_local(uinet):
+                    if body.get("preview") is True:
+                        code, res = run(["run", "start", *args], on_exam_pending=show_preview)
+                    else:
+                        code, res = run(["run", "start", *args])
                 res["exit"] = code
+                if streaming:
+                    return self._write_preview(res)
             elif path == "events":
                 res = mgr.events(body.get("job"), int(body.get("since") or 0))
+            elif path == "exam/uinet/sync":
+                uinet.sync()
+                res = {"ok": True, "data": {}}
+            elif path == "exam/uinet/ready":
+                res = {"ok": True, "data": uinet.ready(wait=body.get("wait") is True)}
+            elif path == "exam/uinet/decide":
+                generation, obs = body.get("generation"), body.get("obs")
+                if not isinstance(generation, int) or not isinstance(obs, dict):
+                    return self._send(400, _err("bad_request", "缺少 generation 或 obs"))
+                res = {"ok": True, "data": uinet.decide(generation, obs)}
             elif path in ("preview/input", "preview/control"):
                 from hiro.cli.preview import control, manual_input
                 from hiro.devices.base import DeviceError
@@ -352,10 +386,14 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
             self.end_headers()
             self.wfile.write(body)
 
+        def _write_preview(self, obj: dict) -> None:
+            self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
         def log_message(self, *a):
             pass
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv = Server(("127.0.0.1", 0), H)
     srv.daemon_threads = True
     return srv, token
 
@@ -456,6 +494,7 @@ def main() -> int:
     try:
         srv.serve_forever()
     finally:
+        srv.server_close()
         try:
             if json.loads(info.read_text(encoding="utf-8")).get("pid") == os.getpid():
                 info.unlink()

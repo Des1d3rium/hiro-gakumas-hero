@@ -65,6 +65,10 @@ func (h *Hiro) tryService(ctx context.Context, args []string) (Result, bool) {
 	if !ok {
 		return Result{}, false
 	}
+	return postService(ctx, path, body)
+}
+
+func postService(ctx context.Context, path string, body map[string]any) (Result, bool) {
 	req := serviceRequest(ctx, path, body)
 	if req == nil {
 		return Result{}, false
@@ -104,6 +108,20 @@ func serviceRequest(ctx context.Context, path string, body map[string]any) *http
 	req.Header.Set("X-Hiro-Token", info.Token)
 	req.Header.Set("Content-Type", "application/json")
 	return req
+}
+
+// syncUINet 同步后台服务的 UINet 常驻状态；start=true 时若服务未启动会先拉起。
+func (h *Hiro) syncUINet(start bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if h.upgrading.Load() {
+		return
+	}
+	if _, ok := postService(ctx, "exam/uinet/sync", map[string]any{}); !ok && start {
+		if h.Call(ctx, []string{"run", "status"}).OK {
+			postService(ctx, "exam/uinet/sync", map[string]any{})
+		}
+	}
 }
 
 // shutdownService 让 hiro 后台服务停下（正在跑的任务先停，培育不放弃）：直接 POST /shutdown，不起 python。

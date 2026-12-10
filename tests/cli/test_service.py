@@ -119,6 +119,52 @@ def test_prepare_start_serializes_requests_without_blocking_status(hiro_home, mo
         srv.server_close()
 
 
+def test_prepare_start_streams_preview_and_checks_resident_without_http(hiro_home, monkeypatch):
+    from hiro.bench_bridge import resident
+    from hiro.cli import main
+    from hiro.cli.service import make_server
+
+    finish_check = threading.Event()
+    monkeypatch.setattr(resident.preflight, "builtin_uinet", lambda: True)
+    monkeypatch.delenv("GKMS_UINET_MODEL", raising=False)
+
+    def no_loopback(*_args, **_kw):
+        raise AssertionError("服务请求不应回连自己的 UINet 接口")
+
+    def ready(self, *, wait):
+        assert wait and finish_check.wait(3)
+        return {"spec": resident.algo_spec(), "generation": 3}
+
+    def run(argv, *, on_exam_pending):
+        assert argv == ["run", "start", "hajime"]
+        on_exam_pending({"ok": True, "data": {"exam_check_pending": True, "pending": {"id": "first"}}})
+        assert resident.ready(wait=True) == 3
+        return 3, {"ok": True, "data": {"pending": {"id": "first"}, "exam_warning": ""}}
+
+    monkeypatch.setattr(resident.client, "post_if_running", no_loopback)
+    monkeypatch.setattr(resident.ResidentUINet, "ready", ready)
+    monkeypatch.setattr(main, "run", run)
+    srv, token = make_server(hiro_home)
+    worker = threading.Thread(target=srv.serve_forever, daemon=True)
+    worker.start()
+    try:
+        req = urllib.request.Request(  # noqa: S310 仅本机测试服务
+            f"http://127.0.0.1:{srv.server_port}/run/prepare-start",
+            data=b'{"args":["hajime"],"preview":true}',
+            headers={"X-Hiro-Token": token},
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:  # noqa: S310 仅本机测试服务
+            assert json.loads(response.readline())["data"]["exam_check_pending"] is True
+            finish_check.set()
+            final = json.loads(response.readline())
+            assert final["exit"] == 3 and final["data"]["pending"]["id"] == "first"
+    finally:
+        finish_check.set()
+        srv.shutdown()
+        worker.join()
+        srv.server_close()
+
+
 def test_selftest_job_streams_events_until_done(run_cli, service):
     code, env = start(run_cli, "selftest", "--seconds", "1")
     assert code == 0 and env["data"]["job"]["kind"] == "selftest"

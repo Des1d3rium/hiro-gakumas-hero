@@ -27,41 +27,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from hiro.bench_bridge import hif_permil
+from hiro.bench_bridge import UINET_COMMIT, UINET_TABLES, algo_spec, cache_dir, enabled, hif_permil, permits_uinet
 from hiro.contracts import Action, Candidate, Decision, Preview
 from hiro.search.turn_align import align_known_types
 
 logger = logging.getLogger(__name__)
 uiobs_log = logging.getLogger("hiro.bench_bridge.uiobs")  # 每步一行 JSON，量大：不想要时把这个 logger 调到 WARNING
 
-UINET_COMMIT = "1fc50378753bd35fb239bebb77cb315c019915ff"  # yuzeis/GKMSUINet Ver2.1-Kummertranen（MIT）
 UINET_MODEL_URL = f"https://raw.githubusercontent.com/yuzeis/GKMSUINet/{UINET_COMMIT}/model/gkms_uinet.onnx"
 UINET_MODEL_SHA256 = "5895807a112ca6eec82bbe2dd252a27b140add528e1f33db841eef7c92057824"
-UINET_TABLES = (
-    "ProduceCard",
-    "ProduceCardCustomize",
-    "ProduceCardGrowEffect",
-    "ProduceCardSearch",
-    "ProduceExamEffect",
-    "ProduceExamTrigger",
-    "ProduceExamStatusEnchant",
-    "ProduceDrink",
-    "ProduceDrinkEffect",
-)
-DEFAULT_ALGO = "uinet"
 DECIDE_BUDGET_S = float(os.environ.get("HIRO_BENCH_BUDGET_S", "5"))
 # 给算法的局面从哪来：screen（缺省，画面读数 + 本场跟踪）/ engine（模拟器跟踪的引擎局面，画面能看到的再用画面覆盖）。
 # 2026-11-12 dmmt1 R1 21.6 万后离线重放 dmmw1：跟踪大多步按画面重建，重建丢了打出的卡挂上的附魔；合成开局还带着
 # 模板那局的回忆 / P 道具附魔、山札里有模拟器自己随机的强化。引擎局面反而不如画面跟踪，先默认用画面。
 OBS_SOURCE = os.environ.get("HIRO_BENCH_OBS", "screen").strip().lower()
-
-
-def enabled() -> bool:
-    return os.environ.get("HIRO_BENCH_ADVISOR", "1").strip().lower() not in ("0", "false", "off", "no")
-
-
-def cache_dir() -> Path:
-    return Path(os.environ.get("HIRO_BENCH_CACHE") or Path.home() / ".cache" / "hiro" / "bench").expanduser()
 
 
 def _sha256(p: Path) -> str:
@@ -205,10 +184,6 @@ def ensure_master() -> Path:
         return out
     finally:
         cat.db.close()
-
-
-def algo_spec() -> str:
-    return (os.environ.get("HIRO_BENCH_ALGO") or DEFAULT_ALGO).strip()
 
 
 # 偶像之路（tower-* 场次）的出牌算法：用户 2026-11-14 定「偶像之塔这里我们用 gnrpa 去搜索吧，这一块就不要强制性使用 uinet」。
@@ -645,9 +620,13 @@ class BenchAdvisor:
         self._cz = None
         if not enabled():
             self.load_error = "HIRO_BENCH_ADVISOR=0"
+        elif not permits_uinet(algo_spec()):
+            self.load_error = "设置中已关闭 UINet"
         else:
             try:
-                self.algo = load_algo()
+                from hiro.bench_bridge.resident import connect
+
+                self.algo = connect() or load_algo()
                 logger.info("考试出牌：bench 算法 %s", algo_spec())
             except Exception as e:  # noqa: BLE001  缺依赖 / 模型下载失败：整场用规则
                 self.load_error = f"{type(e).__name__}: {e}"
@@ -764,8 +743,9 @@ class BenchAdvisor:
                     self.deck = list(xc["deck"])
                 logger.info("[%s] 编成：%s 回合，审查基准 %s，倍率 %s，最大体力 %s，开局牌组 %d 张", self.label, xc["turns"], xc["crit"],
                             xc["permil_fixed"], xc["max_stamina"], len(self.deck))  # fmt: skip
+        self._pick_algo()
         ench = items = None
-        if self.algo is not None:
+        if self.round_algo is not None:
             try:
                 from hiro.bench_bridge.enchants import Enchants
 
@@ -774,13 +754,12 @@ class BenchAdvisor:
             except Exception as e:  # noqa: BLE001  没有主数据：持续效果不记
                 logger.info("持续效果记账不可用：%s: %s", type(e).__name__, e)
         self.tracker = ScreenTracker(self.deck, trend, enchants=ench, items=items)
-        self._pick_algo()
         self.began = False
         self._hif_began = False  # 搜索算法某步搜不了时临时用 H.I.F 的算法：它这一场 begin 过没有
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
-        if self.algo is None:
-            logger.info("[%s] 考试出牌用规则：%s", self.label, self.load_error)
+        if self.round_algo is None:
+            logger.info("[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error)
 
     def _pick_algo(self) -> None:
         """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
@@ -803,6 +782,8 @@ class BenchAdvisor:
                 logger.warning("[%s] %s，用 %s 兜底", self.label, self.round_note, self.round_name)
                 return
         else:
+            return
+        if spec and not permits_uinet(spec):
             return
         if not spec:
             self.round_note = "偶像之路指定算法（GNRPA）还没接上，HIRO_TOWER_ALGO 未设"

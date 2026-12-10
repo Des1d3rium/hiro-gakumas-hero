@@ -20,6 +20,12 @@ func pendingOf(card plugin.Card) (hiroapi.Pending, bool) {
 	return hiroapi.PendingFromMap(m)
 }
 
+type examCheck struct {
+	blocked bool
+	text    string
+	warn    bool
+}
+
 // waiting 是这张卡是不是还在等确认（没点过、没过期）。
 func (a *App) waiting(card plugin.Card) bool {
 	if t, _ := card["type"].(string); t != "confirm" {
@@ -54,11 +60,14 @@ func (a *App) latestWaiting() (*Message, plugin.Card) {
 	return nil, nil
 }
 
-// resolve 执行「开始」或「先不」。同一张卡只会发一次。
-func (a *App) resolve(m *Message, card plugin.Card, action string) {
+// resolve 执行「开始」或「先不」，返回这次是否发起了请求。同一张卡同时只发一次。
+func (a *App) resolve(m *Message, card plugin.Card, action string) bool {
 	p, ok := pendingOf(card)
 	if !ok || !a.waiting(card) {
-		return
+		return false
+	}
+	if check, _ := card["examCheck"].(examCheck); action == "confirm" && check.blocked {
+		return false
 	}
 	if fix, _ := card["analysisFix"].(bool); fix && action == "confirm" && a.live != "" {
 		// 出错分析的修复卡不进全局锁（12-07），玩家可能在别的任务跑着时点它：确认是一次性的、服务会因为忙拒绝，卡就废了。
@@ -66,13 +75,13 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 		card["message"] = "有任务在跑：等它结束再点「开始」，这张修复卡还留着"
 		a.toasts = append(a.toasts, ui.Toast{Title: "有任务在跑，修复先不开始", Description: "等当前任务结束再点「开始」，这张修复卡还留着。",
 			Type: "info", Timeout: 8 * time.Second})
-		return
+		return false
 	}
 	if a.ui.resolving == nil {
 		a.ui.resolving = map[string]bool{}
 	}
 	if a.ui.resolving[p.ID] {
-		return
+		return false
 	}
 	a.ui.resolving[p.ID] = true
 	if a.ui.resolvingAct == nil {
@@ -123,6 +132,7 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) {
 			a.save(t)
 		}
 	})
+	return true
 }
 
 // keyOnEmptyInput 处理输入框空时的 Enter / Esc：作用于最新等待的确认卡。返回是否用掉了这个键。
@@ -169,6 +179,7 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 		e.Subtitle = src
 	}
 	busy := a.ui.resolving[p.ID]
+	check, _ := card["examCheck"].(examCheck)
 	frame := ui.Column(c).MaxWidth(560).Radius(kit.R20).Background(kit.CardBg).Clip()
 	if a.ui.inModal { // 页面上的确认框：弹窗本身就是框，卡不再描边、加阴影（卡里套卡，11-30 critique）
 		frame = frame.Radius(kit.R16).Background(ui.Transparent)
@@ -227,6 +238,13 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 			if len(items) > 1 {
 				a.batchItems(c, card, items)
 			}
+			if check.text != "" {
+				if check.warn {
+					kit.Callout(c, "exam-check-"+p.ID, kit.CalloutWarn, "", check.text, false)
+				} else {
+					kit.Note(c, check.text)
+				}
+			}
 			if note := a.confirmNote(); note != "" { // 提醒，不挡（确认流程不变）
 				kit.Callout(c, "confirm-note-"+p.ID, kit.CalloutWarn, "", note, false)
 			}
@@ -256,7 +274,8 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 					if busy && a.ui.resolvingAct[p.ID] == "confirm" { // 点了确认以后写在干什么（11-30 critique P1-4）；点的是取消就不写（#277 审查）
 						label = "正在开始…"
 					}
-					if kit.PrimaryOff(c, label, busy).Key("confirm-"+p.ID).Label(start).Clicked() && !busy {
+					disabled := busy || check.blocked
+					if kit.PrimaryOff(c, label, disabled).Key("confirm-"+p.ID).Label(start).Clicked() && !disabled {
 						a.resolve(m, card, "confirm")
 					}
 					if !a.ui.inModal {

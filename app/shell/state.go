@@ -33,8 +33,13 @@ type Reply struct {
 // Asker 问 agent 一句：extra 是这一轮的「现在的情况」，onTool 在每次调工具时被调用（可能在后台 goroutine）。
 type Asker func(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error)
 
+// StartPreviewer 先交给界面待确认记录，再返回考试检查结果。
+type StartPreviewer func(ctx context.Context, args []string, onPending func(hiroapi.Pending)) hiroapi.Result
+
 // Deps 是 shell 用到的外部东西，测试里全换成假的。
 type Deps struct {
+	PreviewStart StartPreviewer
+
 	Call    hiroapi.Caller
 	Ask     Asker // nil：没配模型，只能用快捷按钮和 "/" 命令
 	Threads ThreadStore
@@ -398,16 +403,54 @@ func (a *App) runArgs(label string, args []string, done func(ok bool)) {
 	t := a.actionThread()
 	a.addTo(t, "user", label, nil)
 	a.save(t)
+	finish := func(r hiroapi.Result) {
+		a.addTo(t, "agent", "", CardsFor(r))
+		if done != nil {
+			done(r.OK)
+		}
+		a.save(t)
+	}
+	// 页面开局先展示确认卡，后台检查完成后放行确认。
+	if t == a.pages && a.d.PreviewStart != nil && len(args) >= 2 && args[0] == "run" && args[1] == "start" {
+		a.d.Run.Go(func() func() {
+			var card plugin.Card
+			var message *Message
+			r := a.d.PreviewStart(a.ctx, args, func(p hiroapi.Pending) {
+				a.d.Run.Post(func() {
+					card = ConfirmCard(p)
+					card["examCheck"] = examCheck{blocked: true, text: "正在检查考试出牌算法…"}
+					message = a.addTo(t, "agent", "", []plugin.Card{card})
+				})
+			})
+			a.d.Run.Post(func() {
+				if card == nil {
+					finish(r)
+					return
+				}
+				var data struct {
+					Warning *string `json:"exam_warning"`
+				}
+				ready := r.OK && r.Decode(&data) == nil && data.Warning != nil
+				if a.waiting(card) {
+					if ready {
+						card["examCheck"] = examCheck{text: *data.Warning, warn: true}
+						a.autoStart(message, card)
+					} else {
+						card["examCheck"] = examCheck{blocked: true, text: "考试出牌算法检查未完成，请取消后重试。", warn: true}
+					}
+				}
+				if done != nil {
+					done(ready)
+				}
+			})
+			return nil
+		})
+		return
+	}
 	call := a.d.Call
 	a.d.Run.Go(func() func() {
 		r := call(a.ctx, args)
-		return func() {
-			a.addTo(t, "agent", "", CardsFor(r))
-			if done != nil {
-				done(r.OK)
-			}
-			a.save(t)
-		}
+		return func() { finish(r) }
 	})
 }
 

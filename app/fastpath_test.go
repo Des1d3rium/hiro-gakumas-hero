@@ -84,6 +84,46 @@ func TestRunStartUsesPrepareEndpointAndPreservesPending(t *testing.T) {
 	}
 }
 
+func TestPreviewStartStreamsFromService(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HIRO_HOME", home)
+	t.Setenv("HIRO_CLI", "")
+	t.Setenv("HIRO_AGENT_SANDBOX", "")
+	seen := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Preview bool `json:"preview"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Preview || r.URL.Path != "/run/prepare-start" {
+			t.Error("页面开局须请求服务中的预览")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"data":{"exam_check_pending":true,"pending":{"id":"preview"}}}`+"\n")
+		w.(http.Flusher).Flush()
+		select {
+		case id := <-seen:
+			if id != "preview" {
+				t.Error(id)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("最终响应前没有收到预览卡")
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"exit":3,"data":{"pending":{"id":"preview"},"exam_warning":""}}`+"\n")
+	}))
+	defer srv.Close()
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	info, _ := json.Marshal(serviceInfo{Port: mustAtoi(port), Token: "tok"})
+	if err := os.WriteFile(filepath.Join(home, "service.json"), info, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &Hiro{Command: []string{filepath.Join(home, "no-such-hiro")}}
+	r := h.PreviewStart(context.Background(), []string{"run", "start", "hajime"}, func(p Pending) { seen <- p.ID })
+	if !r.OK || r.Pending == nil || r.Pending.ID != "preview" {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestPrepareStartFallsBackOrReturnsServiceError(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, code string

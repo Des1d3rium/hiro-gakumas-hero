@@ -6,10 +6,17 @@ from __future__ import annotations
 
 import subprocess
 
-from hiro.cli import cmd_run
+from hiro.bench_bridge import preflight
+from hiro.cli import cmd_run, play_prefs
+
+
+def _use_cold_subprocess(monkeypatch):
+    monkeypatch.setattr(play_prefs, "uinet_settings", lambda _: (True, False))
+    monkeypatch.setattr(preflight, "is_ready", lambda _: False)
 
 
 def test_decodes_child_output_as_utf8(monkeypatch):
+    _use_cold_subprocess(monkeypatch)
     seen = {}
 
     def fake_run(argv, **kw):
@@ -24,6 +31,7 @@ def test_decodes_child_output_as_utf8(monkeypatch):
 
 def test_missing_output_does_not_crash(monkeypatch):
     """读输出失败（stdout / stderr 为 None）时照样返回一句原因，不抛 TypeError。"""
+    _use_cold_subprocess(monkeypatch)
     monkeypatch.setattr(
         subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout=None, stderr=None)
     )

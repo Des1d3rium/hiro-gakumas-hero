@@ -37,6 +37,17 @@ def _post(info: dict, path: str, body: dict, timeout: float = 30) -> dict:
         return json.loads(r.read())
 
 
+def post_if_running(path: str, body: dict, timeout: float = 30) -> dict:
+    info = _info()
+    if info is None:
+        return {}
+    try:
+        result = _post(info, path, body, timeout=timeout)
+    except (OSError, ValueError, http.client.HTTPException):
+        return {}
+    return result.get("data", {}) if result.get("ok") else {}
+
+
 def _alive(info: dict | None) -> bool:
     if not info:
         return False

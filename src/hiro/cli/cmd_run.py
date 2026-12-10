@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from hiro.cli import client
@@ -752,39 +753,68 @@ def _wrote_formation_since(scanned_at: str | None, mode: str) -> bool:
     return False
 
 
-def _summary(a: dict) -> str:
+def _summary(a: dict, *, check_exam: bool = True) -> str:
     kind = KINDS.get(a["kind"])
     text = kind.summary(_params(a)) if kind else f"开始任务 {a['kind']}"
-    if a["kind"] in EXAM_KINDS and (why := exam_algo_problem()):
-        text += f"\n⚠ 考试出牌只能用规则打，分数会明显低：出牌算法没加载上（{why}）"
+    if check_exam and a["kind"] in EXAM_KINDS and (warning := exam_algo_warning(exam_algo_problem())):
+        text += f"\n⚠ {warning}"
     return text
 
 
-def exam_algo_problem() -> str | None:
-    """任务环境里考试出牌算法（hiro.bench_bridge，缺省 uinet）能不能加载；不能时返回一句原因。
-    在任务同样的环境里跑一次 `python -m hiro.bench_bridge check`（不下载）。
-    Mac 11-24 18:27：测试目录缺主数据，uinet 没加载上，整局考试退回规则，只有日志里一行 WARNING。"""
+def exam_algo_warning(why: str | None) -> str:
+    return f"考试出牌只能用规则打，分数会明显低：出牌算法没加载上（{why}）" if why else ""
+
+
+def exam_algo_problem(*, on_check: Callable[[], None] | None = None) -> str | None:
+    """检查任务环境能否加载出牌算法。已有相同环境下的成功记录时，不再启动检查进程。"""
     import subprocess
 
-    from hiro.cli import paths
+    from hiro.bench_bridge import DEFAULT_ALGO, algo_spec, preflight
+    from hiro.cli import paths, play_prefs
     from hiro.cli.home import hiro_home
     from hiro.cli.jobs import REPO
 
-    env = paths.apply_defaults(os.environ.copy(), hiro_home())
+    home = hiro_home()
+    use_uinet, keep_running = play_prefs.uinet_settings(home)
+    if not use_uinet and algo_spec().partition(":")[0] == DEFAULT_ALGO:
+        return None
+    env = paths.apply_defaults(os.environ.copy(), home)
     src = str(REPO / "src")
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     env["PYTHONUTF8"] = "1"
+    ready = home / "work" / "exam-algo-ready.json"
+    if preflight.is_ready(ready):
+        return None
+    deadline = time.monotonic() + 60
+    if keep_running:
+        from hiro.bench_bridge import resident
+
+        if resident.ready() is not None:
+            preflight.remember_success(ready)
+            return None
+        if on_check is not None:
+            on_check()
+        if resident.ready(wait=True) is not None:
+            preflight.remember_success(ready)
+            return None
+    elif on_check is not None:
+        on_check()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return "检查没跑完：TimeoutExpired"
     try:
         r = subprocess.run(
             [sys.executable, "-m", "hiro.bench_bridge", "check"],
-            env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            env=env, capture_output=True, text=True, timeout=remaining, stdin=subprocess.DEVNULL,
             # 子进程是 PYTHONUTF8=1，输出是 UTF-8；不指定的话 Windows 中文系统按 GBK 解，读输出出错、stdout 变 None（rc.3 实机）
             encoding="utf-8", errors="replace",
         )  # fmt: skip
-        why = None if r.returncode == 0 else _first_reason((r.stdout or "") + (r.stderr or ""))
     except (OSError, subprocess.TimeoutExpired) as e:
-        why = f"检查没跑完：{type(e).__name__}"
-    return why
+        return f"检查没跑完：{type(e).__name__}"
+    if r.returncode != 0:
+        return _first_reason((r.stdout or "") + (r.stderr or ""))
+    preflight.remember_success(ready)
+    return None
 
 
 def _first_reason(out: str) -> str:

@@ -1181,6 +1181,32 @@ func TestReinstallAskCollapses(t *testing.T) {
 
 // 12-03 用户定：独立考试引擎（gakumas-engine）是可选的实验功能、默认关；种子还原是它下面另一个子开关、也默认关，
 // 文案写明会反推随机种子、用了的对局单独标记。
+func TestExamUINetIndependentToggles(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true, ExamEngineGakumas: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
+	tt.Frame()
+	if f.s.ExamUINetOff || f.s.ExamUINetResident {
+		t.Fatalf("缺省应开启 UINet、关闭常驻：%+v", f.s)
+	}
+	for _, label := range []string{examUINetResidentLabel, examUINetLabel} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if !f.s.ExamUINetOff || !f.s.ExamUINetResident || !f.s.ExamEngineGakumas {
+		t.Fatalf("关闭 UINet 应保留常驻偏好和独立考试引擎：%+v", f.s)
+	}
+	if err := tt.Click(examUINetResidentLabel); err == nil {
+		tt.Frame()
+	}
+	if !f.s.ExamUINetResident {
+		t.Fatal("UINet 关闭时常驻开关置灰，不应改变已存偏好")
+	}
+}
+
 func TestExamEngineToggles(t *testing.T) {
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
 	p := New(f.deps()).Plugin()

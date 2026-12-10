@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -344,6 +345,130 @@ func TestPendingSeesWaitingCards(t *testing.T) {
 	run.Drain()
 	if !a.Pending() {
 		t.Error("页面上有确认卡在等，Pending 应为真")
+	}
+}
+
+func TestPageStartPreviewShowsCardUntilExamCheckFinishes(t *testing.T) {
+	for _, tc := range []struct {
+		name, warning                     string
+		interrupt, cancel, expire, cached bool
+		automatic, revoke                 bool
+	}{
+		{name: "ready"},
+		{name: "warning", warning: "考试出牌只能用规则打"},
+		{name: "interrupted", interrupt: true, automatic: true},
+		{name: "cancel", cancel: true, automatic: true},
+		{name: "expired", expire: true, automatic: true},
+		{name: "auto_after_check", automatic: true},
+		{name: "auto_cached", automatic: true, cached: true},
+		{name: "auto_permission_revoked", automatic: true, revoke: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := &fakeCall{resp: map[string]hiroapi.Result{
+				"cancel p1":  ok(`{"cancelled":true}`),
+				"confirm p1": ok(`{"job":{"id":"j1","kind":"hajime"}}`),
+			}}
+			a, run := newPagesApp(call, nil)
+			permission, now := PermRead, fixedNow
+			if tc.automatic {
+				permission = PermAll
+			}
+			a.d.Permission = func() string { return permission }
+			a.d.Now = func() time.Time { return now }
+			tt := ui.NewTester(a.View, 1280, 800)
+			a.d.PreviewStart = func(_ context.Context, _ []string, opened func(hiroapi.Pending)) hiroapi.Result {
+				p := hiroapi.Pending{ID: "p1", Command: "run start", Summary: "开局 · 初", Access: "all",
+					Args: map[string]any{"kind": "hajime"}, ExpiresAt: float64(fixedNow.Add(time.Minute).Unix())}
+				ready := hiroapi.Result{OK: true, Pending: &p, Data: []byte(fmt.Sprintf(`{"exam_warning":%q}`, tc.warning))}
+				if tc.cached {
+					return ready
+				}
+				opened(p)
+				run.Drain()
+				tt.Frame()
+				if !tt.HasText("正在检查考试出牌算法…") || !tt.HasText("确认开始") {
+					t.Fatalf("检查完成前没有画出确认卡：%q", tt.Texts())
+				}
+				m, card := a.pageWaiting()
+				a.resolve(m, card, "confirm")
+				run.Drain()
+				if call.called("confirm p1") {
+					t.Fatal("检查尚未完成就发出了 confirm")
+				}
+				if tc.cancel {
+					if err := tt.Click("取消"); err != nil {
+						t.Fatal(err)
+					}
+					run.Drain()
+				}
+				if tc.interrupt {
+					return hiroapi.Result{}
+				}
+				if tc.revoke {
+					permission = PermRead
+				}
+				if tc.expire {
+					now = now.Add(time.Minute)
+				}
+				return ready
+			}
+			a.RunArgs("开局 · 初", []string{"run", "start", "hajime"})
+			run.Drain()
+			tt.Frame()
+			if tc.cancel {
+				if !call.called("cancel p1") || call.called("confirm p1") || a.Pending() {
+					t.Fatal("取消后检查结果不应重新打开卡片")
+				}
+				return
+			}
+			if tc.interrupt {
+				if !tt.HasText("考试出牌算法检查未完成，请取消后重试。") {
+					t.Fatal("检查中断没有提示")
+				}
+				m, card := a.pageWaiting()
+				a.resolve(m, card, "confirm")
+				run.Drain()
+				if call.called("confirm p1") {
+					t.Fatal("检查中断后不应放行")
+				}
+				return
+			}
+			if tc.expire {
+				if call.called("confirm p1") || a.Pending() {
+					t.Fatal("过期后不能自动开始或重新显示确认")
+				}
+				return
+			}
+			if tc.automatic && !tc.revoke {
+				confirmed := 0
+				for _, args := range call.calls {
+					if strings.Join(args, " ") == "confirm p1" {
+						confirmed++
+					}
+				}
+				if confirmed != 1 || a.Pending() {
+					t.Fatalf("全自动应只确认一次：%v", call.calls)
+				}
+				last := a.pages.Messages[len(a.pages.Messages)-1]
+				if len(last.Cards) != 2 || last.Cards[0]["auto"] != PermAll || last.Cards[1]["jobId"] != "j1" {
+					t.Fatalf("任务应记在原确认卡的消息中：%v", last.Cards)
+				}
+				return
+			}
+			if call.called("confirm p1") {
+				t.Fatal("当前权限要求手动确认")
+			}
+			if tc.warning != "" && !tt.HasText(tc.warning) {
+				t.Fatal("确认前未显示算法降级警告")
+			}
+			if err := tt.Click("确认开始"); err != nil {
+				t.Fatal(err)
+			}
+			run.Drain()
+			if !call.called("confirm p1") {
+				t.Fatal("检查返回后应能确认原任务")
+			}
+		})
 	}
 }
 

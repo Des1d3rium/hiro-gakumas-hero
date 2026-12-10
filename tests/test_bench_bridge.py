@@ -265,6 +265,44 @@ def test_bench_illegal_action_falls_back_to_rules_without_llm(monkeypatch):
 
 
 @pytest.mark.bench_on
+def test_disabling_uinet_keeps_round_search(monkeypatch):
+    monkeypatch.setenv("HIRO_BENCH_ADVISOR", "1")
+    monkeypatch.setenv("HIRO_UINET", "0")
+    monkeypatch.setenv("HIRO_BENCH_ALGO", "uinet")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HAJIME", "mid1")
+    loaded = []
+    search = _Algo(("play", 0))
+
+    def load(spec=None):
+        loaded.append(spec)
+        return search
+
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.delenv("HIRO_EXAM_SEARCH_ALGO", raising=False)
+    monkeypatch.setattr(A, "load_algo", load)
+    monkeypatch.setattr(A.BenchAdvisor, "_live_exam_loadout", lambda self, obs: None)
+    monkeypatch.setattr("hiro.bench_bridge.enchants.Enchants", _Facts)
+    advisor = A.BenchAdvisor(CAMPUS_HIRO)
+    assert advisor.algo is None and loaded == []
+    advisor.on_round_start(1, {"exam": "hajime-mid1", "deck": [("c-sleepy", 0), ("c-x", 0), ("c-y", 0)]})
+    assert advisor.round_algo is search and loaded == [A.EXAM_DEFAULT_ALGO]
+
+    sleepy = "p_card-00-acc-0_002"
+    for turn, hand, action in (
+        (1, [_card(0, "c-sleepy"), _card(1, "c-x")], ("play", 0)),
+        (1, [_card(1, "c-x")], ("end",)),
+        (2, [_card(0, sleepy)], ("play", 0)),
+        (3, [_card(0, "c-y")], ("play", 0)),
+    ):
+        search.action = action
+        st, mem = _state(hand, turn=turn, remaining=9 - turn)
+        decision = advisor.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+        assert decision.source == "bench"
+    assert {"id": sleepy, "u": 0} in search.seen[1]["deck"]
+    assert {"id": sleepy, "u": 0} in search.seen[3]["lost"]
+
+
+@pytest.mark.bench_on
 def test_bench_load_failure_uses_rules(monkeypatch):
     def boom(*a, **k):
         raise ImportError("No module named 'gkbench'")
@@ -457,6 +495,9 @@ def test_from_screen_uses_resolved_hif_permil_over_readings():
 
 class _Facts(_FakeEnchants):
     """主数据替身：c-sleepy 打出时往山札塞一张眠気；眠気回合结束除外；d-buff 饮料挂附魔。"""
+
+    def idol_items(self, idol):
+        return []
 
     def creates(self, card_id, upgrade):
         return (("p_card-00-acc-0_002", 0, 1),) if card_id == "c-sleepy" else ()

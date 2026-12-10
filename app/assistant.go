@@ -118,6 +118,8 @@ type Settings struct {
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	ExamUINetOff      bool   `json:"exam_uinet_off,omitempty"`
+	ExamUINetResident bool   `json:"exam_uinet_resident,omitempty"`
 	// ExamEngineGakumas / ExamEngineSeedlock：独立考试引擎及其「种子还原」子开关（缺省都关；同 app/plugins/settings.Settings，两处结构要一致）
 	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
 	ExamEngineSeedlock bool `json:"exam_engine_seedlock,omitempty"`
