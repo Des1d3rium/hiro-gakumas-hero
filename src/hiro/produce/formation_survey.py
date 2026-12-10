@@ -17,6 +17,8 @@ import logging
 import time
 from pathlib import Path
 
+from hiro import outcome
+
 logger = logging.getLogger(__name__)
 _KIND_NAME = {"support": "支援卡", "memory": "回忆"}  # 日志会显示在游戏运行现状页上：不写内部名（#226 CodeRabbit）
 
@@ -347,7 +349,7 @@ def main() -> int:
             out = survey(dev, args.mode, read_formation=read_support_formation)
     except DangerBlocked as e:
         # 危险点击拦截：保留现场给人看（退出码 5，一键全收集据此整体停下，#371 CodeRabbit）
-        print(f"停下：{e}（画面留着，请到游戏里看一下）", flush=True)
+        outcome.stop(f"{e}（画面留着，请到游戏里看一下）")
         return KEEP_SCENE_EXIT
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -376,4 +378,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

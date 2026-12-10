@@ -258,6 +258,13 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 
 改代码后：`PYTHONPATH=src pytest -q`。没有截图样例时，读截图的用例会自动跳过；有自己的截图可以设 `HIRO_FIXTURES`。
 
+任务结果（`src/hiro/outcome.py`）：任务卡上的结束原因、「没用上的功能」和「做了什么」都来自程序写的结果文件，不再从日志里猜。
+- 新的任务入口一律 `raise SystemExit(outcome.main(main))`（没接住的异常、`sys.exit("说明")`、非 0 退出都会留下原因）。
+- 要停下就 `outcome.stop("给人看的原因")`（或抛 `ResumeBlocked`），做成了什么用 `outcome.result(...)`；不要再手写 `print("停下：…")` / `print("结果：…")`。
+- 功能没用上、退回别的办法（搜索退回 UINet、LLM 失败走规则、按片扫描改整表…）记 `outcome.degraded(什么, 原因, fallback=改用什么, where=出处)`；
+  日志里写了「改用 / 退回 / 兜底 / 照常 …」但不是功能降级的（导航退回首页、重试），在那一行末尾写 `# 不算降级`。`tests/test_outcome_entries.py` 会检查这两条。
+- 包装别的任务的进程（一键全收集、开局前核对）：子步骤的停下已经处理、接着往下做时调 `outcome.handled()`。
+
 ## 六、改策略的规矩
 
 - 社区攻略是最高依据（`docs/hif-playbook.md`，每条写来源）。自己的实机记录只当状态数据，不当打法依据。

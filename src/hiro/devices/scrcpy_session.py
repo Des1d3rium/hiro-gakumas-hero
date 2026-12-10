@@ -488,6 +488,8 @@ def _spawn_hub(
     if start_app is not None:
         src["HIRO_SCRCPY_START_APP"] = "1" if start_app else "0"
 
+    # 中转进程活得比这个任务长：不带任务的结果文件，免得以后写进别的任务里（审查 #11）
+    src.pop("HIRO_OUTCOME", None)
     repo_src = str(Path(__file__).resolve().parents[2])
     old_pp = src.get("PYTHONPATH", "")
     if repo_src not in old_pp.split(os.pathsep):

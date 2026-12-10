@@ -706,3 +706,19 @@ func TestSliceLine(t *testing.T) {
 		}
 	}
 }
+
+// 复审 2 #3：一键全收集的结果行括号里也用「；」（跳过 2 项（H.I.F 编成：未解锁；回忆：未解锁）），结果块一项一个勾时不能从括号中间断开。
+func TestResultParts(t *testing.T) {
+	cases := map[string][]string{
+		"一键全收集：完成 3 步，跳过 2 项（H.I.F 编成：未解锁；回忆：未解锁）": {"一键全收集：完成 3 步，跳过 2 项（H.I.F 编成：未解锁；回忆：未解锁）"},
+		"商店：买了 2 件；任务：领了 3 个":                      {"商店：买了 2 件", "任务：领了 3 个"},
+		"A（x；y）；B「p；q」；C":                          {"A（x；y）", "B「p；q」", "C"},
+		"做完了":                                      {"做完了"},
+		"不配对）；后面":                                  {"不配对）", "后面"},
+	}
+	for in, want := range cases {
+		if got := resultParts(in); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%q → %q，想要 %q", in, got, want)
+		}
+	}
+}

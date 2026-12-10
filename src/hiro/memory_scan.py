@@ -16,6 +16,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from hiro import outcome
 from hiro.produce.memory_picker import SWIPE_DURATION, SWIPE_HOLD, Picker, explore, picker_open, scan
 from hiro.tool_device import open_tool_device
 
@@ -187,8 +188,10 @@ def open_scan_picker(d, picker, rows: list[dict], arch: dict, *, sliced: bool) -
                     "编成快照里不知道 %s回忆编成空不空，切过去现场核对", _set_label(*choice)
                 )
         elif tried:
-            logging.getLogger(__name__).warning(
-                "记录中的空回忆编成均未通过现场核对，改用当前编成带偏移全量读取，不清空或改写编成"
+            outcome.degraded(
+                "空回忆编成扫描",
+                "记录中的空回忆编成都没通过现场核对（不清空或改写编成）",
+                fallback="当前编成带偏移全量读取",
             )
         return choice
 
@@ -862,16 +865,16 @@ def main():
 
             nav.back_home(d)
     if left is not None:
-        print(f"停下：{left}；停在原地，请回到游戏看一下", flush=True)
+        outcome.stop(f"{left}；停在原地，请回到游戏看一下")
         return LEFT_PICKER_EXIT
     if keep_scene:
-        print("选择页在扫描中关了，编成可能被改：停在原地，请到游戏里核对编成", flush=True)
+        outcome.stop("选择页在扫描中关了，编成可能被改：停在原地，请到游戏里核对编成")
         return FORMATION_CHANGED_EXIT
     if filter_error is not None:
-        print(f"停下：按片扫描回忆时设筛选出错（{filter_error}）", flush=True)
+        outcome.stop(f"按片扫描回忆时设筛选出错（{filter_error}）")
         return SLICE_FILTER_EXIT
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(outcome.main(main))

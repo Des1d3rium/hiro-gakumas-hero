@@ -50,7 +50,7 @@ def _tzinfo(name: str):
         hours = FALLBACK_OFFSETS.get(name)
         if name not in _warned_tz:
             _warned_tz.add(name)
-            log.warning("找不到时区 %s（系统没有时区数据，可装 tzdata），改用固定偏移 %+d 小时算高峰时段", name,
+            log.warning("找不到时区 %s（系统没有时区数据，可装 tzdata），改用固定偏移 %+d 小时算高峰时段", name,  # 不算降级：用量报告的时区
                         8 if hours is None else hours)  # fmt: skip
         return timezone(timedelta(hours=8 if hours is None else hours))
 

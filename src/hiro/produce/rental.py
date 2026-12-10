@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 
+from hiro import outcome
 from hiro.devices.active import device
 from hiro.devices.active import sleep as _sleep
 
@@ -164,7 +165,7 @@ def _ensure_plan_fit():
             logger.info("租借：勾上「プラン適正」")
             _sleep(1.5)
     except Exception as e:  # noqa: BLE001
-        logger.warning("租借：勾「プラン適正」失败（%s），继续，靠决定后的不一致检查兜底", e)
+        outcome.degraded("租借勾「プラン適正」", str(e), fallback="决定后的不一致检查")
 
 
 def rental_mismatch() -> bool:
@@ -416,7 +417,9 @@ def _pick_once(
             logger.warning("租借：第 %d/%d 次刷新后列表仍未变化（冷却或无更多候选），停止刷新", next_num, max_refreshes)
         device.click(*(ctrl.get("cancel") or (220, 1157)))
         if scorer is not None and fallback is not None and FALLBACK_ON:
-            logger.warning("租借：已刷新 %d 次仍未读到能补成 4-2 的卡，退回租对应类型里等级最高的一张", refreshes_done)
+            outcome.degraded(
+                "租借补 4-2", f"刷新 {refreshes_done} 次仍没读到能补成 4-2 的卡", fallback="对应类型里等级最高的一张"
+            )
             _sleep(1.5)
             picked = _pick_once(
                 attr, exclude, fallback_scorer(fallback), refreshes=0, fallback=None, _record_failure=_record_failure

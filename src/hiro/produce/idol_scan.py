@@ -17,6 +17,7 @@ import logging
 import time
 from pathlib import Path
 
+from hiro import outcome
 from hiro.devices.active import sleep as _sleep
 from hiro.vision.textnorm import CHAR_VARIANTS, fold
 
@@ -538,7 +539,7 @@ def main() -> int:
     if not nav.back_home(
         d
     ):  # 底栏「アイドル」按坐标点，先确保在首页（G1-F1：上一个扫描停在メモリー編成页，盲点后 12 秒失败）
-        print("停下：游戏不在首页，也没能自己退回首页；回到首页后再扫一次", flush=True)
+        outcome.stop("游戏不在首页，也没能自己退回首页；回到首页后再扫一次")
         return 3
     close_info_popups(d.screenshot, d.tap, ocr)  # 回首页后弹出的新公告（G1 第 3 轮）
     d.tap(*NAV_IDOL)
@@ -546,11 +547,11 @@ def main() -> int:
     close_info_popups(d.screenshot, d.tap, ocr, rounds=2, settle=0.5)
     d.tap(*NAV_P_IDOL)
     if not has(DETAIL_MARKS, DETAIL_CROP):
-        print("停下：没进到偶像详情页（找不到「一覧」）", flush=True)
+        outcome.stop("没进到偶像详情页（找不到「一覧」）")
         return 3
     d.tap(*LIST_BUTTON)
     if not has(LIST_MARKS, LIST_CROP):
-        print("停下：没打开偶像一览（找不到「決定」）", flush=True)
+        outcome.stop("没打开偶像一览（找不到「決定」）")
         return 3
 
     def on_list(img) -> bool:
@@ -570,7 +571,7 @@ def main() -> int:
             )
         )
     except ListLost as e:
-        print(f"停下：{e}；回到首页后再扫一次", flush=True)
+        outcome.stop(f"{e}；回到首页后再扫一次")
         return 3
     d.tap(*HOME)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -580,4 +581,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

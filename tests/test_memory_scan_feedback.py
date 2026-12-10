@@ -37,7 +37,7 @@ def test_stale_empty_candidate_tries_next_without_modifying_formation(monkeypatc
     assert all(r["filled"] == 0 for r in rows)
 
 
-def test_all_stale_candidates_fall_back_to_offset_full_scan(monkeypatch, caplog):
+def test_all_stale_candidates_fall_back_to_offset_full_scan(monkeypatch, tmp_path):
     rows = [{"mode": "hif", "kind": "memory", "set": 19, "filled": 0}]
     cancels, targets = [], []
     picker = NS(ocr=lambda img: [], cancel=lambda: cancels.append(True) or True)
@@ -55,12 +55,16 @@ def test_all_stale_candidates_fall_back_to_offset_full_scan(monkeypatch, caplog)
         }
 
     monkeypatch.setattr(formation_menu, "open_picker", open_picker)
-    with caplog.at_level(logging.WARNING):
-        where = memory_scan.open_scan_picker(None, picker, rows, {}, sliced=True)
+    from hiro import outcome
+
+    monkeypatch.setenv(outcome.ENV, str(tmp_path / "outcome.jsonl"))
+    outcome._reset_for_tests()
+    where = memory_scan.open_scan_picker(None, picker, rows, {}, sliced=True)
     assert targets == [("hif", 19), None] and len(cancels) == 1
     assert where == {"mode": "hif", "set": 20, "used_mode": "hif", "used": 19, "empty": False,
                      "not_empty_why": "快照里的 H.I.F 19 号现场核对有回忆"}  # fmt: skip
-    assert "改用当前编成带偏移全量读取" in caplog.text
+    [d] = outcome.read(tmp_path / "outcome.jsonl").degraded  # 改用带偏移全量读取：记成降级，任务结果里看得到
+    assert d["fallback"] == "当前编成带偏移全量读取"
 
 
 def test_existing_full_scan_without_empty_snapshot_keeps_original_entry(monkeypatch):

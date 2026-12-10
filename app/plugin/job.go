@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -18,6 +20,18 @@ type Job struct {
 	Reason     string         `json:"reason,omitempty"` // 出错原因（failed 时 CLI 从日志里挑的一句）
 	PauseReady bool           `json:"pause_ready"`
 	Pausable   *bool          `json:"pausable,omitempty"`
+	// Degraded 是这个任务里没用上、换了做法的功能（CLI 结束时从结果文件 hiro.outcome 汇总，12-09 日志重构）
+	Degraded []Degraded `json:"degraded,omitempty"`
+}
+
+// Degraded 是一项没用上的功能：按「功能 + 换成的做法」合并，Why 是各种原因的次数，Where 是出处（第几层、哪一场）。
+type Degraded struct {
+	What     string         `json:"what"`
+	Fallback string         `json:"fallback,omitempty"`
+	Count    int            `json:"count"`
+	Why      map[string]int `json:"why,omitempty"`
+	Where    []string       `json:"where,omitempty"`
+	WhereN   int            `json:"where_n,omitempty"` // 一共几处（CLI 只存前 20 处）
 }
 
 // JobEvent 是 `hiro run events` 的一条事件。
@@ -206,6 +220,63 @@ func (v *JobView) FailReason() string {
 		why = string(r[:159]) + "…"
 	}
 	return why
+}
+
+// isOtherWhy：CLI 把种类太多的原因并成的「其他 N 种原因」（hiro.outcome._other）。
+func isOtherWhy(w string) bool {
+	return strings.HasPrefix(w, "其他 ") && strings.HasSuffix(w, " 种原因")
+}
+
+// DegradedLines 是这个任务没用上的功能，一项一行：
+// 「出牌搜索没用上 9 次，改用 uinet：原因（6 次）；原因（2 次）等（tower-3、tower-4 等 5 处）」。原因最多列 2 种、出处最多 4 个。
+func (v *JobView) DegradedLines() []string {
+	if v == nil || v.Job == nil || len(v.Job.Degraded) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(v.Job.Degraded))
+	for _, d := range v.Job.Degraded {
+		line := fmt.Sprintf("%s没用上 %d 次", d.What, d.Count)
+		if d.Fallback != "" {
+			line += "，改用 " + d.Fallback
+		}
+		whys := make([]string, 0, len(d.Why))
+		for w := range d.Why {
+			if strings.TrimSpace(w) != "" {
+				whys = append(whys, w)
+			}
+		}
+		sort.SliceStable(whys, func(i, j int) bool {
+			if oi, oj := isOtherWhy(whys[i]), isOtherWhy(whys[j]); oi != oj { // 「其他 N 种原因」放最后（同 outcome._is_other）
+				return oj
+			}
+			if d.Why[whys[i]] != d.Why[whys[j]] {
+				return d.Why[whys[i]] > d.Why[whys[j]]
+			}
+			return whys[i] < whys[j]
+		})
+		if len(whys) > 0 {
+			parts := make([]string, 0, 2)
+			for _, w := range whys[:min(2, len(whys))] {
+				if len(whys) > 1 {
+					w = fmt.Sprintf("%s（%d 次）", w, d.Why[w])
+				}
+				parts = append(parts, w)
+			}
+			line += "：" + strings.Join(parts, "；")
+			if len(whys) > 2 {
+				line += "等"
+			}
+		}
+		if n := max(d.WhereN, len(d.Where)); len(d.Where) > 0 {
+			where := strings.Join(d.Where[:min(4, len(d.Where))], "、")
+			if n > 4 {
+				where += fmt.Sprintf(" 等 %d 处", n)
+			}
+			line += "（" + where + "）"
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // DoneText 是做完时的结果说明（结束事件的文字，如日常的「活動費：领了…；竞赛：打了 5 场…」）；只有「完成」两个字或没做完时为空。

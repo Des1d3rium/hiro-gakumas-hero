@@ -293,7 +293,9 @@ class Run:
         ok, img = self.until(done, timeout, min_checks=2)
         if ok or self.real_click is None:
             return ok, img
-        logger.warning("%s：点「%s」%s 后 %.0fs 画面没反应，改用真实鼠标再点", self.label, what, tuple(xy), timeout)
+        logger.warning(
+            "%s：点「%s」%s 后 %.0fs 画面没反应，改用真实鼠标再点", self.label, what, tuple(xy), timeout
+        )  # 不算降级：同一下换种点法重试
         try:
             self.real_click(int(xy[0]), int(xy[1]))
         except Exception as e:  # noqa: BLE001  找不到窗口等：按没点成处理
@@ -407,7 +409,7 @@ def fast_acquire(card_center, *, shoot=None, click=None, sleep=_sleep, clock=tim
         if ok:
             break
     else:
-        logger.info("三选一：点了选项「受け取る」没亮，退回逐步提交")
+        logger.info("三选一：点了选项「受け取る」没亮，退回逐步提交")  # 不算降级：换回慢一点的点法
         return False
     click(*RECEIVE_TAP)
     deadline = clock() + close_timeout

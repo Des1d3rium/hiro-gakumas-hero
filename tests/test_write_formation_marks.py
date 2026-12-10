@@ -229,7 +229,7 @@ def test_stop_saves_a_frame_before_pointing_to_the_calib_dir(setup, monkeypatch,
 
     monkeypatch.setattr(fm, "run", run)
     assert _run(["--mode", "hajime"], monkeypatch) == 3
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     folders = list((tmp_path / "calib").glob("*-编成菜单"))
     assert folders and list(folders[0].glob("*.jpg"))  # 存了停下那一帧
     assert str(folders[0]) in err
@@ -256,5 +256,5 @@ def test_stop_without_any_frame_does_not_claim_a_path(setup, monkeypatch, tmp_pa
 
     monkeypatch.setattr(fm, "run", run)
     assert _run(["--mode", "hajime"], monkeypatch) == 3
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert "截图在" not in err and "支援卡选择列表中途消失" in err

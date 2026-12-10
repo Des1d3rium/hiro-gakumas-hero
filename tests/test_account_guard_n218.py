@@ -31,7 +31,7 @@ def test_first_seen_account_recorded_and_starts(monkeypatch, tmp_path):
 def test_switched_account_switches_store_and_stops(monkeypatch, tmp_path, capsys):
     rc, calls, acc = _run(monkeypatch, tmp_path, "QWER5678", "ZXCV9012")
     assert rc == ag.EXIT_SWITCHED and not calls and acc == "ZXCV9012"
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert "ZXCV9012" in err and "QWER5678" in err and "重新开局" in err
 
 
@@ -97,7 +97,7 @@ def test_resume_blocked_stops_not_passes(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(ag, "_exec", lambda argv: calls.append(argv) or 0)
     rc = ag.main(["--", "python", "-m", "hiro.runtime.nia_sample", "new"])
     assert rc != 0 and not calls
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert "停下：" in err and "培育在其他端末进行中" in err
 
 

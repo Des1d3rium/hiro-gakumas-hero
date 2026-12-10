@@ -27,6 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from hiro import outcome
 from hiro.bench_bridge import UINET_COMMIT, UINET_TABLES, algo_spec, cache_dir, enabled, hif_permil, permits_uinet
 from hiro.contracts import Action, Candidate, Decision, Preview
 from hiro.search.turn_align import align_known_types
@@ -469,17 +470,9 @@ def stage_round(family: str, stage: str | None) -> str | None:
     return None
 
 
-START_FAILURES: list[str] = []  # 这个进程里出牌搜索开局失败的场次（N196：任务结束时再列一遍）
-
-
 def announce_start_failure(label: str, algo: str, why: str) -> None:
-    """出牌搜索开局失败、这一场退回 uinet：打一行显眼的提示（进任务日志、驾驶舱看得到），记下来任务结束时再列（N196）。"""
-    line = f"{label}：{algo} 开局失败，这一场出牌改用 uinet（{why}）"
-    START_FAILURES.append(line)
-    try:  # 提示写不出去（输出管道断了等）不能打断出牌兜底（CodeRabbit #346）
-        print(f"⚠ {line}", flush=True)
-    except (OSError, ValueError):
-        logger.warning("%s", line)
+    """出牌搜索开局失败、这一场退回 uinet：记成降级（第一次显眼提示，任务结束时汇总进任务结果，N196）。"""
+    outcome.degraded("出牌搜索", f"{algo} 开局失败：{why}", fallback="uinet", where=label)
 
 
 class _Waiting(Exception):
@@ -631,6 +624,7 @@ class BenchAdvisor:
             except Exception as e:  # noqa: BLE001  缺依赖 / 模型下载失败：整场用规则
                 self.load_error = f"{type(e).__name__}: {e}"
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
+                outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -759,7 +753,9 @@ class BenchAdvisor:
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
         if self.round_algo is None:
-            logger.info("[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error)
+            logger.info(  # 不算降级：加载失败在 __init__、这场没开成在 _pick_algo 已记过；其余是设置里关了
+                "[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error
+            )
 
     def _pick_algo(self) -> None:
         """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
@@ -779,7 +775,7 @@ class BenchAdvisor:
             if spec and self.tower_loadout is None:
                 # 12-08 Mac 8fad：编成页没读到、HIRO_TOWER_LOADOUT 也没设，GNRPA 拿不到整份编成，每步开局 KeyError 'tower_id'
                 self.round_note = "没有这一层的编成（编成页没读到、HIRO_TOWER_LOADOUT 未设），偶像之路搜索开不了局"
-                logger.warning("[%s] %s，用 %s 兜底", self.label, self.round_note, self.round_name)
+                outcome.degraded("出牌搜索", self.round_note, fallback=self.round_name, where=self.label)
                 return
         else:
             return
@@ -797,14 +793,11 @@ class BenchAdvisor:
                 self._tower_algos[spec] = got
             if isinstance(got, str):
                 self.round_note = f"{what}指定算法 {spec} 加载失败（{got}）"
-                announce_start_failure(
-                    self.label or what, spec.split(":")[-1], f"加载失败：{got}"
-                )  # N196：同开局失败一样显眼
             else:
                 self.round_algo, self.round_name = got, spec.split(":")[-1] if ":" in spec else spec
                 logger.info("[%s] %s出牌：%s", self.label, what, spec)
                 return
-        logger.warning("[%s] %s，用 %s 兜底", self.label, self.round_note, self.round_name)
+        outcome.degraded("出牌搜索", self.round_note, fallback=self.round_name, where=self.label)
 
     def _live_exam_loadout(self, obs: dict) -> dict | None:
         """实机初 / N.I.A：没有 HIRO_EXAM_LOADOUT 时，在这场第一次决策时拼编成（协调 11-17 定：中转层自己拼）。
@@ -1195,12 +1188,14 @@ class BenchAdvisor:
         kind = parts[3] if len(parts) > 3 else "normal"
         screen = self._lesson_screen()
         if attr not in ("vo", "da", "vi") or not screen:
-            logger.warning("[%s] 课程标签没有属性或没有课程画面读数（%s），这一场退回 uinet", self.label, screen)
+            outcome.degraded(
+                "出牌搜索", f"课程标签没有属性或没有课程画面读数（{screen}）", fallback="uinet", where=self.label
+            )
             return None
         try:
             got, notes = lesson_from_screen(self.exam.get("produce"), self.exam.get("idol"), kind, attr, screen)
         except ExamUnsupported as e:
-            logger.warning("[%s] 拼课程编成失败，这一场退回 uinet：%s", self.label, e)
+            outcome.degraded("出牌搜索", f"拼课程编成失败：{e}", fallback="uinet", where=self.label)
             return None
         logger.info("[%s] 课程：%d 回合、合格 %s、满分 %s%s", self.label, got["limit_turn"], got["clear_score"], got["perfect_score"],
                     ("；" + "；".join(notes)) if notes else "")  # fmt: skip
@@ -1230,7 +1225,9 @@ class BenchAdvisor:
         undo = getattr(algo, "undo_last", None)
         if undo is not None:
             undo()
-        logger.info("[%s] 上一个决策 %s 没生效（%s）：搜索局面退回", self.label, action, why)
+        logger.info(
+            "[%s] 上一个决策 %s 没生效（%s）：搜索局面退回", self.label, action, why
+        )  # 不算降级（撤销上一步，不是换做法）
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         logger.info("[%s] 考试出牌统计：bench %d 步，规则 %d 步", self.label, self.stats["bench"], self.stats["rules"])
@@ -1257,7 +1254,9 @@ class BenchAdvisor:
                     obs = from_engine(eng, self.exam, [], customize_ids=self._cz, played=self.tracker.played)
                     return _overlay_screen(obs, screen_obs, state), slot_of, "engine"
             except Exception as e:  # noqa: BLE001
-                logger.info("引擎局面转 UIObs 失败，改用画面读数：%s: %s", type(e).__name__, e)
+                outcome.degraded(
+                    "引擎局面", f"转 UIObs 失败：{type(e).__name__}: {e}", fallback="画面读数", where=self.label
+                )
         obs, slot_of = from_screen(state, memory, keys, self.tracker, self.exam)
         return obs, slot_of, "screen"
 
@@ -1287,6 +1286,7 @@ class BenchAdvisor:
         self.stats["rules"] += 1
         out = self.rules.decide(state, memory, previews, legal)
         out.warnings.append(f"bench 算法这一步没用上，改用规则：{why}")
+        outcome.degraded("bench 出牌算法", why, fallback="规则", where=self.label)
         return out
 
     def decide(self, state: Any, memory: Any, previews: list[Preview] | None, legal: list[Action]) -> Decision:
@@ -1345,10 +1345,9 @@ class BenchAdvisor:
                 # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
+                hif_name = algo_spec().split(":")[0]
                 if not isinstance(e, _Waiting):
-                    logger.warning(
-                        "[%s] %s 这一步搜不了，用 %s：%s", self.label, self.round_name, algo_spec().split(":")[0], why
-                    )
+                    logger.warning("[%s] %s 这一步搜不了，用 %s：%s", self.label, self.round_name, hif_name, why)
                 if isinstance(e, _Waiting):
                     step_note = f"{self.round_name} 等画面读到倍率（{e}）"
                 elif not self.began or getattr(
@@ -1358,9 +1357,15 @@ class BenchAdvisor:
                     self.round_algo, self.round_note = self.algo, f"{self.round_name} {what}（{why}）"
                     if not self.began:
                         announce_start_failure(self.label or "考试", self.round_name, why)
-                    self.round_name = algo_spec().split(":")[0]
+                    else:
+                        outcome.degraded("出牌搜索", f"{self.round_name} 判定这一场的模型不可信：{why}",
+                                         fallback=hif_name, where=self.label)  # fmt: skip
+                    self.round_name = hif_name
                 else:
                     step_note = f"{self.round_name} 这一步搜不了（{why}）"
+                    outcome.degraded(
+                        "出牌搜索", f"{self.round_name} 这一步搜不了：{why}", fallback=hif_name, where=self.label
+                    )
                 if not self._hif_began:
                     self.algo.begin(ctx)
                     self._hif_began = True

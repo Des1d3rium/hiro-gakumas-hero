@@ -120,7 +120,7 @@ def _vision_request(
         )
         ok2, err2 = handler.performRequests_error_([retry], None)
         if ok2:
-            logger.warning("文字识别：Apple Vision 请求失败（%s），改用 CPU 重试成功", err)
+            logger.warning("文字识别：Apple Vision 请求失败（%s），改用 CPU 重试成功", err)  # 不算降级：重试成功了
             ok, request = True, retry
         else:
             err = err2 or err
@@ -180,14 +180,19 @@ def _note_vision(error: str | None) -> None:
         # 改在子进程里跑 Vision，子进程坏了重启（_vision_child_raw）；重启也救不回来再退到 RapidOCR
         _vision_fail["child"] = True  # 引擎名仍是 vision：各处按 engine() != "vision" 放宽匹配的逻辑不变
         _vision_fail["streak"] = 0
-        logger.error("文字识别：Apple Vision 连续 %d 次失败（%s），改到子进程里跑 Vision", VISION_FALLBACK_AFTER, error)
+        # 不是错误（换个进程照样用 Vision）：记 warning，免得被当成任务的出错原因
+        logger.warning(
+            "文字识别：Apple Vision 连续 %d 次失败（%s），改到子进程里跑 Vision", VISION_FALLBACK_AFTER, error
+        )
         return
     global _engine
     if _rapid_ready():
         # 同一进程里 Vision 坏了重开进程才好（G1-F6 / F7 / F8）：别再悄悄读空，这个进程余下的识别改用 RapidOCR
         _engine = "rapidocr"
-        logger.error(
-            "文字识别：Apple Vision 连续 %d 次失败（%s），这个进程改用 RapidOCR", _vision_fail["streak"], error
+        from hiro import outcome
+
+        outcome.degraded(
+            "Apple Vision 文字识别", f"连续 {_vision_fail['streak']} 次失败（{error}）", fallback="RapidOCR"
         )
 
 
@@ -220,10 +225,12 @@ def _vision_child_raw(img: MatLike, w: int, h: int, languages) -> list[tuple[str
     vision_child.stop()
     if _rapid_ready():
         _engine = "rapidocr"
-        logger.error(
-            "文字识别：Vision 子进程重启 %d 次都读不出（%s），这个进程改用 RapidOCR",
-            CHILD_RESTARTS,
-            _vision_fail["error"],
+        from hiro import outcome
+
+        outcome.degraded(
+            "Apple Vision 文字识别",
+            f"子进程重启 {CHILD_RESTARTS} 次都读不出（{_vision_fail['error']}）",
+            fallback="RapidOCR",
         )
         return _rapid_raw(img, img.shape[1] / w if w else 1.0, languages)
     return []

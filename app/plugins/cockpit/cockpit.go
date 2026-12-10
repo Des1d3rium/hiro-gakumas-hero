@@ -397,7 +397,7 @@ func failLine(c *ui.Context, v *plugin.JobView) {
 		// 做完的结果（日常每项做了什么），一项一行
 		ui.Column(c).Gap(kit.S1).Padding(kit.S3, kit.S4).Background(kit.Surface2).Children(func() {
 			ui.Text(c, "结果").FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
-			for _, part := range strings.Split(done, "；") {
+			for _, part := range resultParts(done) {
 				ui.Text(c, part).FontSize(kit.FNote).TextColor(kit.Ink).Wrap()
 			}
 		})
