@@ -285,6 +285,8 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
     rt.drive(confirm, STEP_TIMEOUT, "确认偶像")
 
 
+FINALS_SELECTED_WAIT_S = 5.0  # 本战第 1 步核对选中的偶像最多看这么久（不对就停机，宁可多等）
+FINALS_SELECTED_EVERY_S = 0.5
 CONFIRM_RETAP_S = 2.0  # 偶像一览点过「決定」后一览还在时，隔这么久才补点「決定」
 SELECTED_RECHECKS = 2  # 第 1 步判「已选偶像」不是目标时再看几帧（轮播入场动画中读不准）
 SELECTED_RECHECK_WAIT = 0.6
@@ -315,20 +317,49 @@ def step1_next_disabled(img) -> bool:
     return m is not None and primary_button_enabled(img, m) is False
 
 
+def _selected_label(f) -> str:
+    """第 1 步右上读到的「[卡名] 角色名」（停机说明用）。"""
+    top = [t.text for t in (getattr(f, "texts", None) or []) if t.rect.center[1] < 200 and t.rect.center[0] > 300]
+    # 单字是图标（「口」）；一个都没读到多半是弹窗挡住了（这段核对不经过中断层）
+    names = [t for t in top if len(t) > 1 and ("[" in t or "【" in t or len(t) <= 6)]
+    return " ".join(names) or "读不出（可能被弹窗挡住）"
+
+
+def pick_idol(rt, f, skin_id: str, *, overview: bool = True) -> None:
+    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
+    overview=False（本战）：不去一览，选中的不是就停——本战第 1 步的「一覧」按钮图标和选拔不一样（模板 0.46 认不出），
+    本战一览的布局也还没有实机帧，硬去点只会在「打开偶像一览」上等 20 秒停机（12-08 审查）。"""
+    if not overview:
+        # 本战读错就停机（选拔读错只是多开一次一览）：轮播入场时右上名字还没换过来，多看一会儿，有一帧对上就算选中；这里不点任何东西
+        t0 = rt.clock()
+        while not idol_selected(f, skin_id):
+            if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
+                break
+            rt.sleep(FINALS_SELECTED_EVERY_S)
+            f = rt.screen.shot()
+        else:
+            return
+        got = _selected_label(rt.screen.frame if getattr(rt.screen, "frame", None) is not None else f)
+        raise ResumeBlocked(
+            f"本战第 1 步选中的不是 {skin_id}（右上：{got}）。本战的偶像一览还没适配，请在游戏里本战第 1 步手动选好这张卡"
+            "（游戏会记住，之后默认就是它）再开始"
+        )
+    for n in range(IDOL_TRIES):
+        if _selected_settled(rt, f, skin_id):
+            return
+        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
+        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
+        select_idol(rt, skin_id, by_name=n >= 1)
+        f = rt.screen.shot()
+    raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
+
+
 def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
     """第 1 步：目标偶像没选上就去一览里选（最多 IDOL_TRIES 次），然后点「次へ」到第 2 步。"""
     f = rt.drive(
         lambda f: f if nav.find(f, "Produce.TextStepIndicator1") is not None else None, STEP_TIMEOUT, "等第 1 步"
     )
-    for n in range(IDOL_TRIES):
-        if _selected_settled(rt, f, skin_id):
-            break
-        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
-        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
-        select_idol(rt, skin_id, by_name=n >= 1)
-        f = rt.screen.shot()
-    else:
-        raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
+    pick_idol(rt, f, skin_id)
 
     def next_step(f):
         if (
@@ -646,7 +677,7 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
             note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
-    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
+    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就停、请手动选）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
 
@@ -659,6 +690,12 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
             return "started"
         _tap_step1_next(rt, f)  # 只在认出第 1 步页时点；认不出的页等，不点底部大按钮
         return None
+
+    def finals_step1(f):
+        """本战：到了第 1 步 → 帧（去选偶像）；已经过了第 1 步（开始确认页 / 已在培育里）→ True（不选，交给 to_confirm）。"""
+        if _finals_start(f) or nav.find(f, "Produce.TextStepIndicator4Or2") is not None or _in_produce(rt, f):
+            return True
+        return f if nav.find(f, "Produce.TextStepIndicator1") is not None else None
 
     first_step = 1
     in_step = getattr(rt, "step_scope", nullcontext)
@@ -673,6 +710,13 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     if first_step <= 3:
                         step3(rt, set_no=memory_set, plan=plan)
                 else:
+                    if first_step <= 1 and idol:
+                        # 本战第 1 步也是「1.アイドル選択」：选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」，游戏取这张卡的），
+                        # 游戏默认选着上次用的偶像。12-08：界面选了広，原来直接点次へ，用千奈的回忆开了本战。核对选中的是它才点次へ，
+                        # 不是就停、请手动选（本战一览还没适配：一覧按钮图标和选拔不同，一览布局没有实机帧）
+                        f1 = rt.drive(finals_step1, STEP_TIMEOUT, "等本战第 1 步")
+                        if f1 is not True:
+                            pick_idol(rt, f1, idol, overview=False)
                     r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ")
                     if r == "started":
                         logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")

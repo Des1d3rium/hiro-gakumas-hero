@@ -481,7 +481,9 @@ def test_prepare_main_skips_formation_steps(monkeypatch):
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append(("memory", expect)))
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append(("step4", kw)))
     monkeypatch.setattr(opening, "step1", lambda *a, **k: called.append("step1"))
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (1, 1), "Produce.Step1.ButtonNext": (500, 1160)})
+    s1.selected = True
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (1, 1)})])
     opening.prepare(rt, "main", idol="i_card-skin-hski-3-007", expect_memory=("1", "2", "3"))
     assert called == [("memory", ("1", "2", "3")), ("step4", {"note_boost": False, "pt_boost": False})]
@@ -564,11 +566,79 @@ def test_prepare_main_does_not_tap_bottom_button_without_step1_indicator(monkeyp
     with pytest.raises(ResumeBlocked, match="本战第 1 步"):
         opening.prepare(rt, "main", idol="i", expect_memory=("1",))
     assert rt.raw_device.taps == []
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    s1.selected = True
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
     assert opening.prepare(rt, "main", idol="i") is False and rt.raw_device.taps == [(360, 1150)]  # 认出第 1 步才点
+
+
+def test_prepare_main_checks_idol_on_step1_before_next(monkeypatch):
+    """12-08：界面选了広（Campus mode）开本战，游戏第 1 步默认选着上次的千奈，原来本战第 1 步直接点「次へ」，用千奈的选拔回忆开了局。
+    本战第 1 步也是「1.アイドル選択」，选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」）：选中的是目标才点次へ。"""
+    _step1(monkeypatch, None)
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    s1.selected = True
+    rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
+    assert opening.prepare(rt, "main", idol="i_card-shro-3-007") is False
+    assert rt.raw_device.taps == [(360, 1150)]
+
+
+def test_prepare_main_idol_check_waits_for_carousel(monkeypatch):
+    """本战读错就停机：轮播入场时右上名字还没换过来（前几帧读成别人），多看一会儿，后面对上就照常点次へ。"""
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    seen = []
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: seen.append(1) or len(seen) > 6)
+    s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
+    assert opening.prepare(rt, "main", idol="i_card-shro-3-007") is False
+    assert rt.raw_device.taps == [(360, 1150)]
+
+
+def test_prepare_main_wrong_idol_stops_with_clear_reason(monkeypatch):
+    """本战第 1 步选中的是别的偶像：不点次へ、不开局，也不去点本战一览（「一覧」按钮图标和选拔不同，模板认不出，会白等 20 秒），
+    停机说明写清选中的是谁、要手动选好哪张卡。"""
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: False)
+    monkeypatch.setattr(opening, "select_idol", lambda *a, **k: pytest.fail("本战不去偶像一览"))
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: pytest.fail("不该走到核对"))
+    s1 = frame(
+        {"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
+        _texts(
+            ("口", 420, 140), ("[雨上がりのアイリス]", 560, 140), ("倉本千奈", 600, 175), ("1.アイドル選択", 90, 50)
+        ),
+    )
+    rt, _ = rig(monkeypatch, [s1])
+    with pytest.raises(ResumeBlocked, match="i_card-shro-3-007") as e:
+        opening.prepare(rt, "main", idol="i_card-shro-3-007")
+    assert (
+        "倉本千奈" in str(e.value)
+        and "手动选好" in str(e.value)
+        and "口" not in str(e.value)
+        and rt.raw_device.taps == []
+    )
+
+
+@pytest.mark.synthetic  # 不读 tests/fixtures，由 FINALS_STEP1_FRAME 决定跑不跑
+def test_idol_selected_on_real_finals_step1():
+    """实机帧（私有，不进仓库）：本战第 1 步，选中【Campus mode!!】篠澤 広（右上選抜試験メモリー）。"""
+    from hiro.vision.ocr import screen_texts
+
+    import cv2
+    from PIL import Image
+
+    p = os.environ.get("FINALS_STEP1_FRAME")
+    if not p:
+        pytest.skip("要 FINALS_STEP1_FRAME 指向本战第 1 步截图（选中 篠澤広 Campus mode）")
+    img = cv2.resize(cv2.cvtColor(np.array(Image.open(p).convert("RGB")), cv2.COLOR_RGB2BGR), (720, 1280))
+    f = Frame(img, 0.0)
+    f.__dict__.update(texts=screen_texts(img))
+    assert opening.idol_selected(f, "i_card-shro-3-007")
+    assert not opening.idol_selected(f, "i_card-kcna-3-019")
 
 
 def test_prepare_main_finals_start_by_button_template(monkeypatch):
@@ -639,7 +709,9 @@ def test_step1_next_is_not_tapped_twice_while_page_changes(monkeypatch):
     called = []
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append("memory"))
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append("step4"))
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (93, 49), "Produce.Step1.ButtonNext": (353, 1093)})
+    s1.selected = True
     confirm = frame({"Produce.TextStepIndicator4Or2": (123, 49), "Produce.Step4.ButtonProduceStart": (361, 1078)},
                     _texts(("2.開始確認", 111, 49)))  # fmt: skip
     rt, _ = rig(monkeypatch, [s1, s1, s1, s1, confirm])

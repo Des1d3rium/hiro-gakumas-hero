@@ -663,13 +663,23 @@ class Runtime:
         if self._acted_at is None:
             self._acted_at = t
         idle = t - self._acted_at
-        what = "处理器一直在等" if handled else "这一页没有处理器、也没有可以点过去的地方"
+        what = "处理器一直在等" if handled else f"这一页没有处理器，程序也认不出该点哪里；{self._rescue_state()}"
         if idle >= self.idle_stop_s:
             logger.error("页面 %s：%.0fs 没有任何操作（%s），停机", hit.name, idle, what)
             raise ResumeBlocked(f"{hit.name} 页 {idle:.0f}s 没有任何操作（{what}），停机")
         if idle >= self.idle_stop_s / 2 and not self._idle_warned:
             self._idle_warned = True
             logger.warning("页面 %s：%.0fs 没有任何操作（%s），到 %.0fs 停机", hit.name, idle, what, self.idle_stop_s)
+
+    def _rescue_state(self) -> str:
+        """停机说明里的 LLM 兜底情况（12-08：GIFT 页兜底超时才停的，说明里却没提）。"""
+        if self.rescuer is None:
+            return "LLM 兜底没开"
+        describe = getattr(self.rescuer, "describe", None)
+        try:
+            return f"LLM 兜底：{describe()}" if callable(describe) else "LLM 兜底情况不明"
+        except Exception:  # noqa: BLE001  说明拼不出来不影响停机
+            return "LLM 兜底情况不明"
 
     def _watch_progress(self, hit: PageHit, f: Frame) -> None:
         """进展看门狗：页面没变、画面也没变 STALL_S 秒就停机（处理器一直 stay、没处理器的已知页、认不出的画面都管）。
@@ -707,7 +717,7 @@ class Runtime:
         ):
             self._base = (hit.name, th, f.t)
         elif (stuck := f.t - self._base[2]) >= STALL_S:
-            raise ResumeBlocked(f"{hit.name} 页面和画面 {stuck:.0f}s 没变化，停机")
+            raise ResumeBlocked(f"{hit.name} 页面和画面 {stuck:.0f}s 没变化，停机（{self._rescue_state()}）")
         if hit.name != UNKNOWN.name:
             self._unknown_since = None
         elif (pct := download_percent(f)) is not None and pct != self._download_pct:
@@ -725,7 +735,8 @@ class Runtime:
         elif self._unknown_since is None:
             self._unknown_since = f.t
         elif (unknown := f.t - self._unknown_since) >= STALL_S:
-            raise ResumeBlocked(f"画面连续 {unknown:.0f}s 认不出，停机")  # 画面一直在变（循环动画）也停
+            # 画面一直在变（循环动画）也停；说明带上 LLM 兜底情况（#533 CodeRabbit，放「停机」后面：reason_text 的白话替换照常命中）
+            raise ResumeBlocked(f"画面连续 {unknown:.0f}s 认不出，停机（{self._rescue_state()}）")
         elif unknown >= UNKNOWN_ALERT_S:
             logger.warning("画面已连续 %.0fs 认不出", unknown)
 

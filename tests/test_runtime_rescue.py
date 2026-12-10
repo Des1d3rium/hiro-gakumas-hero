@@ -90,6 +90,31 @@ def test_rescue_giving_up_still_stops_on_idle():
         run(rt, clock, 400)
 
 
+class DescribingRescuer(FakeRescuer):
+    def describe(self):
+        return "问了 1 次，最后一次调用失败（timeout）"
+
+
+def test_idle_stop_message_says_what_rescue_did():
+    """12-08 筱泽広选拔：停机说明写「这一页没有处理器、也没有可以点过去的地方」——画面上有礼物袋，是程序没认出来；
+    真正卡住的原因（LLM 兜底超时）只在日志里。说明改成「程序认不出该点哪里」，并带上兜底的结果。"""
+    rt, clock = make(DescribingRescuer("stop"))
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    msg = str(e.value)
+    assert "没有可以点过去的地方" not in msg and "认不出该点哪里" in msg
+    assert "LLM 兜底：问了 1 次，最后一次调用失败（timeout）" in msg
+
+
+def test_idle_stop_message_without_rescue():
+    clock = Clock()
+    rt = Runtime(Dev(), lambda img: PageHit("GIFT", "template"), clock=clock, sleep=clock.sleep, idle_stop_s=180)
+    rt.screen.shot = lambda: Frame(np.full((1280, 720, 3), int(clock.now) % 2 * 100, np.uint8), clock.now)
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    assert "LLM 兜底没开" in str(e.value)
+
+
 def test_progress_resets_rescuer():
     r = FakeRescuer("tap_box")
     rt, clock = make(r, handlers={"home": lambda rt, f, hit: DONE}, page="home")
@@ -446,3 +471,12 @@ def test_quiet_after_day_countdown_does_not_wake_llm(monkeypatch):
     assert r.begun == [] and rt.raw_device.taps == []
     run(rt, clock, 20, every=1)
     assert r.begun  # 过了静默期还认不出：照常交 LLM
+
+
+def test_stall_stop_messages_mention_llm_rescue_state():
+    """#533 CodeRabbit：180 s 画面不变、连续认不出这两种停机说明也带上 LLM 兜底情况；放在「停机」后面，
+    reason_text 的白话替换（「LIVE 页面和画面 Ns 没变化，停机」）照常命中。"""
+    from hiro.cli.reason_text import plain
+
+    out = plain("LIVE 页面和画面 181s 没变化，停机（LLM 兜底没开）")
+    assert out == "LIVE 画面 181 秒没变化，任务已停下（LLM 兜底没开）"

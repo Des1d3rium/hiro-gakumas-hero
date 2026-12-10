@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hiro import imgio
+from hiro.brain.llm import NO_JSON
 from hiro.vision.textnorm import contains, contains_any
 
 logger = logging.getLogger(__name__)
@@ -182,6 +183,7 @@ class Rescuer:
         self.last_action: tuple | None = None
         self._job: dict | None = None  # 正在等的 LLM 回复
         self.gave_up = None  # 放弃了的画面缩图（同一画面不再问，交回原来的 30 秒报告 / 180 秒停机）
+        self._mark = 0  # self.log 里从这一条起是当前画面（上次有进展之后）的兜底记录：停机说明用（describe）
         self._pool = None
         self.times: list[float] = []
         self.log: list[dict] = []
@@ -286,9 +288,14 @@ class Rescuer:
         ):
             rec.update(action={"action": "none"}, changed=True, skipped="等 LLM 回复期间画面已变，作废这次回复")
             self.progressed()
-            return self._finish(rec, img)
+            rec = self._finish(rec, img)
+            self._mark = len(self.log)  # 这条是旧画面的，不算进新画面的兜底次数（describe）
+            return rec
         if res.data is None:
-            rec.update(action={"action": "stop"}, blocked=f"LLM 调用失败：{res.error}")
+            # 调用失败（超时 / 退出码 / 网络）或回复读不出 JSON（空回复、截断、拒答）都不是 LLM 的判断：不放弃这个画面，
+            # 隔 RESCUE_EVERY 再问；一直失败照常按 MAX_PER_SCREEN 放弃。12-08 筱泽広选拔：GIFT 页 Codex 超时一次就记成放弃、再也不问，180 秒停机
+            what = "LLM 回复读不出" if res.error == NO_JSON else "LLM 调用失败"
+            rec.update(action={"action": "none"}, failed=True, blocked=f"{what}：{res.error}")
             return self._finish(rec, img)
         action, why = check(res.data, boxes)
         rec.update(action=action, blocked=why)
@@ -310,7 +317,7 @@ class Rescuer:
         user = build_user(boxes, context)
         try:
             return self.llm.ask_json_image(load_prompt("rescue.md"), user, buf.tobytes()), user
-        except Exception as e:  # noqa: BLE001  适配器不该抛，兜一下：按调用失败停机
+        except Exception as e:  # noqa: BLE001  适配器不该抛，兜一下：按调用失败处理（隔一会儿再问）
             from hiro.brain.llm import LLMResult
 
             return LLMResult(None, "", 0.0, f"{type(e).__name__}: {e}", "error", None), user
@@ -385,6 +392,25 @@ class Rescuer:
         """画面认出来了 / 变了：清零同屏计数，丢掉还没回来的回复（回来也不执行）。"""
         self.screen, self.attempts, self.last_action = None, 0, None
         self._job, self.gave_up = None, None
+        self._mark = len(self.log)
+
+    def describe(self) -> str:
+        """当前画面（上次有进展之后）兜底做了什么，给停机说明用：问了几次、最后一次怎样（调用失败 / LLM 说停 / 被拦截 / 照做了）。"""
+        recs = self.log[self._mark :]
+        waiting = "，还在等回复" if self._job is not None else ""
+        if not recs:
+            return f"没有问过{waiting}" if self.enabled else "没开"
+        last = recs[-1]
+        a = (last.get("action") or {}).get("action")
+        if last.get("blocked"):
+            what = last["blocked"]
+        elif last.get("skipped"):
+            what = f"LLM 要 {a}，没点：{last['skipped']}"
+        elif a == "stop":
+            what = f"LLM 说停（{last.get('reason') or '没给原因'}）"
+        else:
+            what = f"{a}（{last.get('reason') or ''}）"
+        return f"问了 {len(recs)} 次，最后一次：{what}{waiting}"
 
     def summary(self) -> dict:
         """本局兜底统计：次数、各动作次数、被拦截次数、LLM 认为的页面。"""
