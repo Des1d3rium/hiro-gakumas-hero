@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from hiro.cli.store import Store
+from hiro.produce import memory_picker as mp
 from hiro.produce.memory_sig import KnownSet
 
 DATA = json.loads((Path(__file__).parent / "data" / "n315-memory-offset.json").read_text(encoding="utf-8"))
@@ -70,3 +71,14 @@ def test_incremental_only_appends_what_comes_before_the_first_known(tmp_path):
         rows = st.slice_entries("sense:hajime")
         assert len(rows) == len(base) + 1 and rows[0]["card_text"] == "新入手"
 
+
+def test_resume_overlap_check_rejects_rows_read_with_another_offset():
+    """#454 续读：上次读到第 R 行停了，隔天接着读，这次属性偏移不同。卡、强化、时机都一样，原来照样核对通过，
+    拼出来的一片里有两种偏移。现在属性也要一样才接着读，不一样就从头读。"""
+    prior = {tuple(e["cell"]): e for e in _ents(HIF17)}
+    now = _ents(NIA16)
+    assert all(mp._resume_key(a) == mp._resume_key(prior[tuple(a["cell"])]) for a in now if a["cell"][0] == 0)
+    assert not mp._same_as_before(now, prior, 0)
+    assert not mp._same_as_before(now, prior, 3)
+    prior = {tuple(e["cell"]): e for e in _ents(SAME_A)}
+    assert mp._same_as_before(_ents(SAME_B), prior, 0) and mp._same_as_before(_ents(SAME_B), prior, 3)

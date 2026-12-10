@@ -855,16 +855,24 @@ def mark_suspects(entries: list[dict]) -> int:
 
 
 def _resume_key(e: dict) -> list:
-    """续读核对用：卡 + 强化 + 时机（属性随编成变、能力文字 OCR 偶有出入，不比）。"""
+    """续读核对用：卡 + 强化 + 时机（能力文字 OCR 偶有出入，不比）。属性另外比（_same_stats）。"""
     card = e.get("card") or {}
     return [card.get("card_id") or e.get("card_text"), card.get("upgrade"), e.get("timing")]
 
 
+def _same_stats(a: dict, b: dict) -> bool:
+    """两次读到的属性一样（有一边没读到属性的不算不一样）。N315：同一份回忆不同次扫描读到的属性会差一个常数偏移
+    （空编成、同一个编成组也会变），偏移不同的两次拼成一片，片里就有两种偏移，增量补扫认不出。"""
+    sa, sb = a.get("stats") or {}, b.get("stats") or {}
+    return not sa or not sb or all(sa.get(k) == sb.get(k) for k in ("Vo", "Da", "Vi", "hp"))
+
+
 def _same_as_before(entries: list[dict], prior: dict, row: int) -> bool:
-    """这次读到的第 row 行和上次的一样：上次读过的格子逐格比（这次没读到的格子、卡名两边都读不出的不算）。至少比上一格。"""
+    """这次读到的第 row 行和上次的一样：上次读过的格子逐格比卡、强化、时机和属性（这次没读到的格子、卡名两边都读不出的不算）。
+    至少比上一格。"""
     now = {tuple(e["cell"]): e for e in entries if e.get("cell") and e["cell"][0] == row}
     pairs = [(now[c], prior[c]) for c in now if c in prior]
-    return bool(pairs) and all(_resume_key(a) == _resume_key(b) for a, b in pairs)
+    return bool(pairs) and all(_resume_key(a) == _resume_key(b) and _same_stats(a, b) for a, b in pairs)
 
 
 STOP_AFTER_KNOWN = 3  # 增量补扫：连续这么多格都是资料库里有的就停（设计 D6）
