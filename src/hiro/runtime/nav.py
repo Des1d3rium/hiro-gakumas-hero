@@ -223,6 +223,13 @@ def back_home(device, timeout: float = HOME_TIMEOUT) -> bool:
 
 def recover_date_change_home(rt) -> bool:
     """日切换后回首页（hiro.loop.date_change.recover_to_home，首页按自有判页认）；回不去 / 设备出错返回 False，不抛异常。"""
+    return recover_forced_title(lambda: rt.screen.shot().img, rt.device.tap)
+
+
+def recover_forced_title(shoot, tap) -> bool:
+    """游戏强制回标题（日付変更 / データ更新 / 通信错误回标题）后回首页：点「タイトルへ」→ TAP TO START → 登录奖励 / 公告 → 首页。
+    只要截图（返回图像）和点击，回首页路上的各处（nav.back_home、编成菜单入口 Menu.open，N311）共用这一条；
+    回不去 / 要データ連携 / 设备出错返回 False，不抛异常。"""
     from hiro.devices.base import DeviceError
     from hiro.loop.date_change import DataLinkBlocked, recover_to_home
     from hiro.produce.ops import ocr_boxes
@@ -234,8 +241,7 @@ def recover_date_change_home(rt) -> bool:
         return None if m is None else (int(m.center[0]), int(m.center[1]))
 
     try:
-        ok = recover_to_home(lambda: rt.screen.shot().img, rt.device.tap, ocr_boxes,
-                             lambda img: classify(img).name == "home", home_button=home_btn)  # fmt: skip
+        ok = recover_to_home(shoot, tap, ocr_boxes, lambda img: classify(img).name == "home", home_button=home_btn)
     except DataLinkBlocked as e:  # 要「データ連携」：不点，交给人（CodeRabbit #434），back_home 照样只返回 False
         logger.warning("日切换后游戏要データ連携，没回首页（请在游戏里处理）：%s", e)
         return False
