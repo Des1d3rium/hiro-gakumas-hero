@@ -148,7 +148,7 @@ def choose_difficulty(
             rt.sleep(1.5)
         return None
 
-    rt.drive(step, timeout, f"进 {difficulty}")
+    rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度")
 
 
 def new_produce(rt, difficulty: str, **prep) -> None:

@@ -34,6 +34,7 @@ from hiro.exec import schedule_probe
 from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.perception.lesson import _read_int
 from hiro.produce import ops
+from hiro.progress import report as report_progress
 from hiro.recorder import Recorder
 from hiro.vision.hif import EXAM_CACHE, hand_cards
 from hiro.vision.ocr import Box, Text, find_text, screen_texts
@@ -1897,6 +1898,7 @@ def run_exam(
                 SCHEDULE_PROBED.add(exam)
                 from hiro.vision.schedule import read_schedule_panel
 
+                report_progress("读取审查日程", page="HIF_EXAM")
                 with _phase("schedule_probe"):
                     got = schedule_probe.probe(frame.img, exam=exam, shoot=device.screenshot, click=lambda x, y: device.click(x, y),
                                                ocr_boxes=ops.ocr_boxes, is_exam=schedule_probe.back_in_exam, log=rec.log,
@@ -1949,6 +1951,10 @@ def run_exam(
             last_state = state
             obs = session.last if session is not None else None
             # ---- 决策（插件）
+            remaining = frame.remaining
+            report_progress(
+                f"剩余 {remaining} 回合，正在计算出牌" if remaining is not None else "正在计算出牌", page="HIF_EXAM"
+            )
             t_decide = time.monotonic()
             previews = source.previews(state)
             legal = [Action.from_legal(a) for a in state.legal_actions()]

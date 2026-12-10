@@ -102,7 +102,7 @@ func (a *App) headerStatus(c *ui.Context) {
 			if l.State != "" {
 				text = labels.State(l.State)
 			}
-			if l.State == "running" && l.Phase != "" {
+			if l.Phase != "" {
 				text += " · " + l.Phase
 			}
 		}

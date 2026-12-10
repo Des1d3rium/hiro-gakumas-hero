@@ -157,7 +157,7 @@ func (a *App) homeModel() *HomeModel {
 	return m
 }
 
-// homeLive 是在跑的那局：最近一步写成「第 N 步 · 页面」+ 那一步的理由；最新的画面当主角。
+// homeLive 优先显示正在进行的阶段；没有时显示最近完成的步骤。
 func (a *App) homeLive(now time.Time) *HomeLive {
 	v := a.Job(a.live)
 	l := &HomeLive{Progress: -1, State: v.DisplayState(), Open: func() { a.OpenPanel("cockpit", "job:"+a.live) }}
@@ -166,29 +166,33 @@ func (a *App) homeLive(now time.Time) *HomeLive {
 	} else {
 		l.Title = "任务进行中"
 	}
-	// 最新的一步优先（#262 审查：更新的 log 事件原来会先占住「现在」，这一步的页面 / 理由要等下一步才出来）；没有步时用最新的日志
-	var step, log *plugin.JobEvent
-	for i := len(v.Events) - 1; i >= 0; i-- {
-		e := &v.Events[i]
-		if l.frame == "" && e.Frame != "" {
-			l.frame = e.Frame
-		}
-		if step == nil && e.Type == "step" {
-			step = e
-		}
-		if log == nil && e.Type == "log" && e.Text != "" {
-			log = e
-		}
-		if l.frame != "" && step != nil {
-			break
+	l.frame = v.LastFrame()
+	if v.State != "" && !v.Live() {
+		l.Phase = labels.State(v.State)
+		return l
+	}
+	logOrProgress := func(e plugin.JobEvent) bool { return e.Type == "progress" || e.Type == "log" && e.Text != "" }
+	e := v.LatestEvent(logOrProgress)
+	if v.Job == nil || labels.Plays(v.Job.Kind) {
+		if current := v.LatestEvent(func(e plugin.JobEvent) bool { return e.Type == "step" || e.Type == "progress" }); current.Type != "" {
+			e = current
 		}
 	}
-	switch {
-	case step != nil:
-		l.Phase, l.Progress = stepPhase(*step)
-		l.Detail, l.Source = step.Text, step.Source
-	case log != nil:
-		l.Phase, l.Progress = logPhase(log.Text)
+	switch e.Type {
+	case "step":
+		l.Phase, l.Progress = stepPhase(e)
+		l.Detail, l.Source = e.Text, e.Source
+	case "progress":
+		if page := labels.ProgressPage(e.Page); page != "" {
+			l.Phase, l.Detail = page, e.Text
+		} else {
+			l.Phase, l.Progress = logPhase(e.Text)
+			if l.Phase == "" {
+				l.Phase = "正在处理游戏画面"
+			}
+		}
+	case "log":
+		l.Phase, l.Progress = logPhase(e.Text)
 	default:
 		l.Phase = "刚开始，等第一步"
 	}
@@ -216,13 +220,13 @@ func logPhase(text string) (string, float64) {
 }
 
 // stepPhase 是一步的「跑到哪了」：日程进度在 1 ≤ turn ≤ turns 时写「第 9 / 13 步 · 页面」和进度（0..1），
-// 否则（旧 CLI 没有、总数未知、数不对）只写「现在：页面」、进度 -1（#262 审查：14 / 13、0、只有 turn 都不画分母和条）。
+// 否则（旧 CLI 没有、总数未知、数不对）只写最近完成的页面、进度 -1。
 func stepPhase(e plugin.JobEvent) (string, float64) {
 	page := labels.Page(e.Page)
 	if e.Turn != nil && e.Turns != nil && *e.Turn >= 1 && *e.Turn <= *e.Turns {
 		return fmt.Sprintf("第 %d / %d 步 · %s", *e.Turn, *e.Turns, page), float64(*e.Turn) / float64(*e.Turns)
 	}
-	return "现在：" + page, -1
+	return "最近完成：" + page, -1
 }
 
 // homePending 是对话里还在等你确认的事（页面上发起的会直接弹确认框，不算在这里）。

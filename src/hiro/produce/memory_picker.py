@@ -630,6 +630,7 @@ def to_top(picker: "Picker", max_swipes: int | None = None) -> np.ndarray:
     _set_attr(picker, "top_unsure", False)
     img = picker.shoot()
     still = 0
+    next_progress = time.monotonic() + 10.0
     for i in range(1, max_swipes + 1):
         nxt = picker.scroll(-3)
         still = still + 1 if grid_still(img, nxt) else 0
@@ -646,6 +647,9 @@ def to_top(picker: "Picker", max_swipes: int | None = None) -> np.ndarray:
                 continue
         if still >= 2:
             break
+        if (now := time.monotonic()) >= next_progress:
+            logger.info("回忆列表：正在返回顶部，已滑动 %d 次", i)
+            next_progress = now + 10.0
     else:
         logger.warning("回忆扫描：往回滑了 %d 次列表还在动，没确认滑到顶", max_swipes)
         _set_attr(picker, "top_unsure", True)

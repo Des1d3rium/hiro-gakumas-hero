@@ -77,7 +77,9 @@ var pages = map[string]string{
 	"STAR_GAIN":             "获得星",
 	"MENU":                  "菜单",
 	"TRANSITION":            "切换中",
+	"LOADING":               "加载中",
 	"GIFT":                  "礼物",
+	"ALLOWANCE":             "活动支给",
 	"commu":                 "剧情",
 	"unknown":               "未知页面",
 	"TOWER_LAYERS":          "偶像之路 · 选层",
@@ -183,6 +185,14 @@ func pick(m map[string]string, k, empty string) string {
 
 // Page 是页面名（trace 的场景名）的中文；没收录的原样返回，空的是「—」。
 func Page(p string) string { return pick(pages, p, "—") }
+
+// ProgressPage 只返回可显示的页面名；不明确时让进度文案说明正在做什么。
+func ProgressPage(p string) string {
+	if p == "unknown" {
+		return ""
+	}
+	return pages[p]
+}
 
 // Action 是动作名的中文。
 func Action(a string) string { return pick(actions, a, "") }

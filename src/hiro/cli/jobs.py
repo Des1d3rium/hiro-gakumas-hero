@@ -28,6 +28,7 @@ import hiro
 from hiro import account_guard
 from hiro.cli import reason_text
 from hiro.cli.catalog import idol_name
+from hiro.progress import parse as parse_progress
 from hiro.state.modes import DEFAULT_FAMILY
 
 logger = logging.getLogger(__name__)
@@ -184,6 +185,7 @@ def step_event(rec: dict, trace: Path) -> dict:
     turn = turn if isinstance(turn, int) and turn > 0 else None
     turns = _turns(produce.get("mode")) if turn is not None else None
     return {
+        "at": rec.get("t"),
         "turn": turn,
         "turns": turns if turns is not None and turns >= (turn or 0) else None,
         "step": seq,
@@ -195,6 +197,7 @@ def step_event(rec: dict, trace: Path) -> dict:
         "warnings": dec.get("warnings") or [],
         "notes": rec.get("notes") or [],
         "frame": str(frame) if frame is not None and frame.is_file() else None,
+        "frame_t": obs.get("t"),
         "text": dec.get("reason") or "",
     }
 
@@ -1208,6 +1211,8 @@ class Job:
                     rec = json.loads(raw)
                 except ValueError:
                     continue
+                if isinstance(stamp := rec.get("t"), (int, float)) and stamp < self.started_at:
+                    continue  # 续跑时跳过旧步骤
                 ev = step_event(rec, self.trace)
                 self.emit("step", ev.pop("text"), **ev)
 
@@ -1228,7 +1233,7 @@ class Job:
             return
         path = Path(rec["path"])
         if path.is_file():
-            self.emit("frame", "", frame=str(path), page=rec.get("page"))
+            self.emit("frame", "", frame=str(path), page=rec.get("page"), frame_t=rec.get("t"))
             self._frame_at = time.time()
         self._frame_pending = None
 
@@ -1251,6 +1256,10 @@ class Job:
             for line in self.proc.stdout:
                 line = line.rstrip("\n")
                 if line:
+                    if (progress := parse_progress(line)) is not None:
+                        text, page, at = progress
+                        self.emit("progress", text, page=page, at=at)
+                        continue
                     self.emit("log", line)
                     recent.append(line)
                     if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:

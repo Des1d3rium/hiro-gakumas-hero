@@ -131,6 +131,30 @@ def test_select_scenario_retaps_when_page_did_not_change(monkeypatch):
     assert rt.raw_device.taps == [nxt, nxt]
 
 
+@pytest.mark.parametrize(
+    ("open_screen", "diagnostic", "progress"),
+    [
+        (
+            lambda rt: opening.select_scenario(rt, "Produce.LogoHajime", timeout=0),
+            "翻到 Produce.LogoHajime",
+            "翻到初剧本",
+        ),
+        (lambda rt: opening.choose_mode(rt, "qualify", timeout=0), "进 H.I.F qualify", "进入 H.I.F 选拔"),
+        (lambda rt: opening.choose_mode(rt, "main", timeout=0), "进 H.I.F main", "进入 H.I.F 本战"),
+    ],
+)
+def test_opening_progress_keeps_diagnostics_separate(monkeypatch, capsys, open_screen, diagnostic, progress):
+    from hiro.progress import parse
+
+    monkeypatch.setenv("HIRO_JOB_ID", "opening-test")
+    rt, _ = rig(monkeypatch, [frame({})])
+    with pytest.raises(ResumeBlocked) as err:
+        open_screen(rt)
+    assert str(err.value) == f"{diagnostic}：0s 没完成"
+    events = [e for line in capsys.readouterr().out.splitlines() if (e := parse(line))]
+    assert [(text, page) for text, page, _ in events] == [(progress, "")]
+
+
 def test_choose_mode_refills_ap_once(monkeypatch):
     calls = []
 

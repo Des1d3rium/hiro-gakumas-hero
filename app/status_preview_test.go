@@ -69,7 +69,8 @@ func TestPreviewRunStatus(t *testing.T) {
 				for i, s := range steps {
 					out = append(out, ev(i, time.Duration(len(steps)-i)*90*time.Second, "step", s[2], map[string]any{"step": i + 1, "page": s[0], "source": s[1], "frame": frame}))
 				}
-				return append(out, ev(len(steps), 3*time.Second, "frame", "", map[string]any{"frame": frame}))
+				return append(out, ev(len(steps), 7*time.Second, "progress", "读取审查日程", map[string]any{"page": "HIF_EXAM"}),
+					ev(len(steps)+1, 3*time.Second, "frame", "", map[string]any{"frame": frame}))
 			}(), w: 1280, h: 800},
 		{name: "run-status-3-failed", status: fmt.Sprintf(`{"current":null,"recent":[{"id":"j6","kind":"daily","state":"failed","summary":%q,"started_at":%v,"ended_at":%v,"reason":"礼物出错（ResumeBlocked: 回首页：60s 没完成）"}]}`, daily, ts(40*time.Minute), ts(39*time.Minute)),
 			events: []map[string]any{

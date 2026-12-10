@@ -432,7 +432,8 @@ def test_content_pick_logs_start_and_where_found(picker_env, caplog):
     p = ContentPicker(cells)
     with caplog.at_level(logging.INFO):
         fw.pick_memory(p, dict(_target(est=7), name="シュプレヒコール"))
-    assert "按内容找「シュプレヒコール」（anomaly:nia）：推算起点第 8 格" in caplog.text
+    assert "按内容找「シュプレヒコール」：推算起点第 8 格" in caplog.text
+    assert "anomaly:nia" not in caplog.text
     assert "第 10 格读中（读了 3 格，比推算起点往后 2 格）" in caplog.text
 
 

@@ -119,7 +119,7 @@ func TestHomeRunning(t *testing.T) {
 	a.PollJobs()
 	run.Drain()
 	tt.Frame()
-	for _, s := range []string{"运行中", "初 · 月村手毬", "现在：相谈", "算法", "买「青汁」", "已用时 12 分钟", "任务进行中，跑完再开始"} {
+	for _, s := range []string{"运行中", "初 · 月村手毬", "最近完成：相谈", "算法", "买「青汁」", "已用时 12 分钟", "任务进行中，跑完再开始"} {
 		if !tt.HasText(s) {
 			t.Errorf("在跑没有 %q：%q", s, tt.Texts())
 		}
@@ -217,7 +217,7 @@ func countText(tt *ui.Tester, s string) int {
 	return n
 }
 
-// CLI 给了日程进度（#263 的 turn / turns）：只在 1 ≤ turn ≤ turns 时写「第 N / M 步」，否则退回「现在：页面」（#262 审查）。
+// CLI 给了日程进度（#263 的 turn / turns）：只在 1 ≤ turn ≤ turns 时写「第 N / M 步」，否则退回「最近完成：页面」（#262 审查）。
 func TestHomeRunningProgress(t *testing.T) {
 	st := fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"running","summary":"初 · 月村手毬","started_at":%d},"recent":[]}`, at(12*time.Minute))
 	ev := func(turn string) string {
@@ -225,10 +225,10 @@ func TestHomeRunningProgress(t *testing.T) {
 	}
 	for _, c := range []struct{ turn, want, not string }{
 		{`"turn":9,"turns":13,`, "第 9 / 13 步 · 相谈", ""},
-		{`"turn":9,`, "现在：相谈", "第 9"},
-		{`"turn":14,"turns":13,`, "现在：相谈", "第 14"},
-		{`"turn":0,"turns":13,`, "现在：相谈", "第 0"},
-		{``, "现在：相谈", "第"},
+		{`"turn":9,`, "最近完成：相谈", "第 9"},
+		{`"turn":14,"turns":13,`, "最近完成：相谈", "第 14"},
+		{`"turn":0,"turns":13,`, "最近完成：相谈", "第 0"},
+		{``, "最近完成：相谈", "第"},
 	} {
 		f := &homeFx{gameOK: true, status: st, events: ev(c.turn)}
 		a, run, _, tt := f.app(t)
@@ -298,7 +298,7 @@ func TestHomeKeepsLiveWhenStatusFails(t *testing.T) {
 // 在跑卡的状态照实写：暂停时写「已暂停」，不写死运行中（#262 审查 / CodeRabbit）。
 func TestHomeLivePillFollowsState(t *testing.T) {
 	f := &homeFx{gameOK: true, status: fmt.Sprintf(`{"current":{"id":"j7","kind":"hajime","state":"paused","pause_ready":true,"summary":"初","started_at":%d},"recent":[]}`, at(time.Minute)),
-		events: `{"state":"paused","events":[]}`}
+		events: `{"state":"paused","events":[{"seq":1,"t":2,"type":"step","page":"CONSULT","turn":9,"turns":13}]}`}
 	a, run, _, tt := f.app(t)
 	a.PollJobs()
 	run.Drain()
@@ -306,8 +306,13 @@ func TestHomeLivePillFollowsState(t *testing.T) {
 	if a.homeModel().Live == nil || a.homeModel().Live.State != "paused" {
 		t.Fatalf("要读到暂停：%+v", a.homeModel().Live)
 	}
-	if !tt.HasText(labels.StateOf("hajime", "paused")) {
-		t.Errorf("暂停要照实写：%q", tt.Texts())
+	if !tt.HasText(labels.StateOf("hajime", "paused")) || !tt.HasText("第 9 / 13 步 · 相谈") || a.homeModel().Live.Progress != 9.0/13 {
+		t.Errorf("暂停时首页保留日程和状态：%q", tt.Texts())
+	}
+	a.SetMode(ModeChat)
+	tt.Frame()
+	if !tt.HasText(labels.State("paused")+" · 第 9 / 13 步 · 相谈") || tt.HasText("运行中 · 已暂停") {
+		t.Errorf("对话顶栏使用实际状态：%q", tt.Texts())
 	}
 }
 
@@ -381,8 +386,24 @@ func TestHomeDataDetails(t *testing.T) {
 		a.PollJobs()
 		run.Drain()
 		l := a.homeModel().Live
-		if l == nil || l.Phase != "现在：相谈" || l.Detail != "买「青汁」" {
+		if l == nil || l.Phase != "最近完成：相谈" || l.Detail != "买「青汁」" {
 			t.Errorf("更新的日志不能占住这一步：%+v", l)
+		}
+		v := a.Job("j7")
+		v.Events = append(v.Events, plugin.JobEvent{Type: "progress", Page: "HIF_EXAM", Text: "读取审查日程", At: 1795999002},
+			plugin.JobEvent{Type: "step", Page: "CONSULT", T: 1795999003, At: 1795999001})
+		if l = a.homeModel().Live; l == nil || l.Phase != "考试中" || l.Detail != "读取审查日程" {
+			t.Errorf("晚到的相谈步骤不能覆盖现在的考试进度：%+v", l)
+		}
+		for i, tc := range []struct{ page, text, phase string }{
+			{"ALLOWANCE", "", "活动支给"},
+			{"UNMAPPED_PAGE", "正在领取奖励", "正在领取奖励"},
+			{"UNMAPPED_PAGE", "", "正在处理游戏画面"},
+		} {
+			v.Events = append(v.Events, plugin.JobEvent{Type: "progress", Page: tc.page, Text: tc.text, At: float64(1795999004 + i)})
+			if l = a.homeModel().Live; l == nil || l.Phase != tc.phase {
+				t.Errorf("%s 的进度要显示 %q：%+v", tc.page, tc.phase, l)
+			}
 		}
 	})
 	t.Run("jobTitle", func(t *testing.T) {
@@ -445,7 +466,7 @@ func TestChatHeaderStatus(t *testing.T) {
 	a2.PollJobs()
 	run.Drain()
 	t2.Frame()
-	if err := plugintest.ClickButton(t2, "运行中 · 现在：相谈（查看运行状态）"); err != nil {
+	if err := plugintest.ClickButton(t2, "运行中 · 最近完成：相谈（查看运行状态）"); err != nil {
 		t.Fatalf("在跑要写跑到哪：%v %q", err, t2.Texts())
 	}
 	t2.Frame()
@@ -461,7 +482,7 @@ func TestChatHeaderStatus(t *testing.T) {
 		a2.PollJobs()
 		run.Drain()
 		t2.Frame()
-		if _, ok := t2.AccessByRole(ui.RoleButton, tc.label+"（查看运行状态）"); !ok {
+		if _, ok := t2.AccessByRole(ui.RoleButton, tc.label+" · 最近完成：相谈（查看运行状态）"); !ok {
 			t.Fatalf("暂停状态没显示在对话顶栏：%s，%v", tc.label, t2.Texts())
 		}
 	}

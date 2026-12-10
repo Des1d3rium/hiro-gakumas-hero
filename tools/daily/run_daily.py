@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 import hiro  # noqa: E402, F401  兼容层
+from hiro.progress import report as report_progress  # noqa: E402
 
 TASKS = ("activity_funds", "presents", "assignment", "contest", "shop", "coin_gacha", "mission_reward", "club_reward")
 DEFAULT_TIMEOUT = 300.0  # 单项超时缺省
@@ -142,6 +143,7 @@ def run_own(names: list[str], timeout: float | None, out: Path) -> list[dict]:
     summary = []
     for n in names:
         current["task"] = n
+        report_progress(f"日常：正在处理{LABEL[n]}")
         popups.clear()
         rec = {"task": n, "impl": "own", "before": shot(f"{n}-before")}
         t0 = time.monotonic()

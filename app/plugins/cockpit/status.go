@@ -148,10 +148,13 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	if st, _ := stagePlan(detail); st != nil {
 		stageBar(c, v, st, wide)
 	}
-	if v.Live() {
-		nowBlock(c, v, wide)
-	} else {
+	current := activeUpdate(v)
+	if !v.Live() {
 		resultBlock(c, h, v)
+		current = v.LatestEvent(func(e plugin.JobEvent) bool { return e.Type == "step" })
+	}
+	if v.Live() || current.Type == "step" {
+		nowBlock(c, v, current, wide)
 	}
 	tileLine(c, jobTiles(h, v))
 	if v.DisplayState() == "pausing" {
@@ -174,9 +177,10 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	}
 	switch {
 	case plays(v) && wide:
-		if len(pageRows(v, v.Live())) > 0 {
+		dropLast := current.Type == "step"
+		if len(pageRows(v, dropLast)) > 0 {
 			block(c, "步骤记录", func() {
-				ui.Column(c).Margin(0, -kit.S2).Children(func() { s.streamBefore(c, id, v, PageStreamSteps, v.Live()) })
+				ui.Column(c).Margin(0, -kit.S2).Children(func() { s.streamBefore(c, id, v, PageStreamSteps, dropLast) })
 			})
 		}
 	case plays(v):
@@ -187,7 +191,7 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 			n = 4
 		}
 		rows := logRows(v, n+1)
-		if v.Live() && len(rows) > 0 {
+		if v.Live() && len(rows) > 0 && rows[len(rows)-1].Seq == current.Seq {
 			rows = rows[:len(rows)-1] // 最新那条就是上面的「现在」
 		}
 		if len(rows) > n {
@@ -491,11 +495,20 @@ func sliceLine(t string) (title string, n, m int, rest string, ok bool) {
 	return "回忆扫描 · " + g[3], n, m, g[4], true
 }
 
-func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
-	block(c, "当前进度", func() {
-		if !plays(v) {
-			main, note := progressParts(progress(v))
-			// #454：按片扫描时每片之间要退出筛选弹窗、从头读，写清第几片 / 共几片，免得看着像出错重来
+func nowBlock(c *ui.Context, v *plugin.JobView, e plugin.JobEvent, wide bool) {
+	heading := "当前进度"
+	if e.Type == "step" {
+		heading = "最近完成的步骤"
+	}
+	block(c, heading, func() {
+		if e.Type != "step" {
+			text := "正在连接游戏…"
+			if e.Type != "" {
+				text = activityText(e)
+			} else if v.State != "running" {
+				text = "尚无步骤记录"
+			}
+			main, note := progressParts(text)
 			if title, n, m, rest, ok := sliceLine(main); ok {
 				ui.Text(c, title).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
@@ -503,27 +516,17 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 					ui.Progress(c, float64(n)/float64(m)).Height(6).Grow(1)
 				})
 				ui.Text(c, rest).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
-				if note != "" {
-					ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
-				}
-				return
+			} else {
+				ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 			}
-			ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
 			if note != "" {
 				ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
 			}
-			return
-		}
-		steps := v.Steps()
-		if len(steps) == 0 { // 开局前准备（读编成位、写编成）：写最近一条进度，没有日志时才是「正在连接游戏…」（N78）
-			main, note := progressParts(progress(v))
-			ui.Text(c, main).FontSize(kit.FLead).FontWeight(600).TextColor(kit.Ink).Wrap()
-			if note != "" {
-				ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3).Wrap()
+			if stamp := activityClock(e); stamp != "" {
+				ui.Text(c, "更新于 "+stamp).FontSize(kit.FLabel).TextColor(kit.Ink3)
 			}
 			return
 		}
-		e := steps[len(steps)-1]
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, labels.Page(e.Page)).FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 			if a := labels.Action(e.Action); a != "" && a != labels.Page(e.Page) {
@@ -542,6 +545,9 @@ func nowBlock(c *ui.Context, v *plugin.JobView, wide bool) {
 		// 窄版（对话右侧面板）不写理由：每一步的理由流进左边对话（DESIGN.md「右侧不放步骤」）
 		if text := labels.Reason(e.Text); wide && text != "" {
 			ui.Text(c, text).FontSize(kit.FSmall).TextColor(kit.Ink2).Wrap()
+		}
+		if stamp := activityClock(e); stamp != "" {
+			ui.Text(c, "完成于 "+stamp).FontSize(kit.FLabel).TextColor(kit.Ink3)
 		}
 	})
 }
@@ -691,14 +697,15 @@ func logRows(v *plugin.JobView, n int) []plugin.JobEvent {
 	if v == nil {
 		return nil
 	}
+	hidden := tracebackLogs(v.Events)
 	var out []plugin.JobEvent
 	last := ""
 	for i := len(v.Events) - 1; i >= 0 && len(out) < n; i-- {
 		e := v.Events[i]
-		if e.Type != "log" {
+		if hidden[e.Seq] || e.Type != "log" && e.Type != "progress" {
 			continue
 		}
-		t := tidyProgress(e.Text)
+		t := activityText(e)
 		if t == "" || t == last {
 			continue
 		}
@@ -716,7 +723,7 @@ func logList(c *ui.Context, rows []plugin.JobEvent) {
 	ui.Column(c).Gap(kit.S0).Margin(0, -kit.S2).Children(func() { // 负边距抵掉行内 S2 内边距，字和标题对齐
 		for _, e := range rows {
 			ui.Row(c).Gap(kit.S3).Padding(kit.S2, kit.S2).Radius(kit.R8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, labels.Clock(e.T)).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(36).Shrink(0)
+				ui.Text(c, activityClock(e)).FontSize(kit.FLabel).TextColor(kit.Ink3).Width(58).Shrink(0)
 				ui.Text(c, e.Text).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Shrink(1)
 			})
 		}

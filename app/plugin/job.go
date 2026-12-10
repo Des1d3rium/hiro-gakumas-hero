@@ -26,6 +26,7 @@ type JobEvent struct {
 	T    float64 `json:"t"`
 	Type string  `json:"type"`
 	Text string  `json:"text"`
+	At   float64 `json:"at,omitempty"` // 状态或步骤发生时刻；T 是服务写入事件的时刻。
 	Step *int    `json:"step,omitempty"`
 	// Turn / Turns 是培育日程走到第几步、一共几步（CLI 从培育状态和主数据给，#263；旧 CLI 没有，或总数未知时为 nil）。
 	Turn   *int     `json:"turn,omitempty"`
@@ -34,6 +35,7 @@ type JobEvent struct {
 	Action string   `json:"action,omitempty"`
 	Source string   `json:"source,omitempty"`
 	Frame  string   `json:"frame,omitempty"`
+	FrameT float64  `json:"frame_t,omitempty"`
 	Notes  []string `json:"notes,omitempty"`
 	Reason string   `json:"reason,omitempty"` // failed 事件带的出错原因
 	// Exams 是 report 事件里每场考试的分数。
@@ -105,12 +107,41 @@ func (v *JobView) Steps() []JobEvent {
 
 // LastFrame 是最近一张画面（步骤或 frame 事件带的截图路径）。
 func (v *JobView) LastFrame() string {
+	var path string
+	var latest float64
 	for i := len(v.Events) - 1; i >= 0; i-- {
-		if f := v.Events[i].Frame; f != "" {
-			return f
+		e := v.Events[i]
+		if e.Frame == "" {
+			continue
+		}
+		at := e.FrameT
+		if at <= 0 {
+			at = e.T
+		}
+		if path == "" || at > latest {
+			path, latest = e.Frame, at
 		}
 	}
-	return ""
+	return path
+}
+
+func (e JobEvent) OccurredAt() float64 {
+	if e.At > 0 {
+		return e.At
+	}
+	return e.T
+}
+
+// LatestEvent 按事件发生时间取满足条件的最新一条。
+func (v *JobView) LatestEvent(match func(JobEvent) bool) JobEvent {
+	var latest JobEvent
+	for i := len(v.Events) - 1; i >= 0; i-- {
+		e := v.Events[i]
+		if (latest.Type == "" || e.OccurredAt() > latest.OccurredAt()) && match(e) {
+			latest = e
+		}
+	}
+	return latest
 }
 
 // Report 是最近一条 report 事件里的成绩（没有为 nil）。

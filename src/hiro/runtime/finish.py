@@ -11,6 +11,7 @@ import logging
 import re
 
 from hiro.loop import resume_rules as rr
+from hiro.progress import report as report_progress
 from hiro.runtime import nav, photo_pick
 from hiro.runtime.loop import DONE, Outcome
 from hiro.vision.ui_templates import box
@@ -181,6 +182,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
     t = {"home_icon": (85, 1185), "settled": False}
+    last_progress = ""
+
+    def photo_progress(text: str) -> None:
+        nonlocal last_progress
+        if text != last_progress:
+            report_progress(text)
+            last_progress = text
 
     def first(f, words, *, exact=True, min_y=0):
         for b in f.texts:
@@ -191,6 +199,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         return None
 
     def step(f):
+        nonlocal last_progress
         if nav.at_home(f):
             if not t["settled"]:
                 # 一路没点过结算画面（开局前「先确保在首页」：一上来就在首页，或从编成菜单点 ⌂ 回来）。N139：原来照样写
@@ -228,16 +237,19 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             rt.sleep(1.0)
             return None
         if photo_pick.is_saving(texts):
+            photo_progress("结算：正在保存回忆照片")
             rt.sleep(0.5)  # N163：照片在保存（转圈），等转完；通信エラー 盖上来由中断层点リトライ
             return None
         if photo_pick.is_photo_confirm(texts):
             # 先判确认框：它弹出来后上面还露着选照片页的标题，先判选照片页会一直点 (360,1157)（键间空隙，N118 11-30 Windows）
             t["settled"] = True
             logger.info("结算：回忆照片保存确认框，点「決定」")
+            photo_progress("结算：确认保存回忆照片")
             ok = first(f, ("決定",))
             rt.device.tap(*(ok.rect.center if ok is not None else (500, 1157)))
             return None
         if photo_pick.should_wait(texts):
+            photo_progress("结算：等待你选择回忆照片")
             t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
             photo_pick.wait(
                 texts=lambda: _texts(rt.screen.shot())
@@ -246,9 +258,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         if photo_pick.is_photo_page(texts):
             t["settled"] = True
             logger.info("结算：选回忆照片页，用选中的那张点「次へ」")  # N50：这两个分支原来不写日志，卡住时看不出点没点
+            photo_progress("结算：选择回忆照片")
             nxt = first(f, ("次へ",))
             rt.device.tap(*(nxt.rect.center if nxt is not None else (360, 1157)))  # 选回忆照片：默认第一张
             return None
+        if last_progress:
+            report_progress("结算收尾回首页")
+            last_progress = ""
         if go_home:
             # 编成页 / 偶像一览 / 设置这类菜单页：左下工具栏的 ⌂ 是 Common.ButtonToolbarHome（Mac 账号 2 的メモリー編成页 0.87，
             # Common.ButtonHome 只有 0.36）。原来只认 ButtonHome，认不到就一直点 (12,12)，180 秒超时停机（协调 11-14）

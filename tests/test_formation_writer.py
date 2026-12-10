@@ -161,10 +161,21 @@ def test_fix_support_retaps_dropped_slot_click():
     assert g.slots[2] == "c" and dropped
 
 
-def test_fix_support_finds_card_on_second_page():
-    g = FakeGame(["a", "b", "x", "d", "e"], [[["p", "q"], ["r", "s"]], [["c", "t"]]])
-    fw.fix_support(g.device(), _plan(["a", "b", "c", "d", "e"]), read_formation=g.read_formation, read_list=g.read_list)
-    assert g.slots[2] == "c"
+@pytest.mark.parametrize(("name", "label"), [("训练伙伴", "「训练伙伴」"), ("s_card-3-0027", "目标支援卡")])
+def test_fix_support_finds_card_on_second_page(caplog, name, label):
+    card = "s_card-3-0027"
+    g = FakeGame(["a", "b", "x", "d", "e"], [[["p", "q"], ["r", "s"]], [[card, "t"]]])
+    plan = _plan(["a", "b", card, "d", "e"])
+    plan["support"]["own"][2]["name"] = name
+    with caplog.at_level("INFO", logger=fw.__name__):
+        fw.fix_support(g.device(), plan, read_formation=g.read_formation, read_list=g.read_list)
+    assert g.slots[2] == card
+    assert caplog.messages[-3:] == [
+        f"支援卡选择：在第 1/2 页第 1 屏寻找{label}",
+        f"支援卡选择：在第 2/2 页第 1 屏寻找{label}",
+        f"支援卡第 3 格：已写入{label}，回读核对通过",
+    ]
+    assert card not in caplog.text
 
 
 def test_fix_support_missing_card_cancels_and_raises():
@@ -263,23 +274,39 @@ class FakeMemory:
         return P()
 
 
-def test_fix_memory_picks_by_inventory_position(monkeypatch):
+@pytest.mark.parametrize(("name", "label"), [("准备运动", "「准备运动」"), ("act-3_039", "目标回忆")])
+def test_fix_memory_picks_by_inventory_position(monkeypatch, caplog, name, label):
     from hiro.produce import memory_picker
 
     mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"])
     card_of = lambda r, c: "act-3_039" if (r, c) == (7, 1) else f"other{r}{c}"  # noqa: E731
-    monkeypatch.setattr(
-        memory_picker,
-        "iter_rows",
-        lambda p: ((g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]) for g in range(mem.rows)),
-    )  # 精确行号
+    elapsed = 0.0
+
+    def slow_rows(_picker):
+        nonlocal elapsed
+        for g in range(mem.rows):
+            if g == 7:
+                assert caplog.messages[-1] == "回忆选择：已翻到第 4 行，已读 0 份候选"
+                assert not mem.decided
+            elapsed += 3.0
+            yield g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]
+
+    monkeypatch.setattr(memory_picker, "iter_rows", slow_rows)
+    monkeypatch.setattr(fw, "monotonic", lambda: elapsed)
     monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
     monkeypatch.setattr(fw, "memory_key", lambda e: e["key_override"])
     plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
-                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": "key71"}]}}  # fmt: skip
+                                  {"card_id": "p_card-02-act-3_039", "name": name, "cell": [7, 1], "key": "key71"}]}}  # fmt: skip
     dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
-    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
+    with caplog.at_level("INFO", logger=fw.__name__):
+        done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
     assert done == [{"slot": 3, "from": "men-1_035", "to": "act-3_039"}] and mem.decided == [(7, 1)]
+    assert caplog.messages[-3:] == [
+        "回忆选择：正在核对第 8 行第 2 列，已读 0 份候选",
+        "回忆第 4 格：已确认选择，正在回读编成",
+        f"回忆第 4 格：已写入{label}，回读核对通过",
+    ]
+    assert "act-3_039" not in caplog.text
 
 
 def _dup_memory_env(monkeypatch, slots, card_of):
