@@ -10,6 +10,14 @@ import pytest
 def test_dash_key_folds_known_variants():
     assert _dash_key("潛在能力") == _dash_key("潜在能力")
     assert _dash_key("仮装狂騷曲") == _dash_key("仮装狂騒曲")  # N132 偶像卡名那份也在这里
+    # 12-10「姫崎莉波」读成「姬」（#538 角色名走 _FOLD）；卡名里的「姫」同样会读错，卡名这条路也统一（#538 review）
+    assert _dash_key("騎士とおてんば姬") == _dash_key("騎士とおてんば姫")
+
+
+def test_idol_title_key_folds_hime():
+    from hiro.produce import idol_scan
+
+    assert idol_scan._title_key("お姬様") == idol_scan._title_key("お姫様")
 
 
 @pytest.mark.master

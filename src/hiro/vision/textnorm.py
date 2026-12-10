@@ -85,6 +85,7 @@ def same(text: str, word: str, max_err: int | None = None) -> bool:
 
 
 # 异体 / 旧字形：OCR 会读成旧字形或异体。只收实机见过的，不做通用繁简转换（会把真不同的卡名合到一起）：
-# 「仮装狂騒曲」读成「騷」（12-01 Windows 偶像卡名，N132）；「潜在能力」读成「潛」（12-08 Mac 回忆详情，识别效率 goal）。
+# 「仮装狂騒曲」读成「騷」（12-01 Windows 偶像卡名，N132）；「潜在能力」读成「潛」（12-08 Mac 回忆详情，识别效率 goal）；
+# 「姫崎莉波」读成「姬」（12-10 Windows 一键全收集，角色名那条路见 _FOLD / #538；卡名里的「姫」同样会读成「姬」）。
 # 技能卡名（hiro.vision.deck._dash_key）和偶像卡名（hiro.produce.idol_scan）共用这一份
-CHAR_VARIANTS = str.maketrans({"騷": "騒", "髙": "高", "﨑": "崎", "德": "徳", "潛": "潜"})
+CHAR_VARIANTS = str.maketrans({"騷": "騒", "髙": "高", "﨑": "崎", "德": "徳", "潛": "潜", "姬": "姫"})
