@@ -39,6 +39,7 @@ def complete_loadout(lo: dict) -> dict:
 
     lo = dict(lo)
     ex = dict(lo.get("exam") or {})
+    lex = None
     if not (ex.get("produce_exam_battle_config_id") and ex.get("produce_exam_gimmick_effect_group_id")):
         mechanic = lo.get("mechanic")
         if mechanic is None and _infer_on() and not tw.layer_mechanics(lo["tower_id"], int(lo["layer"])):
@@ -68,6 +69,7 @@ def complete_loadout(lo: dict) -> dict:
             if cid:
                 logger.info("%s：%s，%s → %s", where, why, how, cid)
                 ex["produce_exam_battle_config_id"] = cid
+                _check_gimmick(ex, lex, where)
             else:
                 raise TowerExamUnknown(f"{where}的考试设置查不到：{why}，按画面倍率也反推不出（{how}）")
         else:
@@ -75,6 +77,18 @@ def complete_loadout(lo: dict) -> dict:
     lo["exam"] = ex
     lo["produce_cards"] = with_initial_cards(list(lo.get("produce_cards") or []), lo.get("idol_card_id"))
     return lo
+
+
+def _check_gimmick(ex: dict, lex: dict | None, where: str) -> None:
+    """反推出 battle_config 之后：机关（gimmick）要么已经定了，要么这一层没有机关；有几个变体分不出时不开局（CodeRabbit #540）。
+    倍率只定得出 battle_config，定不出机关；按「没有机关」的模型出牌不如整场 uinet。机制都不知道时列不出变体，同样不开局。"""
+    if ex.get("produce_exam_gimmick_effect_group_id"):
+        return
+    variants = (lex or {}).get("gimmick_variants")
+    if variants is None:
+        raise TowerExamUnknown(f"{where}的机关查不到：不知道这一层考哪种机制，列不出机关变体")
+    if len(variants) > 1:
+        raise TowerExamUnknown(f"{where}的机关不确定：{len(variants)} 个变体（{', '.join(variants)}），画面上分不出")
 
 
 def _permil_list(pm) -> list[int]:

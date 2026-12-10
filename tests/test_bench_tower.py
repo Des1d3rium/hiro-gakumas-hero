@@ -313,13 +313,14 @@ def test_infer_battle_config_picks_the_only_matching_one(m2):
 
 def test_complete_loadout_without_bindings_raises_clear_error_or_infers(m2, bindings, monkeypatch):
     """N243：没有层绑定时原来在 exam_env 里裸抛 KeyError('produce_exam_battle_config_id')，执行层报「TowerGnrpa 开局失败（KeyError…）」。
-    现在：开关关着（缺省）抛 TowerExamUnknown 写清原因和开关；开着按画面倍率反推，推出来就用。"""
+    现在：开关关着（缺省）抛 TowerExamUnknown 写清原因和开关；开着按画面倍率反推，推出来就用。
+    倍率定不出机关：这一层机关有几个变体时不开局（CodeRabbit #540），只有一个变体 / 没有机关的层照常。"""
     from hiro.search import tower as st
 
     bindings.write_text(json.dumps({"schema": "hiro.tower_bindings.v1", "exams": []}), encoding="utf-8")
     monkeypatch.setattr(T, "master", lambda: m2)
     params = [800, 500, 400]
-    lo = {"tower_id": "tower_001-shro", "layer": 12, "idol_card_id": "i_card-shro-x", "turns": 18, "stage_params": params,
+    lo = {"tower_id": "tower_001-shro", "layer": 13, "idol_card_id": "i_card-shro-x", "turns": 18, "stage_params": params,
           "score_bonus_permils": T.score_bonus_permils(BC, params, m2), "produce_cards": []}  # fmt: skip
     monkeypatch.delenv(st.INFER_ENV, raising=False)
     with pytest.raises(st.TowerExamUnknown, match=r"没有层绑定.*HIRO_TOWER_INFER_CONFIG=1"):
@@ -327,8 +328,22 @@ def test_complete_loadout_without_bindings_raises_clear_error_or_infers(m2, bind
     monkeypatch.setenv(st.INFER_ENV, "1")
     out = st.complete_loadout(lo)
     assert out["exam"]["produce_exam_battle_config_id"] == BC
-    # 机制按主回忆偶像卡的考试类型推（ExamReview → exam_review），对手组按命名规则补上
-    assert out["mechanic"] == "exam_review" and out["exam"]["produce_exam_battle_npc_group_id"] == NPC
+    # 机制按主回忆偶像卡的考试类型推（ExamReview → exam_review），对手组按命名规则补上，唯一的机关变体照用
+    assert out["mechanic"] == "exam_review"
+    assert out["exam"]["produce_exam_battle_npc_group_id"] == "p_npc_group-tower_001-shro-exam_review-stage_013"
+    assert out["exam"]["produce_exam_gimmick_effect_group_id"] == "p_exam_gimmick-tower_001-exam_review-0001-stage_013"
+    # 第 12 层机关有 0001 / 0002 两个变体，倍率分不出：不开局（整场 uinet），不按「没有机关」去打
+    with pytest.raises(st.TowerExamUnknown, match="机关不确定：2 个变体"):
+        st.complete_loadout({**lo, "layer": 12})
+    # 第 14 层没有机关：照常开局
+    none = st.complete_loadout({**lo, "layer": 14})
+    assert (
+        none["exam"]["produce_exam_battle_config_id"] == BC
+        and none["exam"].get("produce_exam_gimmick_effect_group_id") is None
+    )
+    # 机制推不出（偶像卡不认识）：列不出机关变体，不开局
+    with pytest.raises(st.TowerExamUnknown, match="机关查不到"):
+        st.complete_loadout({**lo, "idol_card_id": "i_card-unknown"})
     with pytest.raises(st.TowerExamUnknown, match="反推不出"):
         st.complete_loadout({**lo, "score_bonus_permils": [1, 2, 3]})
     # 题目 / 缓存里本来就有 battle_config：不反推、照用
