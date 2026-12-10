@@ -86,8 +86,11 @@ def emit(envelope: dict) -> None:
     sys.stdout.flush()
 
 
-def fail(code: str, message: str, hint: str = "") -> dict:
-    return {"ok": False, "error": {"code": code, "message": message, "hint": hint}}
+def fail(code: str, message: str, hint: str = "", data: dict | None = None) -> dict:
+    err: dict = {"code": code, "message": message, "hint": hint}
+    if data is not None:  # 只有带结构化数据的错误才有 data，其余信封和以前一样
+        err["data"] = data
+    return {"ok": False, "error": err}
 
 
 def run(argv: list[str], *, on_exam_pending: Callable[[dict], None] | None = None) -> tuple[int, dict]:
@@ -110,7 +113,7 @@ def run(argv: list[str], *, on_exam_pending: Callable[[dict], None] | None = Non
         try:
             cmd.precheck(args)
         except CliError as e:
-            return e.exit_code, fail(e.code, e.message, e.hint)
+            return e.exit_code, fail(e.code, e.message, e.hint, e.data)
     if cmd.risk is Risk.ACT:
         from hiro.cli import pending
 
@@ -144,7 +147,7 @@ def _execute(cmd: registry.Command, args: dict) -> tuple[int, dict]:
     try:
         data = cmd.handler(args)
     except CliError as e:
-        return e.exit_code, fail(e.code, e.message, e.hint)
+        return e.exit_code, fail(e.code, e.message, e.hint, e.data)
     return 0, {"ok": True, "data": data}
 
 
@@ -195,7 +198,7 @@ def _confirm(a: dict) -> dict:
     code, env = _execute(cmd, rec["args"])
     if not env["ok"]:
         e = env["error"]
-        raise CliError(e["code"], e["message"], e["hint"], exit_code=code)
+        raise CliError(e["code"], e["message"], e["hint"], exit_code=code, data=e.get("data"))
     return env["data"]
 
 

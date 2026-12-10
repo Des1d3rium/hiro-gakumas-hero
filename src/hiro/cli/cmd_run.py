@@ -54,6 +54,9 @@ PARAMS = (
     "prepare",
     "prepare_note",
     "prepare_what",
+    "prepare_upgrade",  # 任务要用（jobs._with_prepare → prepare_start --upgrade）；重发时开局检查先清掉、按这次的选择重算
+    # support_upgrade（玩家对「是否升级」的回答）不进任务参数：首页「再打一把」/「再试一次」按任务参数重发时要重新问，
+    # 不能拿上次的回答顶替（卡和 Pt 可能变了，全自动下确认卡会被自动点掉）
     "overwrite",
     "full",
 )
@@ -250,6 +253,7 @@ def _check_formation_plan(a: dict) -> None:
     from hiro.cli import paths
     from hiro.cli.home import hiro_home
 
+    _normalize_upgrade_choice(a)
     kind = a["kind"]
     if kind not in FORMATION_KINDS or (a.get("command") or "new") != "new":
         return
@@ -342,8 +346,10 @@ def _check_formation_plan(a: dict) -> None:
                 ) from None
             raise
         name = (plan.get("idol") or {}).get("name") or idol
+        plan, upgrade = _ask_support_upgrade(a, home, plan, kind, idol, given)
         base, (plan, _) = plan, fp.apply_consent(plan, kind, consent)
         if _auto_formation() and _prepare_in_job(a, home, plan, kind, todo, base=base):
+            _apply_upgrade_choice(a, upgrade, todo)
             return
         _check_plan_sets(plan, [w for w in ("support", "memory") if not given[w]], idol, kind,
                          lead=f"已按社区攻略给「{name}」出了这个模式的开局编成方案，")  # fmt: skip
@@ -351,13 +357,149 @@ def _check_formation_plan(a: dict) -> None:
     plan, path = found
     if path != paths.plan_path(home):
         fp.activate(home, plan)  # 开局核对、写编成都读当前方案
+    plan, upgrade = _ask_support_upgrade(a, home, plan, kind, idol, given)
     base, (plan, _) = plan, fp.apply_consent(plan, kind, consent)
     name = (plan.get("idol") or {}).get("name") or idol
     if _auto_formation() and _prepare_in_job(a, home, plan, kind, todo, base=base):
+        _apply_upgrade_choice(a, upgrade, todo)
         return
     _check_plan_sets(plan, [w for w in ("support", "memory") if not given[w]], idol, kind, lead=f"「{name}」的")
     if fp.needs_write(plan, kind, todo):
         raise not_written(plan, name, f"「{name}」的开局编成方案还没写进游戏")
+    _apply_upgrade_choice(a, upgrade, todo)  # 编成已写好、不用准备：选了升级也要走开局前准备（升级那一步）
+
+
+UPGRADE_ASK = "发现了更好的支援卡，是否将支援卡升级？"  # 用户原话（N278）
+NO_UPGRADE_NOTE = "没有升级支援卡：按现在的等级重排了方案"
+
+
+def _upgrade_ask_on() -> bool:
+    """N278 开局问「要不要先升级支援卡」：HIRO_SUPPORT_UPGRADE_ASK=1 才问。缺省关，等任务里真正升级（PR 5）实机验过再改缺省开。"""
+    return os.environ.get("HIRO_SUPPORT_UPGRADE_ASK", "").strip() == "1"
+
+
+def _normalize_upgrade_choice(a: dict) -> None:
+    """--support-upgrade 和 --support-set 不能一起给（给了编成号就是直接用游戏里现成的编成，没有方案可升级 / 重排）。
+    prepare_upgrade 只由开局检查填（重试卡会把上次的原样带回来，这里清掉按方案重算）；开关关着时 --support-upgrade 当没给，
+    开局和以前一模一样。"""
+    if a.get("support_upgrade") and a.get("support_set"):
+        raise CliError(
+            "bad_args",
+            "--support-upgrade 和 --support-set 不能一起用",
+            "--support-set 是直接用游戏里现成的支援卡编成，不按方案、也不升级；要按方案开局就去掉 --support-set",
+            exit_code=2,
+        )
+    if a.get("prepare_upgrade"):
+        a["prepare_upgrade"] = None
+    if a.get("prepare_note"):
+        # 重发带回来的升级那句（「把 … 升级（…）」/ 不升级那句）也清掉：这次问不问、升不升由下面重算，
+        # 不然开关关了还写着要升级，或者卡 / Pt 变了出两句。只因为升级才强制的开局前准备（没有别的步骤）一起撤掉
+        rest = [p for p in str(a["prepare_note"]).split("；") if p and not _is_upgrade_note(p)]
+        a["prepare_note"] = "；".join(rest) or None
+        if not rest:
+            a["prepare"] = a["prepare_what"] = None
+    if not _upgrade_ask_on() and a.get("support_upgrade"):
+        a["support_upgrade"] = None
+
+
+_UPGRADE_NOTE_RE = re.compile(r"把 .+ 升级（(约 [\d,]+ Pt|要多少 Pt 查不到)）")
+
+
+def _is_upgrade_note(part: str) -> bool:
+    return part == NO_UPGRADE_NOTE or _UPGRADE_NOTE_RE.fullmatch(part) is not None
+
+
+def _reissue_args(a: dict) -> list[str]:
+    """按解析后的参数拼回能直接重发的 run start 参数（不含 run start 两个词、不含 --support-upgrade）。
+    开局检查自己填的 --prepare / --prepare-note / --prepare-what / --prepare-upgrade 不带，重发时会重新算。"""
+    from hiro.cli.registry import COMMANDS
+
+    skip = {"support_upgrade", "prepare", "prepare_note", "prepare_what", "prepare_upgrade"}
+    out: list[str] = []
+    for arg in COMMANDS["run start"].args:
+        v = a.get(arg.dest)
+        if arg.positional:
+            out.append(str(v))
+        elif arg.dest in skip or v is None or v is False or v == arg.default:
+            continue
+        elif arg.type == "bool":
+            out.append(arg.name)
+        else:
+            out += [arg.name, str(v)]
+    return out
+
+
+def _upgrade_text(items: list[dict], total: int | None) -> str:
+    cards = "、".join(f"{i.get('name') or i['support_card_id']} Lv{i['level_now']}→{i['level_target']}" for i in items)
+    pt = f"约 {total:,} Pt" if total is not None else "要多少 Pt 查不到"
+    return f"把 {cards} 升级（{pt}）"
+
+
+def _ask_support_upgrade(a: dict, home: Path, plan: dict, kind: str, idol: str, given: dict) -> tuple[dict, dict]:
+    """N278（用户 12-10）：推荐率方案里有自有卡现在等级 < 不用重复卡能升到的等级（照例拉满）时，开局前由玩家决定升不升级。
+    参数里没有选择（--support-upgrade）：报 support_upgrade_ask，error.data 带要升级的卡、合计 Pt 和重发用的参数，不出确认卡。
+    - no：按现在的等级重排方案（编成号、难度、来源、玩家指定的主属性、SP 卡张数沿用原方案），存盘后照常往下出确认卡（存盘在取方案快照之前，确认卡不会作废）。
+    - yes：方案不动，返回要升级的卡，由 _apply_upgrade_choice 强制开局前准备、把卡传给任务。
+    不问：开关关着；支援卡给了编成号；不是推荐率选法；方案记着 levels=now（玩家上次选了不升级）；没有要升级的卡。
+    返回 (之后用的方案, {"note": 确认卡「开局前」要加的话, "upgrade": "卡:目标等级,…"})；不用管时第二项为空。"""
+    from hiro.brain import support_upgrade
+
+    if not _upgrade_ask_on() or given["support"]:
+        return plan, {}
+    sup = plan.get("support") or {}
+    if sup.get("method") != "rate" or sup.get("levels") == "now":
+        return plan, {}
+    items = support_upgrade.upgrade_items(sup)
+    if not items:
+        return plan, {}
+    total = support_upgrade.total_pt(items)
+    choice = a.get("support_upgrade")
+    if not choice:
+        raise CliError(
+            "support_upgrade_ask",
+            UPGRADE_ASK,
+            "由玩家决定，不要替玩家选：升级就带 --support-upgrade yes 重新开局（开局前先把这些卡升到能升到的等级），"
+            "不升级就带 --support-upgrade no（按现在的等级重排编成方案）",
+            data={"items": items, "pt_total": total, "pt_have": None, "args": _reissue_args(a)},
+        )
+    if choice == "no":
+        from hiro.cli.cmd_plan import make_plan
+        from hiro.state.modes import MODES
+
+        m = MODES.get(plan.get("mode") or "")
+        info = plan.get("idol") or {}
+        need = sup.get("sp_need") or {}
+        # 玩家在方案页指定的主属性（idol.main_why=指定）、SP 卡张数沿用原方案的，只换「按现在的等级」（N278 PR 3 review）
+        new, _path = make_plan(home, idol, kind, difficulty=(m.difficulty if m is not None else None) or a.get("difficulty"),
+                               support_set=sup.get("set"), memory_set=(plan.get("memory") or {}).get("set"),
+                               main_attr=info.get("default_main") if info.get("main_why") == "指定" else None,
+                               sp_main=need.get(sup.get("main_attr")), sp_sub=need.get(sup.get("sub_attr")),
+                               source=plan.get("source"), support_levels="now")  # fmt: skip
+        return new, {"note": NO_UPGRADE_NOTE}
+    return plan, {
+        "note": _upgrade_text(items, total),
+        "upgrade": ",".join(f"{i['support_card_id']}:{i['level_target']}" for i in items),
+    }
+
+
+def _apply_upgrade_choice(a: dict, upgrade: dict, todo: list[str]) -> None:
+    """把玩家的升级选择写进开局参数：确认卡「开局前」一行加一句；选了升级时强制开局前准备（编成已写好也要），
+    prepare_upgrade 由 jobs._with_prepare 传给 prepare_start --upgrade。"""
+    note = upgrade.get("note")
+    if not note:
+        return
+    if upgrade.get("upgrade"):
+        a["prepare_upgrade"] = upgrade["upgrade"]
+        if not a.get("prepare"):
+            a["prepare"] = True
+            a["prepare_note"] = None  # 原来不用准备：之前的说明（重试带回来的）不算
+        if not a.get("prepare_what"):
+            a["prepare_what"] = ",".join(todo)
+    elif not a.get("prepare"):
+        return  # 不升级、又不用准备（重排后的方案总要重写编成，到不了这里）
+    # 重发带回来的升级那句已由 _normalize_upgrade_choice 清掉
+    rest = [p for p in str(a.get("prepare_note") or "").split("；") if p]
+    a["prepare_note"] = "；".join([note, *rest])
 
 
 def _auto_formation() -> bool:
@@ -943,6 +1085,17 @@ def _first_reason(out: str) -> str:
         ),
         Arg("--prepare-note", "开局前准备做什么（开局检查填，给确认卡看）"),
         Arg("--prepare-what", "开局前准备哪几样（support / memory，逗号分隔；开局检查按没指定编成号的填）"),
+        Arg(
+            "--prepare-upgrade",
+            "开局前先升级哪几张支援卡（卡:目标等级，逗号分隔；玩家选了升级时开局检查填，不用手填）",
+            agent=False,
+        ),
+        Arg(
+            "--support-upgrade",
+            "开局检查报 support_upgrade_ask（发现了更好的支援卡，问要不要升级）后，玩家的选择：yes 开局前先升级这些卡，"
+            "no 不升级、按现在的等级重排编成方案。只有玩家亲口说了「升级 / 不升级」才填，不要替玩家选；不能和 --support-set 一起用",
+            choices=("yes", "no"),
+        ),
         Arg(
             "--overwrite",
             "玩家亲口同意覆盖的编成位，格式 memory=13 或 support=18,memory=13：开局前把编成方案写进这个号，里面原来的卡会被换掉"

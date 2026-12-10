@@ -329,6 +329,11 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="玩家同意覆盖的编成位（memory=13 或 support=18,memory=13）：方案里正是这个号时，写编成不要求编成位是空的（N65）",
     )
+    ap.add_argument(
+        "--upgrade",
+        default="",
+        help="玩家选了开局前先升级的支援卡（卡:目标等级，逗号分隔，N278）；自动升级还没做，现在只记日志",
+    )
     opts = ap.parse_args(args[:i])
     inner = args[i + 1 :]
     if not inner:
@@ -356,6 +361,12 @@ def _main_with_opts(opts, inner: list[str]) -> int:
     if why := difficulty_locked(opts.mode, inner):
         return _stop(why, 7)
 
+    if upgrade := opts.upgrade:
+        # N278 PR 3：开局检查已经让玩家选了「升级」，这里先接住参数；任务里真正升级在 PR 5（开关 HIRO_SUPPORT_UPGRADE_ASK 缺省关），
+        # 在那之前记一条降级，任务结果里看得到「玩家选了升级、这次没升」
+        from hiro import outcome
+
+        outcome.degraded("开局前升级支援卡", f"自动升级还没做，玩家选的 {upgrade} 没有升", fallback="按现在的等级开局")
     from hiro.brain import formation_plan as fp
 
     mode = opts.mode

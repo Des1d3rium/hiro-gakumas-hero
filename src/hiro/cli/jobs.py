@@ -469,6 +469,8 @@ def _with_prepare(mode: str, build):
         what = ["--what", p["prepare_what"]] if p.get("prepare_what") else []
         if p.get("overwrite"):  # N65：玩家同意覆盖的那几样，写编成时不加「只写空位」的检查
             what += ["--overwrite", str(p["overwrite"])]
+        if p.get("prepare_upgrade"):  # N278：玩家选了开局前先升级支援卡（卡:目标等级，逗号分隔）
+            what += ["--upgrade", str(p["prepare_upgrade"])]
         return [
             _PY,
             "-m",
