@@ -191,8 +191,9 @@ def test_unrelated_notice_mentioning_data_update_is_not_a_dialog(monkeypatch):
 
 def test_counter_resets_each_open(monkeypatch):
     """同一个菜单对象多次 open()（formation_survey）：每次 open 各自最多恢复 FORCED_TITLE_MAX 次。"""
-    menu = fm.Menu(cast(Any, Dev([DATA_UPDATE, HOME, MENU])))
-    monkeypatch.setattr(nav, "recover_forced_title", lambda shoot, tap: (setattr(menu.dev, "i", 2), True)[1])
+    dev = Dev([DATA_UPDATE, HOME, MENU])
+    menu = fm.Menu(cast(Any, dev))
+    monkeypatch.setattr(nav, "recover_forced_title", lambda shoot, tap: (setattr(dev, "i", 2), True)[1])
     for _ in range(fm.FORCED_TITLE_MAX + 1):
-        menu.dev.i = 0
+        dev.i = 0
         assert menu.open() == {"mode": "hif"}
