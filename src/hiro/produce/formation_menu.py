@@ -51,6 +51,7 @@ SET_MAX_TAPS = 20
 SET_NUMBER_LEFT = 70  # 「/20」左边裁多宽去补读编号（两位数「20」约 40 像素宽）
 WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
+FORCED_TITLE_MAX = 2  # N311：一个菜单对象最多为日付変更 / データ更新 回标题几次
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
 SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
@@ -480,6 +481,28 @@ class Menu:
         )
         raise FormationWriteError(f"等不到{why}")
 
+    def _forced_title(self, texts) -> bool:
+        """画面上是日付変更 / データ更新 这类强制回标题的框时，走回首页那一层的恢复（nav.recover_forced_title：タイトルへ →
+        TAP TO START → 登录奖励 → 首页），恢复了返回 True；不是这个框返回 False；恢复不了抛 FormationWriteError 说清原因。
+        N311（12-10 MuMu 一键全收集 0462）：扫完偶像卡游戏推「データ更新」，扫支援卡进菜单时不认，6 秒后「游戏不在首页」。
+        一个菜单对象只恢复 FORCED_TITLE_MAX 次，免得反复回标题打转。"""
+        from hiro.loop.date_change import forced_title_dialog
+        from hiro.produce.formation_writer import FormationWriteError
+        from hiro.runtime import nav
+
+        if not forced_title_dialog(t for t, _ in texts):
+            return False
+        n = getattr(self, "_forced_titles", 0)
+        if n >= FORCED_TITLE_MAX:
+            raise FormationWriteError("游戏反复要求回标题（日付変更 / データ更新）：请在游戏里回到首页后再试")
+        self._forced_titles = n + 1
+        logger.warning("编成菜单：游戏弹了强制回标题的框（日付変更 / データ更新），回标题再进首页后接着开菜单")
+        if not nav.recover_forced_title(self.dev.shoot, self.dev.click):
+            raise FormationWriteError(
+                "游戏弹了「日付変更 / データ更新」要回标题，回标题后没能回到首页（可能要下载数据或データ連携）：请在游戏里回到首页再试"
+            )
+        return True
+
     def open(self) -> dict:
         """停在 プロデュース編成 页就直接用；在主页就点 アイドル →「プロデュース編成・スキルカード」→ 子菜单「プロデュース編成」；
         别的页面停下。11-17 Mac 第一次实机：面板上的「プロデュース編成・スキルカード」(243,832) 也含「プロデュース編成」，
@@ -495,6 +518,9 @@ class Menu:
         while backs < BACK_TRIES and start_taps < START_CONFIRM_TRIES:
             if m is not None:
                 return m
+            if self._forced_title(texts):  # N311：日付変更 / データ更新 框，回标题再进首页后接着开菜单
+                img, texts, m = self.look()
+                continue
             if (_find(texts, "ホーム", y_min=1050) and _find(texts, "コンテスト", y_min=1050)) or _find(
                 texts, "プロデュース編成"
             ) is not None:
@@ -529,6 +555,10 @@ class Menu:
             return m
         for i in range(HOME_TRIES):
             if i:
+                img, texts, m = self.look()
+                if m is not None:
+                    return m
+            if self._forced_title(texts):  # N311：过场后才弹出来的也认
                 img, texts, m = self.look()
                 if m is not None:
                     return m

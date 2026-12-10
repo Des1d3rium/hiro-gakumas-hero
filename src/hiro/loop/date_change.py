@@ -62,6 +62,13 @@ def _center(b) -> tuple[int, int]:
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
+def forced_title_dialog(texts) -> bool:
+    """一组 OCR 文字里有日期切换 / 数据更新这类强制回标题的框（标题 + 「タイトルへ」都在）。只看文字，不要坐标。
+    N311（12-10 MuMu）：编成菜单入口只拿得到文字，原来不认这个框，直接「游戏不在首页」。"""
+    ts = [_norm(t) for t in texts]
+    return any(any(k in t for k in FORCED_TITLES) for t in ts) and any(contains_any(t, TO_TITLE) for t in ts)
+
+
 def date_change_button(boxes) -> tuple[int, int] | None:
     """OCR 结果里有日期切换 / 数据更新弹窗就返回「タイトルへ」的位置，否则 None（要标题和按钮都在）。"""
     texts = [(_norm(t), b) for t, _, b in boxes]
