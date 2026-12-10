@@ -35,7 +35,7 @@ _CTX: list = []  # 最近建的 StubCtx：换卡执行器（card_ops.change_stag
 def _route_card_ops(monkeypatch):
     from hiro.produce import card_ops
 
-    monkeypatch.setattr(card_ops, "change_stage1", lambda _self, index: _CTX[-1].commit_stage1(index))
+    monkeypatch.setattr(card_ops, "change_stage1", lambda _self, index, **kw: _CTX[-1].commit_stage1(index, **kw))
     monkeypatch.setattr(card_ops, "change_stage2", lambda _self, index, **kw: _CTX[-1].commit_stage2(index, **kw))
     yield
     _CTX.clear()
@@ -46,8 +46,9 @@ class StubCtx:
         self.stage, self.calls = stage, []
         _CTX.append(self)
 
-    def commit_stage1(self, index):
+    def commit_stage1(self, index, x=None):
         self.calls.append(("s1", index))
+        self.stage1_x = x
         return True
 
     def commit_stage2(self, index, card_id=None, cancel=False, remove_index=None, remove_upgrade=None):
@@ -122,16 +123,14 @@ def test_change_cancel_then_return_forces_lowest_value():
         st2.on_skill_card_change(StubCtx(stage=2))
 
 
-def test_stage1_pick_mapped_to_column_by_center():
-    """识别多读一张时，决策的候选序号按卡面中心 x 换算成列（qualify6 r2 #29：#3 せのびの魔法 在第 2 列）。"""
-    from hiro.contracts import Action, ActionKind, Decision
-
+def test_stage1_pick_passes_candidate_center():
+    """决策的候选序号是识别 candidates 的序号，执行按卡面中心 x 找那一列的角标（不按序号数列）：
+    识别多读一张时序号和列对不上（qualify6 r2 #29：#3 せのびの魔法 在第 2 列）；候选 4 张时列位置和 3 张不同（12-09 job 2cf0）。"""
     cands = [{"index": 0, "center": [223, 899]}, {"index": 1, "center": [310, 860]}, {"index": 2, "center": [362, 899]},
              {"index": 3, "center": [500, 898]}]  # fmt: skip
     st = _strategy({"SKILL_CARD_CHANGE_1": {"candidates": cands}})
     st.s.observe("SKILL_CARD_CHANGE_1")
-    d = Decision(Action(ActionKind.CHANGE_CARD, {"stage": 1, "pick_index": 3}), "", "rule", 1.0)
-    assert st._stage1_column(3, d) == 2 and st._stage1_column(0, d) == 0
+    assert st._stage1_x(3) == 500 and st._stage1_x(0) == 223 and st._stage1_x(7) is None
 
 
 def test_stage1_rereads_until_candidates_reach_state():
@@ -153,10 +152,23 @@ def test_stage1_rereads_until_candidates_reach_state():
         return scene
 
     st.s.observe = observe
-    st._stage1_column = lambda pick, d: pick
     st.on_skill_card_change(ctx)
     assert seen.count("SKILL_CARD_CHANGE_1") == 3  # 第一帧拿不到，重读一帧；再读一帧核对候选两帧一致（mainz3 r3 04:21）
     assert ctx.calls[0] == ("s1", 2)  # 按价值选 デイドリーミング，不是第 0 张
+    assert ctx.stage1_x is None  # 这组候选没有卡面中心：按序号找列
+
+
+def test_stage1_click_uses_picked_candidate_center():
+    """复审 #5：决策选的那张有卡面中心时，执行按中心 x 找角标（12-09 job 2cf0：4 张候选，列位置和 3 张不同）。"""
+    cands = [{"index": 0, "card_id": BASIC, "upgrade": 0, "center": [153, 899]},
+             {"index": 1, "card_id": BASIC, "upgrade": 0, "center": [292, 899]},
+             {"index": 2, "card_id": BASIC, "upgrade": 0, "center": [430, 898]},
+             {"index": 3, "card_id": DAYDREAM, "upgrade": 1, "center": [569, 899]}]  # fmt: skip
+    st, ctx = _strategy({"SKILL_CARD_CHANGE_1": {"candidates": cands}}), StubCtx(stage=1)
+    st.CHANGE1_DECIDE_WAIT = 0
+    st.CHANGE_OBSERVE_TRIES = 1
+    st.on_skill_card_change(ctx)
+    assert ctx.calls[0] == ("s1", 3) and ctx.stage1_x == 569
 
 
 def test_change_pick_by_cull():
@@ -288,7 +300,6 @@ def test_stage1_waits_until_candidates_read_twice_the_same(monkeypatch):
     )
     st.CHANGE_OBSERVE_TRIES = 1
     st.s.recover = lambda *a: None
-    st._stage1_column = lambda pick, d: pick
     seen = []
 
     def decide(page, state, **kw):

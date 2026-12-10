@@ -995,6 +995,7 @@ def _item_from_art(img: MatLike, text: str) -> dict | None:
 # ---------------------------------------------------------------- 换卡第 1 步（SKILL_CARD_CHANGE_1）：换进哪张
 # 布局同三选一：中间一行 3 张候选（类别字母 x≈213 / 352 / 491，间距 139，与删卡页 147、一览 161 都不同），
 # 卡下「おすすめ」，左下「あと N回 カード除去」、右下「あと N回 再抽選」（KAA 参考图 dialog_card_change_1.png）。
+# 也有 4 张的（第 4 张带「イベント」，整排居中左移半列：144 / 283 / 421 / 560，12-09 job 2cf0；执行侧见 card_ops._stage1_mark）。
 CHANGE1_MARKS = (40, 820, 680, 1020)  # 同 hiro.produce.card_ops.CHANGE_LETTERS_BOX
 CHANGE1_DX, CHANGE1_DY, CHANGE1_CELL = -53, -110, 124
 CHANGE1_TEXT = (0, 940, 720, 1130)
@@ -1019,7 +1020,7 @@ def _change1_row(marks: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 def read_change_candidates(img: MatLike) -> dict:
     """→ {candidates: [{index, slot, card_id, name, upgrade, recommended, center}], recommended, rerolls_left, excludes_left, complete}。
-    complete：找到 3 张且都认出（含强化次数）。没有实机样本，只在 KAA 参考图上核对过。"""
+    complete：找到至少 3 张（也有 4 张的）且都认出（含强化次数）。"""
     import re
 
     from hiro.vision.ocr import ocr_boxes
@@ -1053,7 +1054,7 @@ def read_change_candidates(img: MatLike) -> dict:
                     return int(m.group(1))
         return None
 
-    complete = len(cands) == 3 and all(c["card_id"] and c["upgrade"] is not None for c in cands)
+    complete = len(cands) >= 3 and all(c["card_id"] and c["upgrade"] is not None for c in cands)
     return {"candidates": cands, "recommended": next((c["index"] for c in cands if c["recommended"]), None),
             "excludes_left": left_count((0, 260)), "rerolls_left": left_count((460, 720)), "complete": complete}  # fmt: skip
 

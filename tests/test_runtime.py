@@ -953,6 +953,90 @@ def test_idle_stop_logs_and_stops_when_nothing_happens(caplog):
         clock2.now += 10  # 一直有操作：不停
 
 
+def _reward_img(close=True):
+    """活动奖励弹层的合成图：暗底 + 底部中间白色圆钮（中心 (360,1186)、半径 38，实机帧量的）+ 灰色 ✕ 笔画。"""
+    import cv2
+
+    img = np.full((1280, 720, 3), 40, np.uint8)
+    if close:
+        cv2.circle(img, (360, 1186), 38, (255, 255, 255), -1)
+        cv2.line(img, (348, 1174), (372, 1198), (90, 90, 90), 5)
+        cv2.line(img, (372, 1174), (348, 1198), (90, 90, 90), 5)
+    return img
+
+
+def _reward_frame(title="アイテム獲得", close=True, extra=()):
+    f = Frame(_reward_img(close), 0.0)
+    head = [Text(title, Box(184, 308, 533, 369))] if title else []
+    f.__dict__["texts"] = [
+        Text("プロデュース", Box(415, 21, 662, 73)),
+        *head,
+        Text("X", Box(330, 1157, 387, 1215)),
+        *extra,
+    ]
+    return f
+
+
+def test_reward_popup_taps_close():
+    """12-09 千奈 H.I.F 活动模式 r3：プロデュース完了 上先后弹「あさり先生シール獲得」「アイテム獲得」（活动代币ゼミたぬき），
+    只有底部白色圆钮 ✕ 关得掉；判页认不出，主循环一直点左上角 (12,12) 没反应，第二个框停到用户接手。点 ✕，框淡出中不连点。"""
+    for title in ("アイテム獲得", "アイデム獲得", "あさり先生シール獲得"):
+        rt, clock = runtime([frame()])
+        f = _reward_frame(title)
+        assert title in interrupts.reward_popup(f, rt) and rt.raw_device.taps == [interrupts.REWARD_CLOSE]
+        assert "刚点过" in interrupts.reward_popup(f, rt) and len(rt.raw_device.taps) == 1
+        clock.now += interrupts.TAP_GAP_S
+        assert interrupts.reward_popup(f, rt) and len(rt.raw_device.taps) == 2  # 下一个奖励框
+
+
+def test_reward_popup_is_in_main_loop_interrupts():
+    """主循环判页认不出时，中断层先把奖励弹层的 ✕ 点掉（不是点左上角）。"""
+    rt, _ = runtime([_reward_frame()])
+    rt.step()
+    assert rt.raw_device.taps[:1] == [interrupts.REWARD_CLOSE]
+
+
+def test_reward_popup_leaves_other_screens(monkeypatch):
+    rt, _ = runtime([frame()])
+    assert interrupts.reward_popup(_reward_frame(title=None), rt) is None  # 有 ✕ 没有「…獲得」标题（日程表浮层等）
+    assert interrupts.reward_popup(_reward_frame(close=False), rt) is None  # 有标题没有 ✕
+    off = _reward_frame(title=None, extra=[Text("アイテム獲得", Box(184, 700, 533, 760))])  # 标题不在弹层标题位置
+    assert interrupts.reward_popup(off, rt) is None
+    for word in ("ジュエル", "選んでください"):  # 购买字样 / 选择页：不点
+        assert interrupts.reward_popup(_reward_frame(extra=[Text(word, Box(200, 800, 520, 840))]), rt) is None
+    button = _reward_frame(extra=[Text("受け取る", Box(300, 1170, 420, 1205))])  # ✕ 的位置是文字按钮
+    assert interrupts.reward_popup(button, rt) is None
+    # 主页初星課題「報酬獲得」（标题位置、✕ 都一样）：归 daily.main_task 点 ✕ 并记进 rewards，这里不抢
+    daily = _reward_frame(title="報酬獲得", extra=[Text("報酬は自動で受け取られます", Box(220, 1071, 500, 1096))])
+    assert interrupts.reward_popup(daily, rt) is None
+    assert rt.raw_device.taps == []
+    import hiro.runtime.frame as frame_mod
+
+    def no_ocr(img):
+        raise AssertionError("没有 ✕ 也跑了整帧 OCR")
+
+    monkeypatch.setattr(frame_mod, "screen_texts", no_ocr)
+    assert interrupts.reward_popup(Frame(_reward_img(close=False), 0.0), rt) is None  # 没有 ✕：不 OCR、不点
+
+
+def test_reward_popup_on_real_frames():
+    """实机帧（12-09 r3 DMM：00213「あさり先生シール獲得」、00220「アイテム獲得」）：真 OCR + 像素判据点 ✕。"""
+    import os
+    from pathlib import Path
+
+    import cv2
+
+    root = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "pages"
+    for name, title in (("produce-end-seal-get-dmm-20261209.png", "シール獲得"),
+                        ("produce-end-item-get-dmm-20261209.png", "アイテム獲得")):  # fmt: skip
+        if not (root / name).exists():
+            pytest.skip(f"需要实机截图 pages/{name}")
+        rt, _ = runtime([frame()])
+        img = cv2.resize(cv2.imread(str(root / name)), (720, 1280))
+        assert title in interrupts.reward_popup(Frame(img, 0.0), rt)
+        assert rt.raw_device.taps == [interrupts.REWARD_CLOSE]
+
+
 def test_affection_unlock_taps_close_on_real_frame(monkeypatch):
     """主页「親愛度STEP3解放」（Mac 账号 2 11-17，一连 5 个）：点底部 ×；没有这两个字的同款 ×（日程表浮层）不点。"""
     import os

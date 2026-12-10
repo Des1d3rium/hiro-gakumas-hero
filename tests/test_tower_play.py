@@ -68,7 +68,7 @@ def test_layers_then_formation_keeps_current(tmp_path, monkeypatch):
     lo = json.loads((tmp_path / "lo.json").read_text(encoding="utf-8"))
     assert lo == {"produce_id": "tower", "tower_id": "tower_001-ttmr", "layer": 15, "turns": 15, "score_bonus_permils": [23090, 11980, 2600],
                   "max_stamina": 46, "idol_card_id": "i_card-ttmr-2-000", "produce_cards": ["p_card-01-ido-2_017+1", "p_card-00-sup-3_027"],
-                  "formation_signature": "i_card-ttmr-2-000.12075-10773-9978"}  # fmt: skip
+                  "formation_signature": "i_card-ttmr-2-000.12075-10773-9978", "stage_params": [2348, 1701, 611]}  # fmt: skip
     assert p.run.tower_id == "tower_001-ttmr"
     assert seen_pf[-1]["idol_card_id"] == "i_card-ttmr-2-000"  # 编成评估要偶像卡（3940a9 11-15）
     assert (
