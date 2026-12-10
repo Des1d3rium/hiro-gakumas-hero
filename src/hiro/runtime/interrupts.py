@@ -393,13 +393,13 @@ AFFECTION_CLOSE = (360, 1200)
 USE_LIMIT_CANCEL = (212, 1161)  # 「使用期限確認」只有左下一个「キャンセル」
 
 
-def _close_button(img) -> bool:
+def _close_button(img, center: tuple[int, int] = AFFECTION_CLOSE) -> bool:
     import cv2
     import numpy as np
 
     if img is None or img.shape[:2] != (1280, 720):
         return False
-    cx, cy = AFFECTION_CLOSE
+    cx, cy = center
     yy, xx = np.mgrid[cy - 40 : cy + 40, cx - 40 : cx + 40]
     d = np.hypot(xx - cx, yy - cy)
     hsv = cv2.cvtColor(img[cy - 40 : cy + 40, cx - 40 : cx + 40], cv2.COLOR_BGR2HSV)
@@ -420,6 +420,42 @@ def affection_unlock(frame, rt) -> str | None:
     rt.device.tap(*AFFECTION_CLOSE)
     _tapped(rt, "affection_unlock")
     return "親愛度解放通知：点 ×"
+
+
+# 活动模式培育结算的活动奖励弹层（12-09 千奈 H.I.F 活动模式 r3）：プロデュース完了 上先后弹「あさり先生シール獲得」
+# 「アイテム獲得」（活动代币ゼミたぬき），只有底部白色圆钮 ✕ 关得掉，点左上角没用。判页认不出，主循环一直点 (12,12)；
+# 第一个靠 LLM 兜底 tap_close 关掉，第二个停到用户接手。✕ 比親愛度通知的高 14 像素（实机帧圆面 y 1148–1224）。
+REWARD_CLOSE = (360, 1186)
+REWARD_TITLE_Y = (220, 420)  # 弹层大标题的中心 y（シール獲得 275、アイテム獲得 338）
+REWARD_TITLE_DX = 80  # 标题居中：中心 x 离 360 不超过这么多
+REWARD_TITLE_W = 150  # 大字标题至少这么宽（小字「Pアイテム獲得時…」说明不算）
+# 主页初星課題的「課題CLEAR / 報酬獲得」弹窗（「報酬は自動で受け取られます」）长得一样，归 daily.main_task 点并记进 rewards
+REWARD_LEAVE = "自動で受け取"
+
+
+def reward_popup(frame, rt) -> str | None:
+    """活动奖励弹层（「…獲得」大标题 + 底部白色圆钮 ✕）：点 ✕。先看 ✕ 的像素（约 1 ms）再读字；
+    画面有购买 / 危险字样、是选择页、✕ 的位置是文字按钮时不点（同 LLM 兜底 tap_close 的核对）。"""
+    if not _close_button(frame.img, REWARD_CLOSE):
+        return None
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if any(REWARD_LEAVE in t for t in texts):
+        return None
+    title = next((s for s, t in zip(texts, frame.texts)
+                  if s.endswith("獲得") and t.rect.w >= REWARD_TITLE_W
+                  and REWARD_TITLE_Y[0] <= t.rect.center.y <= REWARD_TITLE_Y[1]
+                  and abs(t.rect.center.x - REWARD_CLOSE[0]) <= REWARD_TITLE_DX), None)  # fmt: skip
+    if title is None:
+        return None
+    from hiro.loop.rescue import check
+
+    if check({"action": "tap_close"}, frame.boxes)[1] is not None:
+        return None
+    if _recently(rt, "reward_popup"):
+        return f"活动奖励「{title}」：刚点过 ✕，等它关掉"
+    rt.device.tap(*REWARD_CLOSE)
+    _tapped(rt, "reward_popup")
+    return f"活动奖励「{title}」：点 ✕"
 
 
 def use_limit(frame, rt) -> str | None:
@@ -825,6 +861,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     reroll_confirm,
     achievement_toast,
     affection_unlock,
+    reward_popup,
     use_limit,
     live_setting,
     consult_end_confirm,

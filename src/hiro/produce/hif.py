@@ -2219,20 +2219,13 @@ class HifCore:
     # ---------------------------------------------------------------- 授業セレクトチェンジ 换卡
     CHANGE_OBSERVE_TRIES = 4
 
-    def _stage1_column(self, pick: int, d: Decision) -> int:
-        """决策的 pick_index 是识别 candidates 的序号；执行侧 change_stage1 按「第几列」点。用候选卡面中心 x 换算成列
-        （qualify6 r2 实机：识别多读了一张重复卡，决策选 #3 せのびの魔法，执行去找第 3 列，超时空转）。"""
-        from hiro.produce.card_ops import CHANGE1_MARK_X
-
+    def _stage1_x(self, pick: int) -> float | None:
+        """决策的 pick_index 是识别 candidates 的序号，执行侧按这张的卡面中心 x 找角标，不按序号数列：
+        识别多读一张时序号和列对不上（qualify6 r2：决策选 #3 せのびの魔法，执行去找第 3 列，超时空转）；
+        候选 4 张时列位置和 3 张不同（12-09 job 2cf0）。识别没给中心时返回 None（按序号找列）。"""
         cands = self.s.state.page_fields.get("candidates") or []
         c = next((c for c in cands if c.get("index") == pick), None)
-        if not c or not c.get("center"):
-            return pick if 0 <= pick < len(CHANGE1_MARK_X) else 0
-        cols = [x + 10 for x in CHANGE1_MARK_X]  # 卡面中心在角标右侧约 10px（实机帧：223 / 362 / 500）
-        col = min(range(len(cols)), key=lambda k: abs(c["center"][0] - cols[k]))
-        if col != pick:
-            d.warnings.append(f"候选 #{pick}（中心 x={c['center'][0]}）对应第 {col} 列")
-        return col
+        return float(c["center"][0]) if c and c.get("center") else None
 
     CHANGE_EMPTY_REREADS = 3  # 换卡阶段 2 卡格读成空时再读几次（每次隔 1s）
     CHANGE_FORCED_MAX = 2  # 取消绕回后强制换出最多试几次（每次都没换成就停下，不无限绕圈）
@@ -2325,8 +2318,7 @@ class HifCore:
             pick = int(args.get("pick_index") or 0)
             if d.action.kind is not ActionKind.CHANGE_CARD:
                 d.warnings.append("候选未识别，换入第 0 张（阶段 2 仍按决策换出 / 取消）")
-            pick = self._stage1_column(pick, d)
-            ok = change_stage1(None, pick)  # 自带轮询到阶段 2；不走 _act 的重复点击
+            ok = change_stage1(None, pick, x=self._stage1_x(pick))  # 自带轮询到阶段 2；不走 _act 的重复点击
             result = self.s.verify(d.action, page_before="SKILL_CARD_CHANGE_1", taps=[], retries=0)
             if ok is False:
                 result = replace(result, ok=False, error="阶段 1 超时没进入阶段 2")

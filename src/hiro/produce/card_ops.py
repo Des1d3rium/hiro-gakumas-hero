@@ -40,8 +40,14 @@ CHANGE2_BUTTON_ROW = (
     150,
 )  # 底部按钮行（x, y, w, h）：事件样式只有居中的「チェンジ」，模板固定位置（授業样式右下）找不到
 CHANGE_CANCEL_TAP = (211, 1160)  # 阶段 2 左下「キャンセル」（KAA 参考图 dialog_card_change_2.png）
-CHANGE1_MARK_X = (213, 352, 491)  # 阶段 1 三张候选的角标 x（参考图实测，列距 139）
+CHANGE1_PITCH = 139  # 阶段 1 候选列距
+# 候选整排居中，CHANGE1_MID_X 是中线上的角标 x。3 张 213 / 352 / 491（参考图实测）；4 张（多一张「イベント」）
+# 左移半列 144 / 283 / 421 / 560（12-09 job 2cf0 实机帧）。原来只认 3 张的位置，第 0 列找不到，空等 187s 停机
+CHANGE1_MID_X = 352
+CHANGE1_MAX_CARDS = 4  # 实机见过 3 / 4 张；5 张和 3 张列位置重合，边上一个误检就会错判、按序号点错位（复审 #2）
 CHANGE1_COL_TOL = 40
+CHANGE1_ROW_TOL = 20  # 同一排角标的高度差上限
+CHANGE1_MARK_TO_CENTER = 9  # 卡面中心（识别 candidates 的 center）在角标左上角右侧约 9px
 
 # 删卡 / 强化页（全屏选卡）
 CARD_OP_REGION = {
@@ -131,19 +137,51 @@ def _poll(check, timeout: float):
         _sleep(CHANGE_POLL)
 
 
-def _stage1_mark(marks: list, index: int):
-    """阶段 1 候选：第 index 张 = 从左到右第 index 列（与识别 candidates 的 index 一致）。
-    角标漏检时不能直接按列表序号取（会错位），按列位置 x ≈ CHANGE1_MARK_X[index] 找；找不到返回 None。"""
-    if not 0 <= index < len(CHANGE1_MARK_X):
+def change1_mark_x(n: int) -> list[float]:
+    """n 张候选居中排开时各列角标的 x。"""
+    return [CHANGE1_MID_X + (i - (n - 1) / 2) * CHANGE1_PITCH for i in range(n)]
+
+
+def _change1_row(marks: list) -> list:
+    """候选那一排的角标（从左到右）：去掉和大多数不在同一高度的误检（实机帧：卡面图案在 y≈886 / 923 上也会匹配到角标）。"""
+    if not marks:
+        return []
+    ys = sorted(m.rect.y1 for m in marks)
+    mid = ys[len(ys) // 2]
+    return sorted((m for m in marks if abs(m.rect.y1 - mid) <= CHANGE1_ROW_TOL), key=lambda m: m.rect.x1)
+
+
+def _change1_cols(row: list) -> list[float] | None:
+    """按这一排的角标定候选几张：对上列位置的角标最多的张数（一样多取少的）。张数奇偶不同时列位置差半列（69px > 容差），
+    漏检一两个也分得清是 3 张还是 4 张；混进一个对不上的误检也不影响。一个都对不上返回 None。"""
+    best: tuple[int, list[float]] | None = None
+    for n in range(3, CHANGE1_MAX_CARDS + 1):
+        cols = change1_mark_x(n)
+        hit = sum(any(abs(m.rect.x1 - c) <= CHANGE1_COL_TOL for c in cols) for m in row)
+        if hit and (best is None or hit > best[0]):
+            best = (hit, cols)
+    return best[1] if best else None
+
+
+def _stage1_mark(marks: list, index: int, x: float | None = None):
+    """阶段 1 要点的候选角标；找不到返回 None（等下一帧）。
+    x（识别给的卡面中心）：点离它最近、相差不到半列的那个角标——识别多读一张时序号和列对不上，按位置不按序号。
+    没有 x：第 index 列（从左到右）。角标漏检时不能直接按列表序号取（会错位），按这一排的列位置找。"""
+    row = _change1_row(marks)
+    if not row:
         return None
-    row = sorted(marks, key=lambda m: m.rect.x1)
-    if len(row) == len(CHANGE1_MARK_X):
-        return row[index]
-    return next((m for m in row if abs(m.rect.x1 - CHANGE1_MARK_X[index]) <= CHANGE1_COL_TOL), None)
+    if x is not None:
+        m = min(row, key=lambda m: abs(m.rect.x1 + CHANGE1_MARK_TO_CENTER - x))
+        return m if abs(m.rect.x1 + CHANGE1_MARK_TO_CENTER - x) <= CHANGE1_PITCH / 2 else None
+    cols = _change1_cols(row)
+    if cols is None or not 0 <= index < len(cols):
+        return None
+    m = min(row, key=lambda m: abs(m.rect.x1 - cols[index]))
+    return m if abs(m.rect.x1 - cols[index]) <= CHANGE1_COL_TOL else None
 
 
-def change_stage1(self, index: int = 0, cancel: bool = False) -> bool:
-    """换卡阶段 1：点第 index 张候选新卡（从左到右）→ 次へ，直到出现阶段 2。返回是否到了阶段 2。
+def change_stage1(self, index: int = 0, cancel: bool = False, x: float | None = None) -> bool:
+    """换卡阶段 1：点候选新卡（给了 x 按卡面中心位置找，否则第 index 张、从左到右）→ 次へ，直到出现阶段 2。返回是否到了阶段 2。
 
     阶段 1 没有「キャンセル」：KAA 参考图 dialog_card_change_1.png 底部只有「カード除去 / 次へ / 再抽選」（授業的セレクトチェンジ
     选定档位后就进了换卡流程）。所以 cancel=True 时照常选候选进入阶段 2，由 change_stage2(cancel=True) 在阶段 2 点「キャンセル」。
@@ -163,15 +201,26 @@ def change_stage1(self, index: int = 0, cancel: bool = False) -> bool:
             _sleep(CHANGE_POLL)
             continue
         marks = find_card_marks(img, CHANGE_LETTERS_BOX, CHANGE_LETTER_THRESHOLD)
-        target = _stage1_mark(marks, index) if marks else None
+        target = _stage1_mark(marks, index, x) if marks else None
         if target is not None:
             _change_run().snap(img, "stage1")
             device.click(*target.center)
             logger.info(
-                "换卡阶段 1：换入第 %d 张候选「%s」（找到 %d 个角标）", index, _mark_card_name(img, target), len(marks)
+                "换卡阶段 1：换入第 %d 张候选「%s」（角标 x=%d%s，找到 %d 个角标）",
+                index,
+                _mark_card_name(img, target),
+                target.rect.x1,
+                f"，按卡面中心 x={x:.0f}" if x is not None else "",
+                len(marks),
             )
         elif marks:
-            logger.info("换卡阶段 1：第 %d 列的候选角标没找到（找到 %d 个），等下一帧", index, len(marks))
+            logger.info(
+                "换卡阶段 1：第 %d 张%s的候选角标没找到（找到 %d 个，位置 %s），等下一帧",
+                index,
+                f"（卡面中心 x={x:.0f}）" if x is not None else "",
+                len(marks),
+                [m.rect.x1 for m in sorted(marks, key=lambda m: m.rect.x1)],
+            )
         else:
             logger.info("换卡阶段 1：候选卡还没出现，等入场动画")
         _sleep(CHANGE_POLL)
