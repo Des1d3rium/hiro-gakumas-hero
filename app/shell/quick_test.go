@@ -51,3 +51,20 @@ func TestCardsForSupportUpgradeAskWithoutDataIsError(t *testing.T) {
 		}
 	}
 }
+
+// N278 PR 6：这台设备还不能自动升级时 CLI 照样问，data 带 upgrade_supported=false 和原因，问卡原样带上；旧 CLI 没这两个键时不加（缺 = 能升级）。
+func TestCardsForSupportUpgradeAskUnsupportedDevice(t *testing.T) {
+	r := askResult()
+	r.Error.Data = json.RawMessage(askData[:len(askData)-1] + `,"upgrade_supported":false,"upgrade_reason":"这台设备还不能自动升级支援卡"}`)
+	c := CardsFor(r)[0]
+	if c["type"] != "support_upgrade" || c["upgrade_supported"] != false || c["upgrade_reason"] != "这台设备还不能自动升级支援卡" {
+		t.Errorf("问卡没带上设备支不支持：%+v", c)
+	}
+	old := CardsFor(askResult())[0]
+	if _, ok := old["upgrade_supported"]; ok {
+		t.Errorf("旧 CLI 没给 upgrade_supported，问卡不该自己加：%+v", old)
+	}
+	if _, ok := old["upgrade_reason"]; ok {
+		t.Errorf("旧 CLI 没给 upgrade_reason，问卡不该自己加：%+v", old)
+	}
+}

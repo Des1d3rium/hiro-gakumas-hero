@@ -510,7 +510,7 @@ def _main_with_opts(opts, inner: list[str]) -> int:
     rec: dict = {"mode": mode, "picked": {}, "wrote": False}
     homed = False  # 这次准备里已经先回过首页（升级、读编成位或写编成之前各要一次，回过就不再回）
     if opts.upgrade:
-        # N278 PR 5：玩家在开局检查里选了「升级」（开关 HIRO_SUPPORT_UPGRADE_ASK，PR 3）。读 / 写编成之前做，
+        # N278 PR 5：玩家在开局检查里选了「升级」（开关 HIRO_SUPPORT_UPGRADE_ASK，PR 3；PR 6 起缺省开）。读 / 写编成之前做，
         # 不挂在下面「有没写的编成」里：编成早就写好了也要升级
         from hiro.produce.support_upgrade import UpgradeStop
 

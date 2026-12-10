@@ -115,6 +115,8 @@ const SystemPrompt = `你是「初星助手」，《学园偶像大师》（学�
    - support_upgrade_ask（「发现了更好的支援卡，是否将支援卡升级？」）：方案里有支援卡还没升到能升到的等级，升不升级由玩家决定。
      绝不替玩家选，也不要自己加 --support-upgrade：告诉玩家界面上有一张卡（列着要升级的卡和大约要多少 Pt），请他在卡上点「升级」或「不升级」，然后停下等。
      只有玩家在对话里明说「升级」或「不升级」时，才再调 run_start（同样的参数），加 --support-upgrade yes（升级）或 --support-upgrade no（不升级，按现在的等级重排方案）。
+     这一问缺省开着（设置 HIRO_SUPPORT_UPGRADE_ASK=0 才不问）。error.data 里 upgrade_supported 是 false 时，这台设备还不能自动升级：
+     卡上「升级」点不了，把 upgrade_reason 那句告诉玩家（到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」），不要加 --support-upgrade yes。
    - plan_no_set：方案出好了，但不知道写进第几号编成位。问玩家用第几号（支援卡编成、回忆编成各一个），再用 plan_formation 带 --mode、--support-set、--memory-set 重出。
    - no_plan：没有支援卡 / 回忆库存，出不了方案。告诉玩家先扫描（scan-supports、scan-memories）。
    不要自己挑编成号去覆盖玩家的编成，也不要改别的偶像、别的模式的方案。
@@ -511,6 +513,9 @@ type ExtTool struct {
 	Run  func(ctx context.Context, args map[string]any) Result
 }
 
+// upgradeAskSummary 是开局检查问「要不要升级支援卡」（support_upgrade_ask）时的工具行：在等玩家在问卡上选，不算失败（N278 PR 6）。
+const upgradeAskSummary = "等你选是否升级支援卡"
+
 // toolSummary 把工具结果缩成一句给人看的话。
 func toolSummary(r *Result, content string, pending *Pending) string {
 	if pending != nil {
@@ -521,13 +526,13 @@ func toolSummary(r *Result, content string, pending *Pending) string {
 			Error *CliError `json:"error"`
 		}
 		if json.Unmarshal([]byte(content), &e) == nil && e.Error != nil {
-			return "失败：" + e.Error.Message
+			return errSummary(e.Error)
 		}
 		return ""
 	}
 	if !r.OK {
 		if r.Error != nil {
-			return "失败：" + r.Error.Message
+			return errSummary(r.Error)
 		}
 		return "失败"
 	}
@@ -538,6 +543,14 @@ func toolSummary(r *Result, content string, pending *Pending) string {
 		return fmt.Sprintf("%d 条", len(d.Items))
 	}
 	return "完成"
+}
+
+// errSummary 是出错结果的工具行：问要不要升级支援卡是在等玩家选、不是失败；别的写「失败：原话」。
+func errSummary(e *CliError) string {
+	if e.Code == shell.SupportUpgradeAsk {
+		return upgradeAskSummary
+	}
+	return "失败：" + e.Message
 }
 
 // runExt 跑外部插件的工具：参数原样交给插件，结果截断后交回模型。

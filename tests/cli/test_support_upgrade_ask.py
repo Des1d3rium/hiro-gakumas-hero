@@ -1,4 +1,4 @@
-"""N278 PR 3：开局检查里问玩家「发现了更好的支援卡，是否将支援卡升级？」（开关 HIRO_SUPPORT_UPGRADE_ASK，缺省关）。
+"""N278 PR 3：开局检查里问玩家「发现了更好的支援卡，是否将支援卡升级？」（开关 HIRO_SUPPORT_UPGRADE_ASK；PR 6 起缺省开，=0 关）。
 
 推荐率方案里有自有卡现在等级 < 不用重复卡能升到的等级（level_reach），开局又没带 --support-upgrade：不出开局确认卡，
 报 support_upgrade_ask，error.data 带要升级的卡、合计 Pt 和能直接重发的开局参数。玩家选了以后带 --support-upgrade 重发：
@@ -30,6 +30,7 @@ def _setup(monkeypatch):
     monkeypatch.delenv("HIRO_SUPPORT_SET", raising=False)
     monkeypatch.delenv("HIRO_MEMORY_SET", raising=False)
     monkeypatch.delenv("HIRO_SUPPORT_UPGRADE_ASK", raising=False)
+    monkeypatch.setenv("HIRO_DEVICE", "dmm")  # 自动升级实机验过的设备（produce.support_upgrade.UPGRADE_DEVICES）
     monkeypatch.setattr(support_upgrade, "_card", lambda cid: None)  # 稀有度按卡号认
     monkeypatch.setattr(support_upgrade, "cost", lambda cid, now, target: PT.get(cid))
 
@@ -113,8 +114,20 @@ def fake_build(monkeypatch, run_cli):
     return seen
 
 
-# ---------------------------------------------------------------- 开关关着：和以前一样
-def test_switch_off_by_default_starts_as_before(run_cli, hiro_home):
+# ---------------------------------------------------------------- 开关缺省开（PR 6，DMM 实机验收 12-10 通过后）
+@pytest.mark.parametrize("value", [None, "", "1", " true "])
+def test_switch_on_by_default(run_cli, hiro_home, monkeypatch, value):
+    if value is not None:
+        monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", value)
+    _plan(hiro_home)
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code != 3 and env["error"]["code"] == "support_upgrade_ask", env
+
+
+# ---------------------------------------------------------------- 开关关着（=0）：和以前一样
+@pytest.mark.parametrize("value", ["0", "false", "off", " OFF ", "no"])
+def test_switch_off_starts_as_before(run_cli, hiro_home, monkeypatch, value):
+    monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", value)
     path = _plan(hiro_home)
     before = path.read_bytes()
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
@@ -125,18 +138,80 @@ def test_switch_off_by_default_starts_as_before(run_cli, hiro_home):
 
 
 def test_switch_off_ignores_choice_byte_identical(run_cli, hiro_home, monkeypatch):
-    """开关关着时带了 --support-upgrade（开关在问完以后被关掉）：当没带，出的确认卡和不带时一模一样，方案文件不动。"""
+    """=0 关掉时带了 --support-upgrade（开关在问完以后被关掉）：当没带，出的确认卡和不带时一模一样，方案文件不动。
+    不支持自动升级的设备上 --support-upgrade yes 也当没带（开关关着不拦）。"""
+    monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "0")
     path = _plan(hiro_home, written=False)
     _c, plain = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
     before = path.read_bytes()
-    for choice in ("yes", "no"):
-        code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--support-upgrade", choice)
-        assert code == 3, env
-        assert _pending_view(env) == _pending_view(plain)
-        assert path.read_bytes() == before
-    monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "0")
+    for device in ("dmm", "maatools"):
+        monkeypatch.setenv("HIRO_DEVICE", device)
+        for choice in ("yes", "no"):
+            code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--support-upgrade", choice)
+            assert code == 3, env
+            assert _pending_view(env) == _pending_view(plain)
+            assert path.read_bytes() == before
+
+
+# ---------------------------------------------------------------- 还不能自动升级的设备（不在 UPGRADE_DEVICES）
+# 手动升级、重扫支援卡不会改已有方案里的 level_now：不在「编成方案」页重新生成，下次开局照样问（PR 6 review 问题 1）
+UNSUPPORTED = (
+    "这台设备还不能自动升级支援卡，请到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」"
+)
+
+
+@pytest.mark.parametrize("device", ["dmm", "auto_win32"])
+def test_ask_marks_device_supported(run_cli, hiro_home, monkeypatch, device):
+    """桌面版在 Windows 上不设 HIRO_DEVICE（auto 解析成 dmm）是用得最多的路径，也要算能升级（PR 6 review 问题 2）。"""
+    import sys
+
+    if device == "auto_win32":
+        monkeypatch.delenv("HIRO_DEVICE", raising=False)
+        monkeypatch.setattr(sys, "platform", "win32")
+    _plan(hiro_home)
     _c, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
-    assert _pending_view(env) == _pending_view(plain)
+    data = env["error"]["data"]
+    assert data["upgrade_supported"] is True and "upgrade_reason" not in data
+
+
+@pytest.mark.parametrize("device", ["maatools", "mumu", "auto_darwin"])
+def test_unsupported_device_still_asks_with_reason(run_cli, hiro_home, monkeypatch, device):
+    import sys
+
+    if device == "auto_darwin":
+        monkeypatch.delenv("HIRO_DEVICE", raising=False)
+        monkeypatch.setattr(sys, "platform", "darwin")
+    else:
+        monkeypatch.setenv("HIRO_DEVICE", device)
+    _plan(hiro_home)
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code != 3 and env["error"]["code"] == "support_upgrade_ask", env
+    data = env["error"]["data"]
+    assert data["upgrade_supported"] is False and data["upgrade_reason"] == UNSUPPORTED
+    assert "「编成方案」页重新生成方案" in env["error"]["hint"], env["error"]["hint"]
+    assert [i["support_card_id"] for i in data["items"]] == ["s_card-3-0001", "s_card-2-0002"]
+
+
+def test_unsupported_device_rejects_yes_up_front(run_cli, hiro_home, monkeypatch):
+    from hiro.cli import pending
+
+    monkeypatch.setenv("HIRO_DEVICE", "maatools")
+    path = _plan(hiro_home)
+    before = path.read_bytes()
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--support-upgrade", "yes")
+    assert code == 2 and env["ok"] is False, env
+    err = env["error"]
+    assert err["code"] == "support_upgrade_unsupported" and err["message"] == UNSUPPORTED, err
+    assert "「编成方案」页重新生成方案" in err["hint"], err
+    assert pending.listing() == [] and path.read_bytes() == before
+
+
+def test_unsupported_device_no_still_replans(run_cli, hiro_home, monkeypatch, fake_build):
+    monkeypatch.setenv("HIRO_DEVICE", "maatools")
+    _plan(hiro_home)
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--support-upgrade", "no")
+    assert code == 3, env
+    assert fake_build[-1]["support_levels"] == "now"
 
 
 # ---------------------------------------------------------------- 开关开着：问
@@ -463,8 +538,7 @@ OLD = "把 甲 Lv1→60 升级（约 999 Pt）"
 def test_stale_upgrade_dropped_when_not_asking(run_cli, hiro_home, monkeypatch, switch):
     """重试 / 再打一把带回上次的 --prepare-upgrade 和升级那句：这次不问（开关关 / 方案已按现在的等级排）就都不带，
     编成已写好时也不因为它强制开局前准备。"""
-    if switch == "levels_now":
-        monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "1")
+    monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "1" if switch == "levels_now" else "0")
     _plan(hiro_home, levels="now" if switch == "levels_now" else None)
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--prepare", "--prepare-note", OLD,
                         "--prepare-what", "support,memory", "--prepare-upgrade", "s_card-3-0001:60")  # fmt: skip
@@ -483,8 +557,9 @@ def test_stale_upgrade_sentence_replaced_on_yes(run_cli, hiro_home, on):
     assert env["data"]["pending"]["args"]["prepare_note"] == "把 甲 Lv1→60、乙 Lv20→40 升级（约 223,220 Pt）"
 
 
-def test_stale_no_upgrade_note_dropped(run_cli, hiro_home):
-    """开关关着、带回上次「没有升级支援卡」那句，其余准备照旧（这句不在了）。"""
+def test_stale_no_upgrade_note_dropped(run_cli, hiro_home, monkeypatch):
+    """开关关着（=0）、带回上次「没有升级支援卡」那句，其余准备照旧（这句不在了）。"""
+    monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "0")
     _plan(hiro_home)
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, "--prepare",
                         "--prepare-note", f"{NO_NOTE}；写入支援卡编成 18 号，写后自动核对")  # fmt: skip

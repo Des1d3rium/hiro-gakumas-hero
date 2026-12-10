@@ -236,6 +236,39 @@ def test_two_cards_upgraded_then_list_left_by_cancel():
     g.check_left_list()
 
 
+class SnapGame(Game):
+    """存帧的设备（calib 记下 tag 和帧名）。"""
+
+    def __init__(self, cards):
+        super().__init__(cards)
+        self.snaps = []
+
+    def device(self):
+        dev = super().device()
+        dev.calib = lambda img, tag: self.snaps.append((tag, self.name_of(img)))
+        return dev
+
+
+def test_success_snaps_detail_page_without_extra_taps():
+    """N278 PR 6：回读核对通过后存一帧详情页（以后翻看 Lv20 / Lv40 有没有事件解放提示框）；只存帧，点击和不存帧时一模一样。"""
+
+    def cards():
+        return {A: Card(), B: Card(after_confirm=("after-confirm-anim-dmm.jpg", "detail-capped-dmm.jpg"))}
+
+    items = [item(A, 1, 2, 80), item(B, 1, 40, 75_900)]
+    plain = Game(cards())
+    plain.run(items)
+    g = SnapGame(cards())
+    g.run(items)
+    assert [(t, n) for t, n in g.snaps if t.startswith("upgrade-ok-")] == [
+        (f"upgrade-ok-{A}", "detail-lv2of40-dmm.jpg"),
+        (f"upgrade-ok-{B}", "detail-capped-dmm.jpg"),
+    ]
+    assert g.taps == plain.taps and g.longpress == plain.longpress and g.presses == plain.presses
+    assert g.confirms == plain.confirms == [A, B]
+    g.check_left_list()
+
+
 def test_target_below_cap_uses_single_steps():
     """目标不是当前上限（Lv1 → 3）：按「>」补够，不按「>>」。"""
     g = Game({A: Card(after_confirm=("after-confirm-anim-dmm.jpg", "detail-lv2of40-dmm.jpg"))})

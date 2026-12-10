@@ -54,8 +54,15 @@ func AskCard(e *hiroapi.CliError) (plugin.Card, bool) {
 	if len(args) == 0 {
 		return nil, false
 	}
-	return plugin.Card{"type": "support_upgrade", "status": "waiting", "message": e.Message,
-		"items": d["items"], "pt_total": d["pt_total"], "pt_have": d["pt_have"], "args": args}, true
+	card := plugin.Card{"type": "support_upgrade", "status": "waiting", "message": e.Message,
+		"items": d["items"], "pt_total": d["pt_total"], "pt_have": d["pt_have"], "args": args}
+	// 这台设备还不能自动升级（N278 PR 6）：CLI 照样问，带 upgrade_supported=false 和原因；旧 CLI 没这两个键 = 能升级
+	for _, k := range []string{"upgrade_supported", "upgrade_reason"} {
+		if v, ok := d[k]; ok {
+			card[k] = v
+		}
+	}
+	return card, true
 }
 
 // ConfirmCard 是一张等确认的卡。

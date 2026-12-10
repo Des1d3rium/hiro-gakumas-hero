@@ -59,3 +59,33 @@ func TestCLIAgentActionSupportUpgradeAskBecomesCard(t *testing.T) {
 		t.Fatalf("cards %v", r.Cards)
 	}
 }
+
+// N278 PR 6：问卡那一步的工具行不写成「失败：发现了更好的支援卡…」（12-10 DMM 验收截图 01），写「等你选是否升级支援卡」。
+func TestAgentRunStartSupportUpgradeAskToolLineIsNotFailure(t *testing.T) {
+	srv, _ := fakeLLM(t,
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"run_start","arguments":"{\"kind\":\"daily\"}"}}]}`)
+	a := newTestAgent(askHiro(t), srv.URL)
+	var tools []string
+	a.OnTool = func(name, summary string) { tools = append(tools, name+"|"+summary) }
+	if _, err := a.Ask(context.Background(), nil, "开一局"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || tools[0] != "run_start|"+upgradeAskSummary {
+		t.Errorf("工具行 %q", tools)
+	}
+}
+
+func TestToolSummarySupportUpgradeAsk(t *testing.T) {
+	ask := &CliError{Code: "support_upgrade_ask", Message: "发现了更好的支援卡，是否将支援卡升级？"}
+	if got := toolSummary(&Result{OK: false, Error: ask}, "", nil); got != "等你选是否升级支援卡" {
+		t.Errorf("完整结果：%q", got)
+	}
+	content := `{"ok":false,"error":{"code":"support_upgrade_ask","message":"发现了更好的支援卡，是否将支援卡升级？"}}`
+	if got := toolSummary(nil, content, nil); got != "等你选是否升级支援卡" {
+		t.Errorf("只有交给模型的内容：%q", got)
+	}
+	other := &CliError{Code: "busy", Message: "已经有任务在跑"}
+	if got := toolSummary(&Result{OK: false, Error: other}, "", nil); got != "失败：已经有任务在跑" {
+		t.Errorf("别的错误照旧写失败：%q", got)
+	}
+}

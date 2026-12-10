@@ -399,6 +399,8 @@ class _Flow:
                 "Pt 可能已经花了，请到游戏里看一下，再重扫支援卡"
             )
         logger.info("升级支援卡：%s已升到 Lv%d，回读核对通过", item.label, item.target)
+        # 存一帧回读通过的详情页留底（N278 PR 6）：以后翻看升到 Lv20 / Lv40 时有没有事件解放提示框。只存帧，不点
+        self.dev.snap(self.last[0], f"upgrade-ok-{item.card_id}")
         res = {"support_card_id": item.card_id, "from": a, "to": item.target, "pt": cost}
         self.verified = res  # 先记下：点「≪」回列表时停下，这张也已经升好（CodeRabbit #549）
         self.back_to_list()

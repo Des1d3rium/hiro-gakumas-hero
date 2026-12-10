@@ -371,11 +371,25 @@ def _check_formation_plan(a: dict) -> None:
 
 UPGRADE_ASK = "发现了更好的支援卡，是否将支援卡升级？"  # 用户原话（N278）
 NO_UPGRADE_NOTE = "没有升级支援卡：按现在的等级重排了方案"
+# 重扫支援卡不改已有方案里的 level_now（upgrade_items 只看方案）：手动升级后要重新生成方案，不然下次开局照样问（PR 6 review）
+UPGRADE_UNSUPPORTED = (
+    "这台设备还不能自动升级支援卡，请到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」"
+)
 
 
 def _upgrade_ask_on() -> bool:
-    """N278 开局问「要不要先升级支援卡」：HIRO_SUPPORT_UPGRADE_ASK=1 才问。缺省关，等任务里真正升级（PR 5）实机验过再改缺省开。"""
-    return os.environ.get("HIRO_SUPPORT_UPGRADE_ASK", "").strip() == "1"
+    """N278 开局问「要不要先升级支援卡」。PR 6（用户 12-10 定，DMM 实机验收通过后）起缺省开；
+    HIRO_SUPPORT_UPGRADE_ASK=0（false / off / no）关掉，开局和以前一模一样。"""
+    return os.environ.get("HIRO_SUPPORT_UPGRADE_ASK", "").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _upgrade_supported() -> bool:
+    """这台设备能不能在开局前自动升级支援卡：和 prepare_start 一样按 hiro.devices.device_name 判
+    （HIRO_DEVICE 没设 = auto，Windows 上是 DMM），只认实机验过的 produce.support_upgrade.UPGRADE_DEVICES。"""
+    from hiro.devices import device_name
+    from hiro.produce.support_upgrade import UPGRADE_DEVICES
+
+    return device_name(env=os.environ) in UPGRADE_DEVICES
 
 
 def _normalize_upgrade_choice(a: dict) -> None:
@@ -454,13 +468,30 @@ def _ask_support_upgrade(a: dict, home: Path, plan: dict, kind: str, idol: str, 
         return plan, {}
     total = support_upgrade.total_pt(items)
     choice = a.get("support_upgrade")
+    supported = _upgrade_supported()
     if not choice:
-        raise CliError(
-            "support_upgrade_ask",
-            UPGRADE_ASK,
+        data = {"items": items, "pt_total": total, "pt_have": None, "args": _reissue_args(a),
+                "upgrade_supported": supported}  # fmt: skip
+        hint = (
             "由玩家决定，不要替玩家选：升级就带 --support-upgrade yes 重新开局（开局前先把这些卡升到能升到的等级），"
-            "不升级就带 --support-upgrade no（按现在的等级重排编成方案）",
-            data={"items": items, "pt_total": total, "pt_have": None, "args": _reissue_args(a)},
+            "不升级就带 --support-upgrade no（按现在的等级重排编成方案）"
+        )
+        if not supported:
+            # 照样问（用户要被问到），但标明这台设备选不了「升级」：界面藏掉「升级」、写上这句（N278 PR 6）
+            data["upgrade_reason"] = UPGRADE_UNSUPPORTED
+            hint = (
+                f"{UPGRADE_UNSUPPORTED}。由玩家决定，不要替玩家选：不升级就带 --support-upgrade no"
+                "（按现在的等级重排编成方案）；要升级请玩家先在游戏里手动升级、重扫支援卡，并在「编成方案」页重新生成方案，再重新开局"
+            )
+        raise CliError("support_upgrade_ask", UPGRADE_ASK, hint, data=data)
+    if choice == "yes" and not supported:
+        # 这台设备开局前准备里升不了（prepare_start 会停在 UPGRADE_FAIL_EXIT）：开局检查就拦下，不出确认卡（N278 PR 6）
+        raise CliError(
+            "support_upgrade_unsupported",
+            UPGRADE_UNSUPPORTED,
+            "去掉 --support-upgrade yes：玩家在游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案再开局，"
+            "或带 --support-upgrade no 按现在的等级开局",
+            exit_code=2,
         )
     if choice == "no":
         from hiro.cli.cmd_plan import make_plan
@@ -1093,7 +1124,8 @@ def _first_reason(out: str) -> str:
         Arg(
             "--support-upgrade",
             "开局检查报 support_upgrade_ask（发现了更好的支援卡，问要不要升级）后，玩家的选择：yes 开局前先升级这些卡，"
-            "no 不升级、按现在的等级重排编成方案。只有玩家亲口说了「升级 / 不升级」才填，不要替玩家选；不能和 --support-set 一起用",
+            "no 不升级、按现在的等级重排编成方案。只有玩家亲口说了「升级 / 不升级」才填，不要替玩家选；不能和 --support-set 一起用；"
+            "问卡 data.upgrade_supported 是 false（这台设备还不能自动升级）时不能填 yes",
             choices=("yes", "no"),
         ),
         Arg(
