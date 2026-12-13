@@ -277,8 +277,9 @@ def test_cap_cleanup_keeps_review_page(home, monkeypatch):
 
 
 def test_resume_lock_expires_and_skips_tower(home):
-    """「能接着打」只锁续打真会接上的：停下两天以内的 hif / hajime / nia；更早的、偶像之路的都能整局删。"""
-    old = time.time() - 3 * 86400
+    """「能接着打」只锁续打真会接上的：停下不超过续打能接的最长时间（同一偶像 14 天，N323）的 hif / hajime / nia；
+    更早的、偶像之路的都能整局删。"""
+    old = time.time() - 15 * 86400
     _job(home, "20261120-090000-aaaa", state="failed", ended=old, started=old)
     _job(home, "20261127-090000-bbbb", kind="tower", state="failed", ended=time.time())
     rows = {r["id"]: r for r in storage.usage(home)["jobs"]}
@@ -367,3 +368,11 @@ def test_prune_cap_also_clears_press_frames(home, monkeypatch):
 def test_usage_reports_free_space(home):
     """存储空间「数据目录」一节写所在盘还剩多少（设计 2026-12-07 2.2）。"""
     assert storage.usage(home)["free"] > 0
+
+
+def test_unfinished_record_kept_while_same_idol_resume_can_chain(home):
+    """N323：同一张偶像卡的续打两天以上也接上一段，存储页对应地多保护这些没打完的局的记录。"""
+    _job(home, "20261120-100000-fail", state="failed", ended=time.time() - 5 * storage.DAY)
+    r = storage.delete(home, ["20261120-100000-fail"], "all")
+    assert r["kept_record"] == ["20261120-100000-fail"]
+    assert (home / "work/traces/20261120-100000-fail/steps.jsonl").exists()

@@ -51,6 +51,9 @@ type Settings struct {
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`
 	// OpenIn：打开时进哪种界面："chat" = 问 AI，其余 = 页面（首页，缺省；11-26 用户定）
 	OpenIn string `json:"open_in,omitempty"`
+	// LibraryGrid：资料库的偶像卡 / 支援卡 / 回忆和开局、编成方案页的偶像卡选择器按网格显示（带搜索、筛选、翻页；缺省列表）。
+	// 对话右侧窄面板里的资料库仍是列表（common.GridView 读它）
+	LibraryGrid bool `json:"library_grid,omitempty"`
 	// 培育（11-27 设置页「培育」一节；hiro.cli.play_prefs 在任务启动时变成环境变量）：
 	// Live：play（缺省）/ play_pick / watch / pick / auto；UnreadStory：skip / stop；RetryMax："0"–"3"（空 = 3）。
 	// 每场考试快速 / 搜索在开局页按场次选（start-prefs.json），不在这里
@@ -1468,6 +1471,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 	case 0:
 		ui.Text(c, "界面").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.openInSection(c)
+		s.cardViewSection(c)
 		ui.Text(c, "操作权限").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.permNote(c)
 		ui.Text(c, "培育").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
@@ -1556,6 +1560,25 @@ func (s *S) openInSection(c *ui.Context) {
 	}
 	if want != st.OpenIn {
 		st.OpenIn = want
+		_ = s.d.Save(st, "")
+	}
+}
+
+// cardViewSection 是「卡片显示」：列表（缺省）/ 网格。
+func (s *S) cardViewSection(c *ui.Context) {
+	st := s.d.Settings()
+	i := 0
+	if st.LibraryGrid {
+		i = 1
+	}
+	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "卡片显示").FontSize(kit.FSmall).TextColor(kit.Ink2)
+		c.Key("card-view")
+		ui.Segmented(c, &i, "列表", "网格")
+	})
+	kit.Note(c, "用于资料库的偶像卡、支援卡、回忆，以及开局、编成方案页选偶像卡；网格可搜索、筛选、翻页。对话右侧面板里的资料库仍按列表显示。")
+	if want := i == 1; want != st.LibraryGrid {
+		st.LibraryGrid = want
 		_ = s.d.Save(st, "")
 	}
 }

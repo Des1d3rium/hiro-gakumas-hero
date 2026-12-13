@@ -51,3 +51,24 @@ def test_resume_titles_name_the_idol(tmp_path, monkeypatch):
     assert jobs._hif_summary({"command": "resume"}) == "继续 H.I.F 培育"
     hajime = jobs.KINDS["hajime"].summary({"command": "resume", "idol": CHINA})
     assert hajime.startswith("继续 ") and name in hajime
+
+
+def _age(tmp_path, base, days):
+    p = jobs.jobs_dir(tmp_path) / base / "job.json"
+    j = json.loads(p.read_text(encoding="utf-8"))
+    j["ended_at"] = time.time() - days * 86400
+    p.write_text(json.dumps(j), encoding="utf-8")
+
+
+def test_resume_chain_same_idol_after_two_days(tmp_path):
+    """N323（12-13 Windows 第 87 张）：12-10 21:44 停在初 LEGEND 课程中途，用户借走 Windows 约 70 小时，12-13 续打时偶像对得上，
+    但超过两天没接上一段 trace：牌组账本是空的、最大体力没读到，续打那节课 GNRPA 拼不出编成退回 uinet。
+    调用方明确给了同一张偶像卡时放宽到 RESUME_CHAIN_SAME_IDOL_MAX_AGE_S；偶像不明 / 不同照旧两天不接。"""
+    base, traces = _prev_job(tmp_path, HIRO)
+    _age(tmp_path, base, 3)
+    same = jobs.resume_chain(jobs.jobs_dir(tmp_path), traces, "hif", {"command": "resume", "idol": HIRO})
+    assert same == {"trace": f"{base}-r1"}
+    assert jobs.resume_chain(jobs.jobs_dir(tmp_path), traces, "hif", {"command": "resume"}) == {}  # 偶像不明：两天
+    assert jobs.resume_chain(jobs.jobs_dir(tmp_path), traces, "hif", {"command": "resume", "idol": CHINA}) == {}
+    _age(tmp_path, base, jobs.RESUME_CHAIN_SAME_IDOL_MAX_AGE_S / 86400 + 1)
+    assert jobs.resume_chain(jobs.jobs_dir(tmp_path), traces, "hif", {"command": "resume", "idol": HIRO}) == {}

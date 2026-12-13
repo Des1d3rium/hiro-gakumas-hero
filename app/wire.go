@@ -14,6 +14,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/hiroapi"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/cockpit"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/common"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/library"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plan"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/settings"
@@ -50,6 +51,7 @@ func buildApp(d appDeps) *shell.App {
 	// 插件的 requires.hiro 按这个版本比（开发构建为空，一律算满足）；官方插件清单查 main 上的最新版
 	mgr := &extplugin.Manager{Home: d.Home, Reg: reg, AppVersion: mygo.App.Version(), OfficialURL: extplugin.OfficialURL}
 	cache := &settingsCache{a: d.Assistant}
+	common.GridView = func() bool { return cache.Get().LibraryGrid } // 设置「卡片显示：网格」（资料库、偶像卡选择器每帧问）
 	var app *shell.App
 	sd := settingsDeps(d, cache)
 	station := setupStation(d, mgr, cache, &sd)
