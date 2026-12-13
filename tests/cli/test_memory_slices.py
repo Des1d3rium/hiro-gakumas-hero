@@ -205,8 +205,9 @@ def test_offset_contexts_compared_by_formation_and_cards(st):
         "sense:hif", [_e("a", vi=90)], mode="incremental", complete=True, context={**a, "cards": ["x", "y", "w"]}
     )
     assert r["added"] == 0
-    r = st.save_slice("sense:hif", [_e("b", vi=79)], mode="incremental", complete=True, context=dict(a))
-    assert r["added"] == 1  # 同一个上下文照常合并
+    # 同一个上下文照常合并：新的 b 在第一份已知的 a 前面（增量补扫一份已知都没认出时不追加，N315）
+    r = st.save_slice("sense:hif", [_e("b", vi=79), _e("a", vi=79)], mode="incremental", complete=True, context=dict(a))
+    assert r["added"] == 1
 
 
 def test_newer_whole_snapshot_beats_older_slices(st, monkeypatch):
