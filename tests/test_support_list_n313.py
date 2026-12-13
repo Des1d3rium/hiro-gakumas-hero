@@ -12,6 +12,11 @@ import pytest
 FIX = Path(__file__).with_name("fixtures") / "support"
 
 
+def test_strong_lit_beats_all_dark_and_misaligned():
+    """两种位数都分得清又不一致：亮标记全 ≥ BREAK_LIT_STRONG 的读法优先；都不够亮时取误差小的。"""
+    assert ss._mark_error([0.86, 0.86, 0.0, 0.0]) < ss._mark_error([0.43, 0.56, 0.58, 0.01])
+
+
 def test_clean_count():
     assert ss._clean_count([0.9, 0.88, 0.86, 0.85]) == 4
     assert ss._clean_count([0.9, 0.88, 0.86, 0.05]) == 3
@@ -42,6 +47,11 @@ def _tile(name: str, idx: int) -> dict:
         ("list-mac-n313-3-0004.jpg", 1, "s_card-3-0004", 2),  # Lv50 两位数，原来读不出
         ("list-mumu-n313-2-0056.jpg", 8, "s_card-2-0056", 0),  # MuMu，原来读不出
         ("list-mumu-n313-four.jpg", 2, None, 4),  # MuMu，原来 3
+        # v2（12-13 MuMu 2-0003 偶发 3）：一位数没认出时两位数位置「干净地」少 1（前三格采到边缘 0.53–0.68）
+        ("list-mumu-n313v2-3-0067.jpg", 6, "s_card-3-0067", 4),  # 原来 3
+        ("list-mumu-n313v2-3-0067.jpg", 5, "s_card-3-0061", 3),  # 原来 2
+        ("list-mac-n313-3-0004.jpg", 2, "s_card-3-0017", 2),  # Lv50 读成「5」，原来 3
+        ("list-mumu-n313v2-one-lit.jpg", 0, None, 1),  # 只亮 1 个：全暗的读法误差更小，不能压过对准的亮标记
     ],
 )
 def test_real_frames(name, idx, card, breaks):
