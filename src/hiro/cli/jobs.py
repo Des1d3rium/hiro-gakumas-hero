@@ -805,6 +805,9 @@ for _k in ("hif", "hajime", "nia", "tower", "scan-idols", "scan-supports", "scan
 
 RESUME_CHAIN = ("hif", "hajime", "nia")  # 续打时接上同一局上一段 trace 的任务种类
 RESUME_CHAIN_MAX_AGE_S = 2 * 86400  # 上一段停下超过两天就不接（中间多半在别处打完 / 放弃了）
+# 调用方明确给了偶像卡、和上一段是同一张时放宽到这么久（N323，12-13 Windows：用户借走设备约 70 小时后续打，超过两天没接上，
+# 牌组账本空、最大体力没读到，续打那节课 GNRPA 拼不出编成）。游戏里没打完的培育一直留着，偶像对得上多半就是那一局
+RESUME_CHAIN_SAME_IDOL_MAX_AGE_S = 14 * 86400
 
 
 def _account_info(home: Path) -> tuple[str | None, float | None]:
@@ -859,8 +862,6 @@ def resume_chain(
             return {}
     if prev is None or prev.get("state") in ("done", "running"):
         return {}  # 上一局打完了：这次续的是别处开的新局
-    if time.time() - float(prev.get("ended_at") or prev.get("started_at") or 0) > RESUME_CHAIN_MAX_AGE_S:
-        return {}
     pp = prev.get("params") or {}
     want, had = (str(x or "").replace("i_card-skin-", "i_card-") for x in (params.get("idol"), pp.get("idol")))
     if want and had and want != had:
@@ -869,6 +870,10 @@ def resume_chain(
         logger.info(
             "续打：上一个任务 %s 打的是 %s，这次是 %s：不是同一局，不接", prev.get("id"), pp["idol"], params["idol"]
         )
+        return {}
+    age = time.time() - float(prev.get("ended_at") or prev.get("started_at") or 0)
+    if age > (RESUME_CHAIN_SAME_IDOL_MAX_AGE_S if want and want == had else RESUME_CHAIN_MAX_AGE_S):
+        logger.info("续打：上一个任务 %s 停下已 %.1f 天，不接", prev.get("id"), age / 86400)
         return {}
     base = re.sub(r"-r\d+$", "", pp.get("trace") or prev.get("id") or "")
     if not base:
