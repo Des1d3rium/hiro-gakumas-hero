@@ -1,4 +1,4 @@
-"""N304（12-09 Windows 账号 1，第 66 张重跑 job 0079）：【白線】葛城リーリヤ 换了 '25ひな祭り 衣装，一览里的缩略图是衣装的画，
+"""N304（12-09 Windows，第 66 张重跑 job 0079）：【白線】葛城リーリヤ 换了 '25ひな祭り 衣装，一览里的缩略图是衣装的画，
 和图库两张（特训前后）都不像，按图从头翻到底认不出，每次都掉进按名字挨个点开（tap_and_read），选一次约 6 分钟。
 
 修法：按名字认出目标时，把那一格（按卡之间的空白对齐）的描述子记进 HIRO_HOME/learned-idol-thumbs.json（按账号分开），
@@ -259,7 +259,7 @@ def _page(name):
 def test_real_frame_n304_skin_learned_from_names(tmp_path, monkeypatch):
     """n304 实机帧（偶像一览筛到リーリヤ，目标在第 2 行第 2 列、带选中的橙框）：图库认不出目标；按名字认出一次之后，
     同一屏、上下挪了几像素的屏（下一次打开一览的滚动位置不同）都按图确定命中，别的格不误认。"""
-    img = _page("idol-overview-skin-kllj-3-000-acct1-20261209.jpg")
+    img = _page("idol-overview-skin-kllj-3-000-20261209.jpg")
     col = idol_select.COLS[1]
     assert idol_select.find_on_page(img, TARGET) is None  # 图库两张（特训前后）都不像衣装的画
     monkeypatch.setattr(idol_thumbs, "_account", lambda home: "ACCT1")

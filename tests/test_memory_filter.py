@@ -733,7 +733,7 @@ def test_tab_skips_when_already_active_and_retries_once_on_drop():
 
 
 class PickerGoneAfterReset(FakePicker):
-    """点「フィルタをリセット」之后选择页关了，画面回到编成页（12-04 Mac 账号 3：之后还在编成页上滑着找「プラン」）。"""
+    """点「フィルタをリセット」之后选择页关了，画面回到编成页（12-04 Mac：之后还在编成页上滑着找「プラン」）。"""
 
     def __init__(self):
         super().__init__()
@@ -791,7 +791,7 @@ def test_formation_tabs_alone_on_picker_page_are_not_gone():
 
 @pytest.mark.fixtures
 def test_real_frame_formation_page_after_picker_closed():
-    """12-04 Mac 账号 3 那次报「滑了 10 次没找到『プラン』」时存下的帧：其实是编成页（メモリー編成 1/20）。"""
+    """12-04 Mac 那次报「滑了 10 次没找到『プラン』」时存下的帧：其实是编成页（メモリー編成 1/20）。"""
     from pathlib import Path
 
     from hiro.vision.ocr import ocr_boxes

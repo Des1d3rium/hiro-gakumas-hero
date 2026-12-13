@@ -3,7 +3,7 @@
 档案形如 {"modes": {"hif": {"state": "locked", "hint": "…で解放"}}, "features": {...}, "checked_at": "…"}，
 state 是 open / locked / unknown；hint 是游戏里的解锁条件原文。键用点号路径，如 "modes.hif"、"features.difficulty.hajime.master"。
 locked 的节点另带 checked_at（记下的时刻，epoch 秒）：难度锁靠它判过期（prepare_start.difficulty_locked）；没有的旧记录当已过期。
-开放情况看游戏画面（切替框横幅上的锁和「…で解放」），不按 PLv 猜：12-03 账号 3 PLv 38，H.I.F 要親愛度 Lv27 照样锁着。
+开放情况看游戏画面（切替框横幅上的锁和「…で解放」），不按 PLv 猜：12-03 实机，PLv 不低时 H.I.F 要親愛度 Lv27 照样锁着。
 """
 
 from __future__ import annotations

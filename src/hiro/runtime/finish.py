@@ -62,7 +62,7 @@ def leave_title(rt) -> None:
 def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
     """进行中的培育续跑：首页 / 「プロデュース再開」框 → 点「再開する」→ 进培育。返回 resumed（点了再開）/ already（本来就在培育里）。
     活动登录奖励挡在前面时点底部空白翻掉。
-    认不出的画面（unknown）不当成「已在培育内」（Mac 账号 2 11-17：主页连弹 5 个「親愛度STEP3解放」+「使用期限確認」，判成 unknown
+    认不出的画面（unknown）不当成「已在培育内」（Mac 11-17：主页连弹 5 个「親愛度STEP3解放」+「使用期限確認」，判成 unknown
     → 直接开主循环，182 秒停机）：先交中断层处理，一直认不出 UNKNOWN_HOME_S 秒就点回首页的按钮；认出培育页 / 剧情才算 already，
     到超时还认不出就停机（ResumeBlocked），不盲进主循环。"""
     from hiro.loop import comm_error
@@ -88,7 +88,7 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
         if not home:
             texts = [t.text for t in f.texts]
             if any(h in t for t in texts for h in comm_error.TITLE_HINTS):  # noqa: SIM102
-                # 通信エラー（E209 资源下载失败等）：只点リトライ。11-19 账号 2：续跑入口没认这个框，判 unknown 9 秒后把
+                # 通信エラー（E209 资源下载失败等）：只点リトライ。11-19：续跑入口没认这个框，判 unknown 9 秒后把
                 # 「X タイトルへ」上的 X 当成关闭图标点了，游戏回标题（违反「通信错误不点タイトルへ」）
                 if comm_error.handle(f.boxes, rt.device.tap, sleep=rt.sleep) is not None:
                     state["unknown_since"] = None
@@ -129,7 +129,7 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 return "already"
             flat = _texts(f)  # 去掉空格再比：OCR 常把标题读成「審査 基準」（CodeRabbit #402）
             if any(BRIEFING_HEAD in t for t in flat) and any(BRIEFING_PASS in t for t in flat):
-                # N231（12-06 Mac 账号 3 手毬 初 PRO 中間前）：考前说明页底部「タップして次へ」被偶像的手挡住、读不到，
+                # N231（12-06 Mac 手毬 初 PRO 中間前）：考前说明页底部「タップして次へ」被偶像的手挡住、读不到，
                 # 采样器的考前说明页认不出（它要这行字防倍率跳动的演出），40 秒「续跑进培育」超时。「審査基準」+「合格条件」
                 # 只出现在培育内的考前说明页：算已在培育内，交给主循环（主循环里这页判 unknown，照常点空白翻过去）
                 logger.info("已在培育内（考前说明页，「タップして次へ」读不到），直接开始主循环")
@@ -192,7 +192,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
 
     def first(f, words, *, exact=True, min_y=0):
         for b in f.texts:
-            # 按钮左边的箭头图标常被 OCR 读进来（11-25 账号 3 初结算总览页「→完了する」，精确比对不上，一直点空白 180 秒停机）
+            # 按钮左边的箭头图标常被 OCR 读进来（11-25 初结算总览页「→完了する」，精确比对不上，一直点空白 180 秒停机）
             s = _BUTTON_ARROWS.sub("", b.text.replace(" ", "").strip())
             if (s in words if exact else any(w in s for w in words)) and b.rect.center.y > min_y:
                 return b
@@ -266,7 +266,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             report_progress("结算收尾回首页")
             last_progress = ""
         if go_home:
-            # 编成页 / 偶像一览 / 设置这类菜单页：左下工具栏的 ⌂ 是 Common.ButtonToolbarHome（Mac 账号 2 的メモリー編成页 0.87，
+            # 编成页 / 偶像一览 / 设置这类菜单页：左下工具栏的 ⌂ 是 Common.ButtonToolbarHome（Mac 的メモリー編成页 0.87，
             # Common.ButtonHome 只有 0.36）。原来只认 ButtonHome，认不到就一直点 (12,12)，180 秒超时停机（协调 11-14）
             if (m := nav.home_button(f)) is not None:
                 nav.tap_match(rt, m)

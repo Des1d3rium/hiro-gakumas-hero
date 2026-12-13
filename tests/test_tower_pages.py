@@ -124,9 +124,9 @@ def test_list_card_found_when_stage_sparkles():
 
 
 def test_empty_formation_page_flagged():
-    """N228（12-05 Mac 账号 3 第一次进这条路线）：编成为空（Main / Sub 只有「+」、回合数是「?」）认成 TOWER_FORMATION + empty，
+    """N228（12-05 Mac 第一次进这条路线）：编成为空（Main / Sub 只有「+」、回合数是「?」）认成 TOWER_FORMATION + empty，
     处理器据此停下说明；「STAGE」「1」分成两个框时层号也要读出来。"""
-    name, f = _hit("formation_empty_acct3_20261205.jpg")
+    name, f = _hit("formation_empty_20261205.jpg")
     assert name == "TOWER_FORMATION" and f["empty"] is True and f["layer"] == 1 and f["challenge"]
 
 
@@ -138,7 +138,7 @@ def test_empty_formation_not_dialog_when_bar_reads_as_title(monkeypatch):
     monkeypatch.setattr(
         pages, "read_dialog", lambda img: {"kind": "other", "title": "審査基準", "body": "", "danger": False, "y": 314}
     )
-    name, f = _hit("formation_empty_acct3_20261205.jpg")
+    name, f = _hit("formation_empty_20261205.jpg")
     assert name == "TOWER_FORMATION" and f["empty"] is True
 
 
@@ -150,7 +150,7 @@ def test_other_dialog_titles_still_dialog(monkeypatch):
     monkeypatch.setattr(
         pages, "read_dialog", lambda img: {"kind": "other", "title": "確認", "body": "", "danger": False, "y": 600}
     )
-    assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
+    assert _hit("formation_empty_20261205.jpg")[0] == "DIALOG"
 
 
 def test_dialog_fallback_only_for_empty_formation(monkeypatch):
@@ -164,11 +164,11 @@ def test_dialog_fallback_only_for_empty_formation(monkeypatch):
         pages, "read_dialog", lambda img: {"kind": "other", "title": "審査基準", "body": "", "danger": False, "y": 314}
     )
     monkeypatch.setattr(tower, "tower_page", lambda img, boxes: ("TOWER_RESULT", {"cleared": True}))
-    assert _hit("formation_empty_acct3_20261205.jpg")[0] == "DIALOG"
+    assert _hit("formation_empty_20261205.jpg")[0] == "DIALOG"
 
 
 def test_filled_formation_not_dialog_real_frame(monkeypatch):
-    """12-08 Mac 账号 3 偶像之路 66a1：编成已填好（Main / Sub 有回忆、10 ターン、倍率都在）的出战编成页，「審査基準」橙条同样被当成
+    """12-08 Mac 偶像之路 66a1：编成已填好（Main / Sub 有回忆、10 ターン、倍率都在）的出战编成页，「審査基準」橙条同样被当成
     弹窗标题 → DIALOG；N228 只放过空编成页，这页没处理器、LLM 兜底判成「开始确认」stop，60 s 停机（早上 8fad 那次 LLM 点了挑戦する、
     loadout 读不到）。标题是「審査基準」、偶像之路判页给的是出战编成页（空的或填好的）都按编成页走。真跑 OCR / 弹窗判定。"""
     import hiro.vision.pages as pages

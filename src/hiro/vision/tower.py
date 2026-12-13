@@ -528,7 +528,7 @@ def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
         and _find(boxes, "審査基準")
         and _find(boxes, "挑戦する", (1000, 1150))
     ):
-        # N228（12-05 Mac 账号 3 第一次进这条路线）：编成是空的（Main / Sub 都只有「+」），中间只有「メインメモリーのおすすめ効果に応じて
+        # N228（12-05 Mac 第一次进这条路线）：编成是空的（Main / Sub 都只有「+」），中间只有「メインメモリーのおすすめ効果に応じて
         # ターン数、応援/トラブル、Pアイテムが決まります」提示。回合数 / 倍率都是「?」，处理器据此停下说明，不点挑戦する / おまかせ
         f = _formation_fields(boxes, img)
         f["empty"] = True

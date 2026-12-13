@@ -1,5 +1,5 @@
 """选偶像的编号比较：图库文件名是 i_card-skin-…，资料库 / 初星助手传的是 i_card-…，两种写法都要认（不依赖偶像卡图片）。
-11-23 Mac 账号 2：Campus 広 在第 2 页匹配距离 6.1（阈值 12），但传进来的是 i_card-shro-3-007，startswith 不成立，翻了 20 页报「找不到」。"""
+11-23 Mac：Campus 広 在第 2 页匹配距离 6.1（阈值 12），但传进来的是 i_card-shro-3-007，startswith 不成立，翻了 20 页报「找不到」。"""
 
 from hiro.produce import idol_select
 

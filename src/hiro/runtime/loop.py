@@ -746,7 +746,7 @@ class Runtime:
         if hit.name != UNKNOWN.name:
             self._unknown_since = None
         elif (pct := download_percent(f)) is not None and pct != self._download_pct:
-            # 资源下载页（「データダウンロード中 27.27%」）：百分比在动就是有进展，不按认不出计时（11-20 账号 2：网络不稳，
+            # 资源下载页（「データダウンロード中 27.27%」）：百分比在动就是有进展，不按认不出计时（11-20：网络不稳，
             # E209 每 10 秒一次、リトライ 后接着下，180 秒按认不出停机）。百分比不动照常计时
             last = self._download_pct
             self._download_pct, self._unknown_since = pct, f.t

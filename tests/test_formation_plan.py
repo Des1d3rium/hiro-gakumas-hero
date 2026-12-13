@@ -315,7 +315,7 @@ def test_scan_entries_keep_inventory_position():
 
 
 def test_support_step2_title_ocr_bo_variant():
-    """第 2 步标题「2.サポート選択」被 OCR 读成「2.サボート選択」（11-16 Mac 账号 2）：也要认成 step2 页。"""
+    """第 2 步标题「2.サポート選択」被 OCR 读成「2.サボート選択」（11-16 Mac）：也要认成 step2 页。"""
     from hiro.vision.support_screens import read_support_formation
 
     import numpy as np

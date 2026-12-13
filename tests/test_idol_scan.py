@@ -53,7 +53,7 @@ def test_scan_dedupes_until_two_idle_screens_then_backs_out():
 
 
 def test_swipe_stays_inside_the_grid_and_overlaps():
-    """11-23 账号 2 实测：原来的滑动起点 (360,1000) 压在「プラン ALL」筛选按钮上，列表不动，只读到第一屏 8 张就当成到底。
+    """11-23 实测：原来的滑动起点 (360,1000) 压在「プラン ALL」筛选按钮上，列表不动，只读到第一屏 8 张就当成到底。
     滑动要在卡片网格里（避开 y≈975–1025、x≥205 的筛选按钮），而且一次挪动（实测约为手指距离的 1.5 倍）小于点击覆盖的高度，屏与屏有重叠。"""
     x1, y1, _x2, y2 = m.SWIPE
     in_filter_bar = 205 <= x1 <= 695 and 975 <= y1 <= 1025
@@ -219,7 +219,7 @@ def test_scan_stops_when_list_cannot_move():
 
 
 def test_scan_stops_when_list_lost(monkeypatch):
-    """N203（12-03 Mac 账号 3 一键全收集）：读完第 1 张后画面回到首页，scan 继续按网格坐标盲点，点开了活动页、又差点点进培育。
+    """N203（12-03 Mac 一键全收集）：读完第 1 张后画面回到首页，scan 继续按网格坐标盲点，点开了活动页、又差点点进培育。
     N212 起每次点击前核还在不在一览；不在就停（ListLost），不再盲点，已读到的卡带在异常里。"""
     monkeypatch.setenv(
         "HIRO_SCAN_PIPELINE", "0"
@@ -289,7 +289,7 @@ class _HskiCat:
 
 
 def test_attach_ids_drops_same_card_read_twice(monkeypatch):
-    """N254（12-06 Windows 账号 1）：【わたしが一番!】一次读成「ー番」，按卡名原文去重两条都留下、又都对上同一张卡 → 只留一条，
+    """N254（12-06 Windows）：【わたしが一番!】一次读成「ー番」，按卡名原文去重两条都留下、又都对上同一张卡 → 只留一条，
     卡名和主数据一字不差的那条优先（哪怕后读到）。"""
     monkeypatch.setattr("hiro.state.context.catalog", lambda: _HskiCat())
     inv = {"idols": [{"title": "わたしがー番!", "character": "花海咲季", "rarity": None, "plan": "logic"},
@@ -350,7 +350,7 @@ def test_tap_points_one_per_visible_card_row():
     240 下只认出 74 张，69% 点在已读的卡或卡缝上。现在按像素找出露出来的卡片行，每行在露出部分的中间点一次。"""
     import pytest
 
-    top = m.tap_points(_list_frame("list-top-acct3-20261204.jpg"))  # 行带 598–791、817–（被底部挡住）
+    top = m.tap_points(_list_frame("list-top-20261204.jpg"))  # 行带 598–791、817–（被底部挡住）
     assert sorted({y for _, y in top}) == [pytest.approx(694, abs=6), pytest.approx(888, abs=6)]
     assert len(top) == 8 and {x for x, _ in top} == set(m.COL_X)
     scrolled = m.tap_points(
@@ -364,7 +364,7 @@ def test_tap_points_one_per_visible_card_row():
 
 def test_tap_points_skip_empty_cells_in_last_row():
     """最后一行不满 4 张：空格（白底）不点。"""
-    img = _list_frame("list-top-acct3-20261204.jpg").copy()
+    img = _list_frame("list-top-20261204.jpg").copy()
     img[598:800, 445 - 80 : 615 + 80] = 245  # 第一行右边两格抹成白底
     pts = m.tap_points(img)
     assert (445, pts[0][1]) not in pts and (615, pts[0][1]) not in pts

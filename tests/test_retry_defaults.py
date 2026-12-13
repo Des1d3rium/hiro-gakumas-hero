@@ -20,7 +20,7 @@ def no_retry_env(monkeypatch):
 def test_settings_without_retry_keys_use_full_retries(tmp_path, no_retry_env):
     env = play_prefs.env_from_settings(tmp_path)  # 没有 settings.json
     assert env["HIRO_RETRY_MAX"] == "3" and env["HIRO_RETRY_HANDOFF"] == "0"
-    # Windows 账号 1 现在的样子：没写 retry_max
+    # Windows 上现有的设置：没写 retry_max
     (tmp_path / "settings.json").write_text('{"live": "auto"}', encoding="utf-8")
     assert play_prefs.env_from_settings(tmp_path)["HIRO_RETRY_MAX"] == "3"
 

@@ -1,10 +1,10 @@
 """读首页数值和プロデューサーID（初星助手「读首页数值」任务 scan-account）。
 
 首页顶栏读 PLv / AP / ジュエル（hiro.vision.home_values），再点右下菜单 →「プロフィール」，读「P-ID XXXXXXXX」和名字，
-最后回首页。信息库按プロデューサーID 分账号（hiro.cli.store），读到新的 ID 就切过去（11-25：Mac 在账号 2 / 3 之间切换后，
+最后回首页。信息库按プロデューサーID 分账号（hiro.cli.store），读到新的 ID 就切过去（11-25：Mac 在两个账号之间切换后，
 信息库还是上一个账号的库存）。
 
-プロフィール页（720x1280，11-25 账号 2 实机 OCR）：左上标题「プロフィール」；「P-ID XXXXXXXX」(43,543)–(236,564)
+プロフィール页（720x1280，11-25 实机 OCR）：左上标题「プロフィール」；「P-ID XXXXXXXX」(43,543)–(236,564)
 （有时 ID 单独成框，在同一行右边）；名字在 P-ID 下面、「PLv 65」上面那一行的左半边。
 """
 
@@ -72,7 +72,7 @@ MAX_DATE_CHANGES = 2
 
 def run(rt) -> dict:
     """首页读数值 → 菜单 → プロフィール 读 ID → 回首页。返回 {plv, ap, ap_max, jewel, producer_id, name}。
-    12-09 DMM 账号 1（读账号 ad3f）：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败退出。
+    12-09 DMM（读账号 ad3f）：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败退出。
     日切换（含通信错误回标题）按 back_home 的路回首页（タイトルへ → TAP TO START → 首页），从头再读一遍，最多 MAX_DATE_CHANGES 次。"""
     from hiro.loop.date_change import DateChanged
 

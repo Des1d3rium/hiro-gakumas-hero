@@ -18,19 +18,19 @@ def frame(name):
     return cv2.resize(cv2.imread(str(p)), (720, 1280))
 
 
-@pytest.mark.parametrize("name", ["hajime-support13-acct3.jpg", "hajime-support8-acct3.jpg", "hif-support20.jpg"])
+@pytest.mark.parametrize("name", ["hajime-support13.jpg", "hajime-support8.jpg", "hif-support20.jpg"])
 def test_empty_support_set_by_pixels(name):
     assert ss.formation_tiles_empty(frame(name))
 
 
-@pytest.mark.parametrize("name", ["hajime-support1.jpg", "hajime-support7-acct3.jpg"])
+@pytest.mark.parametrize("name", ["hajime-support1.jpg", "hajime-support7.jpg"])
 def test_filled_support_set_is_not_empty(name):
     assert not ss.formation_tiles_empty(frame(name))
 
 
 def test_one_card_among_empties_is_not_empty():
     """只有一格有卡（其余 4 格「＋」）：不是空编成。每一格都换过一遍。"""
-    empty, full = frame("hajime-support13-acct3.jpg"), frame("hajime-support1.jpg")
+    empty, full = frame("hajime-support13.jpg"), frame("hajime-support1.jpg")
     for x, y in ss.FORMATION_TILES:
         img = empty.copy()
         img[y : y + 118, x : x + ss.TILE_W] = full[y : y + 118, x : x + ss.TILE_W]

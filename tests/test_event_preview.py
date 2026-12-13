@@ -280,7 +280,7 @@ def test_commit_after_preview_selection_unknown_does_not_tap(monkeypatch):
 
 
 def test_preview_when_none_selected_taps_in_order(monkeypatch):
-    """N222（12-04 Mac 账号 3「初」开局二选一，没填 Key）：一项都没选中时原来当成「认不出选中项」不看 → 两项效果未知 → 交 LLM → 没 Key 停。
+    """N222（12-04 Mac「初」开局二选一，没填 Key）：一项都没选中时原来当成「认不出选中项」不看 → 两项效果未知 → 交 LLM → 没 Key 停。
     识别层确认都没选中（none_selected）时，单击只是选中：按顺序点开看。"""
     screen = _Screen(None)
     shown = dict(SHOWN)
@@ -324,7 +324,7 @@ def test_read_event_choice_page_none_selected_real_frame():
     import cv2
     import pytest
 
-    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-20261204.jpg"
     if not p.exists():
         pytest.skip("需要实机截图")
     r = read_event_choice_page(cv2.imread(str(p)))
@@ -341,7 +341,7 @@ def test_read_event_choice_page_not_none_selected_when_a_button_is_missing(monke
     import cv2
     import pytest
 
-    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-20261204.jpg"
     if not p.exists():
         pytest.skip("需要实机截图")
     img = cv2.imread(str(p))
@@ -381,7 +381,7 @@ def _n222_frames():
 
 
 def test_preview_n222_real_frames_reads_both_effects(monkeypatch):
-    """N222 实机三帧（12-06 Mac 账号 3 十王星南 Star-mine 初 PRO 开局二选一：都没选中 / 点第 1 项 / 点第 2 项）：按顺序各点一下、
+    """N222 实机三帧（12-06 Mac 十王星南 Star-mine 初 PRO 开局二选一：都没选中 / 点第 1 项 / 点第 2 项）：按顺序各点一下、
     不确认，两项的说明都读到（第 2 项的说明框盖在第 1 项上方约 201 px；第 1 项按钮字不能被当成说明）。"""
     from hiro.vision.event import read_event_choice_page
 
@@ -443,7 +443,7 @@ def test_event_choice_real_frame_none_selected_reaches_fields_and_previews(monke
 
     import cv2
 
-    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-acct3-20261204.jpg"
+    p = Path(__file__).parent / "fixtures" / "events" / "initial-choice-none-selected-20261204.jpg"
     if not p.exists():
         pytest.skip("需要实机截图")
     img = cv2.imread(str(p))

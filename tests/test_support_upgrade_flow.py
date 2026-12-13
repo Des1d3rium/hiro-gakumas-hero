@@ -285,9 +285,7 @@ def test_pt_short_upgrades_nothing():
 
     def poor(img, texts):
         p = g.read_panel(img, texts)
-        return (
-            None if p is None else {**p, "held": 1_000}
-        )  # 合成：持有 1,000 Pt（账号 1 有 140 万，实机没拍到不够的样子）
+        return None if p is None else {**p, "held": 1_000}  # 合成：持有 1,000 Pt（实机没拍到 Pt 不够的样子）
 
     with pytest.raises(up.UpgradeStop) as e:
         g.run([item(A, 1, 2, 80), item(B, 1, 40, 75_900)], read_panel=poor)

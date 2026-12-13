@@ -305,7 +305,7 @@ def _consult_observation(fields: dict) -> dict:
     if fields.get("drinks_full") and fields.get("drinks") is not None:
         capacity = len(
             fields["drinks"]
-        )  # 游戏说饮料栏满了：容量就是现在持有的瓶数（底栏读数从不把账号 2 的 3 格读成 4，这个值会留着）
+        )  # 游戏说饮料栏满了：容量就是现在持有的瓶数（底栏读数从不把 3 格的饮料栏读成 4，这个值会留着）
     return {"shelf": shelf, "services": fields.get("services"), "rerolls_left": fields.get("rerolls_left"),
             "complete": fields.get("complete"), "drinks": fields.get("drinks"), "drink_capacity": capacity,
             "drinks_full": fields.get("drinks_full") or None,

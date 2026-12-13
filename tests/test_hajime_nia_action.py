@@ -461,7 +461,7 @@ def test_exam_criteria_from_master():
 
 
 def test_drinks_full_flag_caps_capacity():
-    """「Pドリンク所持上限」红标（page_fields.drinks_full）：饮料容量按现在持有的瓶数算（p15 账号 2 只有 3 格，识别读成 4）。"""
+    """「Pドリンク所持上限」红标（page_fields.drinks_full）：饮料容量按现在持有的瓶数算（p15 饮料栏只有 3 格，识别读成 4）。"""
     from hiro.brain.deciders import ProduceDeciders
     from hiro.brain.state import CAMPUS_HIRO
     from hiro.contracts import GameState
@@ -998,7 +998,7 @@ TIERS3 = [{"index": 0, "number": 1, "vote_need": 0, "locked": False}, {"index": 
 
 
 def test_audition_skips_tiers_failing_recently():
-    """用户 12-06 定：近期同一场这一档失败过 2 次以上、没过过就跳过（账号 3 档 3 连着 8 次第 2）。"""
+    """用户 12-06 定：近期同一场这一档失败过 2 次以上、没过过就跳过（实机档 3 连着 8 次第 2）。"""
     i, number, reason, _ = choose_audition(_nia(), 10764, TIERS3, avoid={3})
     assert (i, number) == (1, 2) and "跳过" in reason and "第 3 档" in reason
     i, number, _, _ = choose_audition(_nia(), 10764, TIERS3, avoid={1, 2, 3})

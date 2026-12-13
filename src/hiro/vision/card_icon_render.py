@@ -236,7 +236,7 @@ def _fresh(out: Path, stamp: str | None) -> bool:
 
 def ensure(out: Path = CACHE) -> Path | None:
     """渲染库在不在、是不是这一版素材的；缺了 / 过期了就用素材包现建（2441 张卡面，Mac 约 3 分钟）。建不了（素材不齐）返回 None，
-    调用方走插画退路。11-25 账号 3：初星助手的工作目录里从来没有这个库（以前只能手动 build），回忆认卡一直走插画退路。
+    调用方走插画退路。11-25：初星助手的工作目录里从来没有这个库（以前只能手动 build），回忆认卡一直走插画退路。
     手动 build 的旧库没有 stamp 字段：照用，不重建。
     12-08 起服务一开就在后台建（hiro.cli.service._warm_card_icons），建的时候拿着锁：任务撞上正在建时等它建完再用，不重复建。"""
     out = Path(out)

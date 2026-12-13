@@ -168,7 +168,7 @@ def test_too_many_date_changes_stop(monkeypatch):
 
 
 def test_main_new_without_formation_sets_starts(monkeypatch):
-    """只开 H.I.F 本战（群友 12-03 群反馈）：本战不走编成步骤、用选拔得到的回忆，没有支援卡 / 回忆编成号也照常开局；
+    """只开 H.I.F 本战（12-03 群反馈）：本战不走编成步骤、用选拔得到的回忆，没有支援卡 / 回忆编成号也照常开局；
     原来一律要编成号，没有开局编成方案时任务一启动就退出码 2（界面上看就是点了开始没反应）。"""
     code, calls = _run_with(monkeypatch, ["ok"], ["ok"], mode="main", sets=(None, None))
     assert code == 0 and calls == ["new", "run", "close"]
@@ -260,7 +260,7 @@ def _segment(monkeypatch, new_effects, run_effects, *, resume_only=False):
 
 
 def test_segment_date_change_before_opening_reopens(monkeypatch):
-    """11-25 账号 3：开「初」时正赶上日本时间 5 点日切换，开局前的结算收尾就抛 DateChanged，hajime.run 没接、整个 traceback 退出。"""
+    """11-25：开「初」时正赶上日本时间 5 点日切换，开局前的结算收尾就抛 DateChanged，hajime.run 没接、整个 traceback 退出。"""
     assert _segment(monkeypatch, ["date", "ok"], ["ok"]) == ["new", "recover", "new", "run"]
 
 

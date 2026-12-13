@@ -368,7 +368,7 @@ class ProduceDeciders:
 
     def produce_state(self, state: GameState) -> ProduceState | None:
         produce = dict(state.produce or {})
-        # 页面上「Pドリンク所持上限」（相談的「交換する」上方红标）：饮料栏已满，容量就是现在持有的瓶数。p15 第 12 天账号 2 只有 3 格，
+        # 页面上「Pドリンク所持上限」（相談的「交換する」上方红标）：饮料栏已满，容量就是现在持有的瓶数。p15 第 12 天实机饮料栏只有 3 格，
         # 识别把容量读成 4，相談连点 3 次买饮料「交換する」都没亮（协调 11-17）
         if (state.page_fields or {}).get("drinks_full") and produce.get("drinks") is not None:
             produce["drink_capacity"] = len(produce["drinks"])
@@ -2400,7 +2400,7 @@ class ProduceDeciders:
         visible = [h for h in held if h.get("visible") is not False]
         hidden = [h for h in held if h.get("visible") is False]  # 画面上点不到的持有：只能留着
         # 要留几瓶：持有默认全勾着，页面「あと N 個選択」还差 N 瓶 → 留 持有数 + N。栏里本来有空格时（Da SP 课结束随机送 2 瓶，
-        # 持有 2 + 空 1：要留 3 瓶），「不收」不是可选项（「残す」灰着点不了，也没有「離れる」，Mac 账号 2 11-14 停机）。读不到按满了算
+        # 持有 2 + 空 1：要留 3 瓶），「不收」不是可选项（「残す」灰着点不了，也没有「離れる」，Mac 11-14 停机）。读不到按满了算
         left = state.page_fields.get("select_left")
         cap = len(held) + (int(left) if isinstance(left, int) and left > 0 else 0)
         pool = [("h", h) for h in visible] + [("n", x) for x in incomings]

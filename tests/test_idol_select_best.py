@@ -1,5 +1,5 @@
 """偶像一览找卡：同一列里同一张卡有好几个窗口都过线时，取距离最小（对得最齐）的那个，不取第一个过线的。
-11-25 账号 3：十王星南「Our Chant」在第 2 行第 4 列，y=704 的窗口（一半盖着第 1 行的花海咲季）距离 11.8 先过了线，
+11-25：十王星南「Our Chant」在第 2 行第 4 列，y=704 的窗口（一半盖着第 1 行的花海咲季）距离 11.8 先过了线，
 点它的中心落在花海咲季上，第 1 步选了 5 次都不对、退出。"""
 
 import os
@@ -117,10 +117,10 @@ def _page(name):
 
 
 def test_find_on_page_real_frame_no_target_near_tie():
-    """12-06 Windows 账号 1 第 32 张找【初心】姫崎莉波时的一屏（没有莉波）。实机原始帧里第 3 列第 2 行【雪解けに】月村手毬那格莉波
+    """12-06 Windows 第 32 张找【初心】姫崎莉波时的一屏（没有莉波）。实机原始帧里第 3 列第 2 行【雪解けに】月村手毬那格莉波
     11.6、领先 0.3 被误点；存成 JPEG 后那格变成 13.5，原规则也不命中，所以红→绿用同一帧里的另一格断言：找 fktn-1-001 时
     第 1 列 y≈768 那格原规则误命中（11.0、领先 0.22），其实是 fktn-3-011（确定命中）。"""
-    img = _page("idol-overview-want-hrnm-1-001-no-target-acct1-20261206.jpg")
+    img = _page("idol-overview-want-hrnm-1-001-no-target-20261206.jpg")
     assert idol_select.find_on_page(img, "i_card-hrnm-1-001", sure=True) is None
     loose = idol_select.find_on_page(img, "i_card-fktn-1-001")
     if loose is None:
@@ -132,6 +132,6 @@ def test_find_on_page_real_frame_no_target_near_tie():
 
 
 def test_find_on_page_real_frame_hrnm_1_001():
-    img = _page("idol-overview-hrnm-1-001-row1-acct1-20261206.jpg")
+    img = _page("idol-overview-hrnm-1-001-row1-20261206.jpg")
     hit = idol_select.find_on_page(img, "i_card-hrnm-1-001", sure=True)
     assert hit is not None and hit.x1 == idol_select.COLS[0] and abs(hit.y1 - 768) <= idol_select.ROW_STEP

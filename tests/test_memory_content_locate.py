@@ -157,7 +157,7 @@ def test_slice_of_gift_memory_is_in_no_slice():
 
 
 def test_select_memories_skips_imported_without_slice_and_says_why(monkeypatch):
-    """rc.3 C（12-08 Windows 账号 1，N.I.A 方案 ttmr-3-007）：方案 4 份里 2 份是 H.I.F 赠送回忆，写编成时在 sense:hif 片
+    """rc.3 C（12-08 Windows，N.I.A 方案 ttmr-3-007）：方案 4 份里 2 份是 H.I.F 赠送回忆，写编成时在 sense:hif 片
     逐格找了 39 格（约 4.6 分钟）找不到、停下。算不出在哪一片的导入回忆不当成能自动编成的：不选，方案里写明要手动放。"""
     from hiro.brain.formation import select_memories
     from hiro.state import memory_slices
@@ -447,7 +447,7 @@ def test_content_pick_logs_how_many_read_when_not_found(picker_env, caplog):
 
 
 def test_real_import_without_gift_produce_not_chosen():
-    """rc.3 C 实机复现（12-08 Windows 账号 1）：19 份赠送回忆 produce 留空导入，plan formation --idol i_card-ttmr-3-007 --mode nia
+    """rc.3 C 实机复现（12-08 Windows）：19 份赠送回忆 produce 留空导入，plan formation --idol i_card-ttmr-3-007 --mode nia
     原来照样选上 act-2_001+1 start（hif-gift-001，slice 为空），写编成时找不到。现在不选，方案里写明；选上的都有片。
     数据在私有 fixtures；要主数据（HIRO_MASTER_DB）。"""
     from pathlib import Path

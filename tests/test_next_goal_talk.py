@@ -44,7 +44,7 @@ def test_other_pages_untouched():
     [
         "next-goal-commu-temari-mac-20261201.jpg",
         "next-goal-commu-saki-mac-20261201.jpg",
-        "next-goal-commu-temari-acct3-20261206.png",
+        "next-goal-commu-temari-20261206.png",
     ],
 )
 def test_real_frames(name):
@@ -61,7 +61,7 @@ def test_real_frames(name):
 
 
 def test_advance_taps_next_goal_when_classified_as_commu(monkeypatch):
-    """N230（12-06 Mac 账号 3）：NEXT 目标对话判成 commu（KAA 模板）时也点台词框；原来只认 unknown，
+    """N230（12-06 Mac）：NEXT 目标对话判成 commu（KAA 模板）时也点台词框；原来只认 unknown，
     提示条「スキルカードを選択して強化」挡住连点，180 s 停机。"""
     from hiro.runtime import play
 

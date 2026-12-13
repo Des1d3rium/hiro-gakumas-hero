@@ -3,7 +3,7 @@
 
     python -m hiro.produce.idol_scan --out reports/live/idol-inventory.json
 
-一览页（720x1280 逻辑坐标，11-19 Mac 账号 2 实测）：上方是选中卡的详情（卡名 y≈39、角色名 y≈73、稀有度 x≈84 y≈58、
+一览页（720x1280 逻辑坐标，11-19 Mac 实测）：上方是选中卡的详情（卡名 y≈39、角色名 y≈73、稀有度 x≈84 y≈58、
 プラン x≈650 y≈89、推荐效果 x>480 y≈164），下方 4 列网格（列中心 x 105 / 275 / 445 / 615，可见区 y≈590–960，行距 220），
 再往下被筛选按钮（y≈975–1025）和「決定」挡住。卡名 + 角色名在主数据里唯一（140 张实测无重复），入库时按资料库对上 idol_card_id。
 输出：{scanned_at, complete, idols: [{title, character, rarity, plan, effect, idol_card_id?}]}。
@@ -197,7 +197,7 @@ def on_idol_list(img) -> bool:
 
 def scan(shoot, tap, swipe, ocr, sleep=_sleep, *, max_screens: int = MAX_SCREENS, on_list=None) -> dict:
     """停在一览页：逐行逐列点卡、读顶部；往下滑，连续两屏没有新卡算到底。最后点「<<」退出。返回输出 dict。
-    on_list(img) -> bool：每次点击前核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 账号 3 读完第 1 张后画面回了首页，
+    on_list(img) -> bool：每次点击前核一下还在不在一览，不在就抛 ListLost（N203：12-03 Mac 读完第 1 张后画面回了首页，
     继续盲点点开了活动页、差点点进培育；N212：改成点之前核，离开一览后第一下也不点）。不给时照旧不核。"""
     from hiro.produce.scan_pipeline import enabled
 
@@ -433,7 +433,7 @@ class _Master:
 
 
 def dedupe_ids(idols: list[dict], master: _Master | None = None) -> list[dict]:
-    """同一个 idol_card_id 只留一条（N254：12-06 Windows 账号 1【わたしが一番!】花海咲季一次读成「わたしがー番!」，
+    """同一个 idol_card_id 只留一条（N254：12-06 Windows【わたしが一番!】花海咲季一次读成「わたしがー番!」，
     扫描按卡名原文去重、两条都留下，又都对上 i_card-hski-2-000，入库 96 条、实际 95 张）。
     卡名和主数据一字不差的优先，都一样就留先读到的；没对上 id 的照留（不知道是不是同一张）。"""
     keep: dict[str, int] = {}

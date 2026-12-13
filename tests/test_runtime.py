@@ -556,7 +556,7 @@ def test_unknown_stops_even_if_screen_keeps_changing():
 
 
 def test_download_page_with_moving_percent_is_progress():
-    """11-20 账号 2：网络不稳，资源下载页（データダウンロード中 xx%）认不出，E209 リトライ 后接着下，180 秒按认不出停机。
+    """11-20：网络不稳，资源下载页（データダウンロード中 xx%）认不出，E209 リトライ 后接着下，180 秒按认不出停机。
     百分比在涨就不停；百分比不动照常按认不出停机。"""
 
     def dl(p):
@@ -646,7 +646,7 @@ def test_runtime_imports_no_kaa():
 @pytest.mark.parametrize("name, word", [("tutorial-90_h2_unknown.png", "次へ"), ("tutorial-91_tut_1.png", "閉じる"),
                                         ("tutorial-71_produce_menu.png", "次へ"), ("not-tutorial-sound-settings.png", None)])  # fmt: skip
 def test_tutorial_card_taps_its_only_button(name, word):
-    """新账号第一次进 H.I.F 的教程框（白底卡片 + 页码点 + 底部只有 次へ / 閉じる）：直接点那个按钮（Mac 账号 2，11-14，原来判成 unknown
+    """新账号第一次进 H.I.F 的教程框（白底卡片 + 页码点 + 底部只有 次へ / 閉じる）：直接点那个按钮（Mac，11-14，原来判成 unknown
     182 秒停机）。声音设置页（同样白底、有橙色滑条）不是。"""
     import os
     from pathlib import Path
@@ -682,13 +682,9 @@ def test_reroll_confirm_interrupt_on_resume():
 
     import cv2
 
-    path = (
-        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
-        / "settings"
-        / "reroll-confirm-acct2.png"
-    )
+    path = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "settings" / "reroll-confirm.png"
     if not path.exists():
-        pytest.skip("需要实机截图 settings/reroll-confirm-acct2.png")
+        pytest.skip("需要实机截图 settings/reroll-confirm.png")
     f = Frame(cv2.imread(str(path)), 0.0)
     assert f.dialog["title"] == "スキルカード再抽選確認"
     taps = []
@@ -888,7 +884,7 @@ def test_pitem_customize_done_page_is_tapped_through():
 
 @pytest.mark.parametrize("name", ["achievement-toast-home.png", "achievement-toast-step1.png"])
 def test_achievement_toast_waits_without_tapping(name):
-    """成就达成提示条盖住开局第 1 步的页头（Mac 账号 2 11-16）：中断层不点、等它消失；一直在超过 TOAST_MAX_S 就不再拦。"""
+    """成就达成提示条盖住开局第 1 步的页头（Mac 11-16）：中断层不点、等它消失；一直在超过 TOAST_MAX_S 就不再拦。"""
     import os
     from pathlib import Path
 
@@ -1038,7 +1034,7 @@ def test_reward_popup_on_real_frames():
 
 
 def test_affection_unlock_taps_close_on_real_frame(monkeypatch):
-    """主页「親愛度STEP3解放」（Mac 账号 2 11-17，一连 5 个）：点底部 ×；没有这两个字的同款 ×（日程表浮层）不点。"""
+    """主页「親愛度STEP3解放」（Mac 11-17，一连 5 个）：点底部 ×；没有这两个字的同款 ×（日程表浮层）不点。"""
     import os
     from pathlib import Path
 
@@ -1307,7 +1303,7 @@ RELINK = {"kind": "other", "title": "確認", "danger": False, "y": 950}
 
 
 def test_login_lost_relink_dialog_stops_with_instructions():
-    """N240（12-06 Mac 重启后账号 3）：标题页「確認：機種変更をした場合は、データ連携をしてアプリの再起動を…」，点開始就弹。
+    """N240（12-06 Mac 重启后）：标题页「確認：機種変更をした場合は、データ連携をしてアプリの再起動を…」，点開始就弹。
     原来没处理器、LLM 兜底点两次「閉じる」后停，只说 DIALOG 认不出；现在停下写清要做データ連携，不点任何按钮。"""
     rt, _ = runtime([frame([T("確認", 120, 950), T("機種変更をした場合は、", 300, 1010),
                             T("データ連携をしてアプリの再起動をお願いします。", 360, 1045),
@@ -1331,10 +1327,10 @@ def test_login_lost_relink_dialog_real_frame():
     p = (
         Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
         / "dialogs"
-        / "title-relink-needed-acct3-20261206.jpg"
+        / "title-relink-needed-20261206.jpg"
     )
     if not p.exists():
-        pytest.skip("需要实机截图 dialogs/title-relink-needed-acct3-20261206.jpg")
+        pytest.skip("需要实机截图 dialogs/title-relink-needed-20261206.jpg")
     f = Frame(cv2.imread(str(p)), 0.0)
     assert f.has_dialog
     with pytest.raises(ResumeBlocked, match="登录失效"):

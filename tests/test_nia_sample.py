@@ -28,7 +28,7 @@ def test_choose_difficulty_master(monkeypatch):
 
 
 def test_choose_difficulty_locked_stops_with_reason(monkeypatch):
-    """11-25 账号 3：初的「プロ」还锁着（按钮带锁；点了只闪一下「初星課題40達成で解放」提示），以前每 2 秒点一次直到 40 秒超时。
+    """11-25：初的「プロ」还锁着（按钮带锁；点了只闪一下「初星課題40達成で解放」提示），以前每 2 秒点一次直到 40 秒超时。
     点了 LOCKED_AFTER_TAPS 次还在剧本页：停下，说明多半没解放；见过提示就带上原文。"""
     page = frame({}, _texts(("レギュラー", 228, 881), ("プロ", 494, 881)))
     toast = frame({}, _texts(("初星課題40達成で解放", 360, 627), ("レギュラー", 228, 881), ("プロ", 494, 881)))
@@ -484,7 +484,7 @@ def test_remember_tier_result_never_raises(monkeypatch, caplog):
 
 
 def test_resume_inherits_next_exam_from_previous_segment(tmp_path):
-    """N237（12-06 Mac 账号 3）：桌面端「接着打」开新任务（新目录、trace 带 -r1），选档时写的 next-exam.json 在上一段的目录里，
+    """N237（12-06 Mac）：桌面端「接着打」开新任务（新目录、trace 带 -r1），选档时写的 next-exam.json 在上一段的目录里，
     原来读不到 → 试镜档位 None。续跑时从同一局最近一段拷过来；别的局的不拿。"""
     import os
 
@@ -631,7 +631,7 @@ def test_briefing_hidden_tap_prev_cleared_by_other_frames(tmp_path, monkeypatch)
 
 
 def test_briefing_with_unreadable_tap_hint_needs_two_stable_frames(tmp_path):
-    """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页「タップして次へ」压在深色衣装上读不到，原来判 unknown 15 s 停。
+    """N236（12-06 Mac N.I.A PRO 花海咲季）：考前说明页「タップして次へ」压在深色衣装上读不到，原来判 unknown 15 s 停。
     倍率读全、连着两帧一样才按说明页处理（点固定位置）；倍率还在跳的那帧不算。"""
     from hiro.vision.nia import BRIEFING_TAP
 
@@ -647,7 +647,7 @@ def test_briefing_with_unreadable_tap_hint_needs_two_stable_frames(tmp_path):
 
 
 def test_choose_difficulty_records_lock_and_open(monkeypatch):
-    """N235（12-06 Mac 账号 3 N.I.A MASTER）：撞到难度锁时记进账号开放档案（带原文），点进第 1 步时记开放。"""
+    """N235（12-06 Mac N.I.A MASTER）：撞到难度锁时记进账号开放档案（带原文），点进第 1 步时记开放。"""
     from hiro.state import unlocks
 
     rec = []
