@@ -214,10 +214,10 @@ func (s *state) cards(c *ui.Context, h plugin.Host, kind string, items []map[str
 	}
 	cat := common.Shared.Lookup(h, ids...)
 	// TextInput 自己带状态，不能 .Key：key 给外面这一行
-	ui.Row(c).Key("grid-search-"+kind).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("grid-search-" + kind).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		before := v.query
 		ui.TextInput(c, &v.query).Grow(1).FontSize(kit.FSmall).Placeholder("搜索" + kindName[kind] + "：卡名（中日文均可）、偶像名或编号")
-		if v.query != "" && kit.Ghost(c, "清空").Key("grid-clear-"+kind).Clicked() {
+		if v.query != "" && kit.Ghost(c.Key("grid-clear-"+kind), "清空").Clicked() {
 			v.query = ""
 		}
 		if v.query != before {
@@ -258,7 +258,7 @@ func (s *state) cards(c *ui.Context, h plugin.Host, kind string, items []map[str
 	if side {
 		s.listRows(c, h, kind, rows[from:to])
 	} else {
-		ui.Row(c).Key("grid-"+kind).Gap(kit.S3).Wrap().AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Key("grid-" + kind).Gap(kit.S3).Wrap().AlignItems(ui.Start).Children(func() {
 			for i, it := range rows[from:to] {
 				s.tile(c, h, kind, it, from+i)
 			}
@@ -277,7 +277,7 @@ func (g *gridState) supportFilters(c *ui.Context, v *gridView) {
 		if common.Chip(c, "support-filter-toggle", label, v.filters || len(v.support) > 0) {
 			v.filters = !v.filters
 		}
-		if len(v.support) > 0 && kit.Ghost(c, "清除筛选").Key("support-filter-reset").Clicked() {
+		if len(v.support) > 0 && kit.Ghost(c.Key("support-filter-reset"), "清除筛选").Clicked() {
 			clear(v.support)
 			v.page = 0
 		}
@@ -288,7 +288,7 @@ func (g *gridState) supportFilters(c *ui.Context, v *gridView) {
 	kit.Card(c).Key("support-filters").Children(func() {
 		for _, grp := range supportGroups {
 			chosen := v.support[grp.key]
-			ui.Row(c).Key("support-group-"+grp.key).Gap(kit.S2).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Key("support-group-" + grp.key).Gap(kit.S2).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, grp.label).Width(64).Shrink(0).FontSize(kit.FNote).FontWeight(600).TextColor(kit.Ink2)
 				if common.Chip(c, "support-"+grp.key+"-all", "不限", len(chosen) == 0) {
 					delete(v.support, grp.key)
@@ -325,10 +325,8 @@ func (g *gridState) optionChip(c *ui.Context, key string, o gridOption, on bool)
 	if bm == nil {
 		return common.Chip(c, key, o.label, on)
 	}
-	fg := kit.Ink2
 	b := ui.ButtonBase(c).Key(key).Label(o.label).Padding(kit.S0, kit.S3, kit.S0, kit.S1).Radius(99)
 	if on {
-		fg = kit.WarnInk
 		b = b.Background(kit.BrandT).Border(kit.Hair, kit.Warn)
 	} else {
 		b = b.Background(kit.CardBg).Border(kit.Hair, kit.Line)
@@ -336,7 +334,12 @@ func (g *gridState) optionChip(c *ui.Context, key string, o gridOption, on bool)
 	return b.Children(func() {
 		ui.Row(c).Gap(kit.S1).AlignItems(ui.Center).Children(func() {
 			ui.Image(c, bm).Size(20, 20).Fit(ui.Contain).Shrink(0)
-			ui.Text(c, o.label).FontSize(kit.FNote).TextColor(fg).SingleLine()
+			t := ui.Text(c, o.label).FontSize(kit.FNote).SingleLine()
+			if on {
+				t.TextColor(kit.WarnInk)
+			} else {
+				t.TextColor(kit.Ink2)
+			}
 		})
 	}).Clicked()
 }

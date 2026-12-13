@@ -55,7 +55,7 @@ func PackDir(home string) string {
 	}
 	if b, err := os.ReadFile(filepath.Join(src, ".hiro-assets-pack")); err == nil {
 		// PowerShell 5.1 写的指针带 BOM（同 read_pack_pointer）
-		p := strings.TrimSpace(strings.TrimPrefix(string(b), "﻿"))
+		p := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
 		if st, err := os.Stat(p); p != "" && err == nil && st.IsDir() {
 			return p
 		}

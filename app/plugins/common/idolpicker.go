@@ -176,7 +176,7 @@ func (p *IdolPicker) drawGrid(c *ui.Context, h plugin.Host, key string, list []I
 		return
 	}
 	from, to, pages := PageRange(len(list), pickerPageSize, &p.page)
-	ui.Row(c).Key(key+"-idol-grid").Gap(kit.S3).Wrap().AlignItems(ui.Start).Children(func() {
+	ui.Row(c).Key(key + "-idol-grid").Gap(kit.S3).Wrap().AlignItems(ui.Start).Children(func() {
 		for i, it := range list[from:to] {
 			art := ""
 			if e := cat[it.ID]; e != nil {

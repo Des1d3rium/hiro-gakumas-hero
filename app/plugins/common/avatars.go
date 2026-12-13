@@ -104,7 +104,7 @@ func (f *AvatarFilter) Match(it IdolItem) bool {
 func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []IdolItem) bool {
 	chars := f.index(h, items)
 	changed := false
-	ui.Row(c).Key(key+"-bar").Gap(kit.S2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key(key + "-bar").Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		label := "按角色筛选"
 		if n := len(f.chosen); n > 0 {
 			label = fmt.Sprintf("按角色筛选（已选 %d 位）", n)
@@ -112,7 +112,7 @@ func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []Id
 		if Chip(c, key+"-toggle", label, f.open || len(f.chosen) > 0) {
 			f.open = !f.open
 		}
-		if len(f.chosen) > 0 && kit.Ghost(c, "清除").Key(key+"-clear").Clicked() {
+		if len(f.chosen) > 0 && kit.Ghost(c.Key(key+"-clear"), "清除").Clicked() {
 			clear(f.chosen)
 			changed = true
 		}
@@ -125,7 +125,7 @@ func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []Id
 		cards = append(cards, ch.card)
 	}
 	cat := Shared.Lookup(h, cards...)
-	ui.Row(c).Key(key+"-avatars").Gap(kit.S2).Wrap().Children(func() {
+	ui.Row(c).Key(key + "-avatars").Gap(kit.S2).Wrap().Children(func() {
 		for _, ch := range chars {
 			art := f.face(h, ch.key)
 			if e := cat[ch.card]; art == "" && e != nil {
