@@ -12,6 +12,7 @@
 | `sprites/` | 界面 Sprite（页面签名 `hiro/vision/signatures.json` 引用） |
 | `ui/` | 界面模板（按钮、标题、类别字母等 36 张，`templates.json` 记位置 / 阈值 / 固定区域，`hiro/vision/ui_templates.py` 读）；从 KAA（kotones-auto-assistant，GPL-3.0）的界面截图切片搬来，`source` 字段是 KAA 里的原文件名 |
 | `support/` | 支援卡图（编成页识别，210 张） |
+| `ui/avatars/` | 14 位偶像的透明头像 `face_<角色>.png`（初星助手资料库网格的「按角色筛选」用；社区作者侠客的 library-grid 插件 1.2.3 附带，图源初星图书馆 gkms.idolism.org，原图来自游戏客户端） |
 | `layout.json` | 界面布局（各控件的位置） |
 | `manifest.json` | 生成时的客户端版本、主数据提交和各类数量 |
 

@@ -123,6 +123,9 @@ type Plugin struct {
 	Cards    map[string]CardView
 	// Panel 画侧边面板的一页；route 是插件自己的子页（"" 为首页）。
 	Panel func(c *ui.Context, h Host, route string)
+	// SidePanel 是对话右侧窄面板的专用画法，可选；没有就用 Panel。页面模式不用它（照旧 Page / Panel），
+	// 资料库靠它在窄面板里保持列表、页面里才按设置画网格。
+	SidePanel func(c *ui.Context, h Host, route string)
 	// Page 是页面模式（整页、更宽）下的画法，可选；没有就用 Panel。
 	Page func(c *ui.Context, h Host, route string)
 	// ActionBar 是钉在这一页底部、不随内容滚动的一行（开局、日常的「开始」），可选：
