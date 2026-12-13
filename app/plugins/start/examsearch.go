@@ -46,6 +46,7 @@ func examGroups(mode string, hifMain int, resume bool) []string {
 type startPrefs struct {
 	ExamSearch map[string]map[string]bool `json:"exam_search,omitempty"`
 	Boost      *bool                      `json:"boost,omitempty"` // 使用双倍券（boost.go）；没存过 = 缺省用
+	Event      *bool                      `json:"event,omitempty"` // H.I.F 活动模式（event.go）；没存过 = 普通模式
 }
 
 // searchState 是「考试出牌」的选择（按组、按场次）和存盘位置。
@@ -54,6 +55,7 @@ type searchState struct {
 	path   string
 	picks  map[string]map[string]bool
 	boost  *bool // 开局「使用双倍券」（boost.go）
+	event  *bool // H.I.F 开局「活动模式」（event.go）
 }
 
 func (ss *searchState) load(h plugin.Host) {
@@ -72,6 +74,7 @@ func (ss *searchState) load(h plugin.Host) {
 			ss.picks = p.ExamSearch
 		}
 		ss.boost = p.Boost
+		ss.event = p.Event
 	}
 }
 
@@ -79,7 +82,7 @@ func (ss *searchState) save() {
 	if ss.path == "" {
 		return
 	}
-	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost}, "", "  ")
+	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event}, "", "  ")
 	if err == nil {
 		_ = os.WriteFile(ss.path, b, 0o644)
 	}

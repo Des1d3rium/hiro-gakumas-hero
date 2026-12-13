@@ -578,6 +578,9 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		if j.Kind != "tower" { // 新开的培育按现在的「使用双倍券」选择开（旧记录没有这一项）
 			s.search.load(h)
 			rj.Params = s.search.withBoost(j.Params)
+			if j.Kind == "hif" { // H.I.F 也按现在的「活动模式」选择开
+				rj.Params = s.search.withEvent(rj.Params)
+			}
 		}
 		run := replay(rj, name, mode)
 		if run == nil {
@@ -591,6 +594,9 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
 		if j.Kind != "tower" {
 			it.boost = s.search.boostLabel()
+			if j.Kind == "hif" && s.search.useEvent() {
+				it.boost += " · 活动模式"
+			}
 		}
 		if e != nil {
 			it.art, it.attr = cat.Sprite(h, e.Asset), e.Attr

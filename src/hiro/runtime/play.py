@@ -357,6 +357,7 @@ def run(args, session) -> int:
                     opening.new_produce(rt, args.mode, idol=args.idol, support_set=formation_env.SUPPORT_SET, memory_set=formation_env.MEMORY_SET,
                                         plan=formation_env.ACTIVE_PLAN, rental_attr=args.main_attr, main_attr=args.main_attr,
                                         expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()),
+                                        event={"on": True, "off": False}.get(getattr(args, "event", None) or ""),
                                         **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
                     started = True
                 elif attempt or args.command == "resume":

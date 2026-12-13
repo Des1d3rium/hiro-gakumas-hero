@@ -318,6 +318,8 @@ def _hif_argv(p: dict, d: Path) -> list[str]:
         argv += ["--main-attr", p["main_attr"]]
     if p.get("boost"):
         argv += ["--boost", p["boost"]]
+    if p.get("event") and (p.get("command") or "new") == "new":
+        argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（只有 H.I.F 有）
     if p.get("no_llm"):
         argv.append("--no-llm")
     return argv
@@ -543,10 +545,15 @@ def _write_formation_summary(p: dict) -> str:
 def _hif_summary(p: dict) -> str:
     if (p.get("command") or "new") == "resume":
         return "继续 H.I.F 培育" + _search_suffix(p)
+    event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
-        return "H.I.F 本战" + _search_suffix(p)
+        return "H.I.F 本战" + event + _search_suffix(p)
     return (
-        "H.I.F 选拔" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p) + _prepare_suffix(p)
+        "H.I.F 选拔"
+        + event
+        + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
+        + _search_suffix(p)
+        + _prepare_suffix(p)
     )
 
 
