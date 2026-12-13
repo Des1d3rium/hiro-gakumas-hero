@@ -129,11 +129,12 @@ class KnownSet:
         """同样内容的已有回忆对同一个偏移只算一票（d23553b #579 审查及其对抗审查）：两份一模一样的新回忆经由库里同一份（或两份
         一模一样的）旧回忆投的向量只算 1 票，不然会压过真偏移。票数 = 这个偏移下「格 ↔ 已有回忆内容」二分图的最大匹配数
         （#582 审查：贪心先认最接近的，会因为读序让先来的格占掉后来的格唯一能经由的那份，少一票）；每来一格找一条增广路，
-        找不到就试着把占着的格挪到它别的候选上。"""
+        找不到就试着把占着的格挪到它别的候选上。这个偏移见过的内容都已经配上了，就不会再有增广路，不用找。"""
         for d, via in cands.items():
-            cells, owner = match.setdefault(d, ([], {}))
+            cells, owner, contents = match.setdefault(d, ([], {}, set()))
             cells.append(via)
-            if _augment(cells, owner, len(cells) - 1, set()):
+            contents.update(via)
+            if len(owner) < len(contents) and _augment(cells, owner, len(cells) - 1):
                 votes[d] += 1
 
     def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
@@ -156,15 +157,32 @@ class KnownSet:
         return True
 
 
-def _augment(cells: list[list[tuple]], owner: dict, i: int, seen: set) -> bool:
-    """Kuhn 增广：给第 i 格找一份已有回忆内容；被别的格占着就让那格换一份（cells[i] 能经由的内容，按能力数字由近到远）。"""
-    for c in cells[i]:
-        if c in seen:
-            continue
-        seen.add(c)
-        if (j := owner.get(c)) is None or _augment(cells, owner, j, seen):
-            owner[c] = i
-            return True
+def _augment(cells: list[list[tuple]], owner: dict, i: int) -> bool:
+    """Kuhn 增广：给第 i 格找一份已有回忆内容（cells[i] 能经由的内容，按能力数字由近到远）；有空着的直接认，
+    都被占着就让占着的格换一份，一路换下去。用显式栈不递归（同卡同属性的旧回忆连成长链时增广路可以很长，#582 对抗审查）。"""
+    if (free := next((c for c in cells[i] if c not in owner), None)) is not None:
+        owner[free] = i
+        return True
+    seen: set = set()
+    stack, path = [(i, iter(cells[i]))], []  # path[k]：stack[k] 那格要接手的内容（现在归 stack[k + 1] 那格）
+    while stack:
+        cell, todo = stack[-1]
+        for c in todo:
+            if c in seen:
+                continue
+            seen.add(c)
+            if (j := owner.get(c)) is None:
+                owner[c] = cell
+                for (k, _), taken in zip(stack, path):
+                    owner[taken] = k
+                return True
+            path.append(c)
+            stack.append((j, iter(cells[j])))
+            break
+        else:
+            stack.pop()
+            if path:
+                path.pop()
     return False
 
 

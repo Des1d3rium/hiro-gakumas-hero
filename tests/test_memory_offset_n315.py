@@ -301,3 +301,22 @@ def test_take_reassigns_an_earlier_cell_to_lock_the_true_offset():
         assert not known.take(first)
         assert known.take(second)
         assert known.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
+
+
+def test_long_augmenting_chain_does_not_exhaust_the_stack():
+    """#582 对抗审查：同卡同属性的旧回忆能力数字连成一条链（C_k = {k, k+1}），最后一格只能经由 C_0，增广路要走完整条链。
+    格 {k} 先认 C_{k-1}，前面每格都占着下一格要的那份。递归写法每格一层栈，链长过递归上限就 RecursionError；
+    这里把上限压低到 200、链长 300。"""
+    import sys
+
+    n = 300
+    old = [dict(_mem("c", 100), abilities=[{"text": f"{k}回"}, {"text": f"{k + 1}回"}]) for k in range(n + 1)]
+    reads = [dict(_mem("c", 110), abilities=[{"text": f"{k}回"}]) for k in range(1, n + 1)]
+    reads.append(dict(_mem("c", 110), abilities=[{"text": "0回"}]))
+    known, limit = KnownSet(old), sys.getrecursionlimit()
+    sys.setrecursionlimit(200)
+    try:
+        offset = known.fit(reads).offset
+    finally:
+        sys.setrecursionlimit(limit)
+    assert offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
