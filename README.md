@@ -164,7 +164,7 @@
 
 - 识别层（看）、策略层（想）、操作层（动）之间只交换数据契约（`hiro.contracts`），读不到的字段保持 `None`，不猜；状态只由纯函数 `reduce` 修改，每一局都能离线重放。
 - 考试出牌（`hiro/search`）在 Rust 引擎里抽若干确定化世界（只打乱未知的牌堆顺序和未公开回合属性），并行跑 GNRPA 搜索按第一手投票；搜不了或和画面对不上时退回 [gakumas-bench](https://github.com/matto49/gakumas-bench)（缺省 [UINet](https://github.com/yuzeis/GKMSUINet)）或社区规则。
-- 可选的独立考试引擎（默认关，实验功能）：设置页「考试出牌（实验）」勾选或设 `HIRO_GAKUMAS_ENGINE=1`，考试出牌换成 [huochai67/gakumas-engine](https://github.com/huochai67/gakumas-engine)（`hiro/search/gakumas_engine.py`，约 4 MB 预编译包，打开时才由安装脚本下载，没装好退回内置搜索）。缺省 `public-tree`，同样只用画面信息；「种子还原」（`seedlock-fast`，或 `HIRO_GAKUMAS_ENGINE_MODE=auto`）是另一个显式开关，会反推随机种子、提前知道抽牌，锁到种子的对局写进 `plugins.json` 的 `uses_hidden`，报告里单独统计。课程和偶像之路不走它。
+- 可选的独立考试引擎（默认关，实验功能）：设置页「考试出牌（实验）」勾选或设 `HIRO_GAKUMAS_ENGINE=1`，考试出牌换成 [huochai67/gakumas-engine](https://github.com/huochai67/gakumas-engine)（`hiro/search/gakumas_engine.py`，约 4 MB 预编译包，随运行环境一起下载好，没装好退回内置搜索）。缺省 `public-tree`，同样只用画面信息；「种子还原」（`seedlock-fast`，或 `HIRO_GAKUMAS_ENGINE_MODE=auto`）是另一个显式开关，会反推随机种子、提前知道抽牌，锁到种子的对局写进 `plugins.json` 的 `uses_hidden`，报告里单独统计。课程和偶像之路不走它。
 - 五个插件接口（`hiro/plugins.py`）：`asset_source`、`observation_source`、`exam_state_source`、`exam_advisor`、`produce_advisor`，可以用环境变量、`pyproject.toml` 入口点或 `strategy.json` 换实现，不用改主循环（见 [docs/plugins.md](docs/plugins.md)）。
 
 <details>

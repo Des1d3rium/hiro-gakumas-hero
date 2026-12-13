@@ -16,7 +16,7 @@
   （`ExamGnrpa` 有课程合格/满分线目标，`TowerGnrpa` 有重试已知抽牌顺序优化）。
 - 若未安装 `gakumas` 二进制、主数据包构建失败、进程异常或设了 `HIRO_GAKUMAS_ENGINE=0`：
   平滑退回到父类 `SearchAdvisor` → `BenchAdvisor`（UINet）→ 规则，绝不中断对局。
-  二进制只在打开插件时由安装脚本下载（`tools/assets/gakumas_engine.py install --if-enabled`）。
+  二进制跟运行环境一起由安装脚本下载（`tools/assets/gakumas_engine.py install`），开关默认关，打开就能用。
 
 插件注册：
 - `pyproject.toml`: `[project.entry-points."hiro_gakumas.plugins"]` → `"exam_advisor.gakumas_engine"`（按 id 选用，strategy.json 的 exam 里写 `gakumas_engine`）
