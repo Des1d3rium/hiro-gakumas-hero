@@ -855,16 +855,35 @@ def mark_suspects(entries: list[dict]) -> int:
 
 
 def _resume_key(e: dict) -> list:
-    """续读核对用：卡 + 强化 + 时机（属性随编成变、能力文字 OCR 偶有出入，不比）。"""
+    """续读核对用：卡 + 强化 + 时机（能力文字 OCR 偶有出入，不比）。属性另外比（_resume_offset）。"""
     card = e.get("card") or {}
     return [card.get("card_id") or e.get("card_text"), card.get("upgrade"), e.get("timing")]
 
 
-def _same_as_before(entries: list[dict], prior: dict, row: int) -> bool:
-    """这次读到的第 row 行和上次的一样：上次读过的格子逐格比（这次没读到的格子、卡名两边都读不出的不算）。至少比上一格。"""
+_STAT_KEYS = ("Vo", "Da", "Vi", "hp")
+
+
+def _resume_offset(entries: list[dict], prior: dict, row: int) -> dict | None:
+    """这次读到的第 row 行和上次的是不是同一批：上次读过的格子逐格比卡、强化、时机（这次没读到的格子不算，至少比上一格），
+    属性逐格差同一个常数向量（N315：属性带着选中的支援卡编成的平加成，N312；隔一段时间再读，支援编成号多半变了）。
+    是就返回偏移（这次 − 上次，属性没读全的格子不参与；都没读全时是 0），不是返回 None。"""
     now = {tuple(e["cell"]): e for e in entries if e.get("cell") and e["cell"][0] == row}
     pairs = [(now[c], prior[c]) for c in now if c in prior]
-    return bool(pairs) and all(_resume_key(a) == _resume_key(b) for a, b in pairs)
+    if not pairs or any(_resume_key(a) != _resume_key(b) for a, b in pairs):
+        return None
+    diffs = set()
+    for a, b in pairs:
+        sa, sb = a.get("stats") or {}, b.get("stats") or {}
+        both = [
+            (x, y)
+            for k in _STAT_KEYS
+            if isinstance(x := sa.get(k), int | float) and isinstance(y := sb.get(k), int | float)
+        ]
+        if len(both) == len(_STAT_KEYS):
+            diffs.add(tuple(x - y for x, y in both))
+    if len(diffs) > 1:
+        return None
+    return dict(zip(_STAT_KEYS, diffs.pop() if diffs else (0, 0, 0, 0)))
 
 
 STOP_AFTER_KNOWN = 3  # 增量补扫：连续这么多格都是资料库里有的就停（设计 D6）
@@ -921,6 +940,7 @@ def scan(
         inv["resumed_from"] = resume_row
         logger.info("回忆扫描：上次读到第 %d 行，核对第 1 行后从第 %d 行接着读", resume_row + 1, resume_row + 1)
     checked_overlap = False
+    overlap_off: dict | None = None  # 续读：第 1 行核对出的属性偏移，重叠行要一样（N315 审查）
     pages = new = 0
     streak, stop = 0, False
     row_base, start = 0, 0  # 当前页第 0 行的全局行号；本页从第几行开始读（前面的行上一页读过）
@@ -1001,7 +1021,12 @@ def scan(
                         break
                 if resume_row and row_base + r in (0, resume_row) and not stop:
                     checked_overlap = checked_overlap or row_base + r == resume_row
-                    if not _same_as_before(inv["entries"], prior, row_base + r):
+                    off = _resume_offset(inv["entries"], prior, row_base + r)
+                    if off is not None and overlap_off is not None and off != overlap_off:
+                        off = None  # 第 1 行和重叠行差的不是同一个偏移：中间有增减
+                    if off is not None:
+                        overlap_off = inv["resume_offset"] = off
+                    else:
                         inv["stopped"], stop = "resume_mismatch", True
                         logger.warning(
                             "回忆扫描：第 %d 行和上次读到的不一样（回忆有增减），不接着读，改从头读", row_base + r + 1

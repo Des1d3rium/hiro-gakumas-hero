@@ -12,6 +12,7 @@
 识别还没提供的页面字段（相談货架、授業 / 外出选项、轮间可买项）缺失时，决策器给出保守动作并写 warnings，不臆测。
 """
 
+import copy
 import json
 import logging
 import math
@@ -192,9 +193,16 @@ class ProduceDeciders:
         _produce = state.produce or {}
         _fam = _modes.family(_produce.get("mode")) or ("tower" if page.startswith("TOWER_") else None)
         _idol = getattr(self.profile, "idol_id", None) or _produce.get("idol")
+        if (
+            page in MIXED_PAGES
+            and (mixed := self._mixed_page(page, state, fn, n_options, kw, t0, mode=_fam, idol=_idol)) is not None
+        ):
+            return mixed
+        if page == "ACTION_SELECT":
+            self.consult_used = set()  # 回到选行动页：上一次相談结束了（选行动交给插件时内置不会走到这一步）
         pd, plugin_why = plugin_gate.produce_decide(
             page,
-            state,
+            self._plugin_view(page, state),
             n_options,
             kw,
             context=lambda: self._plugin_context(state),
@@ -221,6 +229,103 @@ class ProduceDeciders:
         d.seconds = round(time.monotonic() - t0, 3)
         self._prewarm(state)
         return d
+
+    def _plugin_view(self, page: str, state: GameState) -> GameState:
+        """给插件看的局面：选行动页去掉执行器做不了的选项（unavailable_options）和这一周游戏弹过警告、已经取消掉的选项
+        （page_fields.declined_options），和内置决策器同一口径（全被排除时照旧全部可选）。"""
+        if page != "ACTION_SELECT":
+            return state
+        pf = dict(state.page_fields or {})
+        declined = set(pf.get("declined_options") or ())
+        opts = [
+            o for o in pf.get("options") or [] if o.get("option") and o.get("option") not in self.unavailable_options
+        ]
+        pf["options"] = [o for o in opts if o["option"] not in declined] or opts
+        return replace(state, page_fields=pf)
+
+    def _mixed_page(
+        self,
+        page: str,
+        state: GameState,
+        fn,
+        n_options: int | None,
+        kw: dict,
+        t0: float,
+        *,
+        mode: str | None = None,
+        idol: str | None = None,
+    ) -> Decision | None:
+        """相談 / 轮间交给声明了 card_scope_pages 的插件时（GKMS 插件 spec 4.5）：内置决策器先看去掉卡的页面（饮料、回体力照它做）；
+        它要结束时问插件这一页的卡怎么办，预算 = P 点 − 预留。这一页没交给这种插件时返回 None，走原来的流程。"""
+        from hiro import plugins, strategy
+        from hiro.brain import plugin_gate
+
+        pid = strategy.current().produce_for(page, mode=mode, idol=idol)
+        plugin = plugins.get_by_id("produce_advisor", pid) if pid else None
+        if plugin is None or page not in (getattr(plugin, "card_scope_pages", None) or ()):
+            return None
+        view = replace(state, page_fields=_hide_cards(page, state.page_fields))
+        try:
+            d = fn(view, **kw)
+            why = _invalid_decision(page, d, n_options, kw)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("决策器 %s 异常", page)
+            d, why = None, f"决策器异常 {type(e).__name__}: {e}"
+        if why is not None:
+            d = self._page_fallback(page, view, n_options, why, prior=d, **kw)
+        assert d is not None
+        # 内置要刷新货架（REROLL）时也先让插件把值得买的卡买掉（刷新会把卡刷掉，终审 I-3）
+        if d.action.kind not in (ActionKind.SHOP_END, ActionKind.INTERVAL_END, ActionKind.REROLL):
+            d.reason += f"（这一页的卡交给插件 {pid}）"
+            d.seconds = round(time.monotonic() - t0, 3)
+            return d
+        p = (state.page_fields or {}).get("produce_point")
+        if p is None:
+            p = (state.produce or {}).get("produce_point")
+        reserve, reserve_why = self._card_reserve(page, state)
+        budget = max(0, int(p or 0) - reserve)
+        pd, plugin_why = plugin_gate.produce_decide(page, state, n_options, kw, context=lambda: self._plugin_context(state),
+                                                    invalid=_invalid_decision, card_budget=budget, mode=mode, idol=idol)  # fmt: skip
+        if pd is not None:
+            if reserve:
+                pd.reason += f"（预算 {budget}P：{reserve_why}）"
+            pd.seconds = round(time.monotonic() - t0, 3)
+            return pd
+        cannot = plugin_why or getattr(plugin, "last_why", None)
+        if cannot:
+            # 插件算不了（选卡包不可用、出错、超时、输出不合法）：卡不能没人管，内置用完整页面再定一次（终审 C-1）
+            try:
+                full = fn(state, **kw)
+                why = _invalid_decision(page, full, n_options, kw)
+            except Exception as e:  # noqa: BLE001
+                logger.exception("决策器 %s 异常", page)
+                full, why = None, f"决策器异常 {type(e).__name__}: {e}"
+            if why is not None:
+                full = self._page_fallback(page, state, n_options, why, prior=full, **kw)
+            assert full is not None
+            full.warnings.append(f"插件 {pid} 管不了这一页的卡（{cannot}），这一步按内置完整页面定")
+            full.seconds = round(time.monotonic() - t0, 3)
+            return full
+        d.seconds = round(time.monotonic() - t0, 3)
+        return d
+
+    def _card_reserve(self, page: str, state: GameState) -> tuple[int, str]:
+        """混合页里卡能花的钱之外要留的 P 点：H.I.F 選抜的相談留特別指導的钱，H.I.F 本戦的相談给轮间留 INTERVAL_DRINK_RESERVE，其余不留。"""
+        from hiro.state.produce import FINALS
+
+        mode = (state.produce or {}).get("mode")
+        if page != "CONSULT":
+            return 0, ""
+        if mode == FINALS:
+            return INTERVAL_DRINK_RESERVE, f"本戦相談给轮间留 {INTERVAL_DRINK_RESERVE}P"
+        if mode == "produce-007":
+            ps = self.produce_state(state)
+            if ps is not None:
+                try:
+                    return self._guidance_reserve(ps, bool(ps.deck))
+                except Exception:  # noqa: BLE001  算不出预留就不留
+                    logger.exception("特別指導预留算不出")
+        return 0, ""
 
     def _note_drink_skip(self, page: str, d: Decision | None) -> None:
         """「報酬スキップ」确认框跟着最近一次饮料决策走。N192（12-03 Mac 十王星南 初 MASTER）：活動支給的三选一决定不拿，
@@ -4545,6 +4650,23 @@ def _budget_text(budget: dict) -> str:
         else f"每页最多 1 次，预留 {budget.get('reserve')} 次给第 5 天确定强化 / 本战（次数随回忆带进本战 [wiki]）"
     )
     return f"{one('reroll', '刷新')}，{one('exclude', '禁用')}；{note}"
+
+
+MIXED_PAGES = ("CONSULT", "HIF_ROUND_INTERVAL")  # 卡可以交给插件、饮料 / 回体力仍由内置决定的页面（GKMS 插件 spec 4.5）
+
+
+def _hide_cards(page: str, pf: dict | None) -> dict:
+    """混合页去掉卡的那份页面字段：相談去掉货架上的卡和删卡 / 强化服务，轮间去掉卡格、换卡格和强化。"""
+    pf = copy.deepcopy(dict(pf or {}))
+    if page == "CONSULT":
+        pf["shelf"] = [it for it in pf.get("shelf") or [] if it.get("kind") != "card"]
+        pf["services"] = {k: v for k, v in (pf.get("services") or {}).items() if k not in ("delete", "upgrade")}
+    elif page == "HIF_ROUND_INTERVAL" and isinstance(pf.get("interval"), dict):
+        iv = dict(pf["interval"])
+        iv["cards"], iv["changes"] = [], []
+        iv.pop("upgrade", None)
+        pf["interval"] = iv
+    return pf
 
 
 def _invalid_decision(page: str, d: Decision, n: int | None, kw: dict) -> str | None:

@@ -68,6 +68,9 @@ type Settings struct {
 	// ExamEngineSeedlock：它的子开关「种子还原」（反推随机种子、提前知道抽牌，缺省关；用了的对局单独标记、不算进正常战绩；只在上一项开着时生效）。
 	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
 	ExamEngineSeedlock bool `json:"exam_engine_seedlock,omitempty"`
+	// GkmsOff：关掉随包的 GKMS 育成插件（12-07 用户定：装了 GKMS 就默认启用、插件市场里是「内置」卡；
+	// hiro.cli.play_prefs 变成 HIRO_GKMS=0）。没装 GKMS 时开不开都一样。
+	GkmsOff bool `json:"gkms_off,omitempty"`
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
@@ -907,6 +910,20 @@ func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
 	}
 }
 
+const gkmsLabel = "装了 GKMS 时，育成用 GKMS 的路线和选卡"
+
+// gkmsSection：随包 GKMS 育成插件的开关（缺省开；本机没装 GKMS 时不起作用）。
+func (s *S) gkmsSection(c *ui.Context, st *Settings, changed *bool) {
+	kit.Section(c, "育成（GKMS）")
+	on := !st.GkmsOff
+	ui.Row(c).Key("gkms-produce").Children(func() { ui.Checkbox(c, &on, gkmsLabel) })
+	kit.Note(c, "默认开。初的选行动按 GKMS 路线规划；选卡、换卡、删卡、强化，以及相談和轮间里买卡，按 GKMS 选卡包。"+
+		"要先在本机装 GKMS（作者 yuzeis），没装时这一项不起作用；算不了的步交回内置。")
+	if on == st.GkmsOff {
+		st.GkmsOff, *changed = !on, true
+	}
+}
+
 const formationReservedLabel = "开局用固定编成位 18–20"
 
 const (
@@ -1641,6 +1658,7 @@ func (s *S) produceSection(c *ui.Context) {
 	}
 
 	s.examEngineSection(c, &st, &changed)
+	s.gkmsSection(c, &st, &changed)
 
 	kit.Section(c, "编成位")
 	reserved := !st.FormationAnySlot

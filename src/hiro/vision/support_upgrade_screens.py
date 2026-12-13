@@ -139,6 +139,20 @@ def _crop_texts(img: MatLike, box, scale: float) -> str:
     return "".join(t for t, _c, _b in ocr_boxes(img[y1:y2, x1:x2], scale=scale)).replace(" ", "")
 
 
+def _crop_native(raw: MatLike, box, scale: float) -> str:
+    """同 _crop_texts，但从原分辨率的帧上裁（框按 720 宽换算）。MuMu 900×1600 缩到 720 宽再放大读，小号斜体「60」常读成「80」、
+    剩余 Pt 开头的「3」会丢（N278 12-13 MuMu 帧）；原分辨率裁图多给几票。"""
+    k = raw.shape[1] / 720
+    return _crop_texts(raw, tuple(int(v * k) for v in box), scale)
+
+
+def _native_reads(raw: MatLike, box, parse, scales=(1, 1.5, 3)) -> list:
+    """帧比 720 宽时，原分辨率裁图的读数（惰性，给 _vote）；本来就是 720 宽的不加。"""
+    if raw.shape[1] <= 720:
+        return []
+    return [lambda sc=sc: parse(_crop_native(raw, box, sc)) for sc in scales]
+
+
 def _vote(first, reads) -> object | None:
     """first（整帧读数，可为 None）+ 逐个裁图读数：某个值先拿到 VOTES 票就是它；都不够返回 None。"""
     votes: Counter = Counter()
@@ -163,13 +177,14 @@ def _lv_cap(s: str) -> tuple[int, int] | None:
 
 def read_detail(img: MatLike, texts: Iterable | None = None) -> dict | None:
     """详情页 → {level, cap}（读不出的给 None）；不是详情页 None。"""
-    img = _norm_img(img)
+    raw, img = img, _norm_img(img)
     t = _texts(screen_boxes(img) if texts is None else texts)
     if not is_detail(t):
         return None
     _x1, y1, x2, y2 = DETAIL_LV_BOX
     full = next((v for s, b in t if y1 <= _center(b)[1] <= y2 and _center(b)[0] <= x2 and (v := _lv_cap(s))), None)
-    got = _vote(full, [lambda sc=sc: _lv_cap(_crop_texts(img, DETAIL_LV_BOX, sc)) for sc in (3, 2, 1)])
+    reads = [lambda sc=sc: _lv_cap(_crop_texts(img, DETAIL_LV_BOX, sc)) for sc in (3, 2, 1)]
+    got = _vote(full, reads + _native_reads(raw, DETAIL_LV_BOX, _lv_cap))
     level, cap = got if isinstance(got, tuple) else (None, None)
     return {"level": level, "cap": cap}
 
@@ -224,8 +239,10 @@ def _red_cost(img: MatLike) -> int | None:
 
 def read_panel(img: MatLike, texts: Iterable | None = None) -> dict | None:
     """Lv強化 面板 → {capped, from, to, max, held, left, cost}；不是面板 None。
-    capped：已到上限（只有「MAX Lv N」）。cost = 持有 − 剩余，红字读得出又对不上时给 None（不拿可能读错的数去比）。读不出的字段 None。"""
-    img = _norm_img(img)
+    capped：已到上限（只有「MAX Lv N」）。cost = 持有 − 剩余，红字读得出又对不上时给 None（不拿可能读错的数去比）。读不出的字段 None。
+    投票选出的剩余和红字对不上时，别的读数里有正好「持有 − 红字」的就用它（两个字段各自读出来对上了；MuMu 上剩余开头的「3」
+    放大读会丢，12-13）。"""
+    raw, img = img, _norm_img(img)
     t = _texts(screen_boxes(img) if texts is None else texts)
     if not is_panel(t):
         return None
@@ -244,10 +261,17 @@ def read_panel(img: MatLike, texts: Iterable | None = None) -> dict | None:
         return next((v for s, bb in t if by1 <= _center(bb)[1] <= by2 and bx1 <= _center(bb)[0] <= bx2
                      and len(s) >= 3 and (v := _pt(s)) is not None), None)  # fmt: skip
 
-    held = _vote(full(PANEL_HELD_BOX), [lambda sc=sc: _pt(_crop_texts(img, PANEL_HELD_BOX, sc)) for sc in (2, 3, 1)])
-    left = _vote(full(PANEL_LEFT_BOX), [lambda sc=sc: _pt(_crop_texts(img, PANEL_LEFT_BOX, sc)) for sc in (2, 3, 1)])
-    out["held"], out["left"] = held, left
+    def pt_reads(box) -> list:
+        return [lambda sc=sc: _pt(_crop_texts(img, box, sc)) for sc in (2, 3, 1)] + _native_reads(raw, box, _pt)
+
+    held = _vote(full(PANEL_HELD_BOX), pt_reads(PANEL_HELD_BOX))
+    left = _vote(full(PANEL_LEFT_BOX), pt_reads(PANEL_LEFT_BOX))
     if isinstance(held, int) and isinstance(left, int) and held > left:
         red = _red_cost(img)
+        if red is not None and red != held - left and red < held:
+            seen = [full(PANEL_LEFT_BOX), *(r() for r in pt_reads(PANEL_LEFT_BOX))]
+            if held - red in seen:
+                left = held - red
         out["cost"] = held - left if red is None or red == held - left else None
+    out["held"], out["left"] = held, left
     return out

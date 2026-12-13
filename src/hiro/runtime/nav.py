@@ -163,11 +163,12 @@ def _home_move_ok(f):
 def _login_bonus_step(f):
     """每日登录奖励页（ログインボーナス，送マニー / ジュエル 等，没有按钮）：点上方空白翻页。N130（12-01 Mac）：换日后会话过期，
     回标题再进来停在这一页，回首页只认首页按钮 / ✕，60 秒「回首页没完成」。有购买类字样（購入 / 円 / ガシャ / パック / 引く）不点。"""
-    from hiro.loop.date_change import BLANK_TAP, LOGIN_BONUS
+    from hiro.loop.date_change import BLANK_TAP, is_login_bonus
     from hiro.vision.quick import has_purchase_words
 
     texts = [t.text.replace(" ", "") for t in f.texts]
-    if not any(LOGIN_BONUS in t for t in texts) or has_purchase_words(texts):
+    # N320（12-13 MuMu）：Windows 缺省 OCR（SIMD）把标题读成「ログインボーナズ」，原来精确匹配不点、60 秒停
+    if not any(is_login_bonus(t) for t in texts) or has_purchase_words(texts):
         return None
     return BLANK_TAP
 

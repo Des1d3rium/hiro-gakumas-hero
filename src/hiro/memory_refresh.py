@@ -104,7 +104,8 @@ def check_plan_memories(plan_path: Path | None, style: str | None, *, store) -> 
     if not chosen:
         return
     inv = store.memories_for_plan(style) or {}
-    known = KnownSet(inv.get("entries") or [])
+    # 精确比（N315 审查）：库存是几片拼的，各片基线来自不同次扫描、偏移不一样，不能估一个偏移套到所有片上
+    known = KnownSet(inv.get("entries") or [], offset=False)
     missing = [c.get("card_id") or "?" for c in chosen if not known.take_signature(c["signature"])]
     if missing:
         idol = (plan.get("idol") or {}).get("idol_card_id") or "<偶像卡编号>"

@@ -894,7 +894,7 @@ def overlay_dialog(img: MatLike) -> dict | None:
 
 def read_comm_error(img: MatLike, header_y: int | None = None) -> dict:
     """「通信エラー」→ {retry, title, close, forced_title, text}：按钮中心（没有为 None）。
-    - 「通信中にエラーが発生しました」：「タイトルへ」/「リトライ」→ 点リトライ（用户规则：绝不点タイトルへ）；
+    - 「通信中にエラーが発生しました」：「タイトルへ」/「リトライ」→ 点リトライ（这一款不点タイトルへ；只有登录失效款例外，见 hiro.loop.comm_error）；
     - 「時間が経っているのでタイトルに戻します」：只有「閉じる」→ forced_title=True，点閉じる后走 resume（标题 → 首页 → プロデュース再開）。
     第二十二局本战轮间（12:26）：前一种挂了 195 秒没人处理（总控 2026-11-03）。"""
     from hiro.vision.ocr import ocr_boxes

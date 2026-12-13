@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -185,33 +184,11 @@ func (m *Manager) refresh(h plugin.Host) {
 type tabEntry struct {
 	MarketEntry
 	builtin bool
-}
-
-// engineSeedlock 是设置页里独立考试引擎和它的「种子还原」是不是都开着（HIRO_HOME/settings.json；读不到当关）。
-func (m *Manager) engineSeedlock() bool {
-	var st struct {
-		On   bool `json:"exam_engine_gakumas"`
-		Seed bool `json:"exam_engine_seedlock"`
-	}
-	if m.Home != "" {
-		readJSON(filepath.Join(m.Home, "settings.json"), &st)
-	}
-	return st.On && st.Seed
-}
-
-// engineEntry 是内置考试出牌引擎那张卡；说明跟着设置里的「种子还原」走。
-func (m *Manager) engineEntry() tabEntry {
-	desc := "内置的考试出牌搜索（实验），只用画面上看得到的信息"
-	if m.engineSeedlock() {
-		desc = "内置的考试出牌搜索（实验）。现在开着「种子还原」：会反推随机种子、提前知道抽牌，这类对局单独标记、不算进正常战绩"
-	}
-	e := MarketEntry{ID: EngineID, Name: "考试出牌引擎", Author: "初星助手", Category: "exam", Tier: "official", Description: desc}
-	e.Manifest.Contributes.Advisors = []AdvisorDecl{{Kind: "exam_advisor"}}
-	return tabEntry{MarketEntry: e, builtin: true}
+	status  string // 内置卡的开关状态（「已开启」「未开启」…），市场插件为空
 }
 
 func (m *Manager) tabEntries(st MarketState) []tabEntry {
-	out := []tabEntry{m.engineEntry()}
+	out := []tabEntry{m.engineEntry(), m.gkmsEntry()}
 	for _, e := range st.Entries {
 		if _, blocked := st.Blocked[e.ID]; !blocked {
 			out = append(out, tabEntry{MarketEntry: e})
@@ -393,6 +370,9 @@ func (m *Manager) marketCard(c *ui.Context, h plugin.Host, e tabEntry, live, any
 							ui.Text(c, e.Description).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1)
 						}
 						meta := []string{e.Author, categoryLabel(e.Category)}
+						if e.status != "" {
+							meta = append(meta, e.status)
+						}
 						if !e.builtin {
 							meta = append(meta, ratingText(e), "下载 "+formatCount(e.Downloads))
 						}
@@ -414,7 +394,7 @@ func (m *Manager) selectEntry(h plugin.Host, id string) {
 
 // loadDetail 后台拉一个市场插件的 README 和版本（已有或正在拉就不重复）。回来时目录代次变了就丢掉结果。
 func (m *Manager) loadDetail(h plugin.Host, id string) {
-	if id == EngineID || m.tab.loading[id] || m.tab.details[id] != nil {
+	if isBuiltinID(id) || m.tab.loading[id] || m.tab.details[id] != nil {
 		return
 	}
 	if m.tab.loading == nil {
@@ -466,6 +446,9 @@ func (m *Manager) marketDetail(c *ui.Context, h plugin.Host, st MarketState, liv
 				tierTag(c, *e)
 			})
 			meta := []string{e.Author}
+			if e.status != "" {
+				meta = append(meta, e.status)
+			}
 			if !e.builtin {
 				meta = append(meta, ratingText(*e), "下载 "+formatCount(e.Downloads))
 				if !e.Updated.IsZero() {
@@ -509,7 +492,7 @@ func (m *Manager) marketDetail(c *ui.Context, h plugin.Host, st MarketState, liv
 
 func (m *Manager) detailReadme(c *ui.Context, e tabEntry) {
 	if e.builtin {
-		kit.Note(c, e.Description+"。用 GKMS 引擎在可见信息上搜索出牌；没装好或关着时用助手自带的出牌。")
+		m.builtinReadme(c, e)
 		return
 	}
 	d := m.tab.details[e.ID]
@@ -620,14 +603,7 @@ func permBlock(c *ui.Context, perms, adv []string) {
 // 另起一节写「更新到 x 会申请的」，不和已装版本的混在一起。
 func (m *Manager) detailPerms(c *ui.Context, h plugin.Host, e tabEntry, s entryState) {
 	if e.builtin {
-		ui.Text(c, "接管考试出牌（全部模式）。").FontSize(kit.FSmall).TextColor(kit.Ink)
-		kit.Note(c, "开关在「设置 → 常规与培育 → 考试出牌」。它不参与插件的接管开关。")
-		for _, o := range m.engineOverrides() {
-			ui.Text(c, o+"，这个模式不用内置引擎。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
-		}
-		if kit.Secondary(c, "去设置").Key("engine-settings").Clicked() {
-			h.OpenPanel("settings", "general")
-		}
+		m.builtinPerms(c, h, e)
 		return
 	}
 	catalog := e.Manifest.asManifest()

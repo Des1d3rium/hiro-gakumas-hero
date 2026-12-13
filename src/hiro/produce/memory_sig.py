@@ -47,39 +47,113 @@ def signature(entry: dict) -> str:
     return json.dumps([*_head(entry), ability_numbers(entry.get("abilities"))], ensure_ascii=False)
 
 
+_ZERO = (0, 0, 0, 0)
+LOCK_VOTES = 2  # 估偏移：一个属性差向量有这么多格投（而且比第二名多）就锁定
+MIXED_RATIO = 3  # fit：第二名也有 LOCK_VOTES 票、而且票数超过第一名的这么多分之一，算片里混着两种偏移，不估
+
+
 class KnownSet:
     """资料库里已有的回忆。take(entry)：在还没被认领的已有回忆里找同一份，找到就认领（同样的回忆有几份就能认几次）。
-    同一份 = 卡、强化、属性完全一样，能力数字的多重集最多差 1 个（OCR 多读 / 少读一个数字）。精确一样的优先。"""
+    同一份 = 卡、强化一样，属性扣掉偏移后一样，能力数字的多重集最多差 1 个（OCR 多读 / 少读一个数字）。精确一样的优先。
 
-    def __init__(self, entries):
-        self._left: dict[str, list[Counter]] = {}
+    偏移（N315）：选择页顶栏的属性 = 回忆本身 + 这个模式当前选中的支援卡编成的平加成（编成页顶部那排 +Vo/+Da/+Vi，N312），
+    回忆编成空着也有。选中的支援编成号一变，同一份回忆两次读到的属性就差一个常数向量；一次扫描里所有片是同一个向量
+    （12-07～12-10 Windows 账号 1 六次扫描逐对回放，竞争向量最多 1 格投）。offset 不给时自己估：每格把「同卡同强化、能力数字最多差 1」
+    的已有回忆和它的属性差当候选投票，某个向量有 LOCK_VOTES 格投、且比第二名多，就锁定；有一格精确对上（差 0）、0 票数不比别的少时
+    直接锁定 0。没锁定前 take 都不认。fit(entries) 先拿一整批读数估好（入库时用）；fit 估不出（打平、或者第二名也有 LOCK_VOTES 票
+    且超过第一名的 1/MIXED_RATIO——库里那片混着两种偏移，旧版续读拼出来的）就不估，之后 take 也不再自己投票。
+    offset=False：只认精确一样的。"""
+
+    def __init__(self, entries, offset: dict | bool | None = None):
+        self._left: dict[str, list[tuple[tuple, Counter]]] = {}
         for e in entries:
-            self._left.setdefault(json.dumps(_head(e), ensure_ascii=False), []).append(
-                Counter(ability_numbers(e.get("abilities")))
-            )
+            key, stats = _key_stats(_head(e))
+            self._left.setdefault(key, []).append((stats, Counter(ability_numbers(e.get("abilities")))))
+        if offset is False:
+            self._off: tuple | None = _ZERO
+        elif isinstance(offset, dict):
+            self._off = tuple(int(offset.get(k) or 0) for k in _STATS)
+        else:
+            self._off = None
+        self._votes: Counter = Counter()
+        self._fitted = False
+
+    @property
+    def offset(self) -> dict | None:
+        """这次读数 − 资料库读数（每项属性）；还没估出来是 None。"""
+        return None if self._off is None else dict(zip(_STATS, self._off))
+
+    def fit(self, entries) -> KnownSet:
+        """用一整批读数估偏移（不认领）。已经有偏移的不变。"""
+        if self._off is None:
+            votes: Counter = Counter()
+            for e in entries:
+                key, stats = _key_stats(_head(e))
+                votes.update(self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
+            top = votes.most_common(2)
+            mixed = len(top) == 2 and top[1][1] >= LOCK_VOTES and top[1][1] * MIXED_RATIO > top[0][1]
+            self._off = None if mixed else _pick(votes)
+            self._fitted = True
+        return self
 
     def take(self, entry: dict) -> bool:
-        return self._take(
-            json.dumps(_head(entry), ensure_ascii=False), Counter(ability_numbers(entry.get("abilities")))
-        )
+        key, stats = _key_stats(_head(entry))
+        return self._take(key, stats, Counter(ability_numbers(entry.get("abilities"))))
 
     def take_signature(self, sig: str) -> bool:
         """同 take，按 signature() 的结果认（编成方案里只存了签名）。"""
         try:
             *head, nums = json.loads(sig)
+            key, stats = _key_stats(head)
         except (TypeError, ValueError):
             return False
-        return self._take(json.dumps(head, ensure_ascii=False), Counter(nums))
+        return self._take(key, stats, Counter(nums))
 
-    def _take(self, head: str, nums: Counter) -> bool:
-        pool = self._left.get(head)
+    def _candidates(self, key: str, stats: tuple, nums: Counter) -> set[tuple]:
+        out = set()
+        for s, n in self._left.get(key) or []:
+            if _diff(n, nums) > 1:
+                continue
+            if s == stats:
+                out.add(_ZERO)
+            elif None not in s and None not in stats:
+                out.add(tuple(a - b for a, b in zip(stats, s)))
+        return out
+
+    def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
+        if self._off is None:
+            if self._fitted:
+                return False
+            self._votes.update(self._candidates(key, stats, nums))
+            self._off = _pick(self._votes)
+            if self._off is None:
+                return False
+        want = tuple(None if v is None else v - d for v, d in zip(stats, self._off))
+        pool = [i for i, (s, _) in enumerate(self._left.get(key) or []) if s == want]
         if not pool:
             return False
-        best = min(range(len(pool)), key=lambda i: _diff(pool[i], nums))
-        if _diff(pool[best], nums) > 1:
+        left = self._left[key]
+        best = min(pool, key=lambda i: _diff(left[i][1], nums))
+        if _diff(left[best][1], nums) > 1:
             return False
-        pool.pop(best)
+        left.pop(best)
         return True
+
+
+def _key_stats(head) -> tuple[str, tuple]:
+    card, upgrade, stats = head
+    return json.dumps([card, upgrade], ensure_ascii=False), tuple(stats)
+
+
+def _pick(votes: Counter) -> tuple | None:
+    top = votes.most_common(2)
+    if not top:
+        return None
+    if votes[_ZERO] and votes[_ZERO] >= top[0][1]:
+        return _ZERO
+    if top[0][1] >= LOCK_VOTES and (len(top) < 2 or top[0][1] > top[1][1]):
+        return top[0][0]
+    return None
 
 
 def _diff(a: Counter, b: Counter) -> int:

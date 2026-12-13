@@ -1188,6 +1188,50 @@ def test_resume_stops_when_overlap_row_changed(tmp_path, monkeypatch):
     assert {r for r, _ in lst.read} == {0, row}
 
 
+class StatPicker(ListPicker):
+    """每格带属性，属性 = 本身 + 这次扫描的偏移（N315）。"""
+
+    def __init__(self, lst, off=0, off_rows=None):
+        super().__init__(lst)
+        self.off, self.off_rows = off, off_rows or {}
+
+    def read_selected(self):
+        r, c = self.lst.read[-1]
+        d = self.off_rows.get(r, self.off)
+        return {"card": {"card_id": f"m{r}-{c}"}, "stats": {"Vo": 100 + r + d, "Da": 50 + c, "Vi": 0, "hp": 0}}
+
+
+@pytest.mark.fixtures
+def test_resume_accepts_rows_read_with_another_offset(tmp_path, monkeypatch):
+    """N315 审查：隔天续读，这次属性整体多 7。第 1 行、重叠行都只差这个常数：照样接着读，交出偏移（拼片时把上次的行换算过来）。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    first = ScrollList(copies=3)
+    p1 = StatPicker(first)
+    p1.clock = lambda: len(first.read)
+    inv1 = mp.scan(p1, tmp_path / "a.json", deadline=40)
+    row = max(e["cell"][0] for e in inv1["entries"])
+    inv = mp.scan(
+        StatPicker(ScrollList(copies=3), off=7), tmp_path / "b.json", resume={"row": row, "entries": inv1["entries"]}
+    )
+    assert inv["complete"] and inv["resumed_from"] == row
+    assert inv["resume_offset"] == {"Vo": 7, "Da": 0, "Vi": 0, "hp": 0}
+
+
+@pytest.mark.fixtures
+def test_resume_stops_when_top_and_overlap_rows_disagree_on_the_offset(tmp_path, monkeypatch):
+    """第 1 行差 7、重叠行差 3：不是同一个偏移（中间有增减），从头读。"""
+    monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
+    first = ScrollList(copies=3)
+    p1 = StatPicker(first)
+    p1.clock = lambda: len(first.read)
+    inv1 = mp.scan(p1, tmp_path / "a.json", deadline=40)
+    row = max(e["cell"][0] for e in inv1["entries"])
+    lst = ScrollList(copies=3)
+    inv = mp.scan(StatPicker(lst, off=7, off_rows={row: 3}), tmp_path / "b.json",
+                  resume={"row": row, "entries": inv1["entries"]})  # fmt: skip
+    assert inv["stopped"] == "resume_mismatch" and not inv["complete"]
+
+
 @pytest.mark.fixtures
 def test_scan_reports_each_page(tmp_path, monkeypatch):
     """on_page：每页存盘后交出目前读到的（任务被停时，正在读的这一片也能入库、下次接着读）。"""
