@@ -1,6 +1,7 @@
 """「通信エラー」（第二十二局本战轮间 12:26 卡死 195s 停机）：有リトライ就点リトライ（不点タイトルへ；登录失效款例外，见文件末尾）；
 只有「閉じる」（時間が経っているのでタイトルに戻します）就点閉じる、抛 CommErrorToTitle 走回首页续跑。"""
 
+import contextlib
 import importlib.util as _iu
 import importlib.util as _kiu
 from pathlib import Path
@@ -168,8 +169,11 @@ def test_session_expired_without_recheck_or_moved_does_not_tap():
     clicks = []
     tap = lambda x, y: clicks.append((x, y))  # noqa: E731
     assert ce.handle(_expired(), tap, sleep=lambda s: None) == "session_expired_unverified"
-    assert ce.handle(_expired(), tap, sleep=lambda s: None, recheck=lambda: _expired((360, 1100))) == "session_expired_unverified"
-    assert ce.handle(_expired(), tap, sleep=lambda s: None, recheck=lambda: []) == "session_expired_unverified"
+    assert (
+        ce.handle(_expired(), tap, sleep=lambda s: None, recheck=lambda: _expired((360, 1100)))
+        == "session_expired_unverified"
+    )
+    assert ce.handle(_expired(), tap, sleep=lambda s: None, recheck=list) == "session_expired_unverified"
     assert clicks == []
 
 
@@ -181,10 +185,18 @@ def test_session_expired_without_recheck_or_moved_does_not_tap():
         # 同一行还有别的按钮
         _boxes(*_EXPIRED, ("タイトルへ", (360, 1160)), ("キャンセル", (560, 1160))),
         # 正文不是登录失效那句
-        _boxes(("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160))),
+        _boxes(
+            ("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160))
+        ),
         # 正文多出一大段别的内容
-        _boxes(*_EXPIRED, ("データの引き継ぎを行ってください。アプリを再起動してもゲームを開始できない場合はお問い合わせください", (360, 1100)),
-               ("タイトルへ", (360, 1160))),  # fmt: skip
+        _boxes(
+            *_EXPIRED,
+            (
+                "データの引き継ぎを行ってください。アプリを再起動してもゲームを開始できない場合はお問い合わせください",
+                (360, 1100),
+            ),
+            ("タイトルへ", (360, 1160)),
+        ),
     ],
 )
 def test_not_session_expired_never_taps_title(boxes):
@@ -192,10 +204,8 @@ def test_not_session_expired_never_taps_title(boxes):
 
     clicks = []
     assert ce.comm_error(boxes)["kind"] != "session_expired"
-    try:
+    with contextlib.suppress(ResumeBlocked):
         ce.handle(boxes, lambda x, y: clicks.append((x, y)), sleep=lambda s: None, recheck=lambda: boxes)
-    except ResumeBlocked:
-        pass
     assert clicks == []
 
 
@@ -203,7 +213,9 @@ def test_manual_title_stops_without_tapping():
     from hiro.loop.errors import ResumeBlocked
 
     clicks = []
-    b = _boxes(("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160)))
+    b = _boxes(
+        ("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160))
+    )
     assert ce.comm_error(b)["kind"] == "manual_title"
     with pytest.raises(ResumeBlocked, match="认不出是哪一种，没有点"):
         ce.handle(b, lambda x, y: clicks.append((x, y)), sleep=lambda s: None, recheck=lambda: b)
