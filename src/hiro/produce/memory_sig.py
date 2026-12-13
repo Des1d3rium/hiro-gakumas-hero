@@ -49,6 +49,7 @@ def signature(entry: dict) -> str:
 
 _ZERO = (0, 0, 0, 0)
 LOCK_VOTES = 2  # 估偏移：一个属性差向量有这么多格投（而且比第二名多）就锁定
+MIXED_RATIO = 3  # fit：第二名也有 LOCK_VOTES 票、而且票数超过第一名的这么多分之一，算片里混着两种偏移，不估
 
 
 class KnownSet:
@@ -58,7 +59,9 @@ class KnownSet:
     偏移（N315）：同一份回忆不同次扫描读到的属性差一个常数向量，空编成、同一个编成组隔天也会变；同一对扫描之间所有片是同一个向量
     （12-07～12-10 Windows 账号 1 六次扫描逐对回放，竞争向量最多 1 格投）。offset 不给时自己估：每格把「同卡同强化、能力数字最多差 1」
     的已有回忆和它的属性差当候选投票，某个向量有 LOCK_VOTES 格投、且比第二名多，就锁定；有一格精确对上（差 0）、0 票数不比别的少时
-    直接锁定 0。没锁定前 take 都不认。fit(entries) 先拿一整批读数估好（入库时用）。offset=False：只认精确一样的。"""
+    直接锁定 0。没锁定前 take 都不认。fit(entries) 先拿一整批读数估好（入库时用）；fit 估不出（打平、或者第二名也有 LOCK_VOTES 票
+    且超过第一名的 1/MIXED_RATIO——库里那片混着两种偏移，旧版续读拼出来的）就不估，之后 take 也不再自己投票。
+    offset=False：只认精确一样的。"""
 
     def __init__(self, entries, offset: dict | bool | None = None):
         self._left: dict[str, list[tuple[tuple, Counter]]] = {}
@@ -72,6 +75,7 @@ class KnownSet:
         else:
             self._off = None
         self._votes: Counter = Counter()
+        self._fitted = False
 
     @property
     def offset(self) -> dict | None:
@@ -85,7 +89,10 @@ class KnownSet:
             for e in entries:
                 key, stats = _key_stats(_head(e))
                 votes.update(self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
-            self._off = _pick(votes)
+            top = votes.most_common(2)
+            mixed = len(top) == 2 and top[1][1] >= LOCK_VOTES and top[1][1] * MIXED_RATIO > top[0][1]
+            self._off = None if mixed else _pick(votes)
+            self._fitted = True
         return self
 
     def take(self, entry: dict) -> bool:
@@ -114,6 +121,8 @@ class KnownSet:
 
     def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
         if self._off is None:
+            if self._fitted:
+                return False
             self._votes.update(self._candidates(key, stats, nums))
             self._off = _pick(self._votes)
             if self._off is None:

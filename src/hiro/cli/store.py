@@ -269,8 +269,12 @@ class Store:
         # N315（12-10 Windows 账号 1）：同一份回忆在不同次扫描里读到的属性差一个常数偏移，空编成、同一个编成组隔天也会变，
         # 精确比一份都认不出（KnownSet 先估偏移再认）。读到一半预算到了（开局前补扫 --budget-s 180），估了偏移还是一份已知的都没有：
         # 没法区分新入手和读法变了，追加会整片重复入库、旧格子整体下移（找不到格子）。按上下文不同处理：不追加，只记没读完，下次全读
+        # 估不出偏移（片里混着两种偏移：旧版续读拼的，N315 审查）也一样：按多数票会把少数派的旧回忆当新的追加。不追加、记没读完，
+        # 下次全读整片换掉（自愈）
         known = KnownSet(old).fit(entries)
-        lost = not replace and old and mode != "full" and not complete and not any(known.take(e) for e in entries)
+        lost = (
+            not replace and old and mode != "full" and (known.offset is None or not any(known.take(e) for e in entries))
+        )
         if not replace and old and (not same_ctx or lost):
             # 编成上下文不同（一个从空编成读、一个带偏移）又不是完整全读：签名对不上，合并会重复入库。不合并，旧数据和上下文不动，
             # 只标最近一次没读完（complete=0：下次全读），完整全读时间保留，原来的数据照样能用（#116 第二轮 / 第三轮审查）

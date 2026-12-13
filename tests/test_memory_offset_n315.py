@@ -10,9 +10,13 @@
 import json
 from pathlib import Path
 
+from hiro import memory_scan
 from hiro.cli.store import Store, _at_slot
+from hiro.memory_refresh import PlanMemoryMissing, check_plan_memories
 from hiro.produce import memory_picker as mp
-from hiro.produce.memory_sig import KnownSet
+from hiro.produce.memory_sig import KnownSet, signature
+
+import pytest
 
 DATA = json.loads((Path(__file__).parent / "data" / "n315-memory-offset.json").read_text(encoding="utf-8"))
 HIF17, NIA16 = DATA["n315_2683_hif17"], DATA["n315_4a72_nia16"]
@@ -126,13 +130,83 @@ def test_incremental_only_appends_what_comes_before_the_first_known(tmp_path):
         assert len(rows) == len(base) + 1 and rows[0]["card_text"] == "新入手"
 
 
-def test_resume_overlap_check_rejects_rows_read_with_another_offset():
-    """#454 续读：上次读到第 R 行停了，隔天接着读，这次属性偏移不同。卡、强化、时机都一样，原来照样核对通过，
-    拼出来的一片里有两种偏移。现在属性也要一样才接着读，不一样就从头读。"""
+def test_resume_overlap_accepts_a_constant_offset():
+    """#454 续读：上次读到第 R 行停了，隔天接着读，这次属性偏移不同（N315 几乎每次扫描都变）。第 0 行、第 R 行的卡、强化、时机都一样，
+    属性整行差同一个常数：照样接着读，给出偏移（这次 − 上次）。要求属性一模一样的话大片在开局前补扫的预算里永远读不完（N315 审查）。"""
     prior = {tuple(e["cell"]): e for e in _ents(HIF17)}
     now = _ents(NIA16)
-    assert all(mp._resume_key(a) == mp._resume_key(prior[tuple(a["cell"])]) for a in now if a["cell"][0] == 0)
-    assert not mp._same_as_before(now, prior, 0)
-    assert not mp._same_as_before(now, prior, 3)
+    assert mp._resume_offset(now, prior, 0) == OFFSET and mp._resume_offset(now, prior, 3) == OFFSET
     prior = {tuple(e["cell"]): e for e in _ents(SAME_A)}
-    assert mp._same_as_before(_ents(SAME_B), prior, 0) and mp._same_as_before(_ents(SAME_B), prior, 3)
+    assert mp._resume_offset(_ents(SAME_B), prior, 0) == {"Vo": 0, "Da": 0, "Vi": 0, "hp": 0}
+
+
+def test_resume_overlap_rejects_a_row_whose_cells_differ_by_different_amounts():
+    """一行里几格差的不一样（不是同一个偏移）：对不上，从头读。卡对不上照旧对不上。"""
+    prior = {tuple(e["cell"]): e for e in _ents(HIF17)}
+    now = _ents(NIA16)
+    now[1] = _shift(now[1], {"Vo": 5})
+    assert mp._resume_offset(now, prior, 0) is None
+    assert mp._resume_offset(now, prior, 3) == OFFSET
+    now[9] = dict(now[9], card={"card_id": "x", "upgrade": 0})
+    assert mp._resume_offset(now, prior, 3) is None
+
+
+def test_merge_resumed_converts_last_reads_rows_into_this_reads_terms():
+    """续读拼片：上次读的第 1..R-1 行换算成这次的读法（加偏移），一片里只有一种偏移（N316），增量补扫才认得出。"""
+    now = [e for e in _ents(NIA16) if e["cell"][0] in (0, 3)]
+    merged = memory_scan._merge_resumed(_ents(HIF17), now, 3, OFFSET)
+    assert [e["cell"] for e in merged] == [e["cell"] for e in _ents(NIA16)]
+    assert [e["stats"] for e in merged] == [e["stats"] for e in _ents(NIA16)]
+
+
+def test_plan_memory_check_compares_signatures_exactly(tmp_path):
+    """开局前核对方案的回忆还在（memory_refresh.check_plan_memories）：库存是几片拼的，各片基线来自不同次扫描，偏移不一样，
+    不能估一个偏移套到所有片上（N315 审查：会把真在的报成不在）。签名和库里一样才算在。"""
+    hif, nia = _ents(HIF17), _ents(SAME_A)
+    reread = [_shift(hif[0], OFFSET), _shift(hif[3], OFFSET)]  # 方案按另一次读数出的签名（hif 片后来整片重读过）
+    chosen = [{"card_id": e["card"]["card_id"], "signature": signature(e)} for e in [*reread, nia[0], nia[5]]]
+
+    class St:
+        def memories_for_plan(self, style):
+            return {"entries": hif + nia}
+
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"memory": {"chosen": chosen}}), encoding="utf-8")
+    with pytest.raises(PlanMemoryMissing) as ex:
+        check_plan_memories(plan, None, store=St())
+    msg = str(ex.value)
+    assert hif[0]["card"]["card_id"] in msg and hif[3]["card"]["card_id"] in msg
+    assert nia[0]["card"]["card_id"] not in msg and nia[5]["card"]["card_id"] not in msg
+
+
+def test_take_does_not_guess_after_fit_could_not_decide():
+    """fit 拿整批读数估不出偏移（两个向量打平）：之后 take 不再自己从头投票锁一个（N315 审查），一份都不认。"""
+    reads = [_shift(e, {"Vo": 30}) if i < 2 else e for i, e in enumerate(_ents(NIA16)[:4])]
+    ks = KnownSet(_ents(HIF17)).fit(reads)
+    assert ks.offset is None
+    assert [ks.take(e) for e in reads] == [False] * 4
+
+
+def _mixed_slice():
+    """旧版 #454 续读拼出来的片：第 0 行是第二次读的（偏移另一个），其余是第一次读的。"""
+    return [_shift(e, {"Vo": 55, "Da": -55}) if e["cell"][0] == 0 else e for e in _ents(HIF17)]
+
+
+def test_fit_on_a_slice_holding_two_offsets_is_undecided():
+    """片里混着两种偏移（第 0 行一种、其余一种）：两个向量都有好几票，分不清，不估。"""
+    ks = KnownSet(_mixed_slice()).fit(_ents(NIA16)[:7])
+    assert ks.offset is None
+
+
+def test_incremental_on_a_slice_holding_two_offsets_appends_nothing(tmp_path):
+    """N315 审查：旧版续读拼出来的混合偏移片上增量补扫，没有新回忆。原来按多数票锁偏移，第 0 行的旧回忆被当成新的追加、格子整体下移。
+    现在估不出偏移就不追加，只记没读完，下次全读把这片整片换掉（自愈）。读完（连续已知停下）和预算停下都一样。"""
+    for complete in (True, False):
+        st = _store(tmp_path / f"m{complete}.db", _mixed_slice(), HIF17["context"])
+        before = st.slice_entries("common:hif")
+        r = st.save_slice(
+            "common:hif", _ents(NIA16)[:7], mode="incremental", complete=complete, context=NIA16["context"]
+        )
+        assert r == {"read": 7, "added": 0}, (complete, r)
+        assert _ident(st.slice_entries("common:hif")) == _ident(before)
+        assert st.slice_coverage()["common:hif"]["complete"] is False

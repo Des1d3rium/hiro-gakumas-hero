@@ -344,10 +344,18 @@ def _sort_confirmed(picker) -> tuple[bool, str]:
     return False, f"排序按钮读到「{st.get('sort') or '读不出'}」、{dirs.get(st.get('dir') or '', '方向读不出')}"
 
 
-def _merge_resumed(prior: list[dict], new: list[dict], row: int) -> list[dict]:
-    """续读的结果 = 上次读的 1..row-1 行 + 这次读的（第 0 行、第 row 行起），按格子排好。"""
-    keep = [e for e in prior if e.get("cell") and 0 < e["cell"][0] < row]
+def _merge_resumed(prior: list[dict], new: list[dict], row: int, offset: dict | None = None) -> list[dict]:
+    """续读的结果 = 上次读的 1..row-1 行 + 这次读的（第 0 行、第 row 行起），按格子排好。offset（续读核对出的属性偏移，
+    这次 − 上次，memory_picker._resume_offset）：上次读的行加上它，换成这次的读法，一片里只有一种偏移（N315 审查）。"""
+    keep = [_shift_stats(e, offset) for e in prior if e.get("cell") and 0 < e["cell"][0] < row]
     return sorted(keep + list(new), key=lambda e: e.get("slot", 0))
+
+
+def _shift_stats(e: dict, offset: dict | None) -> dict:
+    if not offset or not any(offset.values()) or not isinstance(e.get("stats"), dict):
+        return e
+    stats = {k: v + int(offset.get(k) or 0) if isinstance(v, int | float) else v for k, v in e["stats"].items()}
+    return {**e, "stats": stats}
 
 
 def _resume_for(key: str, empty: bool):
@@ -370,7 +378,7 @@ def _pager(on_progress, key: str, mode: str, resume: dict | None) -> Callable[[d
     def page(cur: dict) -> None:
         part = cur.get("entries") or []
         if resume:
-            part = _merge_resumed(resume["entries"], part, resume["row"])
+            part = _merge_resumed(resume["entries"], part, resume["row"], cur.get("resume_offset"))
         on_progress(
             {"key": key, "mode": mode, "complete": False, "entries": part, "new": None, "stopped": "interrupted"}
         )
@@ -631,14 +639,15 @@ def scan_slices(
             except memory_picker.LeftPicker as e:
                 # 进了回忆详情页退不回（N123，#255）：这一片已读的照样交出去（标没读完），然后停，收尾什么都不点
                 left = str(e)
-                part = []
+                part, off = [], None
                 if slice_out.exists() and slice_out.stat().st_mtime_ns != before:
                     try:
-                        part = json.loads(slice_out.read_text(encoding="utf-8")).get("entries") or []
+                        got = json.loads(slice_out.read_text(encoding="utf-8"))
+                        part, off = got.get("entries") or [], got.get("resume_offset")
                     except (OSError, ValueError):
                         part = []
                 if resume:  # 续读中：拼上上次读的行，下次续读才不缺中间几行（#454）
-                    part = _merge_resumed(resume["entries"], part, resume["row"])
+                    part = _merge_resumed(resume["entries"], part, resume["row"], off)
                 rec = {"key": key, "mode": "full" if known is None else "incremental", "complete": False,
                        "entries": part, "new": None, "stopped": "left_picker"}  # fmt: skip
                 done.append(rec)
@@ -647,7 +656,7 @@ def scan_slices(
                 break
             entries = inv["entries"]
             if resume and inv.get("resumed_from") is not None:  # 续读：拼上上次读到的（#454）
-                entries = _merge_resumed(resume["entries"], entries, resume["row"])
+                entries = _merge_resumed(resume["entries"], entries, resume["row"], inv.get("resume_offset"))
             rec = {"key": key, "mode": mode, "complete": bool(inv.get("complete")),
                    "entries": entries, "new": inv.get("new"), "stopped": inv.get("stopped")}  # fmt: skip
             if resume and inv.get("resumed_from") is not None:
