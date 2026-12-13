@@ -33,6 +33,8 @@ BREAK_X0, BREAK_X0_ONE_DIGIT, BREAK_DX, BREAK_Y, BREAK_R = (
     9,
 )  # 突破标记中心（相对左上角）：等级一位数时整排左移
 BREAK_BRIGHT_MIN = 0.4  # 标记内「亮且低饱和」像素占比：已突破 0.69–0.83，未突破 ≤ 0.07
+# 低于这个算暗（未突破实测 ≤ 0.12）；落在 0.2–0.4 之间算没对准标记（N313：采样点偏到标记边缘约 0.3）
+BREAK_DARK_MAX = 0.2
 ATTR_BOX = (183, 80, 201, 98)  # 右下属性圆标（下方紧挨着彩虹条，不能取大）
 ATTR_HUE = (
     ("Vi", 5, 35),
@@ -110,15 +112,33 @@ def _level(img: MatLike, x: int, y: int, one_digit: bool = False) -> int | None:
     return best if n >= 2 else None
 
 
-def _breaks(img: MatLike, x: int, y: int, one_digit: bool = False) -> int | None:
-    """突破数：4 个标记里亮的个数（亮的一定在左边连续）。"""
-    lit = []
+def _mark_fractions(img: MatLike, x: int, y: int, one_digit: bool) -> list[float]:
+    """4 个突破标记位置上「亮且低饱和」像素的占比（亮的彩色四瓣 ≈ 0.7–0.95，灰的未突破 ≈ 0–0.12）。"""
+    out = []
     for k in range(4):
         cx, cy = x + (BREAK_X0_ONE_DIGIT if one_digit else BREAK_X0) + BREAK_DX * k, y + BREAK_Y
         hsv = cv2.cvtColor(img[cy - BREAK_R : cy + BREAK_R, cx - BREAK_R : cx + BREAK_R], cv2.COLOR_BGR2HSV)
-        lit.append(float(((hsv[:, :, 2] >= 215) & (hsv[:, :, 1] <= 70)).mean()) >= BREAK_BRIGHT_MIN)
+        out.append(float(((hsv[:, :, 2] >= 215) & (hsv[:, :, 1] <= 70)).mean()))
+    return out
+
+
+def _clean_count(fracs: list[float]) -> int | None:
+    """4 个占比都分得清亮暗（亮 ≥ BREAK_BRIGHT_MIN、暗 ≤ BREAK_DARK_MAX）且亮的在左边连续时返回亮的个数，否则 None。"""
+    if any(BREAK_DARK_MAX < f < BREAK_BRIGHT_MIN for f in fracs):
+        return None
+    lit = [f >= BREAK_BRIGHT_MIN for f in fracs]
     n = sum(lit)
     return n if lit == [True] * n + [False] * (4 - n) else None
+
+
+def _breaks(img: MatLike, x: int, y: int, one_digit: bool = False) -> int | None:
+    """突破数：4 个标记里亮的个数（亮的一定在左边连续）。
+    N313（12-10 Air 账号 2，1-0004 真值 4 读成 3）：等级一位数没认出时整排采样点右移 19 px，最后一个只采到标记边缘（占比 0.3），
+    两位数位置就数出 3。按认出的位数先读；4 个位置里有分不清亮暗的，再按另一种位数读一次，那边分得清就用那边。"""
+    first = _clean_count(_mark_fractions(img, x, y, one_digit))
+    if first is not None:
+        return first
+    return _clean_count(_mark_fractions(img, x, y, not one_digit))
 
 
 def _attr_icon(img: MatLike, x: int, y: int) -> str | None:
