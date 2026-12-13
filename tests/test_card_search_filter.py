@@ -194,6 +194,7 @@ ENTRY = (524, 1071)
 CHECKS = {"vocal": (82, 704), "dance": (398, 704), "visual": (82, 778), "assist": (398, 778)}
 WORDS = {"vocal": "ボーカル", "dance": "ダンス", "visual": "ビジュアル", "assist": "アシスト"}
 CANCEL, DECIDE, FILTER_TAB = (228, 1160), (525, 1160), (515, 1028)
+TYPE_CLEAR = (481, 637)  # 「タイプ」组的「全解除」
 
 
 class PopupGame:
@@ -216,7 +217,7 @@ class PopupGame:
         band = slice(110, 285) if self.tab == "sort" else slice(420, 600)
         img[1060:1068, band] = ORANGE
         if self.tab == "filter" and self.readable:
-            texts.append(text("タイプ", 120, 628))
+            texts += [text("タイプ", 120, 628), text("全解除", *TYPE_CLEAR)]
             for k, (x, y) in CHECKS.items():
                 texts.append(text(WORDS[k], x + 100, y))
                 img[y - 12 : y + 12, x - 12 : x + 12] = ORANGE if self.checked[k] else GREY
@@ -235,6 +236,8 @@ class PopupGame:
             self.popup = False
         elif (x, y) == FILTER_TAB:
             self.tab = "filter"
+        elif self.tab == "filter" and (x, y) == TYPE_CLEAR:
+            self.checked = dict.fromkeys(self.checked, False)
         elif self.tab == "filter":
             for k, p in CHECKS.items():
                 if (x, y) == p:
@@ -307,6 +310,43 @@ def test_apply_support_popup_never_opens(popup):
     assert g.clicks == [ENTRY]
 
 
+def test_apply_support_saves_state_before_first_change(popup):
+    """游戏会记住筛选：真改了勾选才记下改之前的状态，而且只记第一次（第二格筛之前已经是第一格筛过的样子）。"""
+    g = PopupGame()  # 原来四个都不勾 = 不筛
+    saved = {}
+    assert csf.apply_support(g.device(), {"filter": list(ENTRY)}, "s_vo", saved=saved) is True
+    assert saved == {"vocal": False, "dance": False, "visual": False, "assist": False}
+    assert csf.apply_support(g.device(), {"filter": list(ENTRY)}, "s_as", saved=saved) is True
+    assert g.checked == {"vocal": False, "dance": False, "visual": False, "assist": True}
+    assert saved == {"vocal": False, "dance": False, "visual": False, "assist": False}
+    g, saved = PopupGame(checked=("vocal",)), {}
+    assert csf.apply_support(g.device(), {"filter": list(ENTRY)}, "s_vo", saved=saved) is True
+    assert saved == {}  # 本来就只留这一类：没改，不用改回
+
+
+def test_restore_support_back_to_no_filter_uses_clear_all(popup):
+    g = PopupGame(checked=("assist",))
+    before = dict.fromkeys(CHECKS, False)
+    assert csf.restore_support(g.device(), {"filter": list(ENTRY)}, before) is True
+    assert g.clicks == [ENTRY, TYPE_CLEAR, DECIDE]
+    assert not g.popup and not any(g.checked.values())
+
+
+def test_restore_support_back_to_user_types(popup):
+    g = PopupGame(checked=("vocal",))
+    before = {"vocal": False, "dance": True, "visual": True, "assist": False}
+    assert csf.restore_support(g.device(), {"filter": list(ENTRY)}, before) is True
+    assert g.checked == before and not g.popup
+    assert g.clicks[1:3] == [CHECKS["dance"], CHECKS["visual"]]  # 先勾该勾的，再去掉 vocal
+
+
+def test_restore_support_unreadable_cancels_and_records(popup, _degraded):
+    g = PopupGame(checked=("vocal",), readable=False)
+    assert csf.restore_support(g.device(), {"filter": list(ENTRY)}, dict.fromkeys(CHECKS, False)) is False
+    assert g.clicks == [ENTRY, CANCEL] and not g.popup and g.checked["vocal"]
+    assert _degraded[-1][0] == csf.RESTORE_WHAT
+
+
 # ---------------------------------------------------------------- 支援卡：formation_writer 调用点
 
 
@@ -337,13 +377,16 @@ def test_pick_support_on_filters_then_locates(monkeypatch):
     monkeypatch.setenv(csf.ENV, "support")
     seen = []
     monkeypatch.setattr(
-        csf, "apply_support", lambda dev, controls, target, attr: seen.append((controls, target, attr)) or True
+        csf,
+        "apply_support",
+        lambda dev, controls, target, attr, saved=None: seen.append((controls, target, attr, saved)) or True,
     )
     calls, dev, read_list = _pick_rig(monkeypatch)
-    fw._search_filter(dev, "s_vo", read_list=read_list, attr="Vo")
-    assert seen == [({"filter": list(ENTRY)}, "s_vo", "Vo")]
+    box = {}
+    fw._search_filter(dev, "s_vo", read_list=read_list, attr="Vo", saved=box)
+    assert seen == [({"filter": list(ENTRY)}, "s_vo", "Vo", box)]
 
-    def boom(*a):
+    def boom(*a, **k):
         raise csf.SearchFilterError("弹窗认不出")
 
     monkeypatch.setattr(csf, "apply_support", boom)
@@ -529,3 +572,93 @@ def test_select_idol_filter_error_stops(monkeypatch, opening_rig):
     with pytest.raises(ResumeBlocked, match="头像筛选停下"):
         opening.select_idol(_Rt(), "i_card-skin-shro-3-007")
     assert located == []
+
+
+# ---------------------------------------------------------------- 支援卡：写完改回筛选
+
+
+def _fix_rig(monkeypatch, *, change=True, fail=False):
+    """两格都要换；假 pick_support 按 change 往 filter_saved 里写筛之前的状态，fail 时第二格报错。"""
+    restored = []
+    slots = [{"support_card_id": "x", "center": [100, 730]}, {"support_card_id": "y", "center": [360, 730]}]
+    monkeypatch.setattr(fw, "_settled_step2", lambda dev, rf, view="step2": {"view": view, "slots": slots})
+    monkeypatch.setattr(fw, "_open_support_list", lambda *a: None)
+
+    def pick(dev, target, **kw):
+        if fail and target == "s_as":
+            raise fw.FormationWriteError("列表里没找到")
+        if change and not kw["filter_saved"]:
+            kw["filter_saved"].update(dict.fromkeys(CHECKS, False))
+
+    monkeypatch.setattr(fw, "pick_support", pick)
+    got = {
+        "slots": [{"support_card_id": "s_vo", "center": [100, 730]}, {"support_card_id": "s_as", "center": [360, 730]}]
+    }
+    monkeypatch.setattr(fw, "_wait", lambda dev, read, ok, **kw: (None, {"view": "step2", **got}))
+    monkeypatch.setattr(
+        fw, "_restore_search_filter", lambda dev, center, before, **kw: restored.append((center, dict(before)))
+    )
+    dev = fw.Device(shoot=lambda: None, click=lambda x, y: None, swipe=lambda *a: None, sleep=lambda s: None)
+    plan = {"support": {"own": [{"support_card_id": "s_vo"}, {"support_card_id": "s_as"}]}}
+    return restored, lambda: fw.fix_support(dev, plan, read_formation=lambda img: None, read_list=lambda img: None)
+
+
+def test_fix_support_restores_filter_once_after_all_slots(monkeypatch):
+    restored, run = _fix_rig(monkeypatch)
+    assert [d["slot"] for d in run()] == [0, 1]
+    assert restored == [([360, 730], dict.fromkeys(CHECKS, False))]  # 写完一次、从最后改的那格点开
+
+
+def test_fix_support_no_restore_when_filter_untouched(monkeypatch):
+    restored, run = _fix_rig(monkeypatch, change=False)
+    run()
+    assert restored == []
+
+
+def test_fix_support_error_records_unrestored_filter(monkeypatch, _degraded):
+    restored, run = _fix_rig(monkeypatch, fail=True)
+    with pytest.raises(fw.FormationWriteError, match="没找到"):
+        run()
+    assert restored == [] and _degraded[-1] == (csf.RESTORE_WHAT, "写编成中途停下")
+
+
+class RestoreRig:
+    """_restore_search_filter：点格子 → 列表（opens=False：没打开、还在编成页）→ 改回 → 列表キャンセル → 编成页。"""
+
+    def __init__(self, *, opens=True):
+        self.screen, self.opens, self.clicks, self.restored = "page", opens, [], []
+
+    def read_list(self, img):
+        return (
+            {"controls": {"filter": list(ENTRY), "cancel": [220, 1157]}, "cards": []} if self.screen == "list" else None
+        )
+
+    def read_formation(self, img):
+        return {"view": "formation", "slots": []} if self.screen == "page" else None
+
+    def click(self, x, y):
+        self.clicks.append((x, y))
+        if self.screen == "page" and (x, y) == (360, 730) and self.opens:
+            self.screen = "list"
+        elif self.screen == "list" and (x, y) == (220, 1157):
+            self.screen = "page"
+
+    def device(self):
+        return fw.Device(shoot=lambda: self.screen, click=self.click, swipe=lambda *a: None, sleep=lambda s: None)
+
+
+def test_restore_search_filter_opens_list_restores_and_cancels(monkeypatch):
+    g = RestoreRig()
+    monkeypatch.setattr(csf, "restore_support", lambda dev, controls, before: g.restored.append(before) or True)
+    before = dict.fromkeys(CHECKS, False)
+    fw._restore_search_filter(g.device(), [360, 730], before, read_formation=g.read_formation,
+                              read_list=g.read_list, view="formation")  # fmt: skip
+    assert g.restored == [before] and g.clicks == [(360, 730), (220, 1157)] and g.screen == "page"
+
+
+def test_restore_search_filter_list_not_opening_only_records(monkeypatch, _degraded):
+    g = RestoreRig(opens=False)
+    monkeypatch.setattr(csf, "restore_support", lambda *a: pytest.fail("列表没打开不该点筛选"))
+    fw._restore_search_filter(g.device(), [360, 730], {}, read_formation=g.read_formation,
+                              read_list=g.read_list, view="formation")  # fmt: skip
+    assert g.screen == "page" and _degraded[-1][0] == csf.RESTORE_WHAT

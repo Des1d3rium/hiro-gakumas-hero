@@ -167,9 +167,10 @@ def find_support_tile(cards: list[dict], target: str) -> dict | None:
     )
 
 
-def _search_filter(dev: Device, target: str, *, read_list, attr: str | None) -> None:
+def _search_filter(dev: Device, target: str, *, read_list, attr: str | None, saved: dict | None = None) -> None:
     """开了支援卡筛选（HIRO_CARD_SEARCH_FILTER 含 support）时，找卡前先在列表的「ソート・フィルタ」里只留目标的类型
-    （hiro.produce.card_search_filter）。没筛上照常往下找；弹窗状态不明停下（FormationWriteError）。"""
+    （hiro.produce.card_search_filter）。没筛上照常往下找；弹窗状态不明停下（FormationWriteError）。
+    saved：筛之前的类型勾选写到这里（见 card_search_filter.apply_support），fix_support 写完用它改回。"""
     from hiro.produce import card_search_filter
 
     if not card_search_filter.enabled("support"):
@@ -180,15 +181,24 @@ def _search_filter(dev: Device, target: str, *, read_list, attr: str | None) -> 
         card_search_filter.skip_support(target, "没确认支援卡选择列表")
         return
     try:
-        card_search_filter.apply_support(dev, listed["controls"], target, attr)
+        card_search_filter.apply_support(dev, listed["controls"], target, attr, saved=saved)
     except card_search_filter.SearchFilterError as e:
         raise FormationWriteError(f"支援卡筛选时停下：{e}") from e
 
 
-def pick_support(dev: Device, target: str, *, read_list, label: str = "目标支援卡", attr: str | None = None) -> None:
+def pick_support(
+    dev: Device,
+    target: str,
+    *,
+    read_list,
+    label: str = "目标支援卡",
+    attr: str | None = None,
+    filter_saved: dict | None = None,
+) -> None:
     """在已打开的支援卡选择列表里找到 target、点中、按「決定」。找不到就キャンセル并报错。
-    attr：方案里这张卡的属性（Vo / Da / Vi），开了支援卡筛选时主数据查不到类型才用。"""
-    _search_filter(dev, target, read_list=read_list, attr=attr)
+    attr：方案里这张卡的属性（Vo / Da / Vi），开了支援卡筛选时主数据查不到类型才用。
+    filter_saved：开了支援卡筛选时，筛之前的类型勾选写到这里（调用方写完负责改回，见 fix_support）。"""
+    _search_filter(dev, target, read_list=read_list, attr=attr, saved=filter_saved)
     tile, controls = locate_support(dev, target, read_list=read_list, label=label)
     dev.click(*tile["center"])
     dev.sleep(0.8)
@@ -328,11 +338,31 @@ def fix_support(dev: Device, plan: dict, *, read_formation, read_list, view: str
     labels = {card["support_card_id"]: _card_label(card, "目标支援卡") for card in own}
     attrs = {card["support_card_id"]: card.get("attr") for card in own}
     done = []
+    filter_saved: dict = {}
+    try:
+        page = _fix_support_slots(dev, page, moves, current, labels, attrs, done, filter_saved,
+                                  read_formation=read_formation, read_list=read_list, view=view)  # fmt: skip
+    except FormationWriteError:
+        if filter_saved:
+            from hiro.produce import card_search_filter
+
+            card_search_filter.skip_restore("写编成中途停下")
+        raise
+    if filter_saved:
+        _restore_search_filter(dev, page["slots"][moves[-1][0]]["center"], filter_saved,
+                               read_formation=read_formation, read_list=read_list, view=view)  # fmt: skip
+    return done
+
+
+def _fix_support_slots(
+    dev, page, moves, current, labels, attrs, done, filter_saved, *, read_formation, read_list, view
+):
+    """fix_support 的逐格写入：每格点开列表、选卡、決定、回读核对，记进 done。返回最后一次回读的编成页读数。"""
     for slot, target in moves:
         label = labels[target]
         logger.info("编成修正：支援卡第 %d 格正在换成%s", slot + 1, label)
         _open_support_list(dev, page["slots"][slot]["center"], read_formation, read_list, view)
-        pick_support(dev, target, read_list=read_list, label=label, attr=attrs.get(target))
+        pick_support(dev, target, read_list=read_list, label=label, attr=attrs.get(target), filter_saved=filter_saved)
         img, page2 = _wait(dev, read_formation, lambda p: p.get("view") == view)
         if page2 is None:
             raise FormationWriteError("決定后没回到第 2 步" if view == "step2" else "決定后没回到支援卡编成页")
@@ -352,7 +382,37 @@ def fix_support(dev: Device, plan: dict, *, read_formation, read_list, view: str
         page = page2
         done.append({"slot": slot, "from": current[slot], "to": target})
         logger.info("支援卡第 %d 格：已写入%s，回读核对通过", slot + 1, label)
-    return done
+    return page
+
+
+def _restore_search_filter(dev: Device, center, before: dict, *, read_formation, read_list, view: str) -> None:
+    """找卡时改过「選択」列表的类型筛选（游戏会记住，12-13 Mac 实机：キャンセル退出、回主页再进还在），写完再点开一格的列表
+    改回筛之前，按列表的「キャンセル」退出（不改编成，同一天实机核对过）。没改回只记一笔、不停（编成已经写对了）；
+    弹窗或画面状态不明停下（FormationWriteError）。"""
+    from hiro.produce import card_search_filter
+
+    _open_support_list(dev, center, read_formation, read_list, view)
+    img, listed = _wait(dev, read_list, lambda r: bool(r.get("controls")), tries=6, delay=0.5)
+    if listed is None:
+        page = read_formation(img)
+        if page is not None and page.get("view") == view:
+            card_search_filter.skip_restore("点开支援卡格没打开选择列表")
+            return
+        dev.snap(img, "support-filter-restore-lost")
+        raise FormationWriteError("改回支援卡筛选时既不在选择列表也不在编成页")
+    try:
+        card_search_filter.restore_support(dev, listed["controls"], before)
+    except card_search_filter.SearchFilterError as e:
+        raise FormationWriteError(f"改回支援卡筛选时停下：{e}") from e
+    img, listed = _wait(dev, read_list, lambda r: bool((r.get("controls") or {}).get("cancel")), tries=6, delay=0.5)
+    if listed is None:
+        dev.snap(img, "support-filter-restore-no-list")
+        raise FormationWriteError("改回支援卡筛选后没回到选择列表")
+    dev.click(*listed["controls"]["cancel"])
+    img, page = _wait(dev, read_formation, lambda p: p.get("view") == view)
+    if page is None:
+        dev.snap(img, "support-filter-restore-no-page")
+        raise FormationWriteError("改回支援卡筛选后按キャンセル没回到编成页")
 
 
 # ------------------------------------------------------------------ 回忆（第 3 步）

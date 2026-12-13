@@ -8,6 +8,8 @@
 - 支援卡（`hiro.produce.formation_writer.pick_support`，只接自有支援卡编成；租借列表不接）：在「選択」列表点排序胶囊打开
   「ソート・フィルタ」，切到「フィルタ」页，核对「タイプ」组四个选项（文字 + 勾选框颜色），只留目标卡的类型、点「決定」。
   之后照旧由宿主逐屏找卡、点中、核对选中、「決定」、回读。
+  游戏会记住这个筛选（12-13 Mac 实机：キャンセル退出、回主页再进还在；「アイドル → サポートカード」持卡列表不共用），
+  所以第一次改勾选前记下原状态，`fix_support` 写完再点开一格列表用 `restore_support` 改回、キャンセル退出。
 
 做法来自社区作者「侠客」定制版（0.1.3-rc.4）里的插件「编成时提前筛选」（companions/plugins/card-search-filter/game.py），
 收成本体模块：不再加载插件代码，点击 / 截图 / 等待都走宿主传进来的运行时 / 编成设备。识别只认日文原版界面（汉化客户端不支持，
@@ -345,8 +347,24 @@ def _read(dev, match, tries: int = POLL_TRIES):
     return f, None
 
 
-def _cancel(dev, f, target: str, why: str) -> bool:
-    """点弹窗的「キャンセル」退回原流程（返回 False）；认不出弹窗 / 取消钮、或点了弹窗不关就抛 SearchFilterError。"""
+RESTORE_WHAT, RESTORE_FALLBACK = "支援卡类型筛选改回", "游戏里留着上次的类型筛选"
+TYPE_CLEAR_AREA = (420, 610, 545, 665)  # 「タイプ」组右上的「全解除」（四个都不勾 = 不筛，12-13 Mac 实机）
+
+
+def skip_restore(why: str) -> bool:
+    """筛选没改回：记一笔，不停（编成已经写对了，只是游戏里的「選択」列表下次打开还只显示这一类）。"""
+    logger.warning(
+        "支援卡类型筛选没改回（%s）：游戏里的「選択」列表会一直只显示上次筛的类型，需要手动在「ソート・フィルタ」里改回",
+        why,
+    )
+    from hiro import outcome
+
+    outcome.degraded(RESTORE_WHAT, why, fallback=RESTORE_FALLBACK, where="支援卡编成")
+    return False
+
+
+def _cancel(dev, f, why: str, skip) -> bool:
+    """点弹窗的「キャンセル」退回原流程（返回 skip(原因)）；认不出弹窗 / 取消钮、或点了弹窗不关就抛 SearchFilterError。"""
     cancel = _label(f, ("キャンセル",), CANCEL_AREA) if f is not None else None
     if f is None or not support_popup(f) or cancel is None:
         raise SearchFilterError(f"支援卡筛选弹窗认不出了，不再点（{why}）")
@@ -355,27 +373,25 @@ def _cancel(dev, f, target: str, why: str) -> bool:
     _, closed = _read(dev, lambda f: not support_popup(f))
     if not closed:
         raise SearchFilterError(f"支援卡筛选弹窗点了キャンセル没关（{why}）")
-    return skip_support(target, f"{why}，已キャンセル")
+    return skip(f"{why}，已キャンセル")
 
 
-def apply_support(dev, controls: dict, target: str, attr: str | None = None) -> bool:
-    """支援卡「選択」列表里只留 target 的类型。筛好、弹窗已关返回 True；没筛（类型不明、入口不对、弹窗没出来、
-    选项认不出而点了キャンセル）返回 False，列表保持原样交回调用方；弹窗状态不明抛 SearchFilterError。
-    dev：formation_writer.Device（shoot / click / swipe / sleep）；controls：列表读数里的按钮位置（support_screens.LIST_CONTROLS）。"""
-    kind = support_type(target, attr)
+def _open_options(dev, controls: dict, skip):
+    """点排序胶囊打开「ソート・フィルタ」，切到「フィルタ」页，认出「タイプ」组。返回 (帧, 选项)；
+    没打开 / 选项认不出时返回 (None, skip(原因) 的结果)（弹窗开着的已经点了キャンセル）；弹窗状态不明抛 SearchFilterError。"""
     entry = controls.get("filter")
-    if kind is None or entry is None:
-        return skip_support(target, "类型不明（主数据 / 方案都查不到）" if kind is None else "列表读数里没有筛选入口")
+    if entry is None:
+        return None, skip("列表读数里没有筛选入口")
     x, y = entry
     if not (ENTRY_BOX[0] <= x <= ENTRY_BOX[2] and ENTRY_BOX[1] <= y <= ENTRY_BOX[3]):
-        return skip_support(target, f"筛选入口位置 {entry} 不对")
+        return None, skip(f"筛选入口位置 {entry} 不对")
     dev.click(x, y)
     f, popup = _read(dev, support_popup)
     if not popup:
         if any(_fold(POPUP_TITLE[0]) in _fold(t.text) for t in f.texts):
             # 看得到弹窗标题却认不全（没找到キャンセル）：弹窗可能开着，交回原流程会在弹窗上找卡，停下
             raise SearchFilterError("点了排序胶囊后「ソート・フィルタ」弹窗认不全，不再点")
-        return skip_support(target, "点了排序胶囊，没确认「ソート・フィルタ」弹窗")
+        return None, skip("点了排序胶囊，没确认「ソート・フィルタ」弹窗")
 
     options = support_options(f)
     if options is None and active_support_tab(f.img) != "filter":
@@ -384,7 +400,7 @@ def apply_support(dev, controls: dict, target: str, attr: str | None = None) -> 
         elif active_support_tab(f.img) == "sort":
             dev.click(*FILTER_TAB)
         else:
-            return _cancel(dev, f, target, "认不出「フィルタ」页签")
+            return None, _cancel(dev, f, "认不出「フィルタ」页签", skip)
         f, options = _read(dev, support_options)
     if options is None and support_popup(f) and active_support_tab(f.img) == "filter":
         for _ in range(2):  # 弹窗记着上次滚到的位置：拖回顶部再找「タイプ」
@@ -393,26 +409,70 @@ def apply_support(dev, controls: dict, target: str, attr: str | None = None) -> 
             if options is not None or not support_popup(f):
                 break
     if options is None:
-        return _cancel(dev, f, target, "没核对到「タイプ」组的四个选项")
+        return None, _cancel(dev, f, "没核对到「タイプ」组的四个选项", skip)
+    return f, options
+
+
+def _set_types(dev, f, options: dict, want: dict, skip, what: str) -> bool:
+    """把「タイプ」组勾成 want（{类型: 勾没勾}），核对后点「決定」、核对弹窗关了。成了 True；核对不上点キャンセル返回 skip(原因)。
+    want 四个都不勾（= 不筛）时先点组里的「全解除」；其余先勾该勾的、再去掉别的（中途不会一个都没勾）。"""
 
     def verified(f):
         now = support_options(f)
-        return now is not None and all(checked == (k == kind) for k, (checked, _) in now.items())
+        return now is not None and all(checked == want[k] for k, (checked, _) in now.items())
 
     if not verified(f):
-        for k in (kind, *(k for k in TYPES if k != kind)):  # 先勾目标再去掉别的（中途不会一个都没勾）
-            checked, point = options[k]
-            if checked != (k == kind):
-                dev.click(*point)
-                dev.sleep(0.22)
+        clear = _label(f, ("全解除",), TYPE_CLEAR_AREA) if not any(want.values()) else None
+        if clear is not None:
+            dev.click(*clear.rect.center)
+        else:
+            for k in sorted(TYPES, key=lambda k: not want[k]):
+                checked, point = options[k]
+                if checked != want[k]:
+                    dev.click(*point)
+                    dev.sleep(0.22)
         f, ok = _read(dev, verified)
         if not ok:
-            return _cancel(dev, f, target, f"勾完类型核对不上（只留 {kind}）")
+            return _cancel(dev, f, f"勾完类型核对不上（{what}）", skip)
     if (confirm := _label(f, ("決定",), DECIDE_AREA)) is None:
-        return _cancel(dev, f, target, "认不出「決定」")
+        return _cancel(dev, f, "认不出「決定」", skip)
     dev.click(*confirm.rect.center)
     f, closed = _read(dev, lambda f: not support_popup(f))
     if not closed:
-        return _cancel(dev, f, target, "点了「決定」弹窗没关")
+        return _cancel(dev, f, "点了「決定」弹窗没关", skip)
+    return True
+
+
+def apply_support(dev, controls: dict, target: str, attr: str | None = None, saved: dict | None = None) -> bool:
+    """支援卡「選択」列表里只留 target 的类型。筛好、弹窗已关返回 True；没筛（类型不明、入口不对、弹窗没出来、
+    选项认不出而点了キャンセル）返回 False，列表保持原样交回调用方；弹窗状态不明抛 SearchFilterError。
+    dev：formation_writer.Device（shoot / click / swipe / sleep）；controls：列表读数里的按钮位置（support_screens.LIST_CONTROLS）。
+    saved：游戏会记住这个筛选（12-13 Mac 实机：キャンセル退出、回主页再进还在），真改了勾选、且 saved 还是空的时，
+    把改之前的「タイプ」组 {类型: 勾没勾} 写进去，调用方写完编成后用 restore_support 改回。"""
+    kind = support_type(target, attr)
+    if kind is None:
+        return skip_support(target, "类型不明（主数据 / 方案都查不到）")
+    f, options = _open_options(dev, controls, lambda why: skip_support(target, why))
+    if f is None:
+        return options
+    before = {k: checked for k, (checked, _) in options.items()}
+    want = {k: k == kind for k in TYPES}
+    if not _set_types(dev, f, options, want, lambda why: skip_support(target, why), f"只留 {kind}"):
+        return False
+    if saved is not None and not saved and before != want:
+        saved.update(before)
     logger.info("找支援卡 %s：已按类型 %s 筛选", target, kind)
+    return True
+
+
+def restore_support(dev, controls: dict, before: dict) -> bool:
+    """把「選択」列表的「タイプ」组改回 before（apply_support 写进 saved 的）。改回、弹窗已关 True；
+    没改回（入口不对、弹窗没出来、选项认不出而点了キャンセル）记一笔返回 False；弹窗状态不明抛 SearchFilterError。"""
+    want = {k: bool(before.get(k)) for k in TYPES}
+    f, options = _open_options(dev, controls, skip_restore)
+    if f is None:
+        return options
+    if not _set_types(dev, f, options, want, skip_restore, "改回筛之前"):
+        return False
+    logger.info("支援卡类型筛选已改回筛之前：%s", ", ".join(k for k, v in want.items() if v) or "不筛")
     return True
