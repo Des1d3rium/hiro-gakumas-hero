@@ -88,9 +88,13 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
         if not home:
             texts = [t.text for t in f.texts]
             if any(h in t for t in texts for h in comm_error.TITLE_HINTS):  # noqa: SIM102
-                # 通信エラー（E209 资源下载失败等）：只点リトライ。11-19：续跑入口没认这个框，判 unknown 9 秒后把
-                # 「X タイトルへ」上的 X 当成关闭图标点了，游戏回标题（违反「通信错误不点タイトルへ」）
-                if comm_error.handle(f.boxes, rt.device.tap, sleep=rt.sleep) is not None:
+                # 通信エラー（E209 资源下载失败等）：有リトライ 只点リトライ。11-19：续跑入口没认这个框，判 unknown 9 秒后把
+                # 「X タイトルへ」上的 X 当成关闭图标点了，游戏回标题（违反「通信错误一般不点タイトルへ」）。
+                # 登录失效款由 handle 重截一帧核对后点一次タイトルへ 再停机；认不出款式的只有タイトルへ 不点、停机
+                if (
+                    comm_error.handle(f.boxes, rt.device.tap, sleep=rt.sleep, recheck=lambda: rt.screen.shot().boxes)
+                    is not None
+                ):
                     state["unknown_since"] = None
                     return None
             if any(LESSON_PARAM_UP in t for t in texts):
@@ -140,7 +144,7 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
                 logger.info("续跑：画面认不出（%s），不当成培育内，等中断层 / 回首页", hit.name)
             elif now - state["unknown_since"] >= UNKNOWN_HOME_S:
                 if any(comm_error.TO_TITLE_BUTTON in t for t in texts):
-                    # 画面上有「タイトルへ」：关闭图标可能就是这个按钮上的 X，不点，等它变
+                    # 画面上有「タイトルへ」：关闭图标可能就是这个按钮上的 X，不点，等它变（タイトルへ 只由 comm_error / date_change 认准了点）
                     logger.warning("续跑：画面认不出，但有「タイトルへ」，不点关闭按钮")
                     return None
                 for name in nav.HOME_BUTTONS:
