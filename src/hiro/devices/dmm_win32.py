@@ -6,7 +6,7 @@
                  游戏以管理员运行，hiro 也要以管理员跑（点击本来就要），2026-11-11 管理员下约 0.19 秒一张。
     gdi          BitBlt 窗口 DC。2026-11-11 普通权限实测约 11 ms 一张、画面正常；窗口被挡住 / 挪出屏幕的部分截不到，先作实验选项。
     wgc          Windows.Graphics.Capture（hiro.devices.wgc_capture，N191，缺省关）：DWM 出帧、不经游戏窗口线程，游戏「応答なし」时
-                 截图不跟着卡；遮挡 / 部分出屏也截得到。要装 wgc 可选组（windows-capture）。
+                 截图不跟着卡；遮挡 / 部分出屏也截得到。要装 windows-capture（不进可选组，setup.ps1 --no-deps 装 + 自检）。
 点击 / 滑动：DMM 版游戏认的是真实光标位置。做法同 KAA（SendMessageImpl）：等光标停稳 → 把窗口挪到「目标点落在光标下」→
     PostMessage 发鼠标消息，不动真实鼠标。滑动到终点原地停 hold 秒再松手（列表不按松手速度惯性多滑，原 hiro.loop.win_desktop 的做法）。
     读光标报「拒绝访问」（UAC / 锁屏 / 远程切桌面）时等桌面恢复再做这一下，最多 hiro.devices.desktop.DESKTOP_WAIT_S 秒。

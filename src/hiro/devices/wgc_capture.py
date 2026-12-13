@@ -68,9 +68,9 @@ class WgcSession:
     def __init__(self, hwnd: int):
         try:
             from windows_capture import WindowsCapture  # pyright: ignore[reportMissingImports]  只在 Windows 的 wgc 组里装
-        except ImportError as e:  # 没装 wgc 可选组
+        except ImportError as e:  # 没装 windows-capture
             raise RuntimeError(
-                "HIRO_DMM_CAPTURE=wgc 需要 windows-capture：在运行环境里装 wgc 可选组（setup 时设 HIRO_DMM_CAPTURE=wgc 会自动装）"
+                "HIRO_DMM_CAPTURE=wgc 需要 windows-capture：重跑 setup.ps1 并设 HIRO_DMM_CAPTURE=wgc（--no-deps 装、装完自检）"
             ) from e
         self.hwnd = hwnd
         self._lock = threading.Lock()

@@ -88,7 +88,7 @@ def test_session_without_package_explains_how_to_install(monkeypatch):
         return real(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", no_wgc)
-    with pytest.raises(RuntimeError, match="wgc 可选组"):
+    with pytest.raises(RuntimeError, match=r"重跑 setup\.ps1"):
         wgc_capture.WgcSession(1)
 
 
