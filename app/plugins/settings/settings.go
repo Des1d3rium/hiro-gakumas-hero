@@ -886,7 +886,7 @@ func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
 	shown := st.ExamEngineSeedlock && on
 	seed := shown
 	ui.Row(c).Key("exam-engine").Children(func() { ui.Checkbox(c, &on, examEngineLabel) })
-	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；首次开启需联网下载约 4 MB 引擎（在「运行环境」里重装一次），没装好时自动用内置出牌。")
+	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；引擎随运行环境一起装好，勾选就能用；没装好时自动用内置出牌（可在「运行环境」里重装一次补上）。")
 	ui.Row(c).Key("exam-engine-seedlock").Children(func() {
 		ui.Checkbox(c, &seed, examEngineSeedlockLabel).Disabled(!on)
 	})
