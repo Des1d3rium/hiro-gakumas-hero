@@ -8,7 +8,10 @@
 - panel-plus1 / panel-reopen-plus1：Lv強化 面板默认 +1（Lv1→2，1,403,028 → 1,402,948，-80）；panel-gt：按一次「>」（Lv1→3，-240）；
   panel-max：再按「>>」（Lv1→40 MAX，-75,900）；panel-capped：已到上限的卡（MAX Lv 40、最大までLv強化されています）
 - list-*、step2-*：選択列表 / 第 2 步，不是详情页也不是面板
-- ../support/support-detail-longpress-dmm-20261209.jpg：12-09 N291 误开的详情页（こいつらめんどくさー SSR Lv 60/60）"""
+- ../support/support-detail-longpress-dmm-20261209.jpg：12-09 N291 误开的详情页（こいつらめんどくさー SSR Lv 60/60）
+- *-mumu.png：12-13 MuMu 实例 2 账号 2（b27f1e3 拍，900×1600，只看没升级）：detail-lv1of40（R 頼れる先輩お姉さん）、
+  detail-lv55of60（SSR さみだれ）、detail-lv60of60（SSR 夏を楽しみましょう!）、panel-plus1-lv55（Lv55→56，395,903 → 388,163，-7,740）、
+  list-select（H.I.F 支援编成 1 的選択列表）。缩到 720 宽再放大读，小号斜体「60」常读成「80」、「/」读成「7」，剩余 Pt 开头的「3」会丢"""
 
 import os
 from pathlib import Path
@@ -28,15 +31,20 @@ DETAILS = {
     # N291：列表里滑动被当成长按打开的详情页。满级 Lv 60/60 是金色描边字，几种倍数读出来都是「y6ov8o」「Lv60160」这类，
     # 凑不够两票一致：等级给 None（升级流程读不出就停下），不瞎猜。要升级的卡不会是 60/60（已经到目标就跳过）
     "../support/support-detail-longpress-dmm-20261209.jpg": (None, None),
+    "detail-lv1of40-mumu.png": (1, 40),
+    "detail-lv55of60-mumu.png": (55, 60),
+    # 满级 60/60 在 MuMu 上的读数是「Lv60/80」「Lv60780」，同 DMM 那张：凑不够两票，给 None
+    "detail-lv60of60-mumu.png": (None, None),
 }
 PANELS = {  # (Lv a, Lv b, MAX, 持有, 剩余, 消耗)
     "panel-plus1-dmm.jpg": (1, 2, False, 1_403_028, 1_402_948, 80),
     "panel-reopen-plus1-dmm.jpg": (1, 2, False, 1_403_028, 1_402_948, 80),
     "panel-gt-dmm.jpg": (1, 3, False, 1_403_028, 1_402_788, 240),
     "panel-max-dmm.jpg": (1, 40, True, 1_403_028, 1_327_128, 75_900),
+    "panel-plus1-lv55-mumu.png": (55, 56, False, 395_903, 388_163, 7_740),
 }
 OTHERS = ("list-lvdesc-dmm.jpg", "list-filtered-dmm.jpg", "list-selected-after-longpress-dmm.jpg",
-          "step2-after-list-cancel-dmm.jpg")  # fmt: skip
+          "step2-after-list-cancel-dmm.jpg", "list-select-mumu.png")  # fmt: skip
 
 _TEXTS: dict = {}
 
@@ -69,6 +77,9 @@ TITLES = {  # 详情页右上角的卡名（主数据 SupportCard.name）
     "after-confirm-anim-dmm.jpg": "やっと見つけたぞ！",
     "detail-capped-dmm.jpg": "ぐぬぬぬぬ…………！",  # 整帧读成「<cacawaぬ...oooo.」，裁图读得出「ぐぬぬぬぬ」
     "../support/support-detail-longpress-dmm-20261209.jpg": "こいつらめんどくさー",  # 读成「…くさ一」
+    "detail-lv1of40-mumu.png": "頼れる先輩お姉さん",
+    "detail-lv55of60-mumu.png": "さみだれ",
+    "detail-lv60of60-mumu.png": "夏を楽しみましょう！",  # 读成「…ましよう!」
 }
 OTHER_NAMES = ("みいつけた。", "いつまでも続けばいいのに")
 
