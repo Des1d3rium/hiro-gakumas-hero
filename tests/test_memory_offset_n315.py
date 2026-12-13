@@ -275,3 +275,29 @@ def test_near_twins_vote_through_the_closest_match_first():
     b1 = dict(_mem("c", 110), abilities=[{"text": "ボーカル上昇+10"}])
     for reads in ([_mem("n", 1), a2, b1], [_mem("n", 1), b1, a2]):
         assert KnownSet(old).fit(reads).offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}, reads
+
+
+def _crossed_case():
+    """d23553b #582 审查（CodeRabbit memory_sig.py:134）：库里 A=c[10,3]、B=c[10,3,5]（同属性）和一份 d；读数整体 Vo+10。
+    X=c[10,3,5] 经由 A、B 都能投，Y=c[10,5] 只能经由 B（和 A 差 2 个数字）。贪心「先认最接近的」时 X 先占掉 B，Y 就没得投；
+    要像二分图匹配那样把 X 挪到 A，两种读序都是两票。"""
+    a, b = _mem("c", 100), _mem("c", 100)
+    b["abilities"] = [*b["abilities"], {"text": "5"}]
+    x = dict(_mem("c", 110), abilities=b["abilities"])
+    y = dict(_mem("c", 110), abilities=[{"text": "ボーカル上昇+10"}, {"text": "5"}])
+    return [a, b, _mem("d", 60, da=70)], x, y
+
+
+def test_fit_matches_cells_to_old_memories_regardless_of_read_order():
+    old, x, y = _crossed_case()
+    for reads in ([x, y], [y, x]):
+        assert KnownSet(old).fit(reads).offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}, reads
+
+
+def test_take_reassigns_an_earlier_cell_to_lock_the_true_offset():
+    old, x, y = _crossed_case()
+    for first, second in ((x, y), (y, x)):
+        known = KnownSet(old)
+        assert not known.take(first)
+        assert known.take(second)
+        assert known.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}

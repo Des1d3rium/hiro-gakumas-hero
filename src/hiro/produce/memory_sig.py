@@ -76,7 +76,7 @@ class KnownSet:
         else:
             self._off = None
         self._votes: Counter = Counter()
-        self._used: dict = {}  # 逐格投票时每个偏移已经用过的已有回忆
+        self._match: dict = {}  # 逐格投票时每个偏移的「格 ↔ 已有回忆」匹配（见 _vote）
         self._fitted = False
 
     @property
@@ -88,10 +88,10 @@ class KnownSet:
         """用一整批读数估偏移（不认领）。已经有偏移的不变。"""
         if self._off is None:
             votes: Counter = Counter()
-            used: dict = {}
+            match: dict = {}
             for e in entries:
                 key, stats = _key_stats(_head(e))
-                self._vote(votes, used, self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
+                self._vote(votes, match, self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
             top = votes.most_common(2)
             mixed = len(top) == 2 and top[1][1] >= LOCK_VOTES and top[1][1] * MIXED_RATIO > top[0][1]
             self._off = None if mixed else _pick(votes)
@@ -125,22 +125,22 @@ class KnownSet:
         return {v: [c for _d, c in sorted(via, key=lambda x: x[0])] for v, via in out.items()}
 
     @staticmethod
-    def _vote(votes: Counter, used: dict, cands: dict) -> None:
+    def _vote(votes: Counter, match: dict, cands: dict) -> None:
         """同样内容的已有回忆对同一个偏移只算一票（d23553b #579 审查及其对抗审查）：两份一模一样的新回忆经由库里同一份（或两份
-        一模一样的）旧回忆投的向量只算 1 票，不然会压过真偏移。票数 = 这个偏移下认领到的不同内容的已有回忆份数；
-        每格先认能力数字最接近的（近双胞胎不被精确读数的那格占掉）。"""
+        一模一样的）旧回忆投的向量只算 1 票，不然会压过真偏移。票数 = 这个偏移下「格 ↔ 已有回忆内容」二分图的最大匹配数
+        （#582 审查：贪心先认最接近的，会因为读序让先来的格占掉后来的格唯一能经由的那份，少一票）；每来一格找一条增广路，
+        找不到就试着把占着的格挪到它别的候选上。"""
         for d, via in cands.items():
-            seen = used.setdefault(d, set())
-            free = next((v for v in via if v not in seen), None)
-            if free is not None:
-                seen.add(free)
+            cells, owner = match.setdefault(d, ([], {}))
+            cells.append(via)
+            if _augment(cells, owner, len(cells) - 1, set()):
                 votes[d] += 1
 
     def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
         if self._off is None:
             if self._fitted:
                 return False
-            self._vote(self._votes, self._used, self._candidates(key, stats, nums))
+            self._vote(self._votes, self._match, self._candidates(key, stats, nums))
             self._off = _pick(self._votes)
             if self._off is None:
                 return False
@@ -154,6 +154,18 @@ class KnownSet:
             return False
         left.pop(best)
         return True
+
+
+def _augment(cells: list[list[tuple]], owner: dict, i: int, seen: set) -> bool:
+    """Kuhn 增广：给第 i 格找一份已有回忆内容；被别的格占着就让那格换一份（cells[i] 能经由的内容，按能力数字由近到远）。"""
+    for c in cells[i]:
+        if c in seen:
+            continue
+        seen.add(c)
+        if (j := owner.get(c)) is None or _augment(cells, owner, j, seen):
+            owner[c] = i
+            return True
+    return False
 
 
 def _key_stats(head) -> tuple[str, tuple]:
