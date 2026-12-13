@@ -210,6 +210,21 @@ def test_play_prefs_exam_engine_switches(hiro_home, monkeypatch):
     assert env["HIRO_EXAM_SCHEDULE_PROBE"] == "1"
 
 
+def test_play_prefs_gkms_switch(hiro_home, monkeypatch):
+    """12-07 用户定：GKMS 育成插件随包、默认启用；设置里关掉才写 HIRO_GKMS=0，开着时从环境里去掉（按本机装没装决定）。"""
+    import json
+
+    def env_with(settings):
+        hiro_home.mkdir(parents=True, exist_ok=True)
+        (hiro_home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        return Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()
+
+    monkeypatch.setenv("HIRO_GKMS", "0")  # 启动环境里有也不算：设置页没关就是开
+    assert "HIRO_GKMS" not in env_with({})
+    assert env_with({"gkms_off": True})["HIRO_GKMS"] == "0"
+    assert "HIRO_GKMS" not in env_with({"gkms_off": False})
+
+
 def test_dmm_settle_default(hiro_home, monkeypatch):
     """DMM 上助手开的局也要 HIRO_SETTLE_MIN_S=1.5（原来只有 play.ps1 设）；自己设了就用自己的。"""
     monkeypatch.setenv("HIRO_DEVICE", "dmm")
