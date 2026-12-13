@@ -92,9 +92,7 @@ def test_e209_on_orange_loading_screen_is_a_dialog():
     import cv2
 
     path = (
-        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
-        / "pages"
-        / "comm-e209-on-loading.png"
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "pages" / "comm-e209-on-loading.png"
     )
     if not path.exists():
         pytest.skip("需要实机截图 pages/comm-e209-on-loading.png")

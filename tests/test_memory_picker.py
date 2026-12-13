@@ -169,7 +169,9 @@ class ScrollList:
                         (i * 53 + c * 40) % 255,
                     )
         self.slop, self.stuck = slop, set(stuck)
-        self.dead_after_row = dead_after_row  # 滚到这一行之后，从原起点 (360, SWIPE_FROM) 起滑列表不动（起点落在锁格上，11-16 假到底）
+        self.dead_after_row = (
+            dead_after_row  # 滚到这一行之后，从原起点 (360, SWIPE_FROM) 起滑列表不动（起点落在锁格上，11-16 假到底）
+        )
         gap = self.base[575:580, 40:680].reshape(-1, 3).mean(0)
         self.base[mp.GRID_Y[0] : mp.GRID_Y[1] + 60, :] = gap.astype(np.uint8)
         self.offset, self.fling, self.swipes, self.read = 0.0, dict(fling or {}), 0, []

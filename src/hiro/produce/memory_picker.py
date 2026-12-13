@@ -619,9 +619,7 @@ def page_scroll_px(rows: list[list[dict]]) -> int:
     return max(int(ROW_PITCH), rows[-1][0]["rect"][1] - SCROLL_TOP_TARGET)
 
 
-TOP_MAX_SWIPES = (
-    240  # 滑回顶部最多滑几次（一次 3 行）：720 行 ≈ 2160 份回忆。原来 80 次只够 240 行（#454：约一千份回忆就要三百多行）
-)
+TOP_MAX_SWIPES = 240  # 滑回顶部最多滑几次（一次 3 行）：720 行 ≈ 2160 份回忆。原来 80 次只够 240 行（#454：约一千份回忆就要三百多行）
 
 
 def to_top(picker: "Picker", max_swipes: int | None = None) -> np.ndarray:
