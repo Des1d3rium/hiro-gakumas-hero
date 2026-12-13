@@ -61,6 +61,9 @@ type state struct {
 	pendingQ  string   // 搜索中又提交的词：这次搜完接着搜它
 	sum       *summary // 概况：账号数值和三类库存（s.lists["_summary"] 是「读过了」的标记，任务结束删掉就重读）
 
+	// grid 是设置「卡片显示：网格」时三类卡的搜索、筛选、页码（grid.go）
+	grid gridState
+
 	greet        string
 	greetAt      time.Time
 	greetLoading bool
@@ -87,8 +90,9 @@ func New() *plugin.Plugin {
 			"info":   func(c *ui.Context, h plugin.Host, card plugin.Card) { s.infoCard(c, h, card) },
 			"choice": func(c *ui.Context, h plugin.Host, card plugin.Card) { choiceCard(c, h, card) },
 		},
-		Panel:    func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
-		Greeting: s.greeting,
+		Panel:     func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route, false) },
+		SidePanel: func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route, true) },
+		Greeting:  s.greeting,
 		Starters: func(plugin.Host) []plugin.Starter {
 			return []plugin.Starter{{Label: "查看 SSR 支援卡", Sub: "按属性、等级与突破汇总", Say: "我有哪些 SSR 支援卡？", Icon: kit.IcBook}}
 		},
@@ -530,7 +534,8 @@ func (s *state) tabs(c *ui.Context, h plugin.Host, route string) {
 	})
 }
 
-func (s *state) panel(c *ui.Context, h plugin.Host, route string) {
+// panel 画资料库的一页；side 是对话右侧的窄面板（卡片不按网格画）。
+func (s *state) panel(c *ui.Context, h plugin.Host, route string, side bool) {
 	if route != s.route { // 换了标签 / 重新打开：这一页上次的读取错误作废，再读一次（CLI 第一次没就绪时不会一直卡在错误，#274 审查）
 		s.route = route
 		key := route
@@ -542,7 +547,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host, route string) {
 	s.tabs(c, h, route)
 	switch route {
 	case "supports", "memories", "idols", "affection", "game_settings", "formations":
-		s.listPanel(c, h, route)
+		s.listPanel(c, h, route, side)
 	case "scan":
 		s.scanPanel(c, h)
 	case "search":
@@ -552,7 +557,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host, route string) {
 	}
 }
 
-func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
+func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string, side bool) {
 	l := s.load(h, kind, false)
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		meta := "读取中…"
@@ -569,6 +574,7 @@ func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
 		ui.Text(c, meta).FontSize(kit.FNote).TextColor(kit.Ink3)
 		ui.Spacer(c)
 		if kit.Ghost(c.Key("reload-"+kind), "刷新").Clicked() {
+			s.grid.loaded = false // 支援卡资料、筛选图标也重读
 			s.load(h, kind, true)
 		}
 	})
@@ -600,8 +606,17 @@ func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
 	if kind == "game_settings" {
 		s.settingsFix(c, h, l.Items)
 	}
+	if gridKinds[kind] && common.Grid() {
+		s.cards(c, h, kind, l.Items, side)
+		return
+	}
+	s.listRows(c, h, kind, l.Items)
+}
+
+// listRows 是一行一张的列表。
+func (s *state) listRows(c *ui.Context, h plugin.Host, kind string, items []map[string]any) {
 	ui.Column(c).Gap(0).Children(func() {
-		for i, it := range l.Items {
+		for i, it := range items {
 			ui.Column(c).Key(fmt.Sprintf("%s-%d", kind, i)).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Padding(kit.S0, 0).Children(func() {
 				s.row(c, h, kind, it)
 			})
