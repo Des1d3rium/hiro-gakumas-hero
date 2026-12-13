@@ -414,9 +414,24 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 		unknown: why != "",
 		why:     why,
 		icon:    kit.IcPlay,
+		// 不直接开：不知道游戏里是哪张偶像卡（12-10 用户：原来不发 --idol，后端沿用上一局的偶像，打错人）。
+		// 带上模式、勾好「接着打」去开局页，选了偶像卡再开始
+		// 偶像卡清掉、要重新选：会话里上一次选的偶像预填着，顺手一点又是打错人（12-10 审查）；
+		// 刷回忆不带（原来接着打从不带）；H.I.F 阶段按最近一局 H.I.F 的，不沿用开局页上次停的
 		run: func(h plugin.Host) {
-			argv := append([]string{"run", "start", kind, "--command", "resume"}, s.search.args(examGroups(kind, 0, true))...)
-			h.RunArgs("开始培育（接着打）", argv)
+			for i, m := range modes {
+				if m.id == kind {
+					s.mode, s.resume = i, true
+				}
+			}
+			s.pick.Chosen, s.farm = idol{}, false
+			if kind == "hif" {
+				s.hifMain = 0
+				if lastHIFMode(s.recent) == "main" {
+					s.hifMain = 1
+				}
+			}
+			h.OpenPanel("start", "")
 		},
 	})
 	out = append(out, produceOpt{key: "other", title: "选别的偶像", sub: "去开局页选模式、偶像和难度", icon: kit.IcSearch, goStart: true})
@@ -446,7 +461,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	case strings.HasPrefix(pick.key, "replay:"): // 主按钮写这一下做什么（11-30 critique：「开始培育」和标题重复）
 		primary = "再打一把"
 	case pick.key == "resume":
-		primary = "接着打"
+		primary = "去选偶像卡"
 	}
 	switch {
 	case pick == nil, pick.goStart:
@@ -457,7 +472,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	case live:
 		foot, disabled = "有任务在跑，跑完再开始", true
 	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
-		foot = "接着游戏里那一局，不另用培育次数；非「全自动」档开始后还会再确认"
+		foot = "到开局页选好游戏里正在打的偶像卡再开始；接着打不另用培育次数"
 	default:
 		foot = "会用掉 1 次培育；非「全自动」档开始后还会再确认"
 	}
@@ -471,6 +486,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 		}, primary, disabled, foot) && pick != nil {
 		s.produceOpen = false
 		if pick.goStart {
+			s.resume = false // 选别的偶像是新开一局：之前「接着打」勾上的复位（12-10 审查）
 			h.OpenPanel("start", "")
 			return
 		}
@@ -537,6 +553,20 @@ func recentProduceKind(recent []plugin.Job) string {
 		case "hif", "hajime", "nia":
 			if j.StartedAt > at {
 				best, at = j.Kind, j.StartedAt
+			}
+		}
+	}
+	return best
+}
+
+// lastHIFMode 是最近一局 H.I.F 任务的阶段（qualify / main）；没有记录时 ""。
+func lastHIFMode(recent []plugin.Job) string {
+	best, at := "", -1.0
+	for _, j := range recent {
+		if j.Kind == "hif" && j.StartedAt > at {
+			best, at = "qualify", j.StartedAt
+			if m, _ := j.Params["mode"].(string); m != "" {
+				best = m
 			}
 		}
 	}

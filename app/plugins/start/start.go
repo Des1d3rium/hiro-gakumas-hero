@@ -627,6 +627,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	produce := m.id == "hif" || m.id == "hajime" || m.id == "nia"
 	if produce {
 		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
+		if s.resume {
+			kit.Note(c, "下面选游戏里正在打的那张偶像卡（不按上一局猜）。")
+		}
 	}
 	// 顺序：模式 → 偶像卡 → 阶段 / 难度 → 更多设置（11-30 critique：最关键的「选偶像卡」原来排在最后，一次摊开 7 个决定）
 	if s.needIdol() {
@@ -680,11 +683,12 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	}
 }
 
-// needIdol：这一模式要不要选偶像卡（新开的培育、偶像之路、刷回忆；接着打不用）。
+// needIdol：这一模式要不要选偶像卡（培育、偶像之路都要）。
+// 接着打也要选（12-10 用户）：原来接着打藏起偶像卡、不发 --idol，后端沿用最近一局 trace 的偶像，
+// 游戏里手动开的是别的偶像时整局按错的偶像打（12-09 千奈的局被当成广打）。
 func (s *state) needIdol() bool {
 	id := modes[s.mode].id
-	produce := id == "hif" || id == "hajime" || id == "nia"
-	return (produce && !s.resume) || id == "tower" || (id == "hajime" && s.farm)
+	return id == "hif" || id == "hajime" || id == "nia" || id == "tower"
 }
 
 // startBar 是开局页底部钉住的那一行：这一局是什么（或为什么开始不了）+「开始」。
@@ -918,15 +922,15 @@ func (s *state) args() ([]string, string) {
 		}
 		a = append(a, "--farm", "bad", "--farm-target", t)
 	}
-	if s.resume && !farm {
-		return a, "继续 " + m.name
-	}
 	if s.pick.Chosen.ID == "" {
 		return nil, ""
 	}
 	a = append(a, "--idol", s.pick.Chosen.ID)
-	if s.resume { // 刷回忆接着打：带上偶像卡（考试出牌要知道是谁）
-		return a, "继续 " + m.name + "（刷回忆 · " + s.pick.Chosen.Name + "）"
+	if s.resume { // 接着打也带偶像卡（见 needIdol）：考试出牌、必拿卡、编成方案都按它
+		if farm {
+			return a, "继续 " + m.name + "（刷回忆 · " + s.pick.Chosen.Name + "）"
+		}
+		return a, "继续 " + m.name + "（" + s.pick.Chosen.Name + "）"
 	}
 	a = append(a, s.search.boostArgs()...)
 	if m.id == "hif" {

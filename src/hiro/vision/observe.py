@@ -71,8 +71,9 @@ def produce_observation(action: dict) -> dict:
         "max_stamina": action.get("max_stamina"),
         "produce_point": action.get("p_points"),
         "params": _attrs(action.get("params")),
-        # 画面上的成长率是加成部分（41.3%），协议字段是合计千分比（1413）
-        "growth_permil": _attrs({k: round(1000 + v * 10) for k, v in growth.items() if v is not None})
+        # 画面上的成长率是加成部分（41.3%），协议字段是合计千分比（1413）。三项没读全不给（沿用上一次）：
+        # 原来先滤掉 None 再给 _attrs，只有两项的字典照样写进状态、整段换掉上一次读全的（12-10 千奈 Vo 缺项，拼局面 KeyError 停机）
+        "growth_permil": _attrs({k: None if v is None else round(1000 + v * 10) for k, v in growth.items()})
         if len(growth) == 3
         else None,
         "star": action.get("star"),

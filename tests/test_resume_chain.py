@@ -69,8 +69,10 @@ def test_resume_does_not_chain_finished_old_or_other_kind(tmp_path, state, age, 
 
 def test_resume_keeps_given_idol_and_new_is_untouched(tmp_path):
     _job(tmp_path, "20261126-074414-4f81", "hajime", {"idol": FKTN}, "stopped")
+    # 同一张卡（skin / 非 skin 写法）接上一段、不覆盖调用方给的；别的偶像不接（12-10，见 test_resume_chain_idol.py）
+    given = FKTN.replace("i_card-", "i_card-skin-")
     out = jobs.resume_chain(
-        jobs.jobs_dir(tmp_path), tmp_path / "work" / "traces", "hajime", {"command": "resume", "idol": "i_card-x"}
+        jobs.jobs_dir(tmp_path), tmp_path / "work" / "traces", "hajime", {"command": "resume", "idol": given}
     )
     assert out == {"trace": "20261126-074414-4f81-r1"}
     job = jobs.Job(tmp_path, jobs.KINDS["hajime"], {"command": "new", "idol": FKTN})

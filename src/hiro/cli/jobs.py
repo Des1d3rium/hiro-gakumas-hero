@@ -510,7 +510,7 @@ def _produce_summary(name: str, default_level: str):
         level = (p.get("difficulty") or default_level).upper()
         farm = "（刷回忆 · BAD）" if p.get("farm") == "bad" else ""
         if (p.get("command") or "new") == "resume":
-            return f"继续 {name}{farm}" + _search_suffix(p)
+            return f"继续 {name}" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + farm + _search_suffix(p)
         return (
             f"{name} {level}"
             + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
@@ -544,7 +544,7 @@ def _write_formation_summary(p: dict) -> str:
 
 def _hif_summary(p: dict) -> str:
     if (p.get("command") or "new") == "resume":
-        return "继续 H.I.F 培育" + _search_suffix(p)
+        return "继续 H.I.F 培育" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p)
     event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
         return "H.I.F 本战" + event + _search_suffix(p)
@@ -862,6 +862,14 @@ def resume_chain(
     if time.time() - float(prev.get("ended_at") or prev.get("started_at") or 0) > RESUME_CHAIN_MAX_AGE_S:
         return {}
     pp = prev.get("params") or {}
+    want, had = (str(x or "").replace("i_card-skin-", "i_card-") for x in (params.get("idol"), pp.get("idol")))
+    if want and had and want != had:
+        # 12-10 审查：游戏里手动开了别的偶像（上一段是广、这次选千奈），接到广那局的 trace 上，
+        # hif.Core 会读回广那局考完的场数、本战上下文——偶像对了局面却是别人的
+        logger.info(
+            "续打：上一个任务 %s 打的是 %s，这次是 %s：不是同一局，不接", prev.get("id"), pp["idol"], params["idol"]
+        )
+        return {}
     base = re.sub(r"-r\d+$", "", pp.get("trace") or prev.get("id") or "")
     if not base:
         return {}

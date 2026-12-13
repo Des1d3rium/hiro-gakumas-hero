@@ -13,7 +13,8 @@
 import re
 from dataclasses import asdict, dataclass, field
 
-from hiro.vision.digits import read_number
+from hiro.vision import parse
+from hiro.vision.digits import read_number, read_pill_pct
 from hiro.vision.ocr import engine as ocr_engine
 from hiro.vision.ocr import ocr, ocr_boxes, ocr_line
 
@@ -34,7 +35,8 @@ CAP_BOXES = {"vo": (178, 718, 265, 748), "da": (320, 718, 406, 748), "vi": (462,
 GROWTH_BOXES = {"vo": (176, 750, 262, 780), "da": (312, 750, 404, 780), "vi": (456, 750, 548, 780)}
 STAR_BOX = (64, 686, 122, 718)
 STAMINA_BOX = (322, 50, 436, 94)
-POINTS_BOX = (330, 94, 440, 136)
+# 左边界 345：330 时框进了药丸左端的亮边 / 背景，读成多一位（12-10 千奈 370→1370、400→1400；80→780），数字靠右对齐，四位数也从 ~356 起
+POINTS_BOX = (345, 94, 440, 136)
 HEADER_BAND = 140  # 头部文字（考试名、天数）
 ADVICE_BAND = (160, 240)
 BUTTON_BAND = (840, 1120)  # 行动按钮及其文字、体力消耗
@@ -365,27 +367,34 @@ def _weeks(header: str, img: MatLike) -> int | None:
     return v if v is not None and 1 <= v <= WEEKS_MAX else None
 
 
+def _small_text(img: MatLike, box) -> str:
+    x1, y1, x2, y2 = box
+    return "".join(t for t, _ in ocr(img[y1:y2, x1:x2], scale=4, languages=("en-US",)))
+
+
+def read_growth(img: MatLike) -> dict:
+    """三项成长率（画面上的加成百分比，如 20.0）；读不出的那项为 None。
+    先按游戏字体比对（digits.read_pill_pct）；认不出再 OCR，按严格格式解析（parse.pct）：12-10 千奈选拔 Vo「20.0%」被 OCR 读成
+    「20.0.0%入」，原来 re.search 抠出 0.0 当 0%。本地 trace 603 格：字体比对认出 562 格，和 OCR 读得出的全部一致。"""
+    out = {}
+    for a in ATTRS:
+        v = read_pill_pct(img, GROWTH_BOXES[a])
+        out[a] = v if v is not None else parse.pct(_small_text(img, GROWTH_BOXES[a]))
+    return out
+
+
 def read_action_select(img: MatLike) -> ActionSelectState:
     header = " ".join(t for t, _ in ocr(img[:HEADER_BAND, :280], scale=2))
     exam = re.search(r"(\S+?)まで", header)
     # 选行动页剩余天数 ≥ 1：RapidOCR 会在左上装饰上读出幻影「0日」排在真数字前（DMM qualifydmm1-00390「0日 … ふ日」），跳过它交给 ddddocr
     days = next((int(d) for d in re.findall(r"(\d+)\s*日", header) if 1 <= int(d) <= 30), None)
     stamina = read_stamina(img)
-    points = re.search(
-        r"\d+", ocr_line(img[slice(*POINTS_BOX[1::2]), slice(*POINTS_BOX[::2])], scale=4, languages=("en-US",))
+    points = parse.integer(
+        ocr_line(img[slice(*POINTS_BOX[1::2]), slice(*POINTS_BOX[::2])], scale=4, languages=("en-US",)), digits=(1, 5)
     )
-
-    def small_text(box) -> str:
-        x1, y1, x2, y2 = box
-        return "".join(t for t, _ in ocr(img[y1:y2, x1:x2], scale=4, languages=("en-US",)))
-
-    caps, growth = {}, {}
-    for a in ATTRS:
-        # 「/3000」的斜杠常被认成 1（「13000」）；上限固定四位数，取最后四位
-        digits = re.sub(r"\D", "", small_text(CAP_BOXES[a]).replace("O", "0"))
-        caps[a] = int(digits[-4:]) if len(digits) >= 4 else None
-        g = re.search(r"(\d+(?:\.\d)?)\s*%", small_text(GROWTH_BOXES[a]))
-        growth[a] = float(g.group(1)) if g else None
+    # 「/3000」的斜杠常被认成 1（「13000」）：parse.cap 认；格式对不上（「30000」）读不出，不再取末四位
+    caps = {a: parse.cap(_small_text(img, CAP_BOXES[a])) for a in ATTRS}
+    growth = read_growth(img)
     advice = "".join(t for t, _ in ocr(img[slice(*ADVICE_BAND)], scale=2)) or None
     exam_next = next((v for k, v in HAJIME_HEADER.items() if exam and k in exam.group(1)), None)
     weeks_left = _weeks(header, img) if exam_next else None
@@ -395,7 +404,7 @@ def read_action_select(img: MatLike) -> ActionSelectState:
         days_left=days if days is not None else _days_dddd(img),
         stamina=stamina[0] if stamina else None,
         max_stamina=stamina[1] if stamina else None,
-        p_points=int(points.group()) if points else None,
+        p_points=points,
         params=_oikomi_params(img) if options else {a: read_number(img, box) for a, box in stat_boxes(img).items()},
         param_caps=caps,
         growth_pct=growth,

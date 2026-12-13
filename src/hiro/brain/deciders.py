@@ -381,6 +381,10 @@ class ProduceDeciders:
             # step 没读到补 0，unknown_fields 按原始局面仍当未观测。原来缺 step 时 produce_state() 是 None，选饮料 / 相談 / 特別指導 / 饮料溢出都在走兜底
             if produce.get("step") is None:
                 produce["step"] = 0
+        # 成长率三项没读全不进观测（hiro.vision.observe）：开局 / 续跑头几帧可能一直没有，补空占位（按无加成估，context.growth），
+        # unknown_fields 按原始局面仍当未观测。不补的话 produce_state() 是 None，选行动 / 选卡 / 饮料整步走「状态不全」兜底（12-10 审查）
+        if produce.get("growth_permil") is None:
+            produce["growth_permil"] = {}
         return replace(state, produce=produce).produce_state()
 
     # ---------------------------------------------------------------- 选行动
@@ -761,7 +765,10 @@ class ProduceDeciders:
             and ps.stamina >= self.LESSON_MIN_STAMINA
         ):
             main, basis = main_attr_basis(ps)
-            mains = [i for i in legal if rows[i]["option"] == "training" and rows[i].get("attr") == main]
+            # 主属性未知（None）：不定。属性没认出的课程 attr 也是 None，不能按 None == None 当成主属性课程
+            mains = [
+                i for i in legal if main is not None and rows[i]["option"] == "training" and rows[i].get("attr") == main
+            ]
             if mains:
                 i = max(mains, key=lambda k: bool(rows[k].get("sp")))
                 return (
@@ -834,7 +841,7 @@ class ProduceDeciders:
             if i in gain:
                 s += 3 * gain[i] / top
             elif r["option"] == "training":
-                s += 3 * (r.get("attr") == main) + 1.5 * bool(r.get("sp"))
+                s += 3 * (main is not None and r.get("attr") == main) + 1.5 * bool(r.get("sp"))
             elif r["option"] == "class":
                 s += 2 * (r.get("attr") == weakest)
             elif r["option"] in ("shop", "special_guidance") and template in ("shop", "special_guidance"):
@@ -847,7 +854,11 @@ class ProduceDeciders:
 
         best = max(legal, key=score)
         r = rows[best]
-        how = f"本战按 R1 倍率增量 {r.get('R1倍率增量')}" if best in gain else f"主属性 {main}，授業补 {weakest}"
+        how = (
+            f"本战按 R1 倍率增量 {r.get('R1倍率增量')}"
+            if best in gain
+            else f"主属性 {main or '未知'}，授業补 {weakest}"
+        )
         return best, f"兜底（{tpl}；{how}）→ {r['选项']}"
 
     def _action_select_without_state(self, available: list[dict] | None, produce: dict | None = None) -> Decision:
