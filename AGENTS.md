@@ -179,9 +179,13 @@ HIRO_SUPPORT_SET=… HIRO_MEMORY_SET=… \
   python tools/play_game.py --main-only --idol <…> --main-attr <…> [--memory Vo,Da,Vi]
 
 # 底层单段命令（play_game 就是把这两段串起来）
-PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…> [--boost on|off]
+PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…> [--boost on|off] [--event on|off]
 #   --boost：開始確認页「獲得量上昇アイテム」（双倍券）两项都勾 / 都不勾；不给 = off（缺省不消耗券，会取消画面上事先勾着的；助手开局页缺省也不勾，按「使用双倍券」总会带上）
 #   选拔后直接进本战的「H.I.F本戦へ」开始页 --boost 不生效，只记 warning（画面上的勾保持原样）
+#   --event：H.I.F 页「イベントモード」开关，on = 活动模式、off = 普通模式；不给 = 保持游戏现状（助手开局页总会带上，勾「活动模式」= on）。
+#   点「選抜試験 / 本戦」前读开关（OCR「ON / OFF」+ 橙底核对），不对就点开关、等它变过来；点 2 次还不变、点了弹框（框里按钮不点）、
+#   要开但这一期没有开关（不在活动期间）都停下不开局。活动模式本战只能用活动模式下打出的选拔回忆（没有时「本戦」按钮是灰的，超时停下时写明）。
+#   选拔后直接进本战的开始页不经过 H.I.F 页，--event 不生效（跟着选拔那一局）
 PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进行中的培育
 ```
 

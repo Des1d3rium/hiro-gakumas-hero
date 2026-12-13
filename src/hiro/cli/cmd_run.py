@@ -38,6 +38,7 @@ PARAMS = (
     "farm_target",
     "exam_search",
     "boost",
+    "event",
     "items",
     "contest_pick",
     "shop",
@@ -1046,6 +1047,12 @@ def _first_reason(out: str) -> str:
             "--boost",
             "hif / hajime / nia：开局用不用双倍券（開始確認页「獲得量上昇アイテム」两项：ノート数 / 支援強化Pt）；"
             "on 都勾、off 都不勾，不给 = off（缺省不用券，取消画面上的勾）",
+            choices=("on", "off"),
+        ),
+        Arg(
+            "--event",
+            "hif：H.I.F 页「イベントモード」开关。on = 活动模式开局（活动模式本战只能用活动模式打出的选拔回忆）、off = 普通模式；"
+            "不给 = 保持游戏现状。要开但这一期没有开关、切不过去时停下不开局",
             choices=("on", "off"),
         ),
         Arg(

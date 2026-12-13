@@ -1079,3 +1079,233 @@ def test_sibling_titles_from_catalog():
     assert not idol_select.selected_name_contradicts(
         [("[仮装狂騒局]", (400, 40, 650, 70)), ("篠澤広", (400, 80, 650, 110))], "i_card-shro-3-002"
     )
+
+
+# ---------------------------------------------------------------- H.I.F 页「イベントモード」开关
+# 位置按用户 12-09 截图（608x1080 放大到 720x1280，RapidOCR）：「イベントモード」(272,752,409,774)，
+# ON 时右边橙底「ON」(433,751,475,776)，OFF 时深底「OFF」(447,752,498,776)。
+EV_LABEL = ("イベントモード", 340, 763)
+ORANGE_BGR = (40, 140, 245)  # 开关 ON 的橙底
+
+
+def ev_frame(state, *, seen=None, label=True, orange=None, dialog=False):
+    """H.I.F 页一帧：state = "ON" / "OFF" / None（读不出字）；orange 不给时按 state 涂开关底色。"""
+    img = np.zeros((1280, 720, 3), np.uint8)
+    if orange if orange is not None else state == "ON":
+        img[748:780, 415:520] = ORANGE_BGR
+    texts = []
+    if label:
+        texts.append(EV_LABEL)
+        if state == "ON":
+            texts.append(("ON", 454, 763))
+        elif state == "OFF":
+            texts.append(("OFF", 472, 764))
+    f = Frame(img, 0.0)
+    f.__dict__.update(
+        texts=_texts(*texts),
+        has_dialog=dialog,
+        dialog={"kind": "confirm", "title": "確認", "body": "", "danger": False, "y": 600} if dialog else None,
+    )
+    f.seen = {"Produce.ButtonHifQualify": (212, 890)} if seen is None else seen
+    return f
+
+
+def test_read_event_switch_text_and_colour():
+    assert opening.read_event_switch(ev_frame("ON")) == (True, (454, 763))
+    assert opening.read_event_switch(ev_frame("OFF")) == (False, (472, 764))
+    assert opening.read_event_switch(ev_frame("ON", orange=False)) == (None, (454, 763))  # 字和底色对不上：不算读出
+    assert opening.read_event_switch(ev_frame("OFF", orange=True)) == (None, (472, 764))
+    assert opening.read_event_switch(ev_frame(None, orange=True))[0] is True  # 字没读出：橙底够明确就按颜色
+    assert opening.read_event_switch(ev_frame(None, label=False)) is None  # 没有开关（不在活动期间）
+
+
+def test_read_event_switch_merged_text():
+    """OCR 把标签和状态读成一段「イベントモードOFF」：照样认，点标签右边的开关。"""
+    f = ev_frame(None)
+    f.__dict__["texts"] = [Text("イベントモードOFF", Box(272, 752, 498, 776))]  # 标签左边到 OFF 右边
+    assert opening.read_event_switch(f) == (False, opening.EVENT_TAP_FIXED)
+
+
+def test_set_event_mode_taps_switch_until_on(monkeypatch):
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [ev_frame("ON"), ev_frame("ON")])
+    assert opening.set_event_mode(rt, True) is True
+    assert rt.raw_device.taps == [(472, 764)]
+
+
+def test_set_event_mode_turns_off(monkeypatch):
+    rt, _ = rig(monkeypatch, [ev_frame("ON")], on_tap=lambda taps: [ev_frame("OFF"), ev_frame("OFF")])
+    assert opening.set_event_mode(rt, False) is False
+    assert rt.raw_device.taps == [(454, 763)]
+
+
+def test_set_event_mode_already_right_does_not_tap(monkeypatch):
+    for want, state in ((True, "ON"), (False, "OFF")):
+        rt, _ = rig(monkeypatch, [ev_frame(state)])
+        assert opening.set_event_mode(rt, want) is want
+        assert rt.raw_device.taps == []
+
+
+def test_set_event_mode_none_only_reads(monkeypatch):
+    """没给 --event：保持游戏现状，只读一下记日志，不点。"""
+    rt, _ = rig(monkeypatch, [ev_frame("ON")])
+    assert opening.set_event_mode(rt, None) is True and rt.raw_device.taps == []
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    assert opening.set_event_mode(rt, None) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_waits_for_hif_page(monkeypatch):
+    """还没到 H.I.F 页（剧本选择页翻页动画）：不点，等开关出现。"""
+    loading = ev_frame(None, label=False, seen={})
+    rt, _ = rig(monkeypatch, [loading, loading, ev_frame("OFF")], on_tap=lambda taps: [ev_frame("ON"), ev_frame("ON")])
+    assert opening.set_event_mode(rt, True) is True and rt.raw_device.taps == [(472, 764)]
+
+
+def test_set_event_mode_no_switch(monkeypatch):
+    """H.I.F 页上没有开关（不在活动期间）：要开活动模式就停下写原因；要普通模式就照常往下走。"""
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    with pytest.raises(ResumeBlocked, match="没读到活动模式开关"):
+        opening.set_event_mode(rt, True)
+    assert rt.raw_device.taps == []
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    assert opening.set_event_mode(rt, False) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_tap_did_not_take(monkeypatch):
+    """点了开关一直不变：最多点 EVENT_TAPS 次，然后停下写原因（不开局）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")])
+    with pytest.raises(ResumeBlocked, match="活动模式开关"):
+        opening.set_event_mode(rt, True)
+    assert len(rt.raw_device.taps) == opening.EVENT_TAPS
+
+
+def test_set_event_mode_dialog_after_tap_stops(monkeypatch):
+    """点了开关弹出框（没见过的确认框）：不点框里的任何按钮，停下。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [ev_frame("OFF", dialog=True)])
+    with pytest.raises(ResumeBlocked, match="弹了框"):
+        opening.set_event_mode(rt, True)
+    assert rt.raw_device.taps == [(472, 764)]
+
+
+def test_new_produce_sets_event_mode_before_choosing(monkeypatch):
+    """开局顺序：翻到 H.I.F → 按 --event 切开关 → 点選抜試験 / 本戦。"""
+    calls = []
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_hif", lambda rt: calls.append("hif"))
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want: calls.append(("event", want)) or want)
+    monkeypatch.setattr(opening, "choose_mode", lambda rt, mode: calls.append(("mode", mode)))
+    monkeypatch.setattr(opening, "prepare", lambda *a, **k: True)
+    rt, _ = rig(monkeypatch, [frame({})])
+    opening.new_produce(rt, "qualify", event=True)
+    assert calls == ["hif", ("event", True), ("mode", "qualify")]
+    calls.clear()
+    opening.new_produce(rt, "qualify")
+    assert calls == ["hif", ("event", None), ("mode", "qualify")]
+
+
+def test_new_produce_event_finals_without_event_memory_explains(monkeypatch):
+    """活动模式本战：「本戦」按钮是灰的（没有活动模式下打出的选拔回忆）点了不进，超时停下时原因里写明。"""
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_hif", lambda rt: None)
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want: want)
+
+    def stuck(rt, mode):
+        raise ResumeBlocked("进 H.I.F main：40s 没完成")
+
+    monkeypatch.setattr(opening, "choose_mode", stuck)
+    rt, _ = rig(monkeypatch, [frame({})])
+    with pytest.raises(ResumeBlocked, match="活动模式下打出的选拔回忆"):
+        opening.new_produce(rt, "main", event=True)
+    with pytest.raises(ResumeBlocked) as e:
+        opening.new_produce(rt, "main", event=False)
+    assert "活动模式" not in str(e.value)
+
+
+def test_read_event_switch_label_misread_and_missing(monkeypatch):
+    """审查 1：标签读错一个字（「イヘントモード」）照样认；标签没读出但开关位置是橙底 = 开着（不能当「没有开关」，
+    不然要普通模式时会照样开出活动模式）。"""
+    rig(monkeypatch, [frame({})])  # 假模板查找：帧上 seen 的模板算命中
+    f = ev_frame("OFF")
+    f.__dict__["texts"] = _texts(("イヘントモード", 340, 763), ("0FF", 472, 764))
+    assert opening.read_event_switch(f) == (False, (472, 764))
+    assert opening.read_event_switch(ev_frame("ON", label=False)) == (True, opening.EVENT_TAP_FIXED)
+    assert opening.read_event_switch(ev_frame("OFF", label=False)) is None
+    # 复审 1：不是 H.I.F 页（读取画面整片橙黄）不按位置看底色
+    assert opening.read_event_switch(ev_frame("ON", label=False, seen={})) is None
+
+
+def test_set_event_mode_off_when_label_unread_but_on(monkeypatch):
+    rt, _ = rig(monkeypatch, [ev_frame("ON", label=False)], on_tap=lambda taps: [ev_frame("OFF"), ev_frame("OFF")])
+    assert opening.set_event_mode(rt, False) is False
+    assert rt.raw_device.taps == [opening.EVENT_TAP_FIXED]
+
+
+def test_read_event_switch_merged_on_samples_switch_not_background():
+    """审查 3：「イベントモードON」读成一段时，按字数推算标签右边缘，在开关那里取样（原来取到开关右边的背景，ON 判不出）。"""
+    img = np.zeros((1280, 720, 3), np.uint8)
+    img[748:780, 420:519] = ORANGE_BGR  # 截图 ON：橙底 420–518，右端白色圆钮约 483–512
+    img[748:780, 483:513] = 255
+    f = Frame(img, 0.0)
+    f.__dict__.update(texts=[Text("イベントモードON", Box(272, 752, 475, 776))], has_dialog=False, dialog=None)
+    assert opening.read_event_switch(f) == (True, opening.EVENT_TAP_FIXED)
+
+
+def test_set_event_mode_unreadable_frame_breaks_confirm(monkeypatch):
+    """点完后 ON、读不出、ON：中间夹着读不出的帧，不算连着两帧 ON，要再读到一帧 ON 才算切好（CodeRabbit 12-10）。"""
+    after = [ev_frame("ON"), ev_frame("ON", orange=False), ev_frame("ON"), ev_frame("ON")]
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: list(after))
+    seen = []
+    inner = rt.screen.shot
+
+    def shot():
+        f = inner()
+        seen.append(f)
+        return f
+
+    rt.screen.shot = shot
+    assert opening.set_event_mode(rt, True) is True
+    assert any(f is after[3] for f in seen)
+
+
+def test_set_event_mode_second_tap_after_wait(monkeypatch):
+    """第一次点没生效：等 EVENT_TAP_WAIT_S 再点第二次，第二次生效就算切好。"""
+
+    def after(taps):
+        return [ev_frame("ON"), ev_frame("ON")] if len(taps) == 2 else [ev_frame("OFF")]
+
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=after)
+    assert opening.set_event_mode(rt, True) is True
+    assert len(rt.raw_device.taps) == 2
+
+
+def test_set_event_mode_waits_while_dialog_before_tapping(monkeypatch):
+    """审查 4：H.I.F 页上叠着框（公告等）时不点开关，框没了再点。"""
+    covered = ev_frame("OFF", dialog=True)
+    tapped_on = []
+
+    def on_tap(taps):
+        tapped_on.append(rt.screen.frame.has_dialog)  # 点的那一拍画面上有没有框
+        return [ev_frame("ON"), ev_frame("ON")]
+
+    rt, _ = rig(monkeypatch, [covered, covered, ev_frame("OFF")], on_tap=on_tap)
+    rt.interrupts = []  # 认不得的框：中断层不处理，交到这一步
+    assert opening.set_event_mode(rt, True) is True and rt.raw_device.taps == [(472, 764)]
+    assert tapped_on == [False]
+
+
+def test_new_produce_event_finals_keeps_other_stop_reasons(monkeypatch):
+    """审查 2：活动模式本战只给超时补「可能没有活动回忆」；AP 没补上、危险点击等原因照原样，异常类型也不变。"""
+    from hiro.runtime.guard import DangerBlocked
+
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_hif", lambda rt: None)
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want: want)
+    rt, _ = rig(monkeypatch, [frame({})])
+    for exc in (ResumeBlocked("AP 不足，APドリンク 没补上：确认框有ジュエル"), DangerBlocked("危险：ジュエル")):
+
+        def stop(rt, mode, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(opening, "choose_mode", stop)
+        with pytest.raises(type(exc)) as e:
+            opening.new_produce(rt, "main", event=True)
+        assert type(e.value) is type(exc) and "活动模式" not in str(e.value)

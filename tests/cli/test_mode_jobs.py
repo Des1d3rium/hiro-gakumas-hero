@@ -259,3 +259,33 @@ def test_user_wait_applies_to_all_waits(hiro_home):
     assert all(env[v] == "180" for v in play_prefs.USER_WAIT_VARS)
     (hiro_home / "settings.json").write_text(json.dumps({"user_wait": "9999"}), encoding="utf-8")
     assert Job(hiro_home, KINDS["hajime"], {}).child_env()["HIRO_PHOTO_TIMEOUT_S"] == "60"  # 认不出的值按缺省
+
+
+def test_event_mode_passed_to_hif_job_and_summary(hiro_home):
+    """开局页「活动模式」：--event on / off 只传给 H.I.F（初 / N.I.A 没有イベントモード开关）；没选不传（= 保持游戏现状）。
+    摘要写明是不是活动模式，确认卡上看得到。"""
+    p = {"command": "new", "idol": "i_card-skin-shro-3-007"}
+    for v in ("on", "off"):
+        a = argv("hif", {**p, "event": v})
+        assert a[a.index("--event") + 1] == v
+    assert "--event" not in argv("hif", p)
+    for kind in ("hajime", "nia"):
+        assert "--event" not in argv(kind, {**p, "event": "on"}), kind
+    assert "活动模式" in KINDS["hif"].summary({**p, "event": "on"})
+    assert "活动模式" in KINDS["hif"].summary({**p, "mode": "main", "event": "on"})
+    assert "活动模式" not in KINDS["hif"].summary({**p, "event": "off"})
+    assert "活动模式" not in KINDS["hif"].summary({**p, "command": "resume", "event": "on"})  # 续跑不碰开关
+
+
+def test_run_start_accepts_event(run_cli):
+    code, env = run_cli("run", "start", "hif", "--mode", "main", "--idol", "i_card-skin-shro-3-007", "--event", "on")
+    assert code == 3 and "活动模式" in env["data"]["pending"]["summary"]
+    _code, env = run_cli(
+        "run", "start", "hif", "--mode", "main", "--idol", "i_card-skin-shro-3-007", "--event", "maybe"
+    )
+    assert env["ok"] is False and env["error"]["code"] == "bad_args"
+
+
+def test_event_not_passed_on_resume(hiro_home):
+    """续跑不碰开关：resume 不带 --event。"""
+    assert "--event" not in argv("hif", {"command": "resume", "mode": "qualify", "event": "on"})
