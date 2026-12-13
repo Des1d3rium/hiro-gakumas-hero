@@ -189,16 +189,17 @@ def _jobs(home: Path) -> list[Job]:
 def _locked(jobs: list[Job]) -> set[str]:
     """记录不能删的任务：在跑的；每种培育最近一次打完（done）之后的所有任务（能接着打：续打要读前面每一段的对局记录，
     选过的卡、打过的考试都从那里来。11-28 review：原来只锁最近一个，续打过一次的局，前一段可以被「整局删掉」）。"""
-    from hiro.cli.jobs import RESUME_CHAIN, RESUME_CHAIN_MAX_AGE_S
+    from hiro.cli.jobs import RESUME_CHAIN, RESUME_CHAIN_SAME_IDOL_MAX_AGE_S
 
     out = {j.id for j in jobs if j.running}
     now = time.time()
-    # 只锁续打真会接上的：hif / hajime / nia（偶像之路续打不读上一段），且停下不超过两天（再早的续打也不接，#215 review）
+    # 只锁续打真会接上的：hif / hajime / nia（偶像之路续打不读上一段），且停下不超过续打能接的最长时间
+    # （偶像对得上时 RESUME_CHAIN_SAME_IDOL_MAX_AGE_S，N323；再早的续打也不接，#215 review）
     for kind in RESUME_CHAIN:
         for j in reversed([j for j in jobs if j.kind == kind]):
             if j.state == "done":
                 break
-            if now - (j.ended or j.started) <= RESUME_CHAIN_MAX_AGE_S:
+            if now - (j.ended or j.started) <= RESUME_CHAIN_SAME_IDOL_MAX_AGE_S:
                 out.add(j.id)
     return out
 
