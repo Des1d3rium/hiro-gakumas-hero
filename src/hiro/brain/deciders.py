@@ -16,6 +16,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from collections import Counter
 from dataclasses import replace
@@ -4742,14 +4743,16 @@ def _card_rarity(card_id: str) -> int:
 
 @cache
 def _gives_buff(card_id: str, word: str) -> bool:
-    """卡面写着「<buff>+N」（やる気+3 之类；未强化版的说明）。"""
+    """卡面写着「<buff>+N」（やる気+3 之类），或按回合计的「<buff>Nターン」（好調5ターン：好調没有「+N」的写法，
+    原来认不出，好調流的偶像会把给好調的卡当成「不给拿手 buff」删掉，群友 12-13）。看未强化版的说明。"""
     from hiro.brain.cards import description_text
     from hiro.state.context import catalog
 
     try:
-        return f"{word}+" in description_text(catalog().card(card_id, 0)["produceDescriptions"])
+        text = description_text(catalog().card(card_id, 0)["produceDescriptions"])
     except Exception:
         return False
+    return f"{word}+" in text or re.search(rf"{re.escape(word)}\d+ターン", text) is not None
 
 
 @cache
