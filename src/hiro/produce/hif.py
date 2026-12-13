@@ -1329,7 +1329,7 @@ class HifCore:
 
     # N324（d23553b 审 #581 时提）：续打接链放宽到 14 天后，「上一段在别处打完、同一偶像又开了新局再点续打」会把旧局的牌组账本 /
     # 拿过的卡 / 考完场数 / 本战上下文接到新局上。读回照旧先生效（续跑进相談 / 课程中途，选行动页之前就要用，D43 等），
-    # 第一次从画面读到 produce.step 时和上一段最后记下的比：比它早就不是同一局，读回的东西整体撤掉、记日志（只撤一次）。
+    # 从画面读到 produce.step 时和上一段最后记下的比：明显更早（留余量、连续两次）就不是同一局，读回的东西整体撤掉、记日志（只撤一次）。
     # 只比 step：它单调不减，初 / N.I.A 由页头「第几场考试 + 剩几周」换算、H.I.F 由「選抜試験N + 剩几天」换算，已考场数已经含在里面。
     # 一直读不到 step 照旧生效。核对之前按旧账本做过的决策撤不回来（这个场景本来少见）。
     def _resume_reference_step(self) -> int | None:
@@ -1366,19 +1366,32 @@ class HifCore:
         if self._resume_ref_step is None:
             return
         self._resume_restored = {"cards": set(restored_cards), "exams": seeded_exams}
+        self._resume_seen_seq, self._resume_low_reads = None, 0
         self.s.listeners.append(self._resume_watch)
 
+    # 误撤（同一局的账本被撤掉 → 又是 N323 的空账本）比漏撤代价大（d23553b 审 #583）：读数只低一周不算对不上（OCR 把剩几周 /
+    # 剩几天读低一格、或上一段末尾那条读高一格）；对不上要连续这么多次画面读数（不同的观测）都低才撤，一次接得上就算同一局
+    RESUME_STEP_SLACK = 1
+    RESUME_LOW_READS = 2
+
     def _resume_watch(self, state) -> None:
-        """Session 回调：第一次从画面读到 produce.step（来源不是 infer 打底）时核对一次，之后摘掉自己。"""
+        """Session 回调：从画面读到 produce.step（来源不是 infer 打底、每次观测只算一次）时核对。
+        接得上（不早于上一段 − RESUME_STEP_SLACK）就结束；连续 RESUME_LOW_READS 次都早于才撤回。判定后摘掉自己。"""
         src = state.sources.get("produce.step")
         step = (state.produce or {}).get("step")
-        if not isinstance(step, int) or src is None or src.origin == "infer":
+        if not isinstance(step, int) or src is None or src.origin == "infer" or src.seq == self._resume_seen_seq:
             return
-        self.s.listeners.remove(self._resume_watch)
+        self._resume_seen_seq = src.seq
         ref = self._resume_ref_step
-        if step >= ref:
+        if step >= ref - self.RESUME_STEP_SLACK:
+            self.s.listeners.remove(self._resume_watch)
             logger.info("续跑：局面接得上上一段（现在第 %d 周，上一段停在第 %d 周）", step, ref)
             return
+        self._resume_low_reads += 1
+        if self._resume_low_reads < self.RESUME_LOW_READS:
+            logger.info("续跑：画面读到第 %d 周，比上一段的第 %d 周早，再读一次确认", step, ref)
+            return
+        self.s.listeners.remove(self._resume_watch)
         self._drop_resume_restore(step, ref)
 
     def _drop_resume_restore(self, step: int, ref: int) -> None:

@@ -87,6 +87,8 @@ def test_new_game_drops_restored_state_once(core):
 
     h = core.h
     _screen_step(h, 3)  # 新开的一局：第 3 周，比上一段最后的第 30 周早
+    assert h.s.state.produce["deck"] == PREV["deck"]  # 只读到一次：先不撤（防 OCR 读错误撤）
+    _screen_step(h, 3)  # 再一次观测仍是第 3 周：撤
     p = h.s.state.produce
     assert "deck" not in p and "produce_point" not in p and "max_stamina" not in p and "stamina" not in p
     assert p["mode"] == "produce-006" and p["step"] == 3  # mode 不撤（set_mode 按本次参数写），step 是画面读数
@@ -99,6 +101,30 @@ def test_new_game_drops_restored_state_once(core):
     assert len(msgs) == 1 and "第 30 周" in msgs[0] and "第 3 周" in msgs[0] and "已撤回" in msgs[0]
     _screen_step(h, 2)  # 只撤一次：之后不再核对、不再记
     assert len([n for n in h.s.notes if "对不上" in n]) == 1 and h.s.listeners == []
+
+
+def test_one_week_low_or_single_misread_keeps_restored_state(core):
+    """误撤比漏撤代价大（d23553b 审 #583）：只低一周算 OCR 误差、接得上；单独一次读低、下一次接得上，也不撤。"""
+    h = core.h
+    _screen_step(h, 29)  # 上一段第 30 周、读到 29：余量内
+    assert h.s.state.produce["deck"] == PREV["deck"] and h.s.listeners == []
+
+    h2 = core.h
+    h2.s.listeners[:] = []
+    h2._arm_resume_check({"old-card"}, 2)
+    _screen_step(h2, 5)  # 一次读低
+    _screen_step(h2, 31)  # 下一次接得上：同一局
+    assert h2.s.state.produce["deck"] == PREV["deck"] and "old-card" in h2.deciders.picked_musts
+    assert h2.s.listeners == [] and not any("对不上" in n for n in h2.s.notes)
+
+
+def test_same_observation_counts_once(core):
+    """同一次观测（step 来源 seq 没变）回调多次只算一次读数。"""
+    h = core.h
+    _screen_step(h, 3)
+    h._resume_watch(h.s.state)
+    h._resume_watch(h.s.state)
+    assert h.s.state.produce["deck"] == PREV["deck"] and h.s.listeners == [h._resume_watch]
 
 
 def test_step_never_read_keeps_restored_state(core):
