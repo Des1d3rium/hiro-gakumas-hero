@@ -514,7 +514,7 @@ func (m *Manager) confirmRemove(c *ui.Context, h plugin.Host, man *Manifest, loc
 				uninstall(false, false)
 			}
 		}
-		if kit.Ghost(c, "取消").Key("remove-cancel-" + id).Clicked() {
+		if kit.Ghost(c.Key("remove-cancel-"+id), "取消").Clicked() {
 			m.confirmRm = ""
 		}
 	})
@@ -745,7 +745,7 @@ func (m *Manager) installConfirmBox(c *ui.Context, h plugin.Host, live, busy boo
 			} else if kit.Secondary(c, "覆盖安装").Key("overwrite").Disabled(live || busy).Clicked() {
 				do(false)
 			}
-			if kit.Ghost(c, "不装了").Key("overwrite-cancel").Clicked() {
+			if kit.Ghost(c.Key("overwrite-cancel"), "不装了").Clicked() {
 				m.dropConfirm()
 			}
 		})

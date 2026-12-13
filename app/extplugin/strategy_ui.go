@@ -75,7 +75,7 @@ func (m *Manager) decisionToggles(c *ui.Context, h plugin.Host, man *Manifest, l
 						m.setNote(err.Error(), true)
 					}
 				}
-				if kit.Ghost(c, "不换").Key("dp-confirm-no-" + id).Clicked() {
+				if kit.Ghost(c.Key("dp-confirm-no-"+id), "不换").Clicked() {
 					m.tab.confirm = nil
 				}
 			})

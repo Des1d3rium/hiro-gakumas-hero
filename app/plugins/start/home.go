@@ -185,14 +185,14 @@ func (s *state) dailyChecklist(c *ui.Context, h plugin.Host) {
 	ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("已选 %d / %d 项", len(s.dailyChosen()), len(dailyTasks))).FontSize(kit.FNote).TextColor(kit.Ink3)
 		ui.Spacer(c)
-		if kit.Ghost(c, "全选").Key("daily-all").Tooltip("要花金币 / 硬币的商店和扭蛋不动，按你设好的来").Clicked() {
+		if kit.Ghost(c.Key("daily-all"), "全选").Tooltip("要花金币 / 硬币的商店和扭蛋不动，按你设好的来").Clicked() {
 			for _, t := range dailyTasks {
 				if t.id != "shop" && t.id != "coin_gacha" {
 					s.setTask(t.id, true)
 				}
 			}
 		}
-		if kit.Ghost(c, "全不选").Key("daily-none").Clicked() {
+		if kit.Ghost(c.Key("daily-none"), "全不选").Clicked() {
 			for _, t := range dailyTasks {
 				s.setTask(t.id, false)
 			}

@@ -252,7 +252,7 @@ func New() *plugin.Plugin {
 				kit.Card(c).MaxWidth(620).Children(func() {
 					ui.Text(c, "开局编成方案").FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
 					view(c, h, &p)
-					if kit.Ghost(c, "查看详情与写入 ›").Key("open-plan").Clicked() {
+					if kit.Ghost(c.Key("open-plan"), "查看详情与写入 ›").Clicked() {
 						h.OpenPanel("plan", "")
 					}
 				})

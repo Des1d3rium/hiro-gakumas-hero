@@ -176,7 +176,7 @@ func (s *state) infoCard(c *ui.Context, h plugin.Host, card plugin.Card) {
 			s.row(c, h, kind, it)
 		}
 		if len(items) > len(shown) {
-			if kit.Ghost(c, fmt.Sprintf("查看全部 %d 条 ›", len(items))).Key("all-" + kind).Clicked() {
+			if kit.Ghost(c.Key("all-"+kind), fmt.Sprintf("查看全部 %d 条 ›", len(items))).Clicked() {
 				h.OpenPanel("library", kind)
 			}
 		}
@@ -568,7 +568,7 @@ func (s *state) listPanel(c *ui.Context, h plugin.Host, kind string) {
 		ui.Text(c, kindName[kind]).FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		ui.Text(c, meta).FontSize(kit.FNote).TextColor(kit.Ink3)
 		ui.Spacer(c)
-		if kit.Ghost(c, "刷新").Key("reload-" + kind).Clicked() {
+		if kit.Ghost(c.Key("reload-"+kind), "刷新").Clicked() {
 			s.load(h, kind, true)
 		}
 	})
