@@ -29,7 +29,9 @@ import logging
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -189,13 +191,14 @@ def idol_filter_applied(img) -> bool:
 
 
 def _poll(rt, ok):
-    f = None
-    for _ in range(POLL_TRIES):
+    """每隔 POLL_GAP 截一张，直到 ok(帧)；返回 (最后一帧, 对没对上)。"""
+    for i in range(POLL_TRIES):
         rt.sleep(POLL_GAP)
         f = rt.screen.shot()
-        if ok(f):
-            return f, True
-    return f, False
+        hit = bool(ok(f))
+        if hit or i == POLL_TRIES - 1:
+            return f, hit
+    raise AssertionError("POLL_TRIES 至少是 1")
 
 
 def apply_idol(rt, skin_id: str) -> bool:
@@ -259,9 +262,10 @@ ENTRY_BOX = (465, 1048, 585, 1092)  # 排序胶囊（显示当前排序名）应
 def support_type(target: str, attr: str | None = None) -> str | None:
     """目标支援卡的类型（vocal / dance / visual / assist）：主数据 SupportCard.type 为准；没有主数据时用方案里的属性
     （Vo / Da / Vi；アシスト 卡方案里是 None）。两边都有却对不上、或都没有时 None（不筛）。"""
+    from hiro.state.catalog import CatalogUnavailable
+
     from_master = None
     try:
-        from hiro.state.catalog import CatalogUnavailable
         from hiro.state.context import catalog
 
         row = catalog().one("SupportCard", target)
@@ -330,7 +334,9 @@ def active_support_tab(img) -> str | None:
 def _to_frame(img):
     from hiro.runtime.frame import Frame
 
-    if img is not None and img.shape[:2] != (1280, 720):
+    if img is None:
+        img = np.zeros((1280, 720, 3), np.uint8)  # 没截到图：当成什么都认不出的一帧，接着等
+    elif img.shape[:2] != (1280, 720):
         img = cv2.resize(img, (720, 1280), interpolation=cv2.INTER_CUBIC)  # 同 support_screens._norm_list_img
     return Frame(img, 0.0)
 
@@ -338,13 +344,13 @@ def _to_frame(img):
 def _read(dev, match, tries: int = POLL_TRIES):
     """每隔 POLL_GAP 截一张，直到 match(帧) 为真，返回 (帧, 结果)；都不是返回 (最后一帧, None)。
     第一张之前也等一下：刚点完画面还没动，免得拿点之前的画面当结果。"""
-    f = None
-    for _ in range(tries):
+    for i in range(tries):
         dev.sleep(POLL_GAP)
         f = _to_frame(dev.shoot())
-        if result := match(f):
-            return f, result
-    return f, None
+        result = match(f)
+        if result or i == tries - 1:
+            return f, (result or None)
+    raise ValueError("tries 至少是 1")
 
 
 RESTORE_WHAT, RESTORE_FALLBACK = "支援卡类型筛选改回", "游戏里留着上次的类型筛选"
@@ -363,7 +369,7 @@ def skip_restore(why: str) -> bool:
     return False
 
 
-def _cancel(dev, f, why: str, skip) -> bool:
+def _cancel(dev, f, why: str, skip: Callable[[str], bool]) -> bool:
     """点弹窗的「キャンセル」退回原流程（返回 skip(原因)）；认不出弹窗 / 取消钮、或点了弹窗不关就抛 SearchFilterError。"""
     cancel = _label(f, ("キャンセル",), CANCEL_AREA) if f is not None else None
     if f is None or not support_popup(f) or cancel is None:
@@ -376,22 +382,25 @@ def _cancel(dev, f, why: str, skip) -> bool:
     return skip(f"{why}，已キャンセル")
 
 
-def _open_options(dev, controls: dict, skip):
+def _open_options(dev, controls: dict, skip: Callable[[str], bool]) -> tuple[Any, dict] | None:
     """点排序胶囊打开「ソート・フィルタ」，切到「フィルタ」页，认出「タイプ」组。返回 (帧, 选项)；
-    没打开 / 选项认不出时返回 (None, skip(原因) 的结果)（弹窗开着的已经点了キャンセル）；弹窗状态不明抛 SearchFilterError。"""
+    没打开 / 选项认不出时已经 skip(原因) 记了一笔（弹窗开着的已经点了キャンセル），返回 None；弹窗状态不明抛 SearchFilterError。"""
     entry = controls.get("filter")
     if entry is None:
-        return None, skip("列表读数里没有筛选入口")
+        skip("列表读数里没有筛选入口")
+        return None
     x, y = entry
     if not (ENTRY_BOX[0] <= x <= ENTRY_BOX[2] and ENTRY_BOX[1] <= y <= ENTRY_BOX[3]):
-        return None, skip(f"筛选入口位置 {entry} 不对")
+        skip(f"筛选入口位置 {entry} 不对")
+        return None
     dev.click(x, y)
     f, popup = _read(dev, support_popup)
     if not popup:
         if any(_fold(POPUP_TITLE[0]) in _fold(t.text) for t in f.texts):
             # 看得到弹窗标题却认不全（没找到キャンセル）：弹窗可能开着，交回原流程会在弹窗上找卡，停下
             raise SearchFilterError("点了排序胶囊后「ソート・フィルタ」弹窗认不全，不再点")
-        return None, skip("点了排序胶囊，没确认「ソート・フィルタ」弹窗")
+        skip("点了排序胶囊，没确认「ソート・フィルタ」弹窗")
+        return None
 
     options = support_options(f)
     if options is None and active_support_tab(f.img) != "filter":
@@ -400,7 +409,8 @@ def _open_options(dev, controls: dict, skip):
         elif active_support_tab(f.img) == "sort":
             dev.click(*FILTER_TAB)
         else:
-            return None, _cancel(dev, f, "认不出「フィルタ」页签", skip)
+            _cancel(dev, f, "认不出「フィルタ」页签", skip)
+            return None
         f, options = _read(dev, support_options)
     if options is None and support_popup(f) and active_support_tab(f.img) == "filter":
         for _ in range(2):  # 弹窗记着上次滚到的位置：拖回顶部再找「タイプ」
@@ -409,11 +419,12 @@ def _open_options(dev, controls: dict, skip):
             if options is not None or not support_popup(f):
                 break
     if options is None:
-        return None, _cancel(dev, f, "没核对到「タイプ」组的四个选项", skip)
+        _cancel(dev, f, "没核对到「タイプ」组的四个选项", skip)
+        return None
     return f, options
 
 
-def _set_types(dev, f, options: dict, want: dict, skip, what: str) -> bool:
+def _set_types(dev, f, options: dict, want: dict, skip: Callable[[str], bool], what: str) -> bool:
     """把「タイプ」组勾成 want（{类型: 勾没勾}），核对后点「決定」、核对弹窗关了。成了 True；核对不上点キャンセル返回 skip(原因)。
     want 四个都不勾（= 不筛）时先点组里的「全解除」；其余先勾该勾的、再去掉别的（中途不会一个都没勾）。"""
 
@@ -452,9 +463,10 @@ def apply_support(dev, controls: dict, target: str, attr: str | None = None, sav
     kind = support_type(target, attr)
     if kind is None:
         return skip_support(target, "类型不明（主数据 / 方案都查不到）")
-    f, options = _open_options(dev, controls, lambda why: skip_support(target, why))
-    if f is None:
-        return options
+    opened = _open_options(dev, controls, lambda why: skip_support(target, why))
+    if opened is None:
+        return False
+    f, options = opened
     before = {k: checked for k, (checked, _) in options.items()}
     want = {k: k == kind for k in TYPES}
     if not _set_types(dev, f, options, want, lambda why: skip_support(target, why), f"只留 {kind}"):
@@ -469,9 +481,10 @@ def restore_support(dev, controls: dict, before: dict) -> bool:
     """把「選択」列表的「タイプ」组改回 before（apply_support 写进 saved 的）。改回、弹窗已关 True；
     没改回（入口不对、弹窗没出来、选项认不出而点了キャンセル）记一笔返回 False；弹窗状态不明抛 SearchFilterError。"""
     want = {k: bool(before.get(k)) for k in TYPES}
-    f, options = _open_options(dev, controls, skip_restore)
-    if f is None:
-        return options
+    opened = _open_options(dev, controls, skip_restore)
+    if opened is None:
+        return False
+    f, options = opened
     if not _set_types(dev, f, options, want, skip_restore, "改回筛之前"):
         return False
     logger.info("支援卡类型筛选已改回筛之前：%s", ", ".join(k for k, v in want.items() if v) or "不筛")
