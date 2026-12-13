@@ -18,10 +18,13 @@ import pytest
 
 TESTS = Path(__file__).parent
 FIXTURES = TESTS / "fixtures"
-os.environ.setdefault("HIRO_GUIDES_FETCH", "0")
+os.environ.setdefault("HIRO_GUIDES_FETCH", "0")  # 测试不联网下载偶像卡攻略包（hiro.brain.guides.refresh_if_stale）
+# 本机装了 GKMS 时它的育成插件会默认接管（hiro.strategy.DEFAULT_PRODUCE）：测试默认关掉，结果不随机器变；
+# 测 GKMS 本身的用例自己 monkeypatch.delenv("HIRO_GKMS")
+os.environ.setdefault("HIRO_GKMS", "0")
 os.environ.setdefault(
     "HIRO_WARM_CARD_ICONS", "0"
-)  # 测试里起的服务不在后台建回忆认卡渲染库（仓库素材包 2000+ 张卡，建一次几分钟）  # 测试不联网下载偶像卡攻略包（hiro.brain.guides.refresh_if_stale）
+)  # 测试里起的服务不在后台建回忆认卡渲染库（仓库素材包 2000+ 张卡，建一次几分钟）
 # 测试不读开发机 HIRO_HOME 里的使用者日程模板、也不继承开发机的 HIRO_SCHEDULE_TEMPLATES（要测的用例自己 monkeypatch）
 os.environ["HIRO_SCHEDULE_TEMPLATES"] = "off"  # 不是 setdefault：开发机 shell 里设过也不继承
 if not FIXTURES.exists() and os.environ.get("HIRO_FIXTURES") and Path(os.environ["HIRO_FIXTURES"]).is_dir():

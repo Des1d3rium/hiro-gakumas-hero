@@ -13,6 +13,7 @@
 | exam_schedule_probe：true / false | HIRO_EXAM_SCHEDULE_PROBE |
 | exam_engine_gakumas：true / false（缺省关，可选的实验功能） | HIRO_GAKUMAS_ENGINE（开 "1"，关 = 不设；启动环境里的同名变量不算） |
 | exam_engine_seedlock：true / false（缺省关；只在上一项开着时生效，会反推种子，用了的对局会标记） | HIRO_GAKUMAS_ENGINE_MODE（开 "auto"，关 "public-tree"） |
+| gkms_off：true / false（缺省 false = 开；装了 GKMS 才起作用） | HIRO_GKMS（关 "0"，开 = 不设；12-07 用户定 GKMS 育成插件随包、默认启用） |
 | user_wait："30" / "60"（缺省）/ "120" / "180" / "300"（秒） | 所有「等你」的超时：HIRO_UNREAD_TIMEOUT_S（未读剧情）、HIRO_PHOTO_TIMEOUT_S（选回忆照片）、HIRO_LIVE_TIMEOUT_S（亲自看 LIVE）、HIRO_RETRY_HANDOFF_TIMEOUT_S（再挑战前交给你） |
 
 user_wait（11-28 用户）：原来这几处各管各的（剧情 / LIVE / 再挑战 60 秒、选照片 600 秒），选照片等 10 分钟游戏闲置太久，保存照片时报
@@ -80,6 +81,8 @@ def env_from_settings(home: Path) -> dict[str, str]:
     env["HIRO_GAKUMAS_ENGINE_MODE"] = (
         "auto" if engine_on and _flag(s.get("exam_engine_seedlock", False)) == "1" else "public-tree"
     )
+    # GKMS 育成插件（随包、装了 GKMS 就默认启用）：设置里关掉写 "0"，开着写 ""（从环境里去掉，按本机装没装 GKMS 决定）
+    env["HIRO_GKMS"] = "0" if _flag(s.get("gkms_off", False)) == "1" else ""
     use_uinet, keep_uinet = uinet_settings(home)
     env["HIRO_UINET"] = "1" if use_uinet else "0"
     env["HIRO_UINET_RESIDENT"] = "1" if keep_uinet else ""

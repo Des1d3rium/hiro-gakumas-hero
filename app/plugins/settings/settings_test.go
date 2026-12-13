@@ -1459,6 +1459,36 @@ func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
 	}
 }
 
+// 12-07 用户定：GKMS 育成插件随包、装了就默认启用；设置里一个开关，缺省开（存成 gkms_off=false），取消勾选存 gkms_off=true。
+func TestGkmsToggle(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
+	tt.Frame()
+	if f.s.GkmsOff {
+		t.Fatal("缺省应开着")
+	}
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{gkmsLabel, "默认开", "没装时这一项不起作用"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("设置里没写 %q", want)
+		}
+	}
+	if err := tt.Click(gkmsLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !f.s.GkmsOff {
+		t.Fatalf("取消勾选应存 gkms_off：%+v", f.s)
+	}
+	if err := tt.Click(gkmsLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.GkmsOff {
+		t.Fatalf("再勾上应恢复：%+v", f.s)
+
 // #454（12-08 matto 定）：「回忆扫描从断点接着扫」缺省开，取消勾选存 memory_scan_resume_off
 func TestMemoryScanResumeToggle(t *testing.T) {
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}

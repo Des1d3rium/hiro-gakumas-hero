@@ -805,6 +805,7 @@ def test_plain_entry_point_name_ignored_for_by_id_kinds(monkeypatch):
 
     eps = [EntryPoint("produce_advisor", "tests.test_plugin_minors:CtxProduce", plugins.GROUP)]
     monkeypatch.setattr(plugins, "_eps", lambda: eps)
+    monkeypatch.setattr(plugins, "BUNDLED", {})  # 随包插件（gkms）总会列出来，这里只看入口点
     assert plugins.get("produce_advisor") is None
     assert plugins.available("produce_advisor") == []  # 不带 id 的入口点也不会被列成已装
 
