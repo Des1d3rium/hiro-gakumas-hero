@@ -865,7 +865,7 @@ _STAT_KEYS = ("Vo", "Da", "Vi", "hp")
 
 def _resume_offset(entries: list[dict], prior: dict, row: int) -> dict | None:
     """这次读到的第 row 行和上次的是不是同一批：上次读过的格子逐格比卡、强化、时机（这次没读到的格子不算，至少比上一格），
-    属性逐格差同一个常数向量（N315：同一份回忆不同次扫描读到的属性差一个常数偏移，几乎每次扫描都变）。
+    属性逐格差同一个常数向量（N315：属性带着选中的支援卡编成的平加成，N312；隔一段时间再读，支援编成号多半变了）。
     是就返回偏移（这次 − 上次，属性没读全的格子不参与；都没读全时是 0），不是返回 None。"""
     now = {tuple(e["cell"]): e for e in entries if e.get("cell") and e["cell"][0] == row}
     pairs = [(now[c], prior[c]) for c in now if c in prior]
