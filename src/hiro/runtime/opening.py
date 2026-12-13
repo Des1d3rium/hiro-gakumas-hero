@@ -380,8 +380,17 @@ def _close_dialog(rt, f) -> bool:
 
 
 def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
-    """打开偶像一览 → 翻页找到 skin_id → 点它 → 确认，回到第 1 步。by_name：直接点开读名字找（上一次按图选错了，N141）。"""
-    from hiro.produce import idol_select
+    """打开偶像一览 → 翻页找到 skin_id → 点它 → 确认，回到第 1 步。by_name：直接点开读名字找（上一次按图选错了，N141）。
+    开了偶像筛选（HIRO_CARD_SEARCH_FILTER 含 idol）时第一次先按头像筛一下（hiro.produce.card_search_filter）：
+    筛完第 1 步选中的就是目标卡就不开一览；否则照常走一览（这时一览已按角色筛过）。重试（by_name）不再筛。"""
+    from hiro.produce import card_search_filter, idol_select
+
+    if not by_name and card_search_filter.enabled("idol"):
+        try:
+            if card_search_filter.apply_idol(rt, skin_id) and idol_selected(rt.screen.shot(), skin_id):
+                return
+        except card_search_filter.SearchFilterError as e:
+            raise ResumeBlocked(f"选偶像时用头像筛选停下：{e}") from e
 
     def open_list(f):
         if nav.find(f, "Produce.IdolOverview.ButtonConfirm") is not None:

@@ -167,8 +167,28 @@ def find_support_tile(cards: list[dict], target: str) -> dict | None:
     )
 
 
-def pick_support(dev: Device, target: str, *, read_list, label: str = "目标支援卡") -> None:
-    """在已打开的支援卡选择列表里找到 target、点中、按「決定」。找不到就キャンセル并报错。"""
+def _search_filter(dev: Device, target: str, *, read_list, attr: str | None) -> None:
+    """开了支援卡筛选（HIRO_CARD_SEARCH_FILTER 含 support）时，找卡前先在列表的「ソート・フィルタ」里只留目标的类型
+    （hiro.produce.card_search_filter）。没筛上照常往下找；弹窗状态不明停下（FormationWriteError）。"""
+    from hiro.produce import card_search_filter
+
+    if not card_search_filter.enabled("support"):
+        return
+    _, listed = _wait(dev, read_list, lambda r: bool(r.get("controls")), tries=6, delay=0.5)
+    if listed is None:
+        # 列表没认出来：不筛，交给 locate_support 照原来的判法（读不到列表会报错停下）
+        card_search_filter.skip_support(target, "没确认支援卡选择列表")
+        return
+    try:
+        card_search_filter.apply_support(dev, listed["controls"], target, attr)
+    except card_search_filter.SearchFilterError as e:
+        raise FormationWriteError(f"支援卡筛选时停下：{e}") from e
+
+
+def pick_support(dev: Device, target: str, *, read_list, label: str = "目标支援卡", attr: str | None = None) -> None:
+    """在已打开的支援卡选择列表里找到 target、点中、按「決定」。找不到就キャンセル并报错。
+    attr：方案里这张卡的属性（Vo / Da / Vi），开了支援卡筛选时主数据查不到类型才用。"""
+    _search_filter(dev, target, read_list=read_list, attr=attr)
     tile, controls = locate_support(dev, target, read_list=read_list, label=label)
     dev.click(*tile["center"])
     dev.sleep(0.8)
@@ -306,12 +326,13 @@ def fix_support(dev: Device, plan: dict, *, read_formation, read_list, view: str
     current = [s.get("support_card_id") for s in page["slots"]]
     moves = fix_plan(current, want)
     labels = {card["support_card_id"]: _card_label(card, "目标支援卡") for card in own}
+    attrs = {card["support_card_id"]: card.get("attr") for card in own}
     done = []
     for slot, target in moves:
         label = labels[target]
         logger.info("编成修正：支援卡第 %d 格正在换成%s", slot + 1, label)
         _open_support_list(dev, page["slots"][slot]["center"], read_formation, read_list, view)
-        pick_support(dev, target, read_list=read_list, label=label)
+        pick_support(dev, target, read_list=read_list, label=label, attr=attrs.get(target))
         img, page2 = _wait(dev, read_formation, lambda p: p.get("view") == view)
         if page2 is None:
             raise FormationWriteError("決定后没回到第 2 步" if view == "step2" else "決定后没回到支援卡编成页")
