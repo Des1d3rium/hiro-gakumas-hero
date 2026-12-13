@@ -255,3 +255,23 @@ def test_two_distinct_old_memories_still_lock_the_true_offset():
     ks = KnownSet(old).fit(reads)
     assert ks.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
     assert [ks.take(e) for e in reads] == [False, True, True]
+
+
+def test_identical_old_twins_count_as_one_memory():
+    """库里本来就有两份一模一样的 c（真实数据里有：c993 logic-nia 的 p_card-02-men-2_054），两份一模一样的新 c 经由这两份投的
+    错向量也只算 1 票（按内容算，不按下标）：和真偏移打平，不估、不按错偏移写库（#579 加固的对抗审查）。"""
+    old = [_mem("c", 100), _mem("c", 100), _mem("d", 60, da=70), _mem("e", 20, vi=90)]
+    reads = [_mem("x", 200), _mem("c", 130), _mem("c", 130), _mem("d", 70, da=70)]
+    assert KnownSet(old).fit(reads).offset is None
+
+
+def test_near_twins_vote_through_the_closest_match_first():
+    """库里同卡同属性的两份只差一个能力数字（o1: 10,3；o2: 10,3,5）。先读到 o2 的精确读数、再读到 o1 少读一个数字的读数：
+    前者要先经由 o2（数字一样），不能占掉 o1，后者才能经由 o1，真偏移两票照样锁定（和读到的顺序无关）。"""
+    o1, o2 = _mem("c", 100), _mem("c", 100)
+    o2["abilities"] = [*o2["abilities"], {"text": "5"}]
+    old = [o1, o2, _mem("d", 60, da=70)]
+    a2 = dict(_mem("c", 110), abilities=o2["abilities"])
+    b1 = dict(_mem("c", 110), abilities=[{"text": "ボーカル上昇+10"}])
+    for reads in ([_mem("n", 1), a2, b1], [_mem("n", 1), b1, a2]):
+        assert KnownSet(old).fit(reads).offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}, reads

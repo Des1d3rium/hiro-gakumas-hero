@@ -111,22 +111,24 @@ class KnownSet:
             return False
         return self._take(key, stats, Counter(nums))
 
-    def _candidates(self, key: str, stats: tuple, nums: Counter) -> dict[tuple, list[tuple[str, int]]]:
-        """这格能投的偏移 → 经由哪几份已有回忆（(key, 下标)）。"""
-        out: dict[tuple, list[tuple[str, int]]] = {}
-        for i, (s, n) in enumerate(self._left.get(key) or []):
-            if _diff(n, nums) > 1:
+    def _candidates(self, key: str, stats: tuple, nums: Counter) -> dict[tuple, list[tuple]]:
+        """这格能投的偏移 → 经由哪几份已有回忆（按内容：卡、强化、属性、能力数字；能力数字最接近的排前面）。"""
+        out: dict[tuple, list[tuple[int, tuple]]] = {}
+        for s, n in self._left.get(key) or []:
+            if (d := _diff(n, nums)) > 1:
                 continue
+            content = (key, s, tuple(sorted(n.items())))
             if s == stats:
-                out.setdefault(_ZERO, []).append((key, i))
+                out.setdefault(_ZERO, []).append((d, content))
             elif None not in s and None not in stats:
-                out.setdefault(tuple(a - b for a, b in zip(stats, s)), []).append((key, i))
-        return out
+                out.setdefault(tuple(a - b for a, b in zip(stats, s)), []).append((d, content))
+        return {v: [c for _d, c in sorted(via, key=lambda x: x[0])] for v, via in out.items()}
 
     @staticmethod
     def _vote(votes: Counter, used: dict, cands: dict) -> None:
-        """一份已有回忆对同一个偏移只算一票（d23553b #579 审查）：两份一模一样的新回忆经由库里同一份旧回忆投的向量只算 1 票，
-        不然会压过真偏移。票数 = 这个偏移下能同时认领的已有回忆份数（按读到的顺序贪心）。"""
+        """同样内容的已有回忆对同一个偏移只算一票（d23553b #579 审查及其对抗审查）：两份一模一样的新回忆经由库里同一份（或两份
+        一模一样的）旧回忆投的向量只算 1 票，不然会压过真偏移。票数 = 这个偏移下认领到的不同内容的已有回忆份数；
+        每格先认能力数字最接近的（近双胞胎不被精确读数的那格占掉）。"""
         for d, via in cands.items():
             seen = used.setdefault(d, set())
             free = next((v for v in via if v not in seen), None)
