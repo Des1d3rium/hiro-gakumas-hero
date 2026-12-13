@@ -754,7 +754,7 @@ func TestMoreSummaryResumeHIF(t *testing.T) {
 	}
 }
 
-// 只开 H.I.F 本战（群友 12-03 群反馈）：本战不走编成、用选拔得到的回忆，确认卡不能写「沿用游戏当前编成」。
+// 只开 H.I.F 本战（12-03 群反馈）：本战不走编成、用选拔得到的回忆，确认卡不能写「沿用游戏当前编成」。
 func TestExplainHifMainNoFormationRow(t *testing.T) {
 	h := host()
 	p := New()

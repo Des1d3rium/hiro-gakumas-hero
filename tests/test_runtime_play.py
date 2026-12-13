@@ -168,7 +168,7 @@ def test_too_many_date_changes_stop(monkeypatch):
 
 
 def test_main_new_without_formation_sets_starts(monkeypatch):
-    """只开 H.I.F 本战（群友 12-03 群反馈）：本战不走编成步骤、用选拔得到的回忆，没有支援卡 / 回忆编成号也照常开局；
+    """只开 H.I.F 本战（12-03 群反馈）：本战不走编成步骤、用选拔得到的回忆，没有支援卡 / 回忆编成号也照常开局；
     原来一律要编成号，没有开局编成方案时任务一启动就退出码 2（界面上看就是点了开始没反应）。"""
     code, calls = _run_with(monkeypatch, ["ok"], ["ok"], mode="main", sets=(None, None))
     assert code == 0 and calls == ["new", "run", "close"]
