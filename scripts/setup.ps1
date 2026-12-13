@@ -38,6 +38,18 @@ $Extras = if ($env:HIRO_SETUP_EXTRAS) { $env:HIRO_SETUP_EXTRAS } else { "dev,pla
 Step "2/6 安装本仓库（.[$Extras]）"
 uv pip install --python $Py -e ".[$Extras]"
 if ($LASTEXITCODE) { throw "安装失败" }
+# DMM 截图的 WGC 后端（HIRO_DMM_CAPTURE=wgc，缺省关，N191）：开关打开时才装，--no-deps（windows-capture 声明依赖完整版 opencv-python，
+# 和基础依赖的 opencv-python-headless 是同一个 cv2，两个都装会互相覆盖）；装完自检（导入 + 游戏开着时截一帧），不过就卸掉、保持 PrintWindow
+if ($env:HIRO_DMM_CAPTURE -eq "wgc") {
+    $WgcPkg = & $Py -c "from hiro.devices.wgc_capture import PACKAGE; print(PACKAGE)"
+    uv pip install --python $Py -q --no-deps $WgcPkg
+    & $Py -m hiro.devices.wgc_capture check
+    if ($LASTEXITCODE) {
+        Write-Host "  ⚠ WGC 截图没装好，已卸掉 windows-capture，截图保持 PrintWindow（HIRO_DMM_CAPTURE=wgc 时程序也会自动退回）"
+        uv pip uninstall --python $Py -q windows-capture
+    }
+    $global:LASTEXITCODE = 0
+}
 # 文字识别：Windows 优先装 SIMD OCR（PP-OCRv6 small，约 26 MB + .NET 10 Runtime），成功时不再预装 RapidOCR（省 ~33 MB）。
 # 仅在 SIMD 装不上、显式 -NoSimd（非桌面版按需模式）或显式 -OcrDevice dml/auto 时按需安装 RapidOCR。
 $NeedRapidOcr = $false
@@ -168,6 +180,9 @@ if not os.environ.get("HIRO_DEVICE"):
           "MuMu 与 DMM 版作者在 Windows 上实机打过；adb / 雷电没有实机验证过")
 from hiro.vision import ocr
 print(f"文字识别后端：{ocr.engine()}")
+from hiro.devices.wgc_capture import opencv_conflict
+if opencv_conflict():
+    print("  ⚠ 同时装了 opencv-python 和 opencv-python-headless（同一个 cv2 包，会互相覆盖）：卸掉 opencv-python 后重装 opencv-python-headless")
 import hiro.sim
 print(f"模拟器：引擎 {hiro.sim.ROOT}；主数据 {'已构建' if hiro.sim.master_ready() else '没有（模拟相关决策退回社区规则）'}")
 from pathlib import Path

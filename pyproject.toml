@@ -51,6 +51,10 @@ bench = [
 # 低延迟 Android scrcpy 虚拟屏 / 主屏后端（HIRO_DEVICE=scrcpy）
 scrcpy = ["av>=14.0"]
 
+# DMM 版截图的 Windows.Graphics.Capture 后端（HIRO_DMM_CAPTURE=wgc，缺省关，N191）用的 windows-capture 故意不放进可选组：
+# 它声明依赖完整版 opencv-python，和基础依赖的 opencv-python-headless 是同一个 cv2 包，两个都装会互相覆盖，之后卸 / 重装容易把 cv2 弄坏。
+# 只由 scripts/setup.ps1 在开关打开时 --no-deps 装（hiro.devices.wgc_capture.PACKAGE），装完自检，不过就卸掉、保持 PrintWindow。
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
