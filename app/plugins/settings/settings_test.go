@@ -1488,6 +1488,8 @@ func TestGkmsToggle(t *testing.T) {
 	tt.Frame()
 	if f.s.GkmsOff {
 		t.Fatalf("再勾上应恢复：%+v", f.s)
+	}
+}
 
 // #454（12-08 matto 定）：「回忆扫描从断点接着扫」缺省开，取消勾选存 memory_scan_resume_off
 func TestMemoryScanResumeToggle(t *testing.T) {
