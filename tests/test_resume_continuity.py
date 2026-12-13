@@ -14,9 +14,12 @@ import pytest
 pytestmark = pytest.mark.synthetic  # 只用临时目录里手写的 trace 步骤，不读截图
 
 PREV = {"step": 30, "mode": "produce-006", "produce_point": 300, "stamina": 10, "max_stamina": 32,
-        "deck": [{"card_id": "old-card", "upgrade": 0}]}  # fmt: skip
+        "deck": [{"card_id": "old-card", "upgrade": 0}], "items": ["old-item"]}  # fmt: skip
 LESSON = {"kind": "normal", "turns_total": 8, "clear_target": 280}
-ROWS = [{"seq": 39, "state": {"produce": PREV, "page_fields": {"exam_next": "mid2"}}},
+PICK = {"seq": 38, "observation": {"page": {"name": "SELECT_CARD"}},  # 上一段三选一拿到 old-card、在第 2 场选拔里（真实读回路径用）
+        "state": {"page_fields": {"candidates": [{"card_id": "old-card"}]}, "exam_session": {"label": "qualify-2"}},
+        "decision": {"action": {"kind": "ActivateEffect", "args": {"pick_indexes": [0]}}}, "execution": {"ok": True}}  # fmt: skip
+ROWS = [PICK, {"seq": 39, "state": {"produce": PREV, "page_fields": {"exam_next": "mid2"}}},
         {"seq": 40, "state": {"produce": PREV, "exam_session": {"label": "hajime-lesson-da", "lesson": LESSON}}}]  # fmt: skip
 
 
@@ -41,6 +44,7 @@ def core(tmp_path):
         tw, shoot=lambda: None, classify=lambda: ("ACTION_SELECT", "produce"), extract=lambda sc, img: ({}, 0.0)
     )
     h.scenario, h.exam_count = "qualify", 0
+    h.profile = NS(idol_id=None)  # 固有道具另测（test_drop_reseeds_idol_item）
     h.deciders = NS(picked_musts={"memory-card"}, farm_picked=Counter())
     CONTEXT.clear()
     # 同 HifCore.__init__：拿过的卡 → 刷回忆名单 → 本战上下文 → produce 打底 → 考完场数 → 挂核对
@@ -103,6 +107,64 @@ def test_new_game_drops_restored_state_once(core):
     assert len([n for n in h.s.notes if "对不上" in n]) == 1 and h.s.listeners == []
 
 
+def _init_like_hifcore(h):
+    """同 HifCore.__init__ 的读回顺序，用真实的 trace 读回函数（同一进程崩溃重启 _supervised_resume 重建 Core 时就是这样）。"""
+    from collections import Counter
+
+    h.deciders = NS(picked_musts={"memory-card"} | h._picked_cards_from_trace(), farm_picked=Counter())
+    h.deciders.farm_picked = h._farm_picked_from_trace()
+    h._load_finals_context()
+    h._seed_produce_from_trace()
+    seeded = 0
+    if not type(h).exams_done:
+        type(h).exams_done = seeded = h._exams_done_from_trace()
+    h._arm_resume_check(h.deciders.picked_musts, seeded)
+    h.exam_count = type(h).exams_done
+
+
+def test_rebuilt_core_after_drop_does_not_reload_previous_segment(core):
+    """撤回之后同一进程崩溃重启（重建 Core、沿用 Session）：新 Core 不再从旧段读回，画面 step 升到上一段之后也不会接回旧账本（d23553b 审 #583）。"""
+    from hiro.state.finals_context import CONTEXT
+
+    h = core.h
+    _screen_step(h, 3)
+    _screen_step(h, 3)  # 撤回
+    h2 = type(h).__new__(type(h))
+    h2.s, h2.scenario, h2.profile = h.s, "qualify", h.profile
+    _init_like_hifcore(h2)
+    assert core.prev not in h2._prior_trace_dirs() and h2.s.listeners == []
+    assert "old-card" not in h2.deciders.picked_musts and not h2.deciders.farm_picked
+    assert type(h2).exams_done == 0 and h2.exam_count == 0 and CONTEXT == {}
+    assert "deck" not in h2.s.state.produce
+    _screen_step(h2, 31)  # 新局打到第 31 周（超过上一段的第 30 周）：仍不接旧段
+    assert "old-card" not in h2.deciders.picked_musts and core.prev not in h2._prior_trace_dirs()
+    assert h2._lesson_from_trace("hajime-lesson-da", reenter=True) is None
+
+
+def test_real_readers_pick_up_previous_segment(core):
+    """对照：没撤回时重建 Core，真实读回函数从旧段读到 old-card 和 2 场选拔（上一个测试的断言不是空转）。"""
+    h = core.h
+    type(h).exams_done = 0
+    h2 = type(h).__new__(type(h))
+    h2.s, h2.scenario, h2.profile = h.s, "qualify", h.profile
+    _init_like_hifcore(h2)
+    assert "old-card" in h2.deciders.picked_musts and h2.deciders.farm_picked["old-card"] == 1
+    assert type(h2).exams_done == 2 and core.prev in h2._prior_trace_dirs()
+
+
+def test_drop_reseeds_idol_item(core, monkeypatch):
+    """打底的 P 道具（旧局的）撤掉后补放偶像固有道具：初始化时账本非空没放（d23553b 审 #583）。"""
+    import hiro.state.modes as modes
+
+    h = core.h
+    h.profile = NS(idol_id="i_card-kcna-3-000")
+    monkeypatch.setattr(modes, "master", lambda: NS(one=lambda table, key: {"beforeProduceItemId": "idol-item"}))
+    assert h.s.state.produce["items"] == ["old-item"]
+    _screen_step(h, 3)
+    _screen_step(h, 3)
+    assert h.s.state.produce["items"] == ["idol-item"] and h.s.state.sources["produce.items"].origin == "infer"
+
+
 def test_one_week_low_or_single_misread_keeps_restored_state(core):
     """误撤比漏撤代价大（d23553b 审 #583）：只低一周算 OCR 误差、接得上；单独一次读低、下一次接得上，也不撤。"""
     h = core.h
@@ -161,7 +223,7 @@ def test_no_previous_segment_no_check(tmp_path):
     h.s = Session(TraceWriter(root=tmp_path, name="fresh"), shoot=lambda: None, classify=lambda: ("IDLE", "produce"),
                   extract=lambda sc, img: ({}, 0.0))  # fmt: skip
     h._arm_resume_check(set(), 0)
-    assert h.s.listeners == [] and not h._resume_broken
+    assert h.s.listeners == [] and not h.s.resume_broken
 
 
 def test_session_listener_errors_do_not_break_observe(tmp_path):

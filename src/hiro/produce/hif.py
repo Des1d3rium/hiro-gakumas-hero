@@ -1319,13 +1319,14 @@ class HifCore:
 
     def _prior_trace_dirs(self) -> list[Path]:
         """同一局之前的 trace 段，再加上当前目录里已有的步骤（hiro.runtime.segments.prior_trace_dirs）。
-        续跑核对出不是同一局（_resume_watch）之后只剩当前目录。"""
+        续跑核对出不是同一局（_resume_watch）之后只剩当前目录。这个判定记在 Session 上（resume_broken）：同一进程崩溃重启重建 Core
+        时沿用同一个 Session，新 Core 初始化的各项读回也就不再接旧段（d23553b 审 #583）。"""
         from hiro.runtime.segments import prior_trace_dirs
 
         assert self.s is not None  # 续跑打底在 Core 建好、session 设好之后才调
         cur = Path(self.s.trace.dir)
         dirs = prior_trace_dirs(cur)
-        return [d for d in dirs if d == cur] if getattr(self, "_resume_broken", False) else dirs
+        return [d for d in dirs if d == cur] if getattr(self.s, "resume_broken", False) else dirs
 
     # N324（d23553b 审 #581 时提）：续打接链放宽到 14 天后，「上一段在别处打完、同一偶像又开了新局再点续打」会把旧局的牌组账本 /
     # 拿过的卡 / 考完场数 / 本战上下文接到新局上。读回照旧先生效（续跑进相談 / 课程中途，选行动页之前就要用，D43 等），
@@ -1359,10 +1360,10 @@ class HifCore:
 
     def _arm_resume_check(self, restored_cards: set[str], seeded_exams: int) -> None:
         """记下这次从上一段读回了什么，挂上核对回调；上一段没有记下 step（新开局 / 没有上一段）就不用核对。
-        同一进程崩溃重启会重建 Core、沿用同一个 Session：先摘掉旧 Core 还没触发的回调，免得它撤这一个 Core 的状态。"""
+        同一进程崩溃重启会重建 Core、沿用同一个 Session：先摘掉旧 Core 还没触发的回调，免得它撤这一个 Core 的状态；
+        之前已经判定不是同一局（Session.resume_broken）就不再核对，这次初始化本来也只读了当前目录。"""
         self.s.listeners[:] = [f for f in self.s.listeners if getattr(f, "__name__", None) != "_resume_watch"]
-        self._resume_broken = False
-        self._resume_ref_step = self._resume_reference_step()
+        self._resume_ref_step = None if self.s.resume_broken else self._resume_reference_step()
         if self._resume_ref_step is None:
             return
         self._resume_restored = {"cards": set(restored_cards), "exams": seeded_exams}
@@ -1399,7 +1400,7 @@ class HifCore:
         from hiro.formation_env import MEMORY_CARDS
         from hiro.state.finals_context import CONTEXT
 
-        self._resume_broken = True
+        self.s.resume_broken = True
         got = getattr(self, "_resume_restored", {})
         self.deciders.picked_musts -= got.get("cards", set()) - set(MEMORY_CARDS)
         self.deciders.picked_musts |= self._picked_cards_from_trace()  # 这一段自己拿到的（当前目录）
@@ -1417,6 +1418,7 @@ class HifCore:
             produce = {k: v for k, v in (st.produce or {}).items() if f"produce.{k}" not in seeded}
             sources = {k: v for k, v in st.sources.items() if k not in seeded}
             self.s.state = replace(st, produce=produce, sources=sources)
+        self._seed_idol_item()  # 打底的 P 道具撤掉后账本空了：补放偶像固有道具（初始化时账本非空，没放）
         msg = (f"续打接上的是上一局的记录（上一段停在第 {ref} 周），和当前局面（第 {step} 周）对不上，已撤回："
                "牌组账本、拿过的卡、考完场数、本战上下文、课程读数不再沿用上一段")  # fmt: skip
         logger.warning(msg)
