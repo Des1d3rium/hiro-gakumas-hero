@@ -38,6 +38,9 @@ BOX_TURNS = layout.box(layout.EXAM, "ExamAuditionTurnView/txt/TurnValue")
 EXTRA_PILL = (100, 120, 146, 152)  # 白底的位置（720x1280）：有胶囊时白色占比 ≥ 0.74，没有时 ≤ 0.62（5 局 343 帧）
 EXTRA_TEXT = (88, 112, 165, 162)  # OCR 的范围（比白底大一圈，「+4」也在里面）
 EXTRA_WHITE_MIN = 0.68
+# 光有白还不够：本战 HUD 背景是浅色点阵 / 舞台灯光时，没有胶囊白色占比也到 0.74（main9 #198，误判成有胶囊、OCR 读不出 → 剩余回合 None）。
+# 胶囊里一定有蓝色「+n」：私有样例里 11 帧有胶囊的蓝字占 0.12–0.15，白色过线但没胶囊的 3 帧是 0
+EXTRA_BLUE_MIN = 0.05
 BOX_ATTR = (105, 55, 230, 120)
 BOX_MY_SCORE = (222, 128, 262, 166)
 _GENKI_LAYOUT = layout.box(layout.EXAM, "GaugeRoot/GenkiGauge/IconRoot/Icon/GenkiValue")
@@ -1119,7 +1122,9 @@ def read_extra_turns(img: MatLike, cache: RegionCache | None = None) -> int | No
     """「+n」额外回合：没有胶囊 0；读出「+n」就是 n；有白色胶囊但读不出数字 None（不能猜：猜错会让剩余回合忽大忽小，被当成换回合）。"""
     x1, y1, x2, y2 = EXTRA_PILL
     hsv = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    white = float(((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 220)).mean())
+    h, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    white = float(((sat < 40) & (val > 220)).mean())
+    blue = float(((h >= 85) & (h <= 125) & (sat >= 120) & (val >= 150)).mean())  # 「+n」的蓝字（OpenCV 色相约 100）
     tx1, ty1, tx2, ty2 = EXTRA_TEXT
     crop = img[ty1:ty2, tx1:tx2]
 
@@ -1128,7 +1133,7 @@ def read_extra_turns(img: MatLike, cache: RegionCache | None = None) -> int | No
 
         return "".join(t for t, _c, _b in ocr_boxes(crop, scale=3))
 
-    if white < EXTRA_WHITE_MIN:
+    if white < EXTRA_WHITE_MIN or blue < EXTRA_BLUE_MIN:
         return 0  # 没有胶囊：不跑 OCR（稳定帧判断每帧都调）
 
     def read() -> int | None:
