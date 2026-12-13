@@ -17,6 +17,7 @@ from hiro.runtime.loop import DONE, STAY
 logger = logging.getLogger(__name__)
 
 ACT_WAIT_S = 2.5
+SETTLE_MAX_S = 8.0  # 选档页过渡帧（只有「推奨投票数ランク」+ 档位标签）最多等这么久，之后照常处理
 UNDECIDED_STOP_S = 15.0  # 同一页一直决策不出（字段读不全 → Wait）这么久：存帧停下交人，不空等 180 秒
 
 
@@ -30,6 +31,7 @@ class NiaPages:
         self.place_choice: str | None = None  # 场所种类（kind）
         self.audition_choice: int | None = None  # 门槛票数（vote_need）
         self._undecided: tuple[str, float] | None = None  # (页面, 从什么时候起一直决策不出)
+        self._settling: float | None = None  # 选档页过渡帧（按钮滑入、档位可能不全）从什么时候起一直在
 
     def _now(self, rt) -> float:
         clock = getattr(rt, "clock", None)
@@ -106,6 +108,15 @@ class NiaPages:
         if self._wait(rt, page):
             return STAY
         tiers = fields.get("tiers") or []
+        if fields.get("settling"):
+            # 点了一档、「オーディション開始」还在滑入（N239）：档位列表可能不全，不在这种帧上决策 / 记档位号，等按钮出来；
+            # 一直停在这种帧超过 SETTLE_MAX_S 才照旧处理（不空等）
+            since = self._settling if self._settling is not None else self._now(rt)
+            self._settling = since
+            if self._now(rt) - since < SETTLE_MAX_S:
+                return STAY
+        else:
+            self._settling = None
         if not fields.get("expanded") or self.audition_choice is None:
             d = self._decide(rt, page, fields)
             args = (d.action.args or {}) if d else {}
@@ -165,6 +176,20 @@ class NiaPages:
         self._tap(rt, page, (hit.fields or {}).get("tap") or (360, 1147))
         return DONE
 
+    def on_exam_result(self, rt, f, hit):
+        """试镜名次页（「合格 / 不合格」+ 1st–6th，hiro.vision.nia.read_exam_result）落在考试收尾循环之外（N221：日切换续跑后回到
+        不合格页）：交 core 按结果页处理（不合格按规则再挑戦 / 合格点「次へ」）。点过「次へ」后 ACT_WAIT_S 内同一页不再点。"""
+        page = "NIA_EXAM_RESULT"
+        if self._wait(rt, page):
+            return STAY
+        handle = getattr(self.core, "on_exam_result_page", None)
+        if handle is None:
+            return STAY
+        out = handle(rt, f, hit)
+        if out is DONE:
+            self._acted = (page, self._now(rt))
+        return out
+
     def handlers(self) -> dict:
         return {
             "NIA_SALES_PLACE": self.on_sales_place,
@@ -172,4 +197,5 @@ class NiaPages:
             "NIA_AUDITION_SELECT": self.on_audition_select,
             "NIA_AUDITION_BONUS": self.on_audition_bonus,
             "NIA_AUDITION_RESULT": self.on_audition_result,
+            "NIA_EXAM_RESULT": self.on_exam_result,
         }

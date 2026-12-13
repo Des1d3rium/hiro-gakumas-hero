@@ -424,7 +424,11 @@ def read_audition_select(texts, img=None) -> dict | None:
             ),
             None,
         )
-    if not (prompt or start):
+    # N239（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：点了某一档、「オーディション開始」还没滑出来的那几帧，提示语换成了这一档的组合名，
+    # 两样都没有 → 认不出、判成 commu，主循环点 (12,12) 把选中点掉，选档页来回转了 2 分钟。这页两种状态都有「推奨投票数ランク」，
+    # 加上两个以上档位标签也认成选档页（没展开：处理器在 ACT_WAIT_S 内不再点，等按钮出来）
+    ranked = any("推奨投票数ランク" in s for s, _, _ in tx) and len(labels) >= 2
+    if not (prompt or start or ranked):
         return None
     if not labels:
         return None
@@ -433,6 +437,10 @@ def read_audition_select(texts, img=None) -> dict | None:
     tiers = [{"index": i, "number": order.index(n) + 1, "vote_need": n, "locked": False, "center": [360, y - 50]}
              for i, (y, n) in enumerate(labels)]  # fmt: skip
     out = {"tiers": tiers, "votes": read_votes(img), "expanded": start is not None, "stage": _audition_stage(tx)}
+    if not (prompt or start):
+        # 只靠「推奨投票数ランク」认出的过渡帧（按钮在滑入）：档位标签可能没显示全，按可见顺序编的档位号不可靠，
+        # 处理器在这种帧上不重新决策、不记档位号（CodeRabbit #409）
+        out["settling"] = True
     if start is not None:
         below = [(y, n) for y, n in labels if 0 < y - start[1] < 120]
         out["chosen_need"] = below[0][1] if below else None
@@ -465,6 +473,32 @@ def read_audition_result(texts) -> dict | None:
     return {"tap": list(tap), "stage": stage}
 
 
+RESULT_HEADER_BOX = (0, 90, 320, 230)  # 名次页左上「合格 / 不合格」（实机 (102,160)）
+RESULT_NEXT_Y = 1050  # 底部「次へ」（实机 (382,1134)）、左下「再挑戦」（(130,1134)）
+RANK_WORDS = ("1st", "2nd", "3rd", "4th", "5th", "6th")
+
+
+def read_exam_result(texts, img=None) -> dict | None:
+    """试镜名次页（左上「合格 / 不合格」+ 1st–6th 名单 + 左下「再挑戦」+ 底部「次へ」，版面同初）→ hajime.exam_rank 的读数
+    {rank, score, retry, failed} 加上按钮位置 next / retry_btn；不是这一页 None。考试收尾循环（NiaSampleCore._retry_if_failed）
+    之外落到这页（N221：日切换续跑后回到不合格页，偶像之路名次页判据认中、转成 unknown 停机）由主循环的 NIA_EXAM_RESULT 处理器接。
+    先按文字筛（不调 exam_rank 的整页读数），对上了再读。"""
+    tx = _t(texts)
+    x1, y1, x2, y2 = RESULT_HEADER_BOX
+    header = any("合格" in s and x1 <= x <= x2 and y1 <= y <= y2 for s, x, y in tx)
+    ranks = sum(1 for s, _, _ in tx if s.strip().lower() in RANK_WORDS)
+    next_btn = next(((x, y) for s, x, y in tx if s.replace(" ", "") == "次へ" and y > RESULT_NEXT_Y), None)
+    if next_btn is None or not (header or ranks >= 2) or img is None:
+        return None
+    import hiro.vision.hajime as hv
+
+    res = hv.exam_rank(img)
+    if res is None:
+        return None
+    retry_btn = next(((x, y) for s, x, y in tx if s.replace(" ", "") == "再挑戦" and y > RESULT_NEXT_Y), None)
+    return {**res, "next": list(next_btn), "retry_btn": list(retry_btn) if retry_btn else None}
+
+
 def read_briefing(texts, img=None) -> dict | None:
     """试镜考前说明页（審査基準 + 合格条件「1位」+ 三属性 >> 倍率 +「タップして次へ」）：版面和 H.I.F 的不一样（没有「突破ライン」，
     「合格条件」位置不同），H.I.F 的两条判据都没命中，判 unknown 停了（N.I.A 采样 11-17 最终试镜）。读数用 H.I.F 的
@@ -472,18 +506,40 @@ def read_briefing(texts, img=None) -> dict | None:
     tx = _t(texts)
     if not (any("審査基準" in s for s, _, _ in tx) and any("合格条件" in s for s, _, _ in tx)):
         return None
-    # 「タップして次へ」压在亮色衣装上时 OCR 只读出半截（初 PRO ことね 11-19：「プして次へ」），读到「次へ」就算
-    tap = next(
-        ((x, y) for s, x, y in tx if ("タップして次へ" in s or "して次へ" in s or s.endswith("次へ")) and y > 1100),
-        None,
-    )
+    # 「タップして次へ」压在亮色衣装上时 OCR 只读出半截（初 PRO ことね 11-19：「プして次へ」），读到「次へ」就算；
+    # 末尾「へ」也常读丢（SIMD / RapidOCR：「タップして次」，同 quick._brief_hint_by_ocr），读到「して次」也算
+    tap = next(((x, y) for s, x, y in tx if ("して次" in s or s.endswith("次へ")) and y > 1100), None)
     if tap is None or img is None:
         return None  # 倍率还在跳（ボーナス演出）：没有「タップして次へ」先不认
     from hiro.vision.pages import read_exam_briefing
 
     boxes = [(t.text, tuple(int(v) for v in t.rect)) if hasattr(t, "rect") else (t[0], tuple(t[-1])) for t in texts]
     brief = read_exam_briefing(img, boxes)
+    mult = brief.get("multiplier_pct") or {}
+    if not brief.get("complete") or any(mult.get(a) is None for a in ("Vo", "Da", "Vi")):
+        # 倍率没读全（或还在加成演出）：不带着缺项往下走，交给 read_briefing_loose 的两帧路径（N236）/ 下一帧再认（同 quick 要 complete）
+        return None
     return {**brief, "_quick": {"page": "HIF_EXAM_BRIEFING", "tap": tap, "dispatch": None, "fields": brief}}
+
+
+BRIEFING_TAP = (360, 1200)  # 「タップして次へ」那一行（读不到字时点这里）
+
+
+def read_briefing_loose(texts, img=None) -> dict | None:
+    """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页底部「タップして次へ」压在深色衣装上读成「为」「F」，read_briefing
+    不认，主循环 15 s 停。这里不要那行字：有「審査基準」+「合格条件」、三属性倍率都读到（complete 且 Vo/Da/Vi 都有值）就给出说明页，点 BRIEFING_TAP。
+    倍率还在跳时也可能读全（数字在变），所以调用方（Sampler）要连着两帧倍率一样才认。"""
+    tx = _t(texts)
+    if img is None or not (any("審査基準" in s for s, _, _ in tx) and any("合格条件" in s for s, _, _ in tx)):
+        return None
+    from hiro.vision.pages import read_exam_briefing
+
+    boxes = [(t.text, tuple(int(v) for v in t.rect)) if hasattr(t, "rect") else (t[0], tuple(t[-1])) for t in texts]
+    brief = read_exam_briefing(img, boxes)
+    mult = brief.get("multiplier_pct") or {}
+    if not brief.get("complete") or any(mult.get(k) is None for k in ("Vo", "Da", "Vi")):
+        return None  # 倍率缺一项（q17-427 的 Vo 读不到）连着两帧一样也可能是读漏了同一处
+    return {**brief, "_quick": {"page": "HIF_EXAM_BRIEFING", "tap": BRIEFING_TAP, "dispatch": None, "fields": brief}}
 
 
 def read_nia_page(texts, img=None) -> tuple[str, dict] | None:
@@ -494,6 +550,8 @@ def read_nia_page(texts, img=None) -> tuple[str, dict] | None:
         return "HIF_EXAM_BRIEFING", brief
     if (res := read_audition_result(texts)) is not None:
         return "NIA_AUDITION_RESULT", res
+    if (rank := read_exam_result(texts, img)) is not None:
+        return "NIA_EXAM_RESULT", rank
     for name, fn in (("NIA_AUDITION_SELECT", lambda: read_audition_select(texts, img)), ("NIA_SALES_PLACE", lambda: read_sales_place(texts, img)),
                      ("NIA_SALES_EVENT", lambda: read_sales_event(texts, img))):  # fmt: skip
         if (f := fn()) is not None:
@@ -501,4 +559,11 @@ def read_nia_page(texts, img=None) -> tuple[str, dict] | None:
     return None
 
 
-__all__ = ["read_audition_select", "read_nia_page", "read_sales_event", "read_sales_place", "read_votes"]
+__all__ = [
+    "read_audition_select",
+    "read_exam_result",
+    "read_nia_page",
+    "read_sales_event",
+    "read_sales_place",
+    "read_votes",
+]

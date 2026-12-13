@@ -124,6 +124,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("HIRO_MASTER_DB", raising=False)
     monkeypatch.delenv("HIRO_APP_VERSION", raising=False)
     monkeypatch.setenv("HIRO_MASTER_URL", www.as_uri())
+    monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "")  # 测试不联网查上游（上游的用例自己打桩）
     monkeypatch.setattr(master_update, "program_tables", dict)
     monkeypatch.setattr(master_update, "_after_update", lambda say: {})
     return {"src": src, "www": www, "home": home, "data": data, "tmp": tmp_path}
@@ -759,6 +760,52 @@ def test_check_when_latest(env):
     master_update.update()
     r = master_update.check()
     assert r["update_available"] is False and r["current"]["commit"] == C1
+
+
+def _fake_upstream(monkeypatch, head: str, ahead: int | None = None, fail: bool = False):
+    calls = []
+
+    def api(url, timeout):
+        calls.append(url)
+        if fail:
+            raise OSError("offline")
+        if "/commits?" in url:
+            return [{"sha": head, "commit": {"committer": {"date": "2026-12-10T11:04:59Z"}}}]
+        assert "/compare/" in url
+        return {"ahead_by": ahead}
+
+    monkeypatch.setattr(master_update, "_api_json", api)
+    monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "https://api.example/repos/x/gakumasu-diff")
+    return calls
+
+
+def test_check_reports_upstream_ahead_of_published(env, monkeypatch):
+    """N319：发布的数据包已是最新（update_available=False），但上游 gakumasu-diff 还有新提交：报上游和落后几个。"""
+    publish(env["www"], env["src"], C1)
+    master_update.update()
+    up = "06fa354" + "0" * 33
+    calls = _fake_upstream(monkeypatch, up, ahead=3)
+    r = master_update.check()
+    assert r["update_available"] is False
+    assert r["upstream"]["commit"] == up and r["upstream"]["behind"] == 3
+    assert (
+        "06fa354" in r["upstream"]["note"] and "3 个提交" in r["upstream"]["note"] and C1[:7] in r["upstream"]["note"]
+    )
+    assert any(f"/compare/{C1}...{up}" in c for c in calls)
+
+
+def test_check_upstream_same_or_unreachable(env, monkeypatch):
+    publish(env["www"], env["src"], C1)
+    master_update.update()
+    calls = _fake_upstream(monkeypatch, C1)
+    r = master_update.check()
+    assert r["upstream"]["behind"] == 0 and "一致" in r["upstream"]["note"]
+    assert not any("/compare/" in c for c in calls)  # 一样就不用比
+    _fake_upstream(monkeypatch, C1, fail=True)
+    r = master_update.check()  # 查不到上游：检查照常，只多一条 error
+    assert r["update_available"] is False and "error" in r["upstream"]
+    monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "")
+    assert "upstream" not in master_update.check()  # 关掉就不查
 
 
 def test_manifest_without_tables_is_rejected(env):

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 
 from hiro.vision.ui_templates import tpl
 
 logger = logging.getLogger(__name__)
 
 HOME_TIMEOUT = 60.0
+# 回首页途中点过剧情 SKIP 后，这么久之内认到的首页不算（N257：生日剧情 SKIP 后约 5 s 首页上才盖出「メディアへ」浮层，
+# 先返回的话开局点「プロデュース」会点进メディア页；浮层出来时 home_button 认的是下方 ✕，点掉再回）
+SKIP_SETTLE_S = 8.0
 HOME_BUTTONS = ("Common.ButtonHome", "Common.ButtonToolbarHome", "Common.ButtonIconClose")
 
 
@@ -68,16 +73,34 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
     游戏停在标题页（刚打开游戏就发起日常、扫描等）：走续跑同一条「标题页 → 首页」的路（finish.leave_title：点 TAP TO START，
     闪到暗处读不到就点上方空白；数据下载确认、登录奖励 / 公告点掉；要「データ連携」就停下交给人）。"""
 
+    skipped_at: list[float] = []  # 最近一次点剧情 SKIP 的时刻
+
+    clock: Callable[[], float] = getattr(rt, "clock", None) or time.monotonic
+
+    def now() -> float:
+        return clock()
+
     def step(f):
         if at_home(f):
+            if skipped_at and now() - skipped_at[-1] < SKIP_SETTLE_S:
+                return None  # 刚跳过剧情：生日浮层可能还没盖上来，再看几秒
             return f
         if at_title_screen(f):
             return _TITLE
+        if (xy := _home_move_ok(f)) is not None:
+            # N282（12-08 DMM）：本战「開始確認」页点了 ⌂ 会弹「ホーム移動確認」；原来只认首页按钮 / ✕，框后面变暗的 ⌂ 还会再被点，
+            # 一直停在框上直到「回首页没完成」。OK 只是回首页，本战之后仍可从「プロデュース > 本戦」开（同 runtime.finish）
+            rt.device.tap(*xy)
+            return None
         if (m := home_button(f)) is not None:
             tap_match(rt, m)
             return None
         if (b := tower_back(f)) is not None:
             rt.device.tap(*b.rect.center)
+            return None
+        if (xy := _idol_list_back(f)) is not None:
+            # N286（12-08 DMM）：扫偶像卡中途被停，游戏留在偶像卡一览页（左下只有「≪」没有 ⌂），原来一下不点、60 秒停
+            rt.device.tap(*xy)
             return None
         if (xy := _photo_step(f)) is not None:
             if xy is not _PHOTO_SAVING:
@@ -85,6 +108,17 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
             return None
         if (xy := _login_bonus_step(f)) is not None:
             rt.device.tap(*xy)
+            return None
+        # N257（12-07 01:55 Windows 第 37 张）：过 0 点后游戏放了偶像生日剧情（底栏 SKIP / ログ / AUTO / 早送り），回首页只认首页按钮 / ✕，
+        # 60 秒一下没点就「回首页没完成」停。剧情底栏的 SKIP 照主循环点（scenes.commu_skip：点之前重截核对底栏；未读剧情确认框按 HIRO_UNREAD_STORY）
+        # 未读剧情点 SKIP 后弹「スキップ確認：未読のコミュです」：rt.drive 的中断层不管它（主循环靠 play.py 的 first_run_settings），
+        # 这里同样交给它（HIRO_UNREAD_STORY：skip 点「決定」/ stop 停下等人），不然卡在确认框上 60 秒停（#422 review）
+        from hiro.runtime import scenes
+
+        if scenes.commu_skip(rt, f):
+            skipped_at.append(now())
+        else:
+            scenes.first_run_settings(rt, f)
         return None
 
     for _ in range(2):
@@ -100,6 +134,30 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
 
         raise ResumeBlocked("回不到首页：点了两次还停在游戏标题页")
     return r
+
+
+IDOL_LIST_BACK = (85, 1210)  # 偶像卡一览页左下「≪」（同 hiro.produce.idol_scan.BACK）：不点「決定」直接退出
+
+
+def _idol_list_back(f):
+    """偶像卡一览页（顶部选中卡详情的「おすすめ効果」+「現在状態」，下面卡片网格和「決定」）：左下只有「≪」、没有 ⌂。
+    Pアイドル 详情页也有「おすすめ効果」但没有「現在状態」（它左下是 ⌂，先由 home_button 接）。
+    开局第 1 步「アイドル選択」点开的偶像一览也是这个样子、也会认成这一页：那里 (85,1210) 同样是「≪」，只是取消一览回第 1 步，
+    不会提交选卡；第 1 步页面左下是 ⌂，照样一路回首页（#497 review）。不是这一页返回 None。"""
+    texts = [t.text for t in f.texts]
+    if any("現在状態" in t for t in texts) and any("おすすめ効果" in t for t in texts):
+        return IDOL_LIST_BACK
+    return None
+
+
+def _home_move_ok(f):
+    """「ホーム移動確認」框（本战开始确认页点 ⌂ 后弹出）的 OK；OK 读不到时点固定位置。不是这个框返回 None。"""
+    from hiro.loop.resume_rules import HOME_MOVE_OK, is_home_move_confirm
+
+    if not is_home_move_confirm([t.text for t in f.texts]):
+        return None
+    ok = next((t for t in f.texts if "OK" in t.text.upper() and t.rect.center.y > 1000), None)  # 同 runtime.finish
+    return tuple(ok.rect.center) if ok is not None else HOME_MOVE_OK
 
 
 def _login_bonus_step(f):
@@ -142,13 +200,54 @@ def back_home(device, timeout: float = HOME_TIMEOUT) -> bool:
     G1-F1（11-26 Mac 小白验收）：扫回忆读完停在「メモリー編成」页，下一个扫偶像卡开头盲点首页底栏，12 秒就失败。"""
     from hiro.daily import Popup, make_runtime
     from hiro.devices.base import DeviceError
+    from hiro.loop.date_change import DateChanged
     from hiro.runtime.loop import ResumeBlocked
 
     raw = getattr(device, "_device", device)  # hiro.tool_device.ToolDevice（GuardedDevice）里的原始设备
     rt = make_runtime(raw, popup=Popup())
     try:
         goto_home(rt, timeout)
+    except DateChanged as e:
+        # N267（12-07 Windows 一键全收集）：回忆 12 片读完、结果已存，回首页时游戏弹「日付変更」，DateChanged 没人接 → 退出码 1，
+        # 一键全收集把这步记成失败 /「没做完」。日切换（含通信错误回标题）按主循环同样的路：タイトルへ → TAP TO START → 首页
+        logger.warning(
+            "回首页时游戏%s：回标题再进首页",
+            "通信错误回标题" if type(e).__name__ == "CommErrorToTitle" else "日切换（日付変更）",
+        )
+        return recover_date_change_home(rt)
     except (ResumeBlocked, DeviceError) as e:  # 收尾时设备断了也不能盖掉调用方原来的错误（#108 review）
         logger.warning("回首页没成功：%s", e)
         return False
     return True
+
+
+def recover_date_change_home(rt) -> bool:
+    """日切换后回首页（hiro.loop.date_change.recover_to_home，首页按自有判页认）；回不去 / 设备出错返回 False，不抛异常。"""
+    return recover_forced_title(lambda: rt.screen.shot().img, rt.device.tap)
+
+
+def recover_forced_title(shoot, tap) -> bool:
+    """游戏强制回标题（日付変更 / データ更新 / 通信错误回标题）后回首页：点「タイトルへ」→ TAP TO START → 登录奖励 / 公告 → 首页。
+    只要截图（返回图像）和点击，回首页路上的各处（nav.back_home、编成菜单入口 Menu.open，N311）共用这一条；
+    回不去 / 要データ連携 / 设备出错返回 False，不抛异常。"""
+    from hiro.devices.base import DeviceError
+    from hiro.loop.date_change import DataLinkBlocked, recover_to_home
+    from hiro.produce.ops import ocr_boxes
+    from hiro.runtime.frame import Frame
+    from hiro.vision.classify import classify
+
+    def home_btn(img):
+        m = home_button(Frame(img, 0.0))
+        return None if m is None else (int(m.center[0]), int(m.center[1]))
+
+    try:
+        ok = recover_to_home(shoot, tap, ocr_boxes, lambda img: classify(img).name == "home", home_button=home_btn)
+    except DataLinkBlocked as e:  # 要「データ連携」：不点，交给人（CodeRabbit #434），back_home 照样只返回 False
+        logger.warning("日切换后游戏要データ連携，没回首页（请在游戏里处理）：%s", e)
+        return False
+    except DeviceError as e:
+        logger.warning("日切换后回首页时设备出错：%s", e)
+        return False
+    if not ok:
+        logger.warning("日切换后没回到首页")
+    return ok

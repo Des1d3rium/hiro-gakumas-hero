@@ -33,8 +33,13 @@ type Reply struct {
 // Asker 问 agent 一句：extra 是这一轮的「现在的情况」，onTool 在每次调工具时被调用（可能在后台 goroutine）。
 type Asker func(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error)
 
+// StartPreviewer 先交给界面待确认记录，再返回考试检查结果。
+type StartPreviewer func(ctx context.Context, args []string, onPending func(hiroapi.Pending)) hiroapi.Result
+
 // Deps 是 shell 用到的外部东西，测试里全换成假的。
 type Deps struct {
+	PreviewStart StartPreviewer
+
 	Call    hiroapi.Caller
 	Ask     Asker // nil：没配模型，只能用快捷按钮和 "/" 命令
 	Threads ThreadStore
@@ -53,6 +58,9 @@ type Deps struct {
 	MemorySlices func() bool
 	// SetPermission 存新的档位（存成 all 时也记下「确认过」）；nil 时输入框里只显示、不能换。
 	SetPermission func(level string) error
+	// AssistantOn / SetAssistant：设置里「通用助手」开没开、改开关（设计 2026-12-04「两种模式」）；输入框旁的快速开关用，nil 时不画。
+	AssistantOn  func() bool
+	SetAssistant func(on bool) error
 	// AllowAllConfirmed 是第一次切到「允许所有行为」时的二次确认做过没有（只弹一次）。
 	AllowAllConfirmed func() bool
 	// AfterRun 是确认卡上「做完后」那一行（「跑完关游戏」开着时写会关游戏、之后要手动开，#123 review）；nil 或 "" 不写。
@@ -81,17 +89,19 @@ type App struct {
 	panelSession   uint64
 	pageSessionKey string // 页面模式里上一次算 PanelSession 时显示的插件页（插件 + 路由）
 
-	jobs     map[string]*plugin.JobView
-	live     string          // 活着的任务编号
-	recent   []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
-	recentOK bool            // 读到过一次 run status
-	homeSeen map[string]bool // 首页上点过「知道了」的出错任务
-	polling  bool
-	hidden   atomic.Bool // 窗口隐藏（轮询降速）
-	busyJobs atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
-	notified map[string]bool
-	ended    map[string]bool // 已调过 OnJobEnd 的局
-	started  map[string]bool // 本会话里从确认卡开的局
+	jobs        map[string]*plugin.JobView
+	live        string          // 活着的任务编号
+	recent      []plugin.Job    // 最近结束的几个任务（新的在前；首页的「上一局」「最近」用）
+	recentOK    bool            // 读到过一次 run status
+	homeSeen    map[string]bool // 首页上点过「知道了」的出错任务
+	polling     bool
+	hidden      atomic.Bool // 窗口隐藏（轮询降速）
+	busyJobs    atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
+	notified    map[string]bool
+	autoFixJobs map[string]bool    // 出错自动分析的修复卡按权限档自动开始的任务（它再出错时不再自动开始，防循环）
+	analysisOf  map[string]*Thread // 任务编号 → 自动分析新建的「出错分析」对话（首页出错卡上的「看 AI 分析」用）
+	ended       map[string]bool    // 已调过 OnJobEnd 的局
+	started     map[string]bool    // 本会话里从确认卡开的局
 
 	// 页面模式（11-26 用户定：缺省进页面，「问 AI」是侧栏一项，进去是原来的对话界面）
 	mode   string  // ModePages / ModeChat
@@ -143,9 +153,14 @@ func (a *App) Pending() bool {
 		return true
 	}
 	// 所有对话（不只当前这个）和页面记录里还在等的确认卡都算（CodeRabbit #138 / #197：切到别的对话后，原对话的卡被漏看）
+	// 出错自动分析给的修复卡不算（12-07 用户：自动分析不能堵住修复 / 人工重试的主链路）：它在后台「出错分析」对话里等玩家点，
+	// 玩家可能根本没打开那个对话；算进来会把资料库 / 开局页的按钮全锁住。玩家点它时服务照样只许一个任务在跑
 	for _, t := range a.allThreads() {
 		for _, m := range t.Messages {
 			for _, card := range m.Cards {
+				if fix, _ := card["analysisFix"].(bool); fix {
+					continue
+				}
 				if a.waiting(card) {
 					return true
 				}
@@ -243,7 +258,18 @@ func (a *App) save(t *Thread) {
 	if t == nil || t == a.pages || len(t.Messages) == 0 {
 		return
 	}
-	b, err := json.Marshal(t)
+	// 占位消息（Pending）不存盘：重开程序后不能永远停在「分析中」
+	saved := *t
+	saved.Messages = make([]*Message, 0, len(t.Messages))
+	for _, m := range t.Messages {
+		if !m.Pending {
+			saved.Messages = append(saved.Messages, m)
+		}
+	}
+	if len(saved.Messages) == 0 {
+		return
+	}
+	b, err := json.Marshal(&saved)
 	if err == nil {
 		_ = a.d.Threads.Save(t.ID, b)
 	}
@@ -253,7 +279,7 @@ func history(t *Thread) []Turn {
 	var out []Turn
 	for _, m := range t.Messages {
 		text := strings.TrimSpace(m.Text)
-		if text == "" {
+		if text == "" || m.Pending {
 			continue
 		}
 		role := "user"
@@ -296,11 +322,17 @@ func confirmNote(cards []plugin.Card) string {
 }
 
 func (a *App) hasModel() bool {
-	if a.d.Ask == nil {
+	if a.d.Ask == nil || !a.assistantOn() { // 关了「通用助手」：界面按没有模型处理（终审 M1）
 		return false
 	}
 	return a.d.HasModel == nil || a.d.HasModel()
 }
+
+// AssistantOffText 是关掉「通用助手」时的回答（设计 2026-12-04）。
+const AssistantOffText = "通用助手已关闭，暂不能自由对话。可使用上方快捷按钮、/ 命令，或前往「设置 → AI 模型」打开「通用助手」。"
+
+// assistantOn：设置里「通用助手」开着（没接这项设置时当开着）。
+func (a *App) assistantOn() bool { return a.d.AssistantOn == nil || a.d.AssistantOn() }
 
 // NoModelText 是没配模型时的回答。
 const NoModelText = "尚未配置 AI 模型，暂无法自由对话。可使用上方快捷按钮、/ 命令，或前往「设置 → AI 模型」配置。"
@@ -315,7 +347,11 @@ func (a *App) Send(text string) {
 	hist := history(t)
 	a.add("user", text, nil)
 	if !a.hasModel() {
-		a.add("agent", NoModelText, nil)
+		msg := NoModelText
+		if !a.assistantOn() {
+			msg = AssistantOffText
+		}
+		a.add("agent", msg, nil)
 		a.save(t)
 		return
 	}
@@ -364,19 +400,61 @@ func (a *App) RunArgs(label string, args []string) { a.runArgs(label, args, nil)
 
 // runArgs 同 RunArgs；done（可以是 nil）在结果回到界面线程后调，带上这次命令成没成。
 func (a *App) runArgs(label string, args []string, done func(ok bool)) {
-	t := a.actionThread()
+	a.runArgsIn(a.actionThread(), label, args, done)
+}
+
+// runArgsIn 同 runArgs，只是写到指定的记录 t（页面上发起的卡在对话界面弹出来时，结果仍回页面记录）。
+func (a *App) runArgsIn(t *Thread, label string, args []string, done func(ok bool)) {
 	a.addTo(t, "user", label, nil)
 	a.save(t)
+	finish := func(r hiroapi.Result) {
+		a.addTo(t, "agent", "", CardsFor(r))
+		if done != nil {
+			done(r.OK)
+		}
+		a.save(t)
+	}
+	// 页面开局先展示确认卡，后台检查完成后放行确认。
+	if t == a.pages && a.d.PreviewStart != nil && len(args) >= 2 && args[0] == "run" && args[1] == "start" {
+		a.d.Run.Go(func() func() {
+			var card plugin.Card
+			var message *Message
+			r := a.d.PreviewStart(a.ctx, args, func(p hiroapi.Pending) {
+				a.d.Run.Post(func() {
+					card = ConfirmCard(p)
+					card["examCheck"] = examCheck{blocked: true, text: "正在检查考试出牌算法…"}
+					message = a.addTo(t, "agent", "", []plugin.Card{card})
+				})
+			})
+			a.d.Run.Post(func() {
+				if card == nil {
+					finish(r)
+					return
+				}
+				var data struct {
+					Warning *string `json:"exam_warning"`
+				}
+				ready := r.OK && r.Decode(&data) == nil && data.Warning != nil
+				if a.waiting(card) {
+					if ready {
+						card["examCheck"] = examCheck{text: *data.Warning, warn: true}
+						a.autoStart(message, card)
+					} else {
+						card["examCheck"] = examCheck{blocked: true, text: "考试出牌算法检查未完成，请取消后重试。", warn: true}
+					}
+				}
+				if done != nil {
+					done(ready)
+				}
+			})
+			return nil
+		})
+		return
+	}
 	call := a.d.Call
 	a.d.Run.Go(func() func() {
 		r := call(a.ctx, args)
-		return func() {
-			a.addTo(t, "agent", "", CardsFor(r))
-			if done != nil {
-				done(r.OK)
-			}
-			a.save(t)
-		}
+		return func() { finish(r) }
 	})
 }
 

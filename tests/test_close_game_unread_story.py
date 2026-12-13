@@ -1,5 +1,8 @@
 """跑完关游戏（hiro.runtime.close_game）+ 未读剧情停下等人（hiro.runtime.unread_story）。不碰设备：命令和截图都是假的。"""
 
+import subprocess
+import sys
+
 from hiro.loop import pause_flag, skip_settings
 from hiro.runtime import close_game as cg
 from hiro.runtime import unread_story as us
@@ -41,6 +44,44 @@ def test_dmm_and_adb_commands():
         ["ld.exe", "quit", "--index", "0"],
     ]
     assert cg.commands("maatools", "emulator", {}) == []
+
+    scrcpy_cmds = cg.commands("scrcpy", "game", {"HIRO_DEVICE": "scrcpy", "HIRO_ADB": "R52W00TEST"})
+    assert scrcpy_cmds == [
+        ["adb", "-s", "R52W00TEST", "shell", "am", "force-stop", cg.PACKAGE],
+        [sys.executable, "-m", "hiro.devices.scrcpy", "--close-session", "--no-close-app"],
+    ]
+
+
+@pytest.mark.parametrize("devices", ["", "A\tdevice\nB\tdevice\n"])
+def test_scrcpy_close_without_unique_serial_only_releases_session(monkeypatch, caplog, devices):
+    from hiro.devices import scrcpy_session
+
+    monkeypatch.setattr(scrcpy_session, "find_active_session", lambda **_kw: None)
+    monkeypatch.setattr(
+        cg.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "List of devices attached\n" + devices),
+    )
+    ran = []
+    assert cg.close("game", env={"HIRO_DEVICE": "scrcpy"}, run=lambda cmd: ran.append(cmd) or 0) is False
+    assert ran == [[sys.executable, "-m", "hiro.devices.scrcpy", "--close-session", "--no-close-app"]]
+    assert "无法确定唯一的 scrcpy 设备" in caplog.text
+
+
+@pytest.mark.parametrize("force_stop_code", [0, 1])
+def test_scrcpy_close_requires_successful_force_stop(force_stop_code):
+    ran = []
+
+    def run(cmd):
+        ran.append(cmd)
+        return force_stop_code if "force-stop" in cmd else 0
+
+    env = {"HIRO_DEVICE": "scrcpy", "HIRO_ADB": "TEST"}
+    assert cg.close("game", env=env, run=run) is (force_stop_code == 0)
+    assert ran == [
+        ["adb", "-s", "TEST", "shell", "am", "force-stop", cg.PACKAGE],
+        [sys.executable, "-m", "hiro.devices.scrcpy", "--close-session", "--no-close-app"],
+    ]
 
 
 def test_close_at_exit_respects_switch_and_parent():
@@ -293,7 +334,6 @@ def test_run_hif_does_not_close_game_per_segment():
 
 def test_taskkill_not_found_counts_as_closed(monkeypatch):
     """#123 review：游戏本来就不在时 taskkill 返回 128，算关好了（原来当成失败、提示要管理员）。"""
-    import subprocess
 
     class R:
         def __init__(self, code):

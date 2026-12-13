@@ -119,6 +119,36 @@ def test_hajime_briefing_page_fktn():
     p = FIXP / "hajime-briefing-fktn.png"
     if not p.exists():
         pytest.skip("需要实机截图 pages/hajime-briefing-fktn.png")
-    hit = Sampler(classify, Path(tempfile.mkdtemp()), nia=False)(cv2.imread(str(p)))
+    img = cv2.imread(str(p))
+    sampler = Sampler(classify, Path(tempfile.mkdtemp()), nia=False)
+    hit = sampler(img)
+    if hit.name != "HIF_EXAM_BRIEFING":
+        # RapidOCR 整屏读这帧时底部提示一个字都读不到（SIMD 读成「タップして次」、单帧就认）：走 N236 的两帧路径——倍率读全、
+        # 和上一帧一样才认（12-07：原来这条只在 Vision 下过）
+        hit = sampler(img)
     assert hit.name == "HIF_EXAM_BRIEFING"
     assert hit.fields["multiplier_pct"] == {"Vo": 275, "Da": 461, "Vi": 713} and hit.fields["_quick"]["tap"][1] > 1100
+
+
+def test_read_briefing_needs_all_multipliers(monkeypatch):
+    """提示读成「タップして次」（末尾「へ」读丢）也认；但倍率没读全时不认，交给 N236 的两帧路径（不带着 Vo=None 往下走）。"""
+    from hiro.vision import nia, pages
+
+    import numpy as np
+
+    tx = [
+        ("審査基準", (200, 700, 300, 740)),
+        ("合格条件", (330, 700, 430, 740)),
+        ("タップして次", (280, 1185, 440, 1215)),
+    ]
+    img = np.zeros((1280, 720, 3), np.uint8)
+    full = {"multiplier_pct": {"Vo": 275, "Da": 461, "Vi": 713}, "complete": True}
+    monkeypatch.setattr(pages, "read_exam_briefing", lambda img, boxes: full)
+    got = nia.read_briefing(tx, img)
+    assert got is not None and got["_quick"]["tap"] == (360, 1200)
+    monkeypatch.setattr(
+        pages, "read_exam_briefing", lambda img, boxes: {**full, "multiplier_pct": {"Vo": None, "Da": 461, "Vi": 713}}
+    )
+    assert nia.read_briefing(tx, img) is None
+    monkeypatch.setattr(pages, "read_exam_briefing", lambda img, boxes: {**full, "complete": False})
+    assert nia.read_briefing(tx, img) is None

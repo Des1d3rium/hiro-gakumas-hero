@@ -76,8 +76,9 @@ def run(rt, clock, seconds, every=5):
         clock.now += every
 
 
-def test_unhandled_dialog_goes_to_llm_and_counts_as_acted():
-    r = FakeRescuer("tap_box")
+@pytest.mark.parametrize("action", ["tap_box", "tap_close"])  # tap_close：12-02 日程表 ✕（漏了它会照样按空闲停机）
+def test_unhandled_dialog_goes_to_llm_and_counts_as_acted(action):
+    r = FakeRescuer(action)
     rt, clock = make(r)
     run(rt, clock, 400)  # 远超 180 秒：兜底一直有动作，不停机
     assert r.begun and r.begun[0]["page"] == "DIALOG"
@@ -87,6 +88,31 @@ def test_rescue_giving_up_still_stops_on_idle():
     rt, clock = make(FakeRescuer("stop"))
     with pytest.raises(ResumeBlocked, match="没有任何操作"):
         run(rt, clock, 400)
+
+
+class DescribingRescuer(FakeRescuer):
+    def describe(self):
+        return "问了 1 次，最后一次调用失败（timeout）"
+
+
+def test_idle_stop_message_says_what_rescue_did():
+    """12-08 筱泽広选拔：停机说明写「这一页没有处理器、也没有可以点过去的地方」——画面上有礼物袋，是程序没认出来；
+    真正卡住的原因（LLM 兜底超时）只在日志里。说明改成「程序认不出该点哪里」，并带上兜底的结果。"""
+    rt, clock = make(DescribingRescuer("stop"))
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    msg = str(e.value)
+    assert "没有可以点过去的地方" not in msg and "认不出该点哪里" in msg
+    assert "LLM 兜底：问了 1 次，最后一次调用失败（timeout）" in msg
+
+
+def test_idle_stop_message_without_rescue():
+    clock = Clock()
+    rt = Runtime(Dev(), lambda img: PageHit("GIFT", "template"), clock=clock, sleep=clock.sleep, idle_stop_s=180)
+    rt.screen.shot = lambda: Frame(np.full((1280, 720, 3), int(clock.now) % 2 * 100, np.uint8), clock.now)
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    assert "LLM 兜底没开" in str(e.value)
 
 
 def test_progress_resets_rescuer():
@@ -268,8 +294,9 @@ def test_loading_download_progress_resets_comm_retry_and_ignores_decrease():
 
     rt.screen.shot = shot
     rt._comm_retry = (3, 0.0)
+    rt._comm_unknown = (0.0, 0.0)
     run(rt, clock, 160)  # 10% → 20%：有进展
-    assert rt._comm_retry is None
+    assert rt._comm_retry is None and rt._comm_unknown is None
     with pytest.raises(ResumeBlocked):  # 之后掉到 5%：不算进展，照常停机
         run(rt, clock, 400)
 
@@ -425,3 +452,31 @@ def test_reread_when_download_words_have_spaces():
 
     rt.screen.shot = shot
     assert rt._download_moving(PageHit("LOADING", "template"), f) is True
+
+
+def test_quiet_after_day_countdown_does_not_wake_llm(monkeypatch):
+    """12-02 千奈 H.I.F：倒计时那几秒本来就没有操作（倒计时页不点），接着选行动页淡入认不出。
+    静默期 advance 不连点、但算在等：空闲不累计，LLM 兜底不会在淡入时被叫起来点空白；过了静默期照常交 LLM。"""
+    import hiro.loop.advance as adv
+    from hiro.runtime import play, scenes
+
+    monkeypatch.setattr(adv, "burst", lambda texts, **kw: 0)  # 连点也点不到东西
+    for name in ("commu_skip", "first_run_settings", "next_goal_talk"):
+        monkeypatch.setattr(scenes, name, lambda rt, f: False)
+    r = FakeRescuer("tap_blank")
+    rt, clock = make(r, page="unknown")
+    rt.advance = play.advance
+    rt._acted_at, rt._countdown_at = clock.now - 20, clock.now  # 已经 20 秒没操作（超过兜底的 12 秒）
+    run(rt, clock, play.COUNTDOWN_QUIET_S - 1, every=1)
+    assert r.begun == [] and rt.raw_device.taps == []
+    run(rt, clock, 20, every=1)
+    assert r.begun  # 过了静默期还认不出：照常交 LLM
+
+
+def test_stall_stop_messages_mention_llm_rescue_state():
+    """#533 CodeRabbit：180 s 画面不变、连续认不出这两种停机说明也带上 LLM 兜底情况；放在「停机」后面，
+    reason_text 的白话替换（「LIVE 页面和画面 Ns 没变化，停机」）照常命中。"""
+    from hiro.cli.reason_text import plain
+
+    out = plain("LIVE 页面和画面 181s 没变化，停机（LLM 兜底没开）")
+    assert out == "LIVE 画面 181 秒没变化，任务已停下（LLM 兜底没开）"

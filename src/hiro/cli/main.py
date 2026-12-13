@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
 
 from hiro.cli import registry
 from hiro.cli.registry import Arg, CliError, Risk, command
@@ -20,6 +21,9 @@ _MODULES: tuple[str, ...] = (
     "hiro.cli.cmd_run",
     "hiro.cli.secrets",
     "hiro.cli.cmd_doctor",
+    "hiro.cli.cmd_job",
+    "hiro.cli.cmd_agent",
+    "hiro.cli.cmd_report",
     "hiro.cli.cmd_plan",
     "hiro.cli.cmd_usage",
     "hiro.cli.cmd_storage",
@@ -82,11 +86,14 @@ def emit(envelope: dict) -> None:
     sys.stdout.flush()
 
 
-def fail(code: str, message: str, hint: str = "") -> dict:
-    return {"ok": False, "error": {"code": code, "message": message, "hint": hint}}
+def fail(code: str, message: str, hint: str = "", data: dict | None = None) -> dict:
+    err: dict = {"code": code, "message": message, "hint": hint}
+    if data is not None:  # 只有带结构化数据的错误才有 data，其余信封和以前一样
+        err["data"] = data
+    return {"ok": False, "error": err}
 
 
-def run(argv: list[str]) -> tuple[int, dict]:
+def run(argv: list[str], *, on_exam_pending: Callable[[dict], None] | None = None) -> tuple[int, dict]:
     _load_all()
     cmd, rest = registry.resolve(argv)
     if cmd is None:
@@ -106,21 +113,33 @@ def run(argv: list[str]) -> tuple[int, dict]:
         try:
             cmd.precheck(args)
         except CliError as e:
-            return e.exit_code, fail(e.code, e.message, e.hint)
+            return e.exit_code, fail(e.code, e.message, e.hint, e.data)
     if cmd.risk is Risk.ACT:
         from hiro.cli import pending
 
-        summary = cmd.confirm_summary(args) if cmd.confirm_summary else f"执行 hiro {cmd.name}"
+        exam_preview = False
+        if on_exam_pending is not None and cmd.name == "run start":
+            from hiro.cli import cmd_run
+
+            exam_preview = args["kind"] in cmd_run.EXAM_KINDS
+            summary = cmd_run._summary(args, check_exam=not exam_preview)
+        else:
+            summary = cmd.confirm_summary(args) if cmd.confirm_summary else f"执行 hiro {cmd.name}"
         access = cmd.access(args) if cmd.access else "all"
         snap = cmd.snapshot(args) if cmd.snapshot else None
         rec = pending.create(cmd.name, args, summary, access, snap)
-        return PENDING_EXIT, {
-            "ok": True,
-            "data": {
-                "pending": pending.public(rec),
-                "message": f"需要用户确认：{summary}。用户同意后运行 hiro confirm {rec['id']}；不要自己确认。",
-            },
+        data = {
+            "pending": pending.public(rec),
+            "message": f"需要用户确认：{summary}。用户同意后运行 hiro confirm {rec['id']}；不要自己确认。",
         }
+        if on_exam_pending is not None and exam_preview:
+            from hiro.cli.cmd_run import exam_algo_problem, exam_algo_warning
+
+            def show_checking() -> None:
+                on_exam_pending({"ok": True, "data": {**data, "exam_check_pending": True}})
+
+            data["exam_warning"] = exam_algo_warning(exam_algo_problem(on_check=show_checking))
+        return PENDING_EXIT, {"ok": True, "data": data}
     return _execute(cmd, args)
 
 
@@ -128,12 +147,14 @@ def _execute(cmd: registry.Command, args: dict) -> tuple[int, dict]:
     try:
         data = cmd.handler(args)
     except CliError as e:
-        return e.exit_code, fail(e.code, e.message, e.hint)
+        return e.exit_code, fail(e.code, e.message, e.hint, e.data)
     return 0, {"ok": True, "data": data}
 
 
 def main(argv: list[str] | None = None) -> int:
-    code, env = run(sys.argv[1:] if argv is None else argv)
+    # 桌面确认窗流式读取预检进度
+    preview = emit if os.environ.get("HIRO_DESKTOP_START_PREVIEW") == "1" else None
+    code, env = run(sys.argv[1:] if argv is None else argv, on_exam_pending=preview)
     emit(env)
     return code
 
@@ -177,7 +198,7 @@ def _confirm(a: dict) -> dict:
     code, env = _execute(cmd, rec["args"])
     if not env["ok"]:
         e = env["error"]
-        raise CliError(e["code"], e["message"], e["hint"], exit_code=code)
+        raise CliError(e["code"], e["message"], e["hint"], exit_code=code, data=e.get("data"))
     return env["data"]
 
 

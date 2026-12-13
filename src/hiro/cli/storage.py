@@ -131,6 +131,7 @@ class Job:
         if not trace or trace in (".", "..") or any(x in trace for x in ("/", "\\", "..", ":")):
             trace = self.id
         self.trace = home / "work" / "traces" / trace
+        self.agent_frames = home / "work" / "agent-frames"  # hiro job frame 给模型看的画面副本，文件名以任务编号开头
         self.started = self.rec.get("started_at") or _job_time(self.id) or 0.0
         self.ended = self.rec.get("ended_at")
         self.daily_dirs: list[Path] = []
@@ -155,6 +156,8 @@ class Job:
         )
         if (self.trace / "frames").is_dir():
             out.append(self.trace / "frames")
+        if self.agent_frames.is_dir():
+            out += sorted(self.agent_frames.glob(f"{self.id}-*.jpg"))
         return out + self.daily_dirs
 
     def record_paths(self) -> list[Path]:
@@ -243,8 +246,12 @@ def usage(home: Path) -> dict:
         {"id": "record", "bytes": record_total},
         {"id": "other", "bytes": other},
     ]
+    try:
+        free = shutil.disk_usage(home).free  # 「数据目录」一节写所在盘还剩多少（设计 2026-12-07 2.2）
+    except OSError:
+        free = 0
     return {"home": str(home), "total": sum(c["bytes"] for c in cats), "categories": cats, "jobs": rows,
-            "prefs": prefs(home)}  # fmt: skip
+            "prefs": prefs(home), "free": free}  # fmt: skip
 
 
 # ---------------------------------------------------------------- 删
@@ -340,7 +347,22 @@ def after_job(home: Path, jid: str, ok: bool) -> int:
     j = next((x for x in _jobs(home) if x.id == jid), None)
     if j is None or (not ok and p["keep_error"]):
         return 0
-    return sum(_rm(x) for x in j.shot_paths() if x not in j.daily_dirs)  # 日常截图由 run_daily 自己按每项成败删
+    # 日常截图由 run_daily 自己按每项成败删；关键点击失败 / 补点过的前后帧（calib/*-press-*）留着，按总量上限清（#460）
+    return sum(_rm(x) for x in _shots_but_press(j) if x not in j.daily_dirs)
+
+
+def _shots_but_press(j: Job) -> list[Path]:
+    """任务的截图，排查截图目录里换成「除关键点击前后帧以外的子目录 / 文件」。"""
+    from hiro import shots
+
+    out: list[Path] = []
+    for x in j.shot_paths():
+        kids = list(x.iterdir()) if x.is_dir() and x.parent == j.dir else []
+        if any(shots.is_press_frames(k) for k in kids):
+            out += [k for k in kids if not shots.is_press_frames(k)]
+        else:
+            out.append(x)
+    return out
 
 
 def prune(home: Path, now: float | None = None) -> dict:

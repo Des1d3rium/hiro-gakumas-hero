@@ -109,7 +109,7 @@ def exam_scores(base: str, traces: Path) -> list[dict]:
     except Exception:  # noqa: BLE001 复盘工具对老 trace 读不了不影响摘要
         return []
     return [
-        {"label": e.get("label"), "score": e.get("final_score")}
+        {"label": e.get("label"), "score": e.get("final_score"), **({"permil": e["permil"]} if e.get("permil") else {})}
         for e in data.get("exams") or []
         if not is_lesson(e.get("label"))
     ]

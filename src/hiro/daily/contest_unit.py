@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 
+from hiro import outcome
 from hiro.runtime import nav
 
 logger = logging.getLogger(__name__)
@@ -148,9 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     rt = make_runtime(dev, popup=Popup())
     result = run(rt, apply=not args.read_only)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"竞赛编队：总合力 {result['before']} → {result['after']}")
+    outcome.result(f"竞赛编队：总合力 {result['before']} → {result['after']}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

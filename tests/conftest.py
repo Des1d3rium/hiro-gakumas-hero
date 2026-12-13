@@ -18,7 +18,10 @@ import pytest
 
 TESTS = Path(__file__).parent
 FIXTURES = TESTS / "fixtures"
-os.environ.setdefault("HIRO_GUIDES_FETCH", "0")  # 测试不联网下载偶像卡攻略包（hiro.brain.guides.refresh_if_stale）
+os.environ.setdefault("HIRO_GUIDES_FETCH", "0")
+os.environ.setdefault(
+    "HIRO_WARM_CARD_ICONS", "0"
+)  # 测试里起的服务不在后台建回忆认卡渲染库（仓库素材包 2000+ 张卡，建一次几分钟）  # 测试不联网下载偶像卡攻略包（hiro.brain.guides.refresh_if_stale）
 # 测试不读开发机 HIRO_HOME 里的使用者日程模板、也不继承开发机的 HIRO_SCHEDULE_TEMPLATES（要测的用例自己 monkeypatch）
 os.environ["HIRO_SCHEDULE_TEMPLATES"] = "off"  # 不是 setdefault：开发机 shell 里设过也不继承
 if not FIXTURES.exists() and os.environ.get("HIRO_FIXTURES") and Path(os.environ["HIRO_FIXTURES"]).is_dir():
@@ -362,6 +365,12 @@ def _sim_test_defaults(request, monkeypatch):
     标了 sim_master 的用例要真跑模拟，没构建主数据（vendor/gakumas-player/scripts/fetch_master.py）时跳过。"""
     # 决策点补全的 LLM 路径缺省全开（用户 11-14）；别的用例给了 MockLLM 也只验原来的规则 / LLM 调用，这里统一关，要测的用例自己 setenv
     monkeypatch.setenv("HIRO_PRODUCE_LLM", "off")
+    # 开局前核账号（N218）缺省开：会在对局命令外面多包一层 hiro.account_guard。测命令形状的用例统一关，要测的用例自己 delenv / setenv
+    monkeypatch.setenv("HIRO_ACCOUNT_CHECK", "0")
+    # scrcpy 认模拟器（N294）会多跑 adb devices / getprop：别的用例统一放行，免得碰开发机上真连着的设备；要测的用例自己 delenv
+    monkeypatch.setenv("HIRO_SCRCPY_EMULATOR_OK", "1")
+    # 游戏数据检查会顺带查上游 gakumasu-diff（N319，联网）：测试一律不查，要测的用例自己 setenv 并给 _api_json 打桩
+    monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "")
     try:
         from hiro.brain import deciders, drinks
         from hiro.sim import interval as iv
@@ -388,6 +397,56 @@ def _no_real_hiro_home(monkeypatch):
     要用数据目录的用例自己 setenv（tests/cli 的 hiro_home 夹具会设）。"""
     monkeypatch.delenv("HIRO_HOME", raising=False)
     monkeypatch.delenv("HIRO_JOB_ID", raising=False)
+    # 没设 HIRO_HOME 时 hiro_home() 回落到开发机真的数据目录：续跑找 trace / 写 run.json 会读到开发机的当前账号（N205），
+    # 测试里没显式给目录、也没 setenv HIRO_HOME 就当作不知道账号；用例 setenv 了 HIRO_HOME 或传 home 就照常读那个库
+    import os
+
+    from hiro.state import idol_locks
+
+    real = idol_locks.current_account_info
+
+    def guarded(home=None):
+        if home is None and not os.environ.get("HIRO_HOME"):
+            return None, None
+        return real(home)
+
+    monkeypatch.setattr(idol_locks, "current_account_info", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _idol_thumbs_never_touch_real_home(monkeypatch):
+    """开局选偶像按名字认出卡时会记一览缩略图（hiro.state.idol_thumbs，N304）：没设 HIRO_HOME 的用例只记在内存里，
+    不读写开发者真的数据目录。用例自己 setenv HIRO_HOME 或传 home 就照常读写。"""
+    import os
+
+    from hiro.state import idol_thumbs
+
+    real = idol_thumbs._home
+
+    def guarded():
+        if not os.environ.get("HIRO_HOME"):
+            raise RuntimeError("测试没设 HIRO_HOME，不碰真实的数据目录")
+        return real()
+
+    monkeypatch.setattr(idol_thumbs, "_home", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _unlocks_never_touch_real_home(monkeypatch):
+    """开放档案会在切模式成功 / 撞锁时回写（hiro.state.unlocks.record）：没设 HIRO_HOME 的用例不能写进开发者真的 hiro.db。
+    这时 _open_store 直接报错（record / load 都吞掉，只记日志）；用例自己 setenv HIRO_HOME 就照常读写。"""
+    import os
+
+    from hiro.state import unlocks
+
+    real = unlocks._open_store
+
+    def guarded():
+        if not os.environ.get("HIRO_HOME"):
+            raise RuntimeError("测试没设 HIRO_HOME，不碰真实的资料库")
+        return real()
+
+    monkeypatch.setattr(unlocks, "_open_store", guarded)
 
 
 @pytest.fixture(autouse=True)
@@ -445,3 +504,15 @@ def _no_catalog_network(monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(catalog, "_auto_sync_at", None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_outcome(monkeypatch):
+    """hiro.outcome 的进程级状态（已提示过的降级、记下的错误日志）每个测试重来；不往外面带进来的 HIRO_OUTCOME
+    （在任务进程里跑 pytest 时）写东西。要结果文件的测试自己 setenv（审查 #10）。"""
+    from hiro import outcome
+
+    monkeypatch.delenv(outcome.ENV, raising=False)
+    outcome._reset_for_tests()
+    yield
+    outcome._reset_for_tests()

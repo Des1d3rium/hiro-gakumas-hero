@@ -59,6 +59,14 @@ _PHRASES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             "游戏画面一直截不到（多为横屏 LIVE 未刷新）：点击游戏画面或重开游戏后点「开始培育」→「接着游戏里正在进行的培育」",
         ),
         (
+            # N297（12-09 MuMu 里开飞行模式）：adb 命令超时（hiro.devices.adb.AdbTimeout；截图等只读命令会先重连重试一次）
+            r"^AdbTimeout: .*",
+            "和设备的 adb 连接断了（截图 / 操作一直超时）：模拟器或手机可能卡住、断网或开了飞行模式。"
+            "确认模拟器 / 手机和游戏还开着、能正常操作后点「重试」",
+        ),
+        # 其它以 Timeout 结尾的异常（TaskTimeout 等，N297 起尾行也认 Timeout 后缀）：保持原来「程序出错停下了」的说法（#522 review）
+        (r"^([A-Za-z]\w*Timeout): (.*)", r"程序出错停下了（\1）：\2"),
+        (
             r"^Device(?:Unavailable|Gone): .*",
             "和游戏设备的连接出了问题，任务已停止：请检查游戏或模拟器状态后重试",
         ),

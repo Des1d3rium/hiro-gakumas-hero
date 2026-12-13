@@ -357,5 +357,16 @@ def classify(img) -> PageHit:
     from hiro.vision.quick import quick_page
 
     if img is not None and img.shape[0] > img.shape[1] and (q := quick_page(img)) is not None:
-        return PageHit(q["page"], "quick", fields={**q.get("fields", {}), "_quick": q})
-    return classify_scene(img)
+        return _not_card_move(PageHit(q["page"], "quick", fields={**q.get("fields", {}), "_quick": q}), img)
+    return _not_card_move(classify_scene(img), img)
+
+
+def _not_card_move(hit: PageHit, img) -> PageHit:
+    """考试里的技能卡移动页（标题 / 按钮「移動」）和删卡页同一个布局，签名判页会判成 SKILL_CARD_REMOVAL（N280：
+    12-07 初星黒酢，交回主循环后按删卡规则选了「勢い任せ」）；刚弹出的那几帧签名还没对上时判 unknown。
+    判成删卡页 / 认不出时再看标题（像素预检过了才 OCR），读到「移動」改判 EXAM_CARD_MOVE（交考试处理）。"""
+    if hit.name not in ("SKILL_CARD_REMOVAL", UNKNOWN.name):
+        return hit
+    from hiro.vision.card_move import is_card_move
+
+    return PageHit("EXAM_CARD_MOVE", "page_ocr") if is_card_move(img) else hit

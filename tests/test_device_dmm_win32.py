@@ -1,6 +1,7 @@
 """DMM 版（Windows）设备：自己调 Win32（不依赖 MaaFramework / KAA）。截图 PrintWindow（缺省，同 KAA）或 GDI，
 点击 / 滑动用「挪窗口让目标点落在光标下 + PostMessage」（同 KAA 的 SendMessageImpl）。系统调用由假的 Win32 接口代替。"""
 
+import itertools
 import time
 
 from hiro.devices.base import DeviceGone, DeviceUnavailable
@@ -101,6 +102,62 @@ def test_swipe_holds_at_the_end_then_releases():
     # 终点也对齐在光标下
     ox, oy = api.client_origin(42)
     assert (ox + 75, oy + 225) == api.cursor
+
+
+class SlowMoveWin32(FakeWin32):
+    """每步多耗 move_s 秒的游戏窗口（N300：Windows 上 time.sleep 按 15.6 ms 取整、挪窗口也要时间）；时钟由假 sleep 和挪窗口推进。"""
+
+    def __init__(self, move_s):
+        super().__init__()
+        self.now = 100.0
+        self.move_s = move_s
+
+    def move_window(self, hwnd, x, y, w, h):
+        super().move_window(hwnd, x, y, w, h)
+        self.now += self.move_s
+
+    def sleep(self, s):
+        assert s >= 0
+        self.now += s
+
+    def post(self, hwnd, msg, wparam, lparam):
+        super().post(hwnd, msg, wparam, lparam)
+        if msg == WM_LBUTTONDOWN:
+            self.down_at = self.now
+        elif msg == WM_LBUTTONUP:
+            self.up_at = self.now
+
+
+def _timed_swipe(move_s, duration, hold):
+    api = SlowMoveWin32(move_s)
+    dev = DmmWin32Device(api=api, sleep=api.sleep, clock=lambda: api.now)
+    dev.connect()
+    api.posted.clear()
+    dev.swipe(360, 1000, 360, 725, duration=duration, hold=hold)
+    took = api.up_at - api.down_at  # 按下到松开（按下前等光标停稳、对齐窗口不算）
+    moves = [lp for m, _, lp in api.posted if m == WM_MOUSEMOVE]
+    return api, took, moves
+
+
+@pytest.mark.parametrize(("duration", "hold"), [(1.0, 0.4), (0.3, 0.3)])
+def test_swipe_takes_about_its_nominal_time_when_moving_the_window_is_slow(duration, hold):
+    """N300（12-09 Windows 第 62 张）：原来按步数每步睡 1/60 s，每步实际多耗几十 ms，名义 1.0 s + 0.4 s 的滑动实际 4.3 s、被当成长按。
+    现在按真实时间推进：总时长贴近名义 duration + hold，终点照样停住再松手。"""
+    api, took, moves = _timed_swipe(0.04, duration, hold)
+    assert took == pytest.approx(duration + hold, abs=2 * 0.04 + 0.01)  # 滑动段、停留段末尾各可能多挪一次窗口
+    assert moves[-1] == lparam(270, 544)  # 终点（原生像素）
+    msgs = [m for m, _, _ in api.posted]
+    assert msgs[1] == WM_LBUTTONDOWN and msgs[-1] == WM_LBUTTONUP
+    # 起点之后第一下就已经离开起点（不在原地等）；移动轨迹单调往上，不回头
+    ys = [lp >> 16 for lp in moves]
+    assert ys[0] < 750 and all(b <= a for a, b in itertools.pairwise(ys))
+
+
+def test_swipe_keeps_60fps_steps_when_moving_the_window_is_fast():
+    """挪窗口很快时和原来一样：一步 1/60 s，名义 0.3 s 走满 18 步，再停 hold。"""
+    _, took, moves = _timed_swipe(0.0, 0.3, 0.1)
+    assert took == pytest.approx(0.4, abs=0.001)
+    assert len(moves) == 18 + 6
 
 
 def test_capture_method_from_env(monkeypatch):

@@ -26,6 +26,8 @@ type Message struct {
 	At    int64         `json:"at"`
 	// Tools 是这一轮 agent 调过的工具（「info_idols · 找到 1 张」），新版才有。
 	Tools []string `json:"tools,omitempty"`
+	// Pending 是「正在分析…」这类占位：只在界面上显示，不进模型历史、不存盘，结果回来时被换掉。
+	Pending bool `json:"-"`
 }
 
 // Thread 是一个对话。
@@ -71,6 +73,9 @@ func loadThreads(store ThreadStore) []*Thread {
 			}
 			for _, card := range m.Cards {
 				delete(card, "sending") // 「再试一次」发起中只在这次运行里有效：程序关了回调不会再来，留着按钮会一直灰（#110 review）
+				if askWaiting(card) {
+					card["status"] = "cancelled" // 上次运行留下的支援卡升级问卡：重发参数可能已经过时，不再让点（N278 review #3）
+				}
 			}
 			msgs = append(msgs, m)
 		}

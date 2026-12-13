@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 
+from hiro import outcome
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
 
@@ -38,6 +39,10 @@ END_MARKERS = ("メモリーにするフォト", "選抜試験突破者")
 # 点过 SKIP 这么久之内不再点；点之前对新截的帧再核一次底栏还在
 COMMU_RETAP_S = 2.0
 QUICK_WAIT_TAP_POS = {"day_countdown": "safe"}  # 倒计时下面就是选行动页，(12,12) 会点进左上框：改点安全空白
+# 刚看到「選抜試験Nまで N日」倒计时的这几秒，认不出的画面不连点 (12,12)：倒计时后游戏自己切到选行动页，
+# 淡入时 HUD 还没出来、认不出，连点会落进刚出现的左上「選抜試験Nまで」框打开日程表（11-11 dmm2、12-02 千奈 H.I.F 都是这样停机）。
+# 12-02 实拍：最后一帧倒计时到右上 HUD 出现约 5–7 秒
+COUNTDOWN_QUIET_S = 10.0
 
 
 def _produce_finished(frame) -> bool:
@@ -77,7 +82,7 @@ def _result_bubble(rt, frame) -> bool:
 
 
 def advance(rt, frame, hit) -> bool:
-    """没有处理器的页面：先认非弹窗场景，再按旧主循环的规则安全连点。返回是否点了。"""
+    """没有处理器的页面：先认非弹窗场景，再按旧主循环的规则安全连点。返回这一拍是否处理了（点了，或日初倒计时后的静默期在等）。"""
     if hit.name == "unknown" and _produce_finished(frame):
         from hiro.runtime import finish
 
@@ -97,7 +102,9 @@ def advance(rt, frame, hit) -> bool:
         return False  # 横屏演出中：不点
     if hit.name in ADVANCE_PAGES and scenes.tap_next(rt, frame):
         return True
-    if hit.name == "unknown" and scenes.next_goal_talk(rt, frame):
+    if hit.name in ("unknown", "commu") and scenes.next_goal_talk(rt, frame):
+        # N230（12-06 Mac 账号 3 手毬 初 PRO）：台词框样式像剧情，KAA 模板判成 commu（不是 unknown），原来不走这里；
+        # 提示条「スキルカードを選択して強化」的「選択」「強化」又挡住连点 → 180 s 停机
         return True
     if hit.name == "unknown" and _result_bubble(rt, frame):
         return True
@@ -113,6 +120,8 @@ def advance(rt, frame, hit) -> bool:
         return True
     if hit.name not in ADVANCE_PAGES:
         return False
+    if _after_countdown(rt, frame):
+        return True  # 算「在等」：不累计空闲，LLM 兜底不会在淡入时被叫起来点空白
     n = adv.burst([t.text for t in frame.texts], shoot=lambda: rt.screen.shot().img, click=rt.device.tap, sleep=rt.sleep,
                   in_live=lambda img: img is not None and img.shape[1] > img.shape[0], header=dialog_header)  # fmt: skip
     return n > 0
@@ -160,10 +169,23 @@ def _commu_tap_ok(rt) -> bool:
     return True
 
 
+def _after_countdown(rt, frame) -> bool:
+    """刚看到日初倒计时（COUNTDOWN_QUIET_S 内）：认不出的画面先不连点，等选行动页自己出来（这段算在等、不算没操作）。"""
+    at, t = getattr(rt, "_countdown_at", None), getattr(frame, "t", None)
+    if at is None or t is None or not 0 <= t - at < COUNTDOWN_QUIET_S:
+        return False
+    if getattr(rt, "_countdown_quiet_logged", None) != at:
+        rt._countdown_quiet_logged = at
+        logger.info("刚过日初倒计时 %.1f 秒：认不出的画面先不连点（左上框会打开日程表），等选行动页", t - at)
+    return True
+
+
 def _quick_tap(rt, q: dict, now: float) -> bool:
     """快速判页带 tap 的页直接点；不带 tap 的页同一种等太久点兜底位置。返回是否点了。"""
     from hiro.vision.quick import SAFE_BLANK_TAP
 
+    if (q.get("fields") or {}).get("kind") == "day_countdown":
+        rt._countdown_at = now
     if q.get("tap") is not None:
         rt._quick_wait = None
         skip = q["page"] == "commu" and not (q.get("fields") or {}).get(
@@ -309,14 +331,16 @@ def run(args, session) -> int:
     from hiro.runtime import finish, opening
 
     formation_env.apply_formation_plan(args.idol)
-    if args.command == "new" and (formation_env.SUPPORT_SET is None or formation_env.MEMORY_SET is None):
-        logger.error("new 开局要编成号：设 HIRO_SUPPORT_SET / HIRO_MEMORY_SET，或先生成开局编成方案")
+    # 本战不走编成步骤（opening.prepare 本战分支只核对选拔回忆），不要编成号：原来一律要，只开本战又没方案时一启动就退出码 2，
+    # 界面上看是「点了开始没反应 / 要填编成号」（群友 12-03 群反馈）
+    needs_sets = args.command == "new" and getattr(args, "mode", "qualify") != "main"
+    if needs_sets and (formation_env.SUPPORT_SET is None or formation_env.MEMORY_SET is None):
+        outcome.stop("new 开局要编成号：设 HIRO_SUPPORT_SET / HIRO_MEMORY_SET，或先生成开局编成方案", kind="usage")
         return 2
     device = open_device()
     device.connect()
     if (err := fit_dmm_window(device, session)) is not None:
-        logger.error("%s", err)
-        print(err)
+        outcome.stop(err)
         device.close()
         return 3
     _core, rt = build(args, session, device)
@@ -332,7 +356,8 @@ def run(args, session) -> int:
                         finish.finish_produce_end(rt, go_home=True)
                     opening.new_produce(rt, args.mode, idol=args.idol, support_set=formation_env.SUPPORT_SET, memory_set=formation_env.MEMORY_SET,
                                         plan=formation_env.ACTIVE_PLAN, rental_attr=args.main_attr, main_attr=args.main_attr,
-                                        expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()))  # fmt: skip
+                                        expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()),
+                                        **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
                     started = True
                 elif attempt or args.command == "resume":
                     finish.resume_produce(rt)
@@ -344,14 +369,8 @@ def run(args, session) -> int:
                 logger.warning("日切换（第 %d 次，%s）：回首页后%s", attempt + 1, "已开局" if started else "还没开局",
                                "续跑" if started else "重新开局")  # fmt: skip
                 recover_date_change(rt, session)
-    except ResumeBlocked as e:
-        logger.error("%s", e)
-        print(str(e))
-        return 3
-    except DeviceError as e:  # 设备没了 / 连续空帧（hiro.devices）：停机交给人，不带着 traceback 整个崩掉
-        logger.error("设备出错，停机：%s: %s", type(e).__name__, e)
-        print(f"设备出错，停机：{e}")
-        return 3
+    except (ResumeBlocked, DeviceError) as e:  # 设备没了 / 连续空帧也停机交给人，不带着 traceback 整个崩掉
+        return outcome.stop_for(e)
     finally:
         active.use(None)
         device.close()

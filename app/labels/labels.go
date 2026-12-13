@@ -10,6 +10,7 @@ import (
 
 var states = map[string]string{
 	"running":  "运行中",
+	"pausing":  "等待暂停",
 	"paused":   "已暂停",
 	"takeover": "接管中",
 	"stopping": "停止中",
@@ -76,7 +77,9 @@ var pages = map[string]string{
 	"STAR_GAIN":             "获得星",
 	"MENU":                  "菜单",
 	"TRANSITION":            "切换中",
+	"LOADING":               "加载中",
 	"GIFT":                  "礼物",
+	"ALLOWANCE":             "活动支给",
 	"commu":                 "剧情",
 	"unknown":               "未知页面",
 	"TOWER_LAYERS":          "偶像之路 · 选层",
@@ -183,6 +186,14 @@ func pick(m map[string]string, k, empty string) string {
 // Page 是页面名（trace 的场景名）的中文；没收录的原样返回，空的是「—」。
 func Page(p string) string { return pick(pages, p, "—") }
 
+// ProgressPage 只返回可显示的页面名；不明确时让进度文案说明正在做什么。
+func ProgressPage(p string) string {
+	if p == "unknown" {
+		return ""
+	}
+	return pages[p]
+}
+
 // Action 是动作名的中文。
 func Action(a string) string { return pick(actions, a, "") }
 
@@ -281,6 +292,8 @@ var tools = map[string]string{
 	"catalog_search": "搜索资料库", "catalog_get": "查询资料库", "catalog_supports": "查询支援卡资料", "catalog_sync": "同步资料库",
 	"plan_formation": "生成编成方案", "plan_show": "查看编成方案", "plan_slots": "查看我的编成", "plan_set_slots": "修改方案编成号", "storage_usage": "查看存储空间", "write_formation": "准备写入编成", "scan_formations": "准备读取编成位",
 	"run_start": "发起任务", "run_status": "查询任务状态", "run_events": "读取对局步骤", "doctor": "检测运行环境", "tools": "查询可用工具",
+	// 设计 2026-12-04「查询工具」
+	"job_list": "查询最近任务", "job_show": "查看任务详情", "job_frame": "查看任务画面", "job_advise": "查询修复建议", "job_fixes": "查看常见失败表", "report_bundle": "整理错误信息", "settings_show": "查看设置", "skill_list": "查询排查指引", "skill_read": "阅读排查指引",
 	// G1 第 3 轮（N32）：对话里露出了「choose_idol 等你选」。注册表里给 agent 的工具都要在这里有说法（tests/test_tool_labels.py 查）
 	"choose_idol": "选择偶像卡", "cancel": "取消待确认任务", "pending_list": "查询待确认任务", "plugins_list": "查询已装插件", "data_status": "查询游戏数据版本", "data_check": "检查游戏数据更新",
 	"schedule_show": "查看日程模板", "schedule_check": "检查日程模板", "schedule_init": "新建日程模板",

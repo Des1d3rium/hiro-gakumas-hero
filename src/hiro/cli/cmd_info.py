@@ -55,6 +55,10 @@ def normalize_idols(inv: dict) -> list[dict]:
         from hiro.produce.idol_scan import attach_ids
 
         inv = attach_ids({**inv, "idols": [dict(c) for c in inv["idols"]]})
+    else:  # 都对上了也按编号去重一次：N254 修之前的扫描结果里同一张卡可能有两条
+        from hiro.produce.idol_scan import dedupe_ids
+
+        inv = {**inv, "idols": dedupe_ids(list(inv.get("idols") or []))}
     out = []
     for c in inv.get("idols") or []:
         title, chara = c.get("title") or "", c.get("character") or ""
@@ -65,7 +69,7 @@ def normalize_idols(inv: dict) -> list[dict]:
 
 def normalize_formations(inv: dict) -> list[dict]:
     """编成位现状（hiro.produce.formation_survey）→ 每个编成号一行（模式写在每行里，换模式读会覆盖整份）。"""
-    return [{"mode": inv.get("mode"), "kind": r.get("kind"), "set": r.get("set"), "filled": r.get("filled"), "cards": r.get("cards")}
+    return [{"mode": r.get("mode") or inv.get("mode"), "kind": r.get("kind"), "set": r.get("set"), "filled": r.get("filled"), "cards": r.get("cards")}
             for r in inv.get("sets") or []]  # fmt: skip
 
 
@@ -149,17 +153,34 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
     if kind == "memories" and "slices" in inv:  # 按片扫的回忆（设计 5.1）：每片存进片表，不动整表快照
         st, read, added = open_store(), 0, 0
         for sl in [x for x in inv["slices"] if not x.get("rejected")]:  # 流派核对没过的片不入库（终审 C2）
+            if done := sl.get("stored"):  # 扫描进程边扫边写过了（memory_scan.slice_hooks）：不再写一遍，数照扫描时的报
+                read, added = read + int(done.get("read") or 0), added + int(done.get("added") or 0)
+                continue
             # 增量补扫一路读到列表底（没因为「连续已知」停下）= 整片都读了，算全读（第一次扫的片资料库是空的，就是这样）
             mode = "full" if sl["mode"] == "full" or (sl["complete"] and not sl.get("stopped")) else sl["mode"]
             r = st.save_slice(sl["key"], sl["entries"], mode=mode, complete=sl["complete"],
                               context=inv.get("context"), scanned_at=inv.get("scanned_at"))  # fmt: skip
             read, added = read + r["read"], added + r["added"]
+        from hiro.state import unlocks as u
+
+        arch, cov = st.unlocks(), st.slice_coverage()
+        for x in inv.get("skipped") or []:
+            # 入库前复查（#371 CodeRabbit）：档案里这个模式现在还锁着才写；已经有条目的片不拿空片覆盖
+            if u.state_of(arch, f"modes.{x['key'].rpartition(':')[2]}") != u.LOCKED or (cov.get(x["key"]) or {}).get(
+                "count"
+            ):
+                continue
+            # 模式没解锁的片（低等级账号设计 5.1）：这个模式还玩不了，不会有它的回忆，记成全读、0 份，
+            # 覆盖率、出方案、开局补扫才不会一直当它「没扫过」（终审 Important 2）
+            ctx = {**(inv.get("context") or {}), "locked_skip": True}  # 模式解锁时据此清掉（#371 CodeRabbit）
+            st.save_slice(x["key"], [], mode="full", complete=True, context=ctx, scanned_at=inv.get("scanned_at"))
         return {
             "kind": kind,
             "slices": sum(not x.get("rejected") for x in inv["slices"]),
             "count": read,
             "added": added,
             "pending": inv.get("pending") or [],
+            "skipped": [x["key"] for x in inv.get("skipped") or []],  # 模式没解锁、没扫的片（低等级账号设计 5.1）
         }
     st = open_store()
     if kind == "idols":
@@ -181,6 +202,10 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
         if st.switch_account(pid):
             logger.info("信息库切到账号 %s（%s）", pid, inv.get("name") or "?")
         out["account"] = pid
+    if (
+        kind == "account" and inv.get("unlocks") and "account" in out
+    ):  # 没认出账号（没切）就不写，免得记到别的号  # 开放档案（低等级账号设计 4.1）：切到这个账号之后再写，记在它名下
+        st.save_unlocks(inv["unlocks"])
     sid = st.save_snapshot(kind, rows, source=source, scanned_at=scanned_at, complete=complete, raw=inv)
     return {"kind": kind, "snapshot": sid, "count": len(rows), **out}
 
@@ -308,14 +333,21 @@ def _affection(a: dict) -> dict:
     return _listing("affection")
 
 
-@command("info formations", Risk.READ, "编成位现状（最近一次读的那个模式）：每个编成号几格有东西、是哪些卡；0 是空的。")
+@command(
+    "info formations",
+    Risk.READ,
+    "编成位现状（最近一次读的结果；读了几个模式时每行带 mode）：每个编成号几格有东西、是哪些卡；0 是空的。",
+)
 def _formations(a: dict) -> dict:
     out = _listing("formations")
     # 空位直接算好给出来：11-25 助手里的模型自己从 40 行里数，把回忆的空位说成 7–14（实际 7–18，支援卡是 11–18）
+    # 一次读了几个模式（N246：读编成位缺省读所有已开放模式）：键带上模式（hajime.support），各模式的空位不混在一起
+    multi = len({r.get("mode") for r in out["items"]}) > 1
     empty: dict[str, list[int]] = {}
     for r in out["items"]:
         if r.get("filled") == 0 and r.get("kind") and r.get("set") is not None:
-            empty.setdefault(r["kind"], []).append(r["set"])
+            key = f"{r.get('mode')}.{r['kind']}" if multi else r["kind"]
+            empty.setdefault(key, []).append(r["set"])
     out = {**out, "empty": {k: {"sets": sorted(v), "text": _ranges(sorted(v))} for k, v in empty.items()}}
     return out
 

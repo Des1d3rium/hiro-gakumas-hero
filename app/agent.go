@@ -3,18 +3,25 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	agentdocs "github.com/matto49/hiro-gakumas-hero/app/agent"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/shell"
 	"github.com/matto49/hiro-gakumas-hero/app/usagelog"
 )
 
@@ -64,6 +71,11 @@ type Reply struct {
 // MaxSteps 是一轮里最多调几次模型（防止模型来回调工具停不下来）。
 const MaxSteps = 8
 
+// MaxToolCalls 是一轮里最多调几次工具（设计 2026-12-04：出错自动分析不能空转）；到了上限不再给工具，让模型按已查到的回答。
+const MaxToolCalls = 12
+
+const toolCapMsg = `{"error":"本轮工具调用已达上限，不再执行；请根据已经查到的信息回答玩家，说清楚查到了哪一步"}`
+
 // maxToolResult 是交回模型的工具结果最多多少字节（资料库、回忆列表可能很长）。
 const maxToolResult = 12000
 
@@ -100,6 +112,11 @@ const SystemPrompt = `你是「初星助手」，《学园偶像大师》（学�
    - 玩家在对话里亲口点了号（「回忆 13 号可以覆盖」「支援卡用 18 号覆盖」）：再调 run_start（同 kind、同 --idol），
      加 --overwrite，写成 memory=13 / support=18（两样都有就 support=18,memory=13），不要再加 --support-set / --memory-set、也不用加 --prepare。
      确认卡上会写明要覆盖哪一号，玩家点确认才写。
+   - support_upgrade_ask（「发现了更好的支援卡，是否将支援卡升级？」）：方案里有支援卡还没升到能升到的等级，升不升级由玩家决定。
+     绝不替玩家选，也不要自己加 --support-upgrade：告诉玩家界面上有一张卡（列着要升级的卡和大约要多少 Pt），请他在卡上点「升级」或「不升级」，然后停下等。
+     只有玩家在对话里明说「升级」或「不升级」时，才再调 run_start（同样的参数），加 --support-upgrade yes（升级）或 --support-upgrade no（不升级，按现在的等级重排方案）。
+     这一问缺省开着（设置 HIRO_SUPPORT_UPGRADE_ASK=0 才不问）。error.data 里 upgrade_supported 是 false 时，这台设备还不能自动升级：
+     卡上「升级」点不了，把 upgrade_reason 那句告诉玩家（到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」），不要加 --support-upgrade yes。
    - plan_no_set：方案出好了，但不知道写进第几号编成位。问玩家用第几号（支援卡编成、回忆编成各一个），再用 plan_formation 带 --mode、--support-set、--memory-set 重出。
    - no_plan：没有支援卡 / 回忆库存，出不了方案。告诉玩家先扫描（scan-supports、scan-memories）。
    不要自己挑编成号去覆盖玩家的编成，也不要改别的偶像、别的模式的方案。
@@ -123,7 +140,11 @@ type Agent struct {
 	Extra string
 	// OnTool 在每次调完工具时调用：工具名和一句结果（「3 条」「等你确认」「出错：…」）。
 	OnTool func(name, summary string)
-	last   *Result // 最近一次工具调用的完整结果（toolSummary 用，交给模型的可能被截断）
+	// Home 是 HIRO_HOME：记「哪些模型不收图」（agent/no-image-models.json）；空时只在这一轮里记。
+	Home string
+	// ImagesOff：不把 job_frame 的画面作为图片发给模型（设置「出错分析附截图」关了时，设计 2026-12-04）。
+	ImagesOff bool
+	last      *Result // 最近一次工具调用的完整结果（toolSummary 用，交给模型的可能被截断）
 }
 
 // ---------------------------------------------------------------------------- 工具描述
@@ -233,6 +254,20 @@ type chatMessage struct {
 	Content    string     `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Images 是附在这条消息上的图片（data URL）；有图时 content 按 OpenAI 多模态格式写成数组（设计 2026-12-04「看截图」）。
+	Images []string `json:"-"`
+}
+
+func (m chatMessage) MarshalJSON() ([]byte, error) {
+	type plain chatMessage
+	if len(m.Images) == 0 {
+		return json.Marshal(plain(m))
+	}
+	parts := []map[string]any{{"type": "text", "text": m.Content}}
+	for _, u := range m.Images {
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": u}})
+	}
+	return json.Marshal(map[string]any{"role": m.Role, "content": parts})
 }
 
 type toolCall struct {
@@ -265,7 +300,7 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			byName[t.ToolName] = t
 		}
 	}
-	sys := SystemPrompt
+	sys := SystemPrompt + "\n\n" + agentdocs.Prompt() // 设计 2026-12-04：AGENTS.md + skill 目录
 	if strings.TrimSpace(a.Extra) != "" {
 		sys += "\n\n" + a.Extra
 	}
@@ -278,8 +313,19 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	msgs = append(msgs, chatMessage{Role: "user", Content: text})
 	var cards []map[string]any
 	nudged := false
+	used := 0 // 这一轮已经调过几次工具
 	for step := 0; step < MaxSteps; step++ {
-		m, err := a.Provider.Chat(ctx, msgs, defs)
+		stepDefs := defs
+		if used >= MaxToolCalls {
+			stepDefs = nil
+		}
+		m, err := a.Provider.Chat(ctx, msgs, stepDefs)
+		if err != nil && hasImages(msgs) && rejectsImages(err) {
+			// 模型不收图：记住它，去掉图重试这一步（设计 2026-12-04「看截图」）
+			a.markNoImage()
+			msgs = withoutImages(msgs)
+			m, err = a.Provider.Chat(ctx, msgs, stepDefs)
+		}
 		if err != nil {
 			return Reply{}, err
 		}
@@ -298,9 +344,16 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 		}
 		msgs = append(msgs, chatMessage{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
 		var pendings []*Pending
+		var frames []string
 		chose := false
+		asked := false // 出了支援卡升级问卡（N278）
 		for _, c := range m.ToolCalls {
 			a.last = nil
+			if used >= MaxToolCalls {
+				msgs = append(msgs, chatMessage{Role: "tool", ToolCallID: c.ID, Content: toolCapMsg})
+				continue
+			}
+			used++
 			if c.Function.Name == chooseIdolTool {
 				card, content := chooseIdolCard(c.Function.Arguments, cards)
 				msgs = append(msgs, chatMessage{Role: "tool", ToolCallID: c.ID, Content: content})
@@ -327,15 +380,33 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 			if a.OnTool != nil {
 				a.OnTool(c.Function.Name, toolSummary(a.last, content, pending))
 			}
+			if c.Function.Name == "job_frame" {
+				frames = append(frames, framePath(a.last))
+			}
 			if card != nil {
 				cards = append(cards, card)
+				if card["type"] == "support_upgrade" {
+					asked = true
+				}
 			}
 			if pending != nil {
 				pendings = append(pendings, pending)
 			}
 		}
+		if img := a.frameMessage(frames); img != nil {
+			msgs = append(msgs, *img)
+		}
 		if chose && len(pendings) == 0 {
 			return Reply{Text: strings.TrimSpace(m.Content), Cards: withoutInfo(cards, text)}, nil
+		}
+		if asked && len(pendings) == 0 {
+			// N278：升不升级支援卡由玩家在问卡上点，这一轮就此结束：不让模型在同一轮里自己带 --support-upgrade 重发
+			// （重发出的确认卡在「全自动」下会被直接开始，等于替玩家选了）。模型没说话时补一句，下一轮的对话历史里才知道问过
+			msg := strings.TrimSpace(m.Content)
+			if msg == "" {
+				msg = askUpgradeSay
+			}
+			return Reply{Text: msg, Cards: withoutInfo(cards, text)}, nil
 		}
 		if len(pendings) > 0 {
 			cards = withoutInfo(cards, text)
@@ -348,6 +419,9 @@ func (a *Agent) Ask(ctx context.Context, history []Turn, text string) (Reply, er
 	}
 	return Reply{Text: "调用步数已达上限，未完成该请求。请简化指令后重试。", Cards: cards}, nil
 }
+
+// askUpgradeSay 是出了支援卡升级问卡、模型又没说话时这一轮的那句话。
+const askUpgradeSay = "编成方案里有支援卡还没升满：升不升级请在下面的卡上选。"
 
 // confirmNudge：模型没调工具却说「请确认以下操作」时补的一句（N152）。
 const confirmNudge = "（系统提示：你上一条回复没有调用工具，所以不会出现确认卡。要开局 / 发起任务，请调用 run_start 等工具；不需要确认就直接回答。）"
@@ -439,6 +513,9 @@ type ExtTool struct {
 	Run  func(ctx context.Context, args map[string]any) Result
 }
 
+// upgradeAskSummary 是开局检查问「要不要升级支援卡」（support_upgrade_ask）时的工具行：在等玩家在问卡上选，不算失败（N278 PR 6）。
+const upgradeAskSummary = "等你选是否升级支援卡"
+
 // toolSummary 把工具结果缩成一句给人看的话。
 func toolSummary(r *Result, content string, pending *Pending) string {
 	if pending != nil {
@@ -449,13 +526,13 @@ func toolSummary(r *Result, content string, pending *Pending) string {
 			Error *CliError `json:"error"`
 		}
 		if json.Unmarshal([]byte(content), &e) == nil && e.Error != nil {
-			return "失败：" + e.Error.Message
+			return errSummary(e.Error)
 		}
 		return ""
 	}
 	if !r.OK {
 		if r.Error != nil {
-			return "失败：" + r.Error.Message
+			return errSummary(r.Error)
 		}
 		return "失败"
 	}
@@ -466,6 +543,14 @@ func toolSummary(r *Result, content string, pending *Pending) string {
 		return fmt.Sprintf("%d 条", len(d.Items))
 	}
 	return "完成"
+}
+
+// errSummary 是出错结果的工具行：问要不要升级支援卡是在等玩家选、不是失败；别的写「失败：原话」。
+func errSummary(e *CliError) string {
+	if e.Code == shell.SupportUpgradeAsk {
+		return upgradeAskSummary
+	}
+	return "失败：" + e.Message
 }
 
 // runExt 跑外部插件的工具：参数原样交给插件，结果截断后交回模型。
@@ -508,11 +593,21 @@ func (a *Agent) runTool(ctx context.Context, byName map[string]ToolSpec, c toolC
 		return content, map[string]any{"type": "confirm", "pending": r.Pending, "status": "waiting"}, r.Pending
 	case !r.OK && r.Error != nil && (r.Error.Code == "hiro_missing" || r.Error.Code == "bad_output" || r.Error.Code == "service_down"):
 		return content, map[string]any{"type": "error", "error": r.Error}, nil
+	case !r.OK && r.Error != nil && r.Error.Code == shell.SupportUpgradeAsk:
+		// N278：开局要问升不升级支援卡：出问卡让玩家点（不替玩家选）；data 不全（旧 CLI）时只把结果交给模型
+		if card, ok := shell.AskCard(r.Error); ok {
+			return content, card, nil
+		}
 	case r.OK && (t.Name == "plan formation" || t.Name == "plan show"):
 		var plan map[string]any
 		if json.Unmarshal(r.Data, &plan) == nil {
 			delete(plan, "report") // 编成卡只要结构；全文在交给模型的结果里
 			return content, map[string]any{"type": "formation", "plan": plan}, nil
+		}
+	case r.OK && t.Name == "report bundle": // 设计 2026-12-04：错误信息整理好了，cockpit 插件画成卡（去 GitHub 提交 / 复制）
+		var data map[string]any
+		if json.Unmarshal(r.Data, &data) == nil {
+			return content, map[string]any{"type": "issue-report", "data": data}, nil
 		}
 	case r.OK && strings.HasPrefix(t.Name, "usage "):
 		var data map[string]any
@@ -684,4 +779,157 @@ func LoadTools(ctx context.Context, h *Hiro) ([]ToolSpec, error) {
 	}
 	sort.SliceStable(d.Tools, func(i, j int) bool { return d.Tools[i].Name < d.Tools[j].Name })
 	return d.Tools, nil
+}
+
+// ---------------------------------------------------------------------------- 图片（设计 2026-12-04「看截图」）
+
+// frameMaxBytes：job frame 已经把画面压到 ≤150 KB，这里再兜一道，太大的不发。
+const frameMaxBytes = 400_000
+
+// framePath 是 job_frame 结果里的图片路径；失败或没有时为空。
+func framePath(r *Result) string {
+	if r == nil || !r.OK {
+		return ""
+	}
+	var d struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(r.Data, &d)
+	return d.Path
+}
+
+// frameMessage 把这一步 job_frame 取到的画面做成一条带图的 user 消息；关了附图、模型不收图、读不到图时为 nil。
+func (a *Agent) frameMessage(paths []string) *chatMessage {
+	if a.ImagesOff || a.noImage() {
+		return nil
+	}
+	var urls []string
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) == 0 || len(b) > frameMaxBytes {
+			continue
+		}
+		urls = append(urls, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(b))
+	}
+	if len(urls) == 0 {
+		return nil
+	}
+	return &chatMessage{Role: "user", Content: "（上面 job_frame 取到的游戏画面）", Images: urls}
+}
+
+func hasImages(msgs []chatMessage) bool {
+	for _, m := range msgs {
+		if len(m.Images) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutImages(msgs []chatMessage) []chatMessage {
+	out := make([]chatMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if len(m.Images) > 0 {
+			m.Images = nil
+			m.Content += "（模型不支持看图，画面已省略：参考 job_show 里的事件和判页结果）"
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// rejectsImages：服务商因为消息里有图而拒绝（各家报错写法不同，按关键词认；只在请求真带了图时才用来判断）。
+func rejectsImages(err error) bool {
+	var ue *plugin.UserError
+	text := err.Error()
+	if errors.As(err, &ue) && ue.Err != nil {
+		text += " " + ue.Err.Error()
+	}
+	text = strings.ToLower(text)
+	if strings.Contains(text, "http 404") {
+		// OpenRouter 等不收图时可能回 404（终审 I3）；404 只认明确说图片输入的，模型名里的 vision 不算（CodeRabbit #373 第二轮）
+		for _, k := range []string{"image input", "support image", "image_url", "images are not supported"} {
+			if strings.Contains(text, k) {
+				return true
+			}
+		}
+		return false
+	}
+	if !strings.Contains(text, "http 400") && !strings.Contains(text, "http 422") && !strings.Contains(text, "http 415") {
+		return false
+	}
+	for _, k := range []string{"image", "vision", "multimodal", "multi-modal", "content type", "unknown variant"} {
+		if strings.Contains(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
+type modelKeyer interface{ modelKey() string }
+
+// modelKey：地址也算（自定义服务商换地址要重试，CodeRabbit #373），但去掉地址里的账号密码，记录文件里不留凭据。
+func (o OpenAICompat) modelKey() string {
+	return urlUserinfo.ReplaceAllString(o.BaseURL, "$1") + "|" + o.Provider + ":" + o.Model
+}
+
+var urlUserinfo = regexp.MustCompile(`(?i)^([a-z][a-z0-9+.-]*://)[^/?#\s]*@`)
+
+var noImageMem sync.Map // Home 为空时只在进程里记
+
+func (a *Agent) noImageKey() string {
+	if k, ok := a.Provider.(modelKeyer); ok {
+		return k.modelKey()
+	}
+	return ""
+}
+
+func (a *Agent) noImagePath() string {
+	if a.Home == "" {
+		return ""
+	}
+	return filepath.Join(a.Home, "agent", "no-image-models.json")
+}
+
+func (a *Agent) noImage() bool {
+	key := a.noImageKey()
+	if key == "" {
+		return false
+	}
+	if p := a.noImagePath(); p != "" {
+		var list []string
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &list) == nil {
+			for _, k := range list {
+				if k == key {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	_, ok := noImageMem.Load(key)
+	return ok
+}
+
+func (a *Agent) markNoImage() {
+	key := a.noImageKey()
+	if key == "" || a.noImage() {
+		return
+	}
+	p := a.noImagePath()
+	if p == "" {
+		noImageMem.Store(key, true)
+		return
+	}
+	var list []string
+	if b, err := os.ReadFile(p); err == nil {
+		_ = json.Unmarshal(b, &list)
+	}
+	list = append(list, key)
+	b, _ := json.MarshalIndent(list, "", "  ")
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, b, 0o600) // 和 settings.json 一样只给本人读
 }

@@ -619,3 +619,16 @@ func TestOverviewEmptyNoCollectWhileBusy(t *testing.T) {
 		t.Errorf("在等确认时扫描点不动、写清楚先处理确认：%q", tt.Texts())
 	}
 }
+
+// 终审（低等级账号 PR ①）：一键全收集读了所有已开放的模式，编成位每行要写是哪个模式，不然三份「支援卡 3 号」分不清
+func TestFormationRowShowsMode(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		formationRow(c, map[string]any{"mode": "nia", "kind": "memory", "set": 2.0, "filled": 0.0})
+		formationRow(c, map[string]any{"mode": "hif", "kind": "support", "set": 3.0, "filled": 5.0})
+	}, 400, 200)
+	for _, s := range []string{"N.I.A 回忆 2 号", "H.I.F 支援卡 3 号"} {
+		if !tt.HasText(s) {
+			t.Errorf("没有 %q：%q", s, tt.Texts())
+		}
+	}
+}

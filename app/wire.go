@@ -24,6 +24,8 @@ import (
 
 // appDeps 是搭原生界面要的东西；测试里换掉 Call / Run / Ready。
 type appDeps struct {
+	PreviewStart shell.StartPreviewer
+
 	Home      string
 	Call      hiroapi.Caller
 	Hiro      *Hiro
@@ -51,7 +53,6 @@ func buildApp(d appDeps) *shell.App {
 	var app *shell.App
 	sd := settingsDeps(d, cache)
 	station := setupStation(d, mgr, cache, &sd)
-	sd.PluginsPanel = mgr.Panel
 	sd.OnWizardDone = func() { // R11：第一次用，自己扫一遍从没扫过的库存
 		if app != nil {
 			app.FirstScan()
@@ -64,6 +65,7 @@ func buildApp(d appDeps) *shell.App {
 	reg.Add(library.New())
 	reg.Add(cockpit.New())
 	reg.Add(usage.New())
+	reg.Add(mgr.TabPlugin())
 	reg.Add(set.Plugin())
 	mgr.Load() // 同意过的外部插件排在内置插件后面
 	plugins = mgr
@@ -84,6 +86,8 @@ func buildApp(d appDeps) *shell.App {
 		return out
 	}
 	app = shell.New(shell.Deps{
+		PreviewStart: d.PreviewStart,
+
 		Call:    d.Call,
 		Threads: &Threads{Home: d.Home},
 		Run:     d.Run,
@@ -110,6 +114,12 @@ func buildApp(d appDeps) *shell.App {
 			return cache.Save(s, "")
 		},
 		AllowAllConfirmed: func() bool { return cache.Get().AllowAllConfirmed },
+		AssistantOn:       func() bool { return !cache.Get().AssistantOff }, // 设计 2026-12-04：缺省开
+		SetAssistant: func(on bool) error {
+			s := cache.Get()
+			s.AssistantOff = !on
+			return cache.Save(s, "")
+		},
 		AfterRun: func() string {
 			st := cache.Get()
 			game, self := st.CloseGameAfter && settings.CloseGameSupported, st.CloseSelfAfter && d.Quit != nil
@@ -212,7 +222,14 @@ func settingsDeps(d appDeps, cache *settingsCache) settings.Deps {
 		Save: func(s settings.Settings, key string) error {
 			var m Settings
 			convert(s, &m)
-			return cache.Save(m, key)
+			before := cache.Get().uinetResident()
+			if err := cache.Save(m, key); err != nil {
+				return err
+			}
+			if now := m.uinetResident(); d.Hiro != nil && now != before {
+				go d.Hiro.syncUINet(now)
+			}
+			return nil
 		},
 		Providers: func() []settings.Preset {
 			out := make([]settings.Preset, len(Presets))
@@ -265,5 +282,29 @@ func settingsDeps(d appDeps, cache *settingsCache) settings.Deps {
 		Runtime:            runtimeInfo(d.Home),
 		MarkRuntimeUpgrade: markRuntimeUpgrade(d.Home),
 		TakeRuntimeUpgrade: takeRuntimeUpgrade(d.Home),
+		PickFolder:         pickFolderFor(d),
+		SwitchHome:         switchHomeFor(d),
+	}
+}
+
+func (s Settings) uinetResident() bool {
+	return s.ExamUINetResident && !s.ExamUINetOff
+}
+
+// pickFolderFor / switchHomeFor：没有运行环境（测试里的 appDeps）时为 nil，存储空间页只写数据目录在哪。
+func pickFolderFor(d appDeps) func() (string, error) {
+	if d.Hiro == nil {
+		return nil
+	}
+	return pickFolder
+}
+
+func switchHomeFor(d appDeps) func(dest string) error {
+	if d.Hiro == nil {
+		return nil
+	}
+	return func(dest string) error {
+		_, err := newHomeSwitcher(d.Home, d.Hiro).Switch(dest)
+		return err
 	}
 }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 
+from hiro import outcome
 from hiro.daily import common
 from hiro.runtime import nav
 
@@ -173,11 +174,11 @@ def main(argv: list[str] | None = None) -> int:
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     a = result["next"]
     done = "、".join(str(c["number"]) for c in result["cleared"]) or "无"
-    print(
+    outcome.result(
         f"初星課題：这次完成 {done}；NEXT 第 {a['number']} 步：{a['text']}（进度 {a['progress']}，总 {a['done']}/{a['total']}）"
     )
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

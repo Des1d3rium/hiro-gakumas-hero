@@ -293,6 +293,17 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     if dialog is not None:
         if (t := tower_dialog(dialog, _texts(img))) is not None:
             return t  # 偶像之路：层详情「条件」/ 再挑戦确认（和 H.I.F 的再挑戦確認同标题，按正文分开）
+        if (
+            "審査基準" in (dialog.get("title") or "")
+            and (t := tower_page(img, _texts(img))) is not None
+            and t[0] == "TOWER_FORMATION"
+        ):
+            # N228（12-05 Mac）：偶像之路空编成页上的橙色「審査基準」条下面是白底，白字占比在门槛边上，
+            # 实机帧被当成弹窗标题条 → DIALOG，没有处理器、LLM 兜底说 stop，60 s 停机。只认空编成页（处理器只会停下说明、不点不写进度）；
+            # 别的偶像之路页（结果页 / 名次页会记成绩、写进度）照旧走弹窗，免得真弹窗盖在上面时先写了进度（CodeRabbit #399）。
+            # 12-08 Mac 66a1：编成已填好的出战编成页同样被当成弹窗（LLM 兜底判成「开始确认」stop，60 s 停机；早上 8fad 那次
+            # LLM 点了挑戦する、loadout 没读到）。也放过：标题就是「審査基準」橙条本身，真弹窗有自己的标题，不会走到这里
+            return t
         return "DIALOG", dialog
     boxes = _texts(img)
     texts = [t for t, _ in boxes]
@@ -375,6 +386,32 @@ EVENT_BUTTON_Y = (
 )  # 台词框下面按钮的位置：这里有字（淡入中的「受け取る」等）就不是单纯台词，不点（点台词框会落在弹窗的勾选框附近）
 
 
+CLOSE_GLYPHS = frozenset("×XxＸ✕✖✗")  # OCR 把覆盖层底部白色圆钮里的 ✕ 读成的字
+CLOSE_GLYPH_XY = (360, 1190)  # 覆盖层底部中间 ✕ 圆钮的中心（同 rescue.CLOSE_TAP 一带）
+CLOSE_GLYPH_TOL = 35  # 中心离 CLOSE_GLYPH_XY 这么近、框不超过 70 像素见方才算
+
+
+def close_glyph_box(boxes) -> bool:
+    """OCR 结果里有没有覆盖层底部中间 ✕ 圆钮读成的单字框（「×」「X」…，小框、中心在 CLOSE_GLYPH_XY 附近）。
+    12-08 Windows DMM 本战续跑 5b49：首页「思ひ出衣装」活动介绍横幅，✕ 被读成文字框「×」——LLM 兜底把它当文字按钮拦了 tap_close，
+    event_dialogue 又把横幅判成台词。boxes：[(text, box)] 或 [(text, conf, box)]。"""
+    x0, y0 = CLOSE_GLYPH_XY
+    for item in boxes:
+        t, b = item[0], item[-1]
+        t = str(t).replace(" ", "").replace("　", "")
+        if len(t) != 1 or t not in CLOSE_GLYPHS:
+            continue
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        if (
+            abs(cx - x0) <= CLOSE_GLYPH_TOL
+            and abs(cy - y0) <= CLOSE_GLYPH_TOL
+            and b[2] - b[0] <= 70
+            and b[3] - b[1] <= 70
+        ):
+            return True
+    return False
+
+
 def event_dialogue(boxes) -> dict | None:
     """事件台词（页头、体力 / P 点、底栏饮料都还在，台词框上方有名字条，没有 SKIP / 早送り 底栏）：协调 11-18，N.I.A 第二局选了相談后
     星南独白判 unknown，24 秒停。初 / N.I.A / H.I.F 通用：判成 commu，带快速判页格式的点击（点台词框），主循环的 advance 照点。
@@ -383,6 +420,8 @@ def event_dialogue(boxes) -> dict | None:
         return None
     if any(EVENT_BUTTON_Y[0] <= (b[1] + b[3]) // 2 <= EVENT_BUTTON_Y[1] for _, b in boxes):
         return None
+    if close_glyph_box(boxes):
+        return None  # 底部中间有 ✕ 圆钮：是覆盖层（首页公告 / 活动介绍横幅），不是台词（12-08 5b49）
     speaker = next(
         (
             t
@@ -489,15 +528,16 @@ def _brief_pct_merged(img: MatLike, row, cy: int) -> int | None:
     取「%」前面那串数字，在倍率列的固定位置用 ddddocr 再读；取 ddddocr 读数开头对得上的最长后缀（至少两位）。"""
     from hiro.vision.digits import read_dddd
 
-    runs = [mm.group(1) for t, b in row if b[0] < BRIEF_PCT_COL[1] and b[2] > BRIEF_PCT_COL[0]
+    runs = [(mm.group(1), b) for t, b in row if b[0] < BRIEF_PCT_COL[1] and b[2] > BRIEF_PCT_COL[0]
             and (mm := re.search(r"(\d{2,})%", t))]  # fmt: skip
-    if not runs:
-        return None
-    dddd = read_dddd(img, (BRIEF_PCT_COL[0], max(0, cy - 30), BRIEF_PCT_COL[1], cy + 30))
-    if dddd is None:
-        return None
-    reads = (str(dddd), str(dddd)[1:])
-    for digits in runs:
+    for digits, b in runs:
+        # 按这个框自己的纵向中心读，不用固定行位置：整页往下偏十几像素时（12-07 SIMD 初 ことね：Vo 框中心 944、BRIEF_ROWS 930）
+        # 固定窗口切掉半行，ddddocr 读成「2」
+        mid = (b[1] + b[3]) // 2 if b[3] > b[1] else cy
+        dddd = read_dddd(img, (BRIEF_PCT_COL[0], max(0, mid - 30), BRIEF_PCT_COL[1], mid + 30))
+        if dddd is None:
+            continue
+        reads = (str(dddd), str(dddd)[1:])
         for k in range(min(len(digits), 6), 1, -1):
             c = digits[-k:]
             if not c.startswith("0") and any(r.startswith(c) for r in reads):

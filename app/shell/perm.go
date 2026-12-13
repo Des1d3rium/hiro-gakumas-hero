@@ -77,6 +77,24 @@ func (a *App) permMenu(c *ui.Context) {
 	}
 }
 
+// assistantToggle：输入框左下角、档位旁边的「通用助手」快速开关（设计 2026-12-04，和设置 → AI 模型里的是同一项）。
+func (a *App) assistantToggle(c *ui.Context) {
+	if a.d.AssistantOn == nil || a.d.SetAssistant == nil {
+		return
+	}
+	on := a.d.AssistantOn()
+	label := "通用助手：开"
+	if !on {
+		label = "通用助手：关"
+	}
+	if ui.Button(c, label).Key("assistant-toggle").Tooltip("关掉后对话不调模型，任务出错也不自动分析；设置 → AI 模型里是同一个开关").
+		FontSize(kit.FNote).TextColor(kit.Ink2).Padding(kit.S1, kit.S3).Radius(kit.R8).Background(ui.Transparent).Clicked() {
+		if err := a.d.SetAssistant(!on); err != nil {
+			a.permErr = "通用助手开关保存失败：" + err.Error() + "，请重试"
+		}
+	}
+}
+
 func (a *App) choosePermission(level string) {
 	a.permErr = ""
 	if level == PermAll && (a.d.AllowAllConfirmed == nil || !a.d.AllowAllConfirmed()) {
@@ -129,6 +147,9 @@ func (a *App) autoStart(m *Message, card plugin.Card) {
 	if from, _ := card["from"].(string); from != "" {
 		return
 	}
+	if card["manual"] == true { // 出错自动分析给的修复卡、且出错的就是上一次自动开始的修复：等玩家点（防无人值守地循环修复）
+		return
+	}
 	items := batchOf(card)
 	if len(items) == 0 {
 		if pm := pendingMap(card["pending"]); pm != nil {
@@ -145,10 +166,11 @@ func (a *App) autoStart(m *Message, card plugin.Card) {
 			return
 		}
 	}
-	card["auto"] = level
-	// N6（11-26 G1）：回复里那句「要开始「…」吗？点下面的确认卡。」是按要确认写的；自动开始了就去掉，下面那行会写「已自动开始…不用确认」
-	m.Text = strings.TrimSpace(askConfirm.ReplaceAllString(m.Text, ""))
-	a.resolve(m, card, "confirm")
+	if a.resolve(m, card, "confirm") {
+		card["auto"] = level
+		// N6（11-26 G1）：回复里那句「要开始「…」吗？点下面的确认卡。」是按要确认写的；自动开始了就去掉，下面那行会写「已自动开始…不用确认」
+		m.Text = strings.TrimSpace(askConfirm.ReplaceAllString(m.Text, ""))
+	}
 }
 
 var askConfirm = regexp.MustCompile(`(?:要开始「[^」]*」吗？点下面的确认卡。|请确认以下操作：)`)

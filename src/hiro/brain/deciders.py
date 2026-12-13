@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import replace
 from functools import cache, lru_cache  # noqa: F401
 
+from hiro import outcome
 from hiro.brain.llm import LLMAdapter, load_prompt, prompt_version
 from hiro.brain.state import IdolProfile
 from hiro.contracts import Action, ActionKind, Candidate, Decision, GameState, llm_trace_from_call
@@ -649,9 +650,13 @@ class ProduceDeciders:
                 decider="audition_select",
             )
         votes = pf.get("votes") if pf.get("votes") is not None else (state.produce or {}).get("votes")
-        i, number, reason, _ = choose_audition(
-            self._hajime_nia_status(state), votes, tiers, failed=int(pf.get("failed") or 0)
-        )
+        st = self._hajime_nia_status(state)
+        avoid: set[int] = set()
+        from hiro.state import nia_tiers
+
+        if nia_tiers.enabled():
+            avoid = nia_tiers.failing(st.mode, pf.get("stage") or st.stage)
+        i, number, reason, _ = choose_audition(st, votes, tiers, failed=int(pf.get("failed") or 0), avoid=avoid)
         return Decision(
             Action(ActionKind.EVENT_SELECT, {"select": int(i), "audition_number": number}),
             reason,
@@ -1507,7 +1512,7 @@ class ProduceDeciders:
             opts,
             stage,
             capacity,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="SELECT_DRINK",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -1556,8 +1561,9 @@ class ProduceDeciders:
             return {}
         return {"buff": _signature_buff(ps.idol_card_id), "decide_ties": True}
 
-    def _drink_sim_context(self, ps, stage: str) -> dict | None:
-        """饮料比较的模拟上下文：牌组（状态机记账；没有时 resource 用参考牌组）、体力（下一场考试开考时：选拔开考自动回复，按满体力算）、倍率。"""
+    def _drink_sim_context(self, ps, stage: str, *, state: GameState | None = None) -> dict | None:
+        """饮料比较的模拟上下文：牌组（状态机记账；没有时 resource 用参考牌组）、体力（下一场考试开考时：选拔开考自动回复，按满体力算）、倍率。
+        倍率：本战用 R1 记下的；没有（选拔、R1 前）时按三维 + スター性推算下一场（_predict_next_permil），再没有 resource 用参考倍率。"""
         if ps is None or not _sim_ready():
             return None  # 开源版：模拟器主数据没构建时只按社区规则
         if _is_hajime_nia(ps.mode):
@@ -1569,11 +1575,40 @@ class ProduceDeciders:
 
             deck = deck or [tuple(x) for x in CONTEXT.get("deck") or []] or None
             permil = CONTEXT.get("permil")
+        if not permil:
+            permil = self._predict_next_permil(ps, stage, state)
         max_hp = ps.max_stamina
         if not max_hp:
             return None  # 最大体力没从画面读到：只按社区规则（不拿写死的数值去模拟）
         hp = max_hp if stage != "r2" else (ps.stamina or max_hp)
         return {"exam": stage, "deck": deck, "hp": hp, "max_hp": max_hp, "permil": permil}
+
+    def _predict_next_permil(self, ps, stage: str, state: GameState | None) -> dict | None:
+        """下一场 H.I.F 考试的三项倍率，按三维 + スター性推算（hiro.bench_bridge.hif_permil，同考试出招；rc.3：选拔时原来固定 None，
+        饮料模拟用写死的参考倍率）。下一场是选拔第几场：最近一次考前说明页的场次（exam_session.brief_exam_no，考完不清）+ 1，
+        一场都没考过是第 1 场。三维 / 偶像卡不全、查不到试镜行、只能估算（スター性没读到）时 None：交给 resource 用参考倍率、不跨档。"""
+        from hiro.bench_bridge import hif_permil as hp
+
+        if stage == "selection":
+            es = getattr(state, "exam_session", None) if state is not None else None
+            n = int(getattr(es, "brief_exam_no", None) or 0) + 1
+            if n > 3:
+                return None  # 三场选拔都考完了
+            label = f"qualify-{n}"
+        elif stage in ("r1", "r2"):
+            label = stage
+        else:
+            return None
+        base = hp.base_for(getattr(ps, "idol_card_id", None), label, getattr(ps, "params", None))
+        if base is None:
+            return None
+        prod = (getattr(state, "produce", None) or {}) if state is not None else {}
+        a = prod.get("audition_bonus_permil") if isinstance(prod, dict) else None
+        r = hp.resolve(base, {}, star=getattr(ps, "star", None), stage=label, a=int(a or hp.DEFAULT_A))
+        if r.permil is None or r.source.startswith("估算"):
+            return None
+        logger.info("饮料模拟：下一场 %s 的倍率按三维 + スター性推算 %s", label, r.permil)
+        return dict(r.permil)
 
     def _drink_resolve(self, res: dict, opts: list, stage: str, path: str, state: GameState | None) -> None:
         """drinks.choose 拿不准（res["unsure"]）且这条 LLM 路径开着时，让 LLM 在社区默认 + 其余不同的持有组合里选，改写 res["pick"]，
@@ -2150,6 +2185,9 @@ class ProduceDeciders:
         if not pool:
             if lean:
                 why = "选拔相談只删 眠気 / 非一次性不带再動的牌 / 初始卡 / 不好用的牌：这里没有"
+            elif self._hif_other(state):
+                # 流派删卡池不看张数：空了是因为剩下的都是循环件 / 固有 / 定制 / 攻略保护的卡（12-04 千奈：原来这里写「≤ 22 张」误导）
+                why = "按流派 + 偶像卡攻略没有该删的卡（循环件 / 固有卡 / 定制卡 / 攻略保护的不删，没认出的格不选）"
             elif finals and (size is None or size <= FINALS_DECK_TARGET):
                 why = f"本战牌组 {size if size is not None else '张数未知'}（≤ {FINALS_DECK_TARGET} 张时删了 R2 会补基础卡），只删 眠気 / 非一次性的非核心牌：这里没有"
             else:
@@ -2343,7 +2381,7 @@ class ProduceDeciders:
             opts,
             stage,
             max(capacity, len(hold)),
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="PDRINK_MAX",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -2399,7 +2437,7 @@ class ProduceDeciders:
             opts,
             stage,
             cap,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="PDRINK_MAX",
             take_on_tie=True,
             **self._drink_flow(ps),
@@ -2445,8 +2483,18 @@ class ProduceDeciders:
             return Decision(action, reason, "rule", 0.8, cands, decider="consult",
                             warnings=[] if deck_known else ["牌组未识别：没有做删卡 / 强化"])  # fmt: skip
 
+        # 同一次相談的记账（上一步删卡做没做成）：删卡框里没删成（12-04 千奈：记账当成没定制的 積み重ね+ 框里读出定制、不删、取消）
+        # 就不再开删卡框，不然同一个决定重复 3 次被停机
+        v = self._consult_visit(state, ps, shelf or [], services)
         delete = services.get("delete") or {}
-        can_delete = deck_known and delete.get("available", True) and _affordable(delete, p)
+        # 删卡付得起要看记账推出的 P：本帧没读到 P 时 ps 里是沿用的旧值（删过一张之后偏高）
+        p_aff = v["p"] if v.get("p") is not None else p
+        can_delete = (
+            deck_known
+            and delete.get("available", True)
+            and _affordable(delete, p_aff)
+            and "delete" not in v["no_target"]
+        )
         # 换 / 删同序（cull_pool，用户 2026-11-03）：眠気 > 非一次性的非核心牌（思い出し笑い「能换掉的时候就应该换掉」）；
         # 牌组 > 22 张时再删 FINALS_DELETE / 冲突牌（A5 模拟删除收益），删到 22 为止。顺序：删眠気 → 买缺的必拿卡 → 删其余
         from hiro.state.knowledge import FINALS_DECK_TARGET
@@ -2464,9 +2512,18 @@ class ProduceDeciders:
             c = pool[0]
             tier = c.get("flow_tier", cull_tier(c["card_id"]))
             label = FLOW_CULL[tier] if "flow_tier" in c else CULL_TIERS.get(tier, "")
+            v["last"] = {
+                "label": f"删 {_card_label(c)}",
+                "cost": delete["price"],
+                "service": "delete",
+                "price_before": delete["price"],
+                "deck_size": len(ps.deck),
+            }
+            # 「> 22 张按模拟删除收益」只说广的删卡顺序（cull_pool 在 ≤ 22 张时只给 0–1 档）；流派删卡池不按张数筛，不这么写
+            big = "flow_tier" not in c and tier >= 3
             return done(Action(ActionKind.SHOP_BUY, {"service": "delete", "card_index": c["index"]}),
                         f"删{label} {_card_label(c)}（{delete['price']}P；换 / 删同序，用户 2026-11-03"
-                        + (f"；本战牌组 {len(ps.deck)} 张 > {FINALS_DECK_TARGET}，按模拟删除收益（A5）" if tier >= 3 else "") + "）")  # fmt: skip
+                        + (f"；本战牌组 {len(ps.deck)} 张 > {FINALS_DECK_TARGET}，按模拟删除收益（A5）" if big else "") + "）")  # fmt: skip
 
         if pool and pool[0].get("flow_tier", cull_tier(pool[0]["card_id"])) == 0:
             return delete_first()
@@ -2502,7 +2559,6 @@ class ProduceDeciders:
                 plan["source"] = "rule"
                 return d
 
-        v = self._consult_visit(state, ps, shelf or [], services)
         if self._consult_free_slots(state, ps) > 0 and p >= 50 and self._consult_can_reroll(state, ps, shelf or [], v):
             # 免费刷新：按价值没有值得买的饮料 → 刷新，新货架重新估值（_finals_consult_drinks 按货架签名重算）
             return done(Action(ActionKind.REROLL, {"scope": "consult"}),
@@ -2603,11 +2659,20 @@ class ProduceDeciders:
                                        "svc_price": {}, "p_seen": ps.produce_point}  # fmt: skip
         if v["entry_p"] is None:
             v["entry_p"] = v["p_seen"] = ps.produce_point
-        p_now, p_prev = ps.produce_point, v.get("p_seen")
+        # P 是本帧新读到的才能拿来判做没做成：reduce 会沿用旧 P（本帧漏读时），把它当「P 没少」会把删成功的判成失败（CodeRabbit #394）
+        p_src = state.sources.get("produce.produce_point")
+        p_fresh = p_src is None or p_src.seq >= state.seq
+        p_now, p_prev = (ps.produce_point if p_fresh else None), v.get("p_seen")
+        if v["entry_p"] is not None and v["spent"] > 0 and p_prev is not None:
+            # 判成交的基准是已记账之后的 P：P 漏读期间 p_seen 没更新，上一笔（按价格判成的）已经花掉的钱不能再算进这一笔
+            p_prev = min(p_prev, v["entry_p"] - v["spent"])
         last = v.pop("last", None)
         v["last"] = None
         if last is not None:
-            if p_now is not None and p_prev is not None:
+            undetermined = False
+            if last.get("exec_failed") and not last.get("card_failed"):
+                ok, cost = False, last["cost"]  # hif 已确认这一步没执行成（取消选卡页 / 打不开 / 已用过）：不用等第二次
+            elif p_now is not None and p_prev is not None:
                 ok, cost = p_now < p_prev, p_prev - p_now
             else:
                 ok, cost = False, last["cost"]
@@ -2619,9 +2684,22 @@ class ProduceDeciders:
                 elif last.get("service"):
                     price = (services.get(last["service"]) or {}).get("price")
                     ok = price is not None and last.get("price_before") is not None and price > last["price_before"]
-            if not ok and last.get("service"):
-                v["no_target"].add(last["service"])  # 对话框里没选（没有该做的卡）或没做成：本次不再开
+                    if not ok and last["service"] == "delete" and last.get("deck_size") is not None and ps.deck:
+                        # ps.deck 来自动作账本（执行 ok 才扣卡），不是识屏读数：少了一张等价于这一步执行 ok
+                        ok = len(ps.deck) < last["deck_size"]  # 牌组少了一张也算删成了
+                # P 没更新、又没找到成交证据：不能判失败（沿用的旧 P / 价格不是证据）；连续两次都判不了才按没做成处理
+                undetermined = not ok and p_now is None
+            if undetermined and last.get("service") and not last.get("card_failed"):
+                n = v.setdefault("unconfirmed", {}).get(last["service"], 0) + 1
+                v["unconfirmed"][last["service"]] = n
+                if n >= 2:
+                    v["no_target"].add(last["service"])
+            elif not ok and last.get("service") and not last.get("card_failed"):
+                # 对话框里没选（确认没有该做的卡）或没做成：本次不再开。选了某张却做不成（card_failed）只记那一张（hif.op_failed），服务保留
+                v["no_target"].add(last["service"])
             if ok:
+                if last.get("service"):
+                    v.setdefault("unconfirmed", {}).pop(last["service"], None)
                 v["log"].append(f"{last['label']}（{cost}P）")
                 if p_now is None or v["entry_p"] is None:
                     v["spent"] += cost
@@ -2905,7 +2983,7 @@ class ProduceDeciders:
                         "留 P 损失（R2 分）": round(need_loss(o)), "社区默认": "是" if o is rule else ("可选" if o in allowed else "否")} for o in opts}  # fmt: skip
         pick, source, w, dev, unsure, val = rule, "rule", list(warn), None, None, {}
         why = f"社区默认（もなみ先验 + 不挤占轮间需要量）：{rule.label}"
-        ctx = self._drink_sim_context(ps, "r1")
+        ctx = self._drink_sim_context(ps, "r1", state=state)
         if dk.SIM and ctx is not None:
             try:
                 from hiro.sim import interval as iv
@@ -3005,7 +3083,7 @@ class ProduceDeciders:
             opts,
             stage,
             capacity,
-            sim_context=self._drink_sim_context(ps, stage),
+            sim_context=self._drink_sim_context(ps, stage, state=state),
             where="CONSULT",
             **self._drink_flow(ps),
         )
@@ -3506,7 +3584,8 @@ class ProduceDeciders:
         if not unparsed and (k := ev.dominant(vecs)) is not None:
             return Decision(Action.event_select(choices[k]["index"]), f"{head}{choices[k].get('text')}（{ev.describe(vecs[k])}）在每一项上都不差于其他选项",
                             "rule", 0.9, cands, decider="event_choice")  # fmt: skip
-        order = sorted(range(len(choices)), key=lambda i: (i in unparsed, -scores[i]))
+        # 付不起的（粗估分 -inf）排最后：不然它排第一时没 LLM 就直接停，不会走到 N222 的默认项兜底（CodeRabbit #389）
+        order = sorted(range(len(choices)), key=lambda i: (scores[i] == float("-inf"), i in unparsed, -scores[i]))
         best = order[0]
         rule = Decision(Action.event_select(choices[best]["index"]),
                         f"{head}没有哪个选项全面更好，按粗估分选 {choices[best].get('text')}（{ev.describe(vecs[best])}，{scores[best]:.0f}）",
@@ -3519,8 +3598,17 @@ class ProduceDeciders:
         why = "没有哪个选项全面更好" + (f"，{len(unparsed)} 个选项效果没解析出来" if unparsed else "")
         d = self._ask_choice("event_choice", rule, options, f"培育中的事件选项（{pf.get('kind') or '事件'}「{title or '标题未识别'}」）：选哪一项",
                              why, state, {"粗估分说明": "参数按成长率加权；体力低于一半时更值钱；只作参考"})  # fmt: skip
-        if d.source != "llm" and (unparsed or scores[best] == float("-inf")):
-            return stop(f"{head}有选项效果没解析出来 / 都付不起，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+        if d.source != "llm" and scores[best] == float("-inf"):
+            return stop(f"{head}每个选项都付不起，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+        if d.source != "llm" and unparsed:
+            if pf.get("page_kind") != "INITIAL_CHOICE":
+                return stop(f"{head}有选项效果没解析出来，LLM 没给出答案：停下等人", d.warnings + rule.warnings)
+            # N222（用户 12-04 定）：事件选项页（INITIAL_CHOICE，「初」开局二选一等）没 Key / LLM 没答时，效果读不出或解析不了不再停机——
+            # 按默认项选（付得起的、解析出来的在前），记一笔。原来没填模型 Key 的新用户每局「初」开局二选一都停下等人（向导里 Key 是可选）
+            c = choices[best]
+            return Decision(rule.action, f"{head}{len(unparsed)} 个选项的效果没读出来 / 解析不了，没有 LLM 答案：按默认项选「{c.get('text') or f'第 {best + 1} 项'}」",
+                            "fallback", 0.3, rule.candidates, warnings=[*d.warnings, *rule.warnings,
+                            f"事件选项有 {len(unparsed)} 个效果没解析出来，没有 LLM：按默认项选（N222）"], decider="event_choice")  # fmt: skip
         return d
 
     def interval(self, state: GameState) -> Decision:
@@ -3574,7 +3662,7 @@ class ProduceDeciders:
                                      drink_capacity=ps.drink_capacity, wappen_left=None if "wappen_left" in unknown else ps.wappen_left,
                                      extra_drinks=ledger["drinks"], extra_cards=ledger["cards"], upgraded=ledger["upgraded"])  # fmt: skip
             except Exception as e:  # 模拟器不支持本场牌组等：走兜底
-                logger.warning("轮间模拟失败，走兜底规则：%s", e)
+                outcome.degraded("轮间模拟", f"{type(e).__name__}: {e}", fallback="兜底规则")
                 res = None
             if res is None:
                 self._interval_plan = None
@@ -4057,6 +4145,8 @@ class ProduceDeciders:
             target = _iv.value_hp_target(max_hp, target)
         if _iv.INTERVAL_RECOVER_FIRST and hp < _iv.recover_target(max_hp):
             target = max(target, _iv.recover_target(max_hp))  # ② 回到约 29（协调 11-18，缺省关）
+        # 执行侧（回体力一次按够格数、离开前的体力检查）用同一个目标，同模拟路径（12-02 千奈本战：决策 40、执行 21，同一动作 3 次停机）
+        self.interval_target_hp = target
         shelf = [dict(it, kind=kind) for kind in ("card", "drink") for it in items.get(kind + "s") or []]
         recover = items.get("recover") or {}
         upgrade = items.get("upgrade") or {}
@@ -4211,7 +4301,8 @@ class ProduceDeciders:
         return ps, unknown
 
     def _interval_without_shelf(self, state: GameState) -> Decision:
-        """货架没识别（识别-06：页头只读到 stamina / max_stamina / produce_point）：体力没满、P 点够就先回体力，回满或 P 点用完再结束。
+        """货架没识别（识别-06：页头只读到 stamina / max_stamina / produce_point）：体力没满、P 点够就先回体力，回满或 P 点用完再结束；
+        之前的决策已定过体力目标（刷新货架后这一帧货架还没出来）时只回到那个目标，到了就给 Wait 重新观测（不回满，免得吃掉方案留给饮料的 P）。
         社区 [もなみ][game8][seesaa]：R1 消耗的体力只能在轮间回复（第 4 局 380P 一分没花就结束，R2 只得 +62,069）。
         只用本页读到的体力与 P 点：ProduceState 里的是 R1 之前的旧值。最大体力读不到时用 ProduceState / 角色常量。"""
         from hiro.brain import hif_rules as cr
@@ -4223,10 +4314,19 @@ class ProduceDeciders:
         if hp is None or p is None or not max_hp:
             return Decision(Action(ActionKind.INTERVAL_END), f"轮间货架未识别，体力 / P 点也没读到（体力 {hp}，P {p}），直接结束", "rule", 0.2,
                             warnings=[skipped, "没有回复体力（社区：R1 消耗的体力只能在轮间回复）"], decider="interval")  # fmt: skip
-        if hp < max_hp and p >= cr.interval_recover_price(1):
-            need = cr.interval_recover_price(max_hp - hp)
+        # 之前的决策已定了体力目标（多半是刷新货架后这一帧货架还没出来）：只回到那个目标，到了就重新观测——回满会吃掉方案留给饮料的 P
+        known = getattr(self, "interval_target_hp", None)
+        goal = min(max_hp, known) if known else max_hp
+        if known and hp >= goal:
+            return Decision(Action.ui(ActionKind.WAIT, why="货架未识别"), f"货架未识别；体力 {hp}/{max_hp} 已到决策定的目标 {goal}，重新观测",
+                            "rule", 0.5, warnings=[skipped], decider="interval")  # fmt: skip
+        if hp < goal and p >= cr.interval_recover_price(1):
+            need = cr.interval_recover_price(goal - hp)
+            self.interval_target_hp = (
+                goal  # 执行侧同一目标，不然执行按刚过半血判「已到目标」→ 重复无效动作（12-02 千奈本战同类）
+            )
             return Decision(Action(ActionKind.INTERVAL_BUY, {"service": "recover"}),
-                            f"货架未识别，先回体力：{hp}/{max_hp}，回满要 {need}P、现有 {p}P（R1 消耗的体力只能在轮间回复，R2 开局不会自动回）",
+                            f"货架未识别，先回体力：{hp}/{max_hp}，回到 {goal} 要 {need}P、现有 {p}P（R1 消耗的体力只能在轮间回复，R2 开局不会自动回）",
                             "rule", 0.7, warnings=[skipped], decider="interval")  # fmt: skip
         why = "体力已满" if hp >= max_hp else f"P 点 {p} 不够回复（每 2 体力 10P）"
         return Decision(Action(ActionKind.INTERVAL_END), f"货架未识别；{why}（体力 {hp}/{max_hp}，P {p}），结束轮间", "rule", 0.6,
@@ -4825,6 +4925,13 @@ def _card_label(c: dict) -> str:
         return str(c.get("card_id"))
 
 
+def choose_cell_to_change(cards: list[dict]) -> dict | None:
+    """换卡阶段 2 一屏卡格里最该换出的那一格（含 index / upgrade；同名多张时是价值最低的那张）；没有可换的返回 None。
+    规则同 choose_card_to_change（对话框卡格：保护卡所有副本都不换）。12-08 review：只拿 card_id 换时执行侧会点同名第一格（可能是强化过的）。"""
+    worst = _removable([c for c in cards or [] if c.get("card_id")], None)
+    return None if worst is None else worst[1]
+
+
 def choose_card_to_change(deck: list, incoming=None) -> str | None:
     """换卡（授業セレクトチェンジ 阶段 2）要换出的卡 card_id；None 表示不换（取消）。
 
@@ -4920,6 +5027,23 @@ def lean_deletable(card_id: str | None) -> bool:
     return bool(card_id) and cull_tier(card_id) <= 2
 
 
+def _idol_label(idol_card_id: str) -> str:
+    """偶像卡编号 → 「【卡名】偶像名」（主数据）；查不到时原样给编号。N261（12-07 Mac N.I.A 花海咲季）：没有对应的偶像档案时
+    「偶像」一节只写编号 i_card-hski-3-006，提示词开头又是「你是数字小广（篠澤広）」，LLM 理由写成「这局是集中流的篠澤広」。"""
+    from hiro.state.context import catalog
+
+    cid = idol_card_id.replace("i_card-skin-", "i_card-")
+    try:
+        row = catalog().one("IdolCard", cid) or {}
+        ch = (catalog().one("Character", row["characterId"]) or {}) if row.get("characterId") else {}
+    except Exception:  # noqa: BLE001  主数据没有这张卡 / 没构建：退回编号
+        return idol_card_id
+    who = f"{ch.get('lastName') or ''}{ch.get('firstName') or ''}"
+    if not who:
+        return idol_card_id
+    return f"【{row['name']}】{who}" if row.get("name") else who
+
+
 def _idol_section(idol_card_id: str | None, profile: IdolProfile | None, mode_id: str | None = None) -> str:
     """初 / N.I.A 提示词里的「偶像」一节：按偶像卡的流派写（协调 11-19 多偶像）。广照原来的说法；别的偶像写拿手 buff 和冲突的 buff，
     社区依据只有流派优先表（いおん）和 g8-NIAM 的循环件，没有更细的就写「暂无」。"""
@@ -4944,7 +5068,7 @@ def _idol_section(idol_card_id: str | None, profile: IdolProfile | None, mode_id
     name = (
         profile.name
         if profile is not None and profile.idol_id == (idol_card_id or "").replace("i_card-skin-", "i_card-")
-        else (idol_card_id or "未知")
+        else _idol_label(idol_card_id)
     )
     if buff is None:  # 主数据查不到这张卡的流派：不编「主打 None」
         return (

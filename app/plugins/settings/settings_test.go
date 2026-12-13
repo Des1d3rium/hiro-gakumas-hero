@@ -671,6 +671,26 @@ func TestCloseGameAfterUpdatesConnection(t *testing.T) {
 	}
 }
 
+func TestCloseGameAfterSkipsNonDoneStates(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	CloseGameSupported = true
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true, CloseGameAfter: true, CloseSelfAfter: true}, secrets: map[string]string{}, ready: true}
+	quits := 0
+	d := f.deps()
+	d.Quit = func() { quits++ }
+	s := New(d)
+	for _, st := range []string{"failed", "stopped", "lost", "paused"} {
+		h := plugintest.New(map[string]string{"game close": `{"closed":true}`})
+		s.closeGameAfter(h, &plugin.JobView{State: st, Job: &plugin.Job{ID: "j-" + st, Kind: "hif"}})
+		if h.Called("game close") || quits != 0 {
+			t.Fatalf("state %s triggered close: game=%v quits=%d", st, h.Called("game close"), quits)
+		}
+	}
+}
+
 // CodeRabbit #197 / #138 review：任务结束时助手还在回复 / 有确认卡在等，不直接放弃关游戏：过一会儿再看；
 // 一直忙就发一句没执行（不悄悄不关）；下一项已经开始了就不关。
 func TestCloseGameAfterWaitsWhileBusy(t *testing.T) {
@@ -711,6 +731,26 @@ func TestCloseGameAfterWaitsWhileBusy(t *testing.T) {
 	s.closeGameAfter(h3, done)
 	if h3.Called("game close") || len(h3.Posted) != 0 {
 		t.Error("下一项已经开始不该关、也不用说")
+	}
+}
+
+func TestCloseAfterSkipsManualPreview(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	CloseGameSupported = true
+	f := &fake{s: Settings{CloseGameAfter: true, CloseSelfAfter: true}}
+	d := f.deps()
+	quits := 0
+	d.Quit = func() { quits++ }
+	s := New(d)
+	h := plugintest.New(map[string]string{
+		"game close": `{"closed":true}`, "game preview": `{"enabled":true,"manual":true}`,
+	})
+	s.closeGameAfter(h, &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "hif"}})
+	if h.Called("game close") || quits != 0 || len(h.Posted) != 1 {
+		t.Fatalf("已接管不应关闭游戏或助手：game=%v quits=%d posted=%d", h.Called("game close"), quits, len(h.Posted))
 	}
 }
 
@@ -1141,6 +1181,32 @@ func TestReinstallAskCollapses(t *testing.T) {
 
 // 12-03 用户定：独立考试引擎（gakumas-engine）是可选的实验功能、默认关；种子还原是它下面另一个子开关、也默认关，
 // 文案写明会反推随机种子、用了的对局单独标记。
+func TestExamUINetIndependentToggles(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true, ExamEngineGakumas: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
+	tt.Frame()
+	if f.s.ExamUINetOff || f.s.ExamUINetResident {
+		t.Fatalf("缺省应开启 UINet、关闭常驻：%+v", f.s)
+	}
+	for _, label := range []string{examUINetResidentLabel, examUINetLabel} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if !f.s.ExamUINetOff || !f.s.ExamUINetResident || !f.s.ExamEngineGakumas {
+		t.Fatalf("关闭 UINet 应保留常驻偏好和独立考试引擎：%+v", f.s)
+	}
+	if err := tt.Click(examUINetResidentLabel); err == nil {
+		tt.Frame()
+	}
+	if !f.s.ExamUINetResident {
+		t.Fatal("UINet 关闭时常驻开关置灰，不应改变已存偏好")
+	}
+}
+
 func TestExamEngineToggles(t *testing.T) {
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
 	p := New(f.deps()).Plugin()
@@ -1221,5 +1287,193 @@ func TestExamEngineDoesNotTouchScheduleProbe(t *testing.T) {
 	tt.Frame()
 	if f.s.ExamScheduleProbe {
 		t.Fatalf("勾引擎不应带开日程探测：%+v", f.s)
+	}
+}
+
+// 设计 2026-12-04「两种模式」：AI 模型页两个开关，缺省都开，取消勾选才记成关
+func TestAIModeToggles(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "model") }, 760, 2800)
+	tt.Frame()
+	if err := tt.Click("AI 模型"); err != nil {
+		t.Fatalf("没有 AI 模型标签：%v", err)
+	}
+	tt.Frame()
+	for _, l := range []string{produceAILabel, assistantLabel} {
+		if err := tt.Click(l); err != nil {
+			t.Fatalf("AI 模型页没有「%s」：%v %q", l, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	if !f.s.ProduceAIOff || !f.s.AssistantOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	}
+}
+
+// 设计 2026-12-04「看截图」：「出错分析附截图」缺省开，取消勾选记 error_shots_to_model_off
+func TestAIShotsToggle(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "model") }, 760, 2800)
+	tt.Frame()
+	_ = tt.Click("AI 模型")
+	tt.Frame()
+	if err := tt.Click(aiShotsLabel); err != nil {
+		t.Fatalf("AI 模型页没有「%s」：%v", aiShotsLabel, err)
+	}
+	tt.Frame()
+	if !f.s.ErrorShotsToModelOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	}
+}
+
+// N234（12-06 Mac）：试连失败过、之后任务正常跑完：任务结束时再试连一次，不再一直挂着「还是没连上」。
+func TestReprobeAfterJobClearsStaleDisconnected(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	s := New(f.deps())
+	off := false
+	s.deviceOK, s.device, s.probedAt = &off, "未连接游戏（点击重试）", time.Now()
+	h := plugintest.New(map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`})
+	s.Plugin().OnJobEnd(h, "j1", &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "nia"}})
+	if !h.Called("doctor --probe") || s.deviceOK == nil || !*s.deviceOK {
+		t.Fatalf("任务结束后应再试连一次并连上：called=%v ok=%v device=%q", h.Called("doctor --probe"), s.deviceOK, s.device)
+	}
+	for _, c := range s.checks(h) {
+		if c.Name == "游戏" && (!c.OK || strings.Contains(c.Value, "还是没连上")) {
+			t.Errorf("首页游戏一项还在说没连上：%+v", c)
+		}
+	}
+}
+
+// 已连上 / 任务还在跑 / 跑完关游戏开着：不额外试连。
+func TestReprobeAfterJobSkips(t *testing.T) {
+	closeWait = 0
+	defer func() { closeWait = 5 * time.Second }()
+	old := CloseGameSupported
+	defer func() { CloseGameSupported = old }()
+	probe := map[string]string{"doctor --probe": `{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`}
+	done := &plugin.JobView{State: "done", Job: &plugin.Job{ID: "j1", Kind: "nia"}}
+
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	s := New(f.deps())
+	on := true
+	s.deviceOK = &on
+	h := plugintest.New(probe)
+	s.reprobeAfterJob(h, done)
+	if h.Called("doctor --probe") {
+		t.Error("已连上不该再试连")
+	}
+
+	off := false
+	s.deviceOK = &off
+	h2 := plugintest.New(probe)
+	s.reprobeAfterJob(h2, &plugin.JobView{State: "running", Job: &plugin.Job{ID: "j1", Kind: "nia"}})
+	if h2.Called("doctor --probe") {
+		t.Error("任务没结束不该试连")
+	}
+
+	CloseGameSupported = true
+	f.s.CloseGameAfter = true
+	h3 := plugintest.New(probe)
+	s.reprobeAfterJob(h3, done)
+	if h3.Called("doctor --probe") {
+		t.Error("跑完关游戏开着时不该试连")
+	}
+}
+
+// N259（12-07 Mac）：试连结果是「连上了、差辅助功能权限」时，首页 / 对话顶上照写这个原因，修复按钮去「设置 → 游戏与账号」；
+// 原来写「打开学マス并停在首页；PlayCover 里要打开 maaTools 开关」，看不出是权限的事。
+func TestChecksGameNeedsPermission(t *testing.T) {
+	h := plugintest.New(map[string]string{})
+	s := New(Deps{Settings: func() Settings { return Settings{Provider: "deepseek", HasKey: true} }})
+	no := false
+	s.deviceOK = &no
+	s.probedAt = h.Now()
+	detail := "Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）"
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	g := s.checks(h)[0]
+	if g.OK || g.Value != detail || g.Fix != "去设置" || g.Run == nil {
+		t.Fatalf("差权限要照写原因：%+v", g)
+	}
+	g.Run(h)
+	if h.Panel != [2]string{"settings", "game"} {
+		t.Errorf("「去设置」应打开游戏与账号：%v", h.Panel)
+	}
+	// 上次就是从 game 进的设置、之后手动切到别的标签：再点「去设置」也要回到游戏与账号（CodeRabbit #426：lastRoute 一样时不切标签）
+	s.lastRoute, s.tab = "game", 0
+	g.Run(h)
+	if s.lastRoute != "" {
+		t.Errorf("「去设置」要清掉 lastRoute，让设置页按 game 重新选标签：%q", s.lastRoute)
+	}
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { s.panel(c, h, "game") }), 560, 1200)
+	tt.Frame()
+	if s.tab != 2 {
+		t.Errorf("重复进设置也要选中游戏与账号：tab=%d", s.tab)
+	}
+	// 别的原因（真没连上）照旧
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: "Mac · PlayCover：无法连接游戏（timeout）"}}
+	g = s.checks(h)[0]
+	if g.Fix != "检测连接" || !strings.HasPrefix(g.Value, "刚检测过，还是没连上") {
+		t.Errorf("真没连上照旧：%+v", g)
+	}
+	// 任务在跑时照旧写「任务进行中」
+	s.doctor = map[string]doctorItem{"platform": {ID: "platform", OK: &no, Detail: detail, NeedAccessibility: true}}
+	h.Live = "j1"
+	if g = s.checks(h)[0]; !g.OK {
+		t.Errorf("任务在跑：%+v", g)
+	}
+}
+
+// N265（12-07 Mac）：试连结果是「已连接、只差辅助功能权限」时，侧栏底部和给 AI 的上下文原来写「未连接游戏（点击重试）」，
+// AI 据此不肯续跑（「游戏没连上，maaTools 截不到画面」）、说要先连上游戏才能自检。现在照写「已连接（差辅助功能权限）」，
+// 上下文说明只影响横屏 LIVE 进全屏、开局 / 续跑 / 扫描都能连游戏。deviceOK 仍是 false（向导 / 确认卡照旧提醒去开权限）。
+func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
+	need := `{"id":"platform","ok":false,"detail":"Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）","need_accessibility":true}`
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`, "doctor --probe": `{"items":[` + need + `]}`})
+	s := New(f.deps())
+	s.Probe(h)
+	ctx := s.deviceContext()
+	if strings.Contains(ctx, "未连接") || !strings.Contains(ctx, "已连接") || !strings.Contains(ctx, "辅助功能") || !strings.Contains(ctx, "续跑") {
+		t.Fatalf("上下文要写已连接、差权限、只影响横屏 LIVE：%q", ctx)
+	}
+	if s.deviceConnected() {
+		t.Error("差权限时 deviceOK 仍是 false（向导、确认卡照旧提醒）")
+	}
+	tt := ui.NewTester(func(c *ui.Context) { s.footer(c, h) }, 400, 200)
+	tt.Frame()
+	if tt.HasText("未连接游戏（点击重试）") || !tt.HasText("Mac · PlayCover 已连接（差辅助功能权限）") {
+		t.Errorf("侧栏底部：%q", tt.Texts())
+	}
+	// 再测一次出错（真断开）：不能沿用上次「差辅助功能」的诊断写「游戏连得上」（CodeRabbit #435）
+	delete(h.Resp, "doctor --probe")
+	delete(h.Resp, "doctor")
+	s.Probe(h)
+	if ctx := s.deviceContext(); strings.Contains(ctx, "连得上") || strings.Contains(ctx, "差辅助功能") {
+		t.Errorf("重测出错后要按本次结果写：%q", ctx)
+	}
+}
+
+// #454（12-08 matto 定）：「回忆扫描从断点接着扫」缺省开，取消勾选存 memory_scan_resume_off
+func TestMemoryScanResumeToggle(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	p := New(f.deps()).Plugin()
+	h := plugintest.New(map[string]string{})
+	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2800)
+	tt.Frame()
+	if f.s.MemoryScanResumeOff {
+		t.Fatal("缺省应开")
+	}
+	if err := tt.Click(memoryScanResumeLabel); err != nil {
+		t.Fatalf("设置里没有断点续扫开关：%v %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !f.s.MemoryScanResumeOff {
+		t.Fatalf("取消勾选后应记成关：%+v", f.s)
 	}
 }

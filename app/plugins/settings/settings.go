@@ -37,9 +37,17 @@ type Settings struct {
 	// MemorySlicesOff：关掉了「回忆按片扫描」（筛选 + 入手排序、增量补扫、一键全收集、首次进入走一键全收集）。
 	// D10（用户 11-26 18:14 定）缺省开：没写就是开，玩家关了才记 true。原来的 memory_slices（缺省关时勾上才写）不再读，开着照样是开。
 	MemorySlicesOff bool `json:"memory_slices_off,omitempty"`
-	// CloseGameAfter：任务做完（完成或出错）后自动关游戏（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
+	// MemoryScanResumeOff：关掉了「回忆扫描从断点接着扫」（#454，12-08 matto 定缺省开；hiro.memory_scan 读 memory_scan_resume_off）。
+	MemoryScanResumeOff bool `json:"memory_scan_resume_off,omitempty"`
+	// AI 两种模式（设计 2026-12-04）：ProduceAIOff 关掉「育成兜底」（育成里完全不用模型，开局给 HIRO_LLM=off）；
+	// AssistantOff 关掉「通用助手」（对话不调模型，任务出错也不自动分析）。缺省都开：没写就是开，玩家关了才记 true。
+	ProduceAIOff bool `json:"produce_ai_off,omitempty"`
+	AssistantOff bool `json:"assistant_off,omitempty"`
+	// ErrorShotsToModelOff：关掉「出错分析附截图」（缺省附：出错画面作为图片交给模型，设计 2026-12-04「看截图」）。
+	ErrorShotsToModelOff bool `json:"error_shots_to_model_off,omitempty"`
+	// CloseGameAfter：任务正常完成后自动关游戏（出错 / 暂停 / 中断保留现场）（侧栏底部的开关，11-25 用户：要一个所有任务通用、随手开关的）
 	CloseGameAfter bool `json:"close_game_after,omitempty"`
-	// CloseSelfAfter：任务做完后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
+	// CloseSelfAfter：任务正常完成后连初星助手自己也关掉（侧栏底部，11-26 用户：这个用得很多）
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`
 	// OpenIn：打开时进哪种界面："chat" = 问 AI，其余 = 页面（首页，缺省；11-26 用户定）
 	OpenIn string `json:"open_in,omitempty"`
@@ -54,6 +62,8 @@ type Settings struct {
 	RetryHandoff      bool   `json:"retry_handoff"`
 	HifGuides         bool   `json:"hif_guides"`
 	ExamScheduleProbe bool   `json:"exam_schedule_probe"`
+	ExamUINetOff      bool   `json:"exam_uinet_off,omitempty"`
+	ExamUINetResident bool   `json:"exam_uinet_resident,omitempty"`
 	// ExamEngineGakumas：使用独立考试引擎（gakumas-engine，可选的实验功能，12-03 用户定缺省关；hiro.cli.play_prefs 变成 HIRO_GAKUMAS_ENGINE）。
 	// ExamEngineSeedlock：它的子开关「种子还原」（反推随机种子、提前知道抽牌，缺省关；用了的对局单独标记、不算进正常战绩；只在上一项开着时生效）。
 	ExamEngineGakumas  bool `json:"exam_engine_gakumas,omitempty"`
@@ -118,8 +128,6 @@ type Deps struct {
 	OnModelChanged func()
 	// OnWizardDone 在第一次使用的向导走完时调用（shell 自己扫一遍从没扫过的库存，R11）。
 	OnWizardDone func()
-	// PluginsPanel 画「管理插件」页（外部插件，见 extplugin）。
-	PluginsPanel func(c *ui.Context, h plugin.Host)
 	// RelaunchAdmin 以管理员身份重新打开初星助手（Windows：DMM 游戏是管理员运行时普通权限截不到画面，G3）；
 	// 先关后台服务再提权重开、关掉当前窗口。nil 表示这个系统不需要（Mac）。
 	RelaunchAdmin func() error
@@ -133,6 +141,11 @@ type Deps struct {
 	// 取到了且运行环境和界面不一致，就自动「更新运行环境」。
 	MarkRuntimeUpgrade func()
 	TakeRuntimeUpgrade func() bool
+	// PickFolder 弹选文件夹的系统对话框（后台线程调）；取消返回 ""。SwitchHome 把数据目录改成 dest（只改路径、不复制，
+	// 12-08 用户定）、成功后重启初星助手（不返回），失败返回原因、什么都没改（设计 2026-12-07 2.2）。
+	// 任一为 nil 时存储空间页只写数据目录在哪。
+	PickFolder func() (string, error)
+	SwitchHome func(dest string) error
 }
 
 var providerName = map[string]string{
@@ -239,15 +252,17 @@ func (s *S) Plugin() *plugin.Plugin {
 		Name: "设置",
 		Icon: kit.IcSliders,
 		Nav: []plugin.NavItem{
-			{Label: "插件", Icon: kit.IcPuzzle, Route: "plugins"},
 			{Label: "存储空间", Icon: kit.IcDisk, Route: "storage"},
 			{Label: "设置", Icon: kit.IcSliders, Route: ""},
 		},
-		Tools:        []string{"doctor"},
-		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
-		Footer:       func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
-		Checks:       func(h plugin.Host) []plugin.Check { return s.checks(h) },
-		OnJobEnd:     func(h plugin.Host, id string, v *plugin.JobView) { s.closeGameAfter(h, v) },
+		Tools:  []string{"doctor"},
+		Panel:  func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
+		Footer: func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
+		Checks: func(h plugin.Host) []plugin.Check { return s.checks(h) },
+		OnJobEnd: func(h plugin.Host, id string, v *plugin.JobView) {
+			s.closeGameAfter(h, v)
+			s.reprobeAfterJob(h, v)
+		},
 		ContextTitle: "游戏",
 		Context:      func(context.Context, plugin.Host) string { return s.deviceContext() },
 	}
@@ -279,6 +294,8 @@ func (s *S) Probe(h plugin.Host) {
 			s.device = "未连接游戏（点击重试）"
 			if err != nil {
 				s.deviceOK, s.lastProbeOK = &ok, &ok
+				// 这次没读到诊断：上次的 platform（比如「已连接、差辅助功能」）不能沿用，deviceContext / 首页按本次结果写（CodeRabbit #435）
+				delete(s.doctor, "platform")
 				return
 			}
 			s.doctor = map[string]doctorItem{}
@@ -290,9 +307,15 @@ func (s *S) Probe(h plugin.Host) {
 					s.device = label + " 已连接"
 				}
 			}
-			s.deviceOK, s.lastProbeOK = &ok, &ok
 			it, has := s.doctor["platform"]
 			need := has && it.NeedAccessibility
+			if !ok && need {
+				// N265（12-07 Mac）：游戏连得上、只差「辅助功能」权限。原来照样写「未连接游戏（点击重试）」，AI 据此不肯续跑、
+				// 说要先连上游戏；侧栏底部也是这句。deviceOK 仍是 false：向导、首页、确认卡照旧提醒去开权限（N101 / N259）
+				label, _, _ := strings.Cut(it.Detail, "：")
+				s.device = label + " 已连接（差辅助功能权限）"
+			}
+			s.deviceOK, s.lastProbeOK = &ok, &ok
 			if !need {
 				s.axSince = time.Time{}
 			} else if s.axSince.IsZero() {
@@ -349,7 +372,13 @@ func (s *S) deviceContext() string {
 	if s.deviceOK == nil {
 		return "还没试连过游戏。"
 	}
-	return s.device + "（" + s.probedAt.Format("01-02 15:04") + " 试连）"
+	when := "（" + s.probedAt.Format("01-02 15:04") + " 试连）"
+	if it := s.doctor["platform"]; !*s.deviceOK && it.NeedAccessibility {
+		// N265：给 AI 说清楚「连得上」，别当成没连上而不开任务 / 不续跑
+		return s.device + when + "：游戏连得上，开局、续跑、扫描都能正常操作游戏；只有横屏 LIVE 黑屏时要让游戏窗口进全屏才用这个权限，" +
+			"没有时会在 LIVE 停下等人（开好权限后续跑即可）。权限要玩家自己在系统设置 → 隐私与安全性 → 辅助功能里打开。"
+	}
+	return s.device + when
 }
 
 func (s *S) footer(c *ui.Context, h plugin.Host) {
@@ -391,13 +420,13 @@ func (s *S) footer(c *ui.Context, h plugin.Host) {
 		ui.Row(c).Key("close-game-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &closeOn)
 			ui.Text(c, "跑完关游戏").FontSize(kit.FNote).TextColor(kit.Ink2)
-		}).Tooltip("任务结束（完成或出错）后自动关闭游戏；下次启动前需手动打开游戏")
+		}).Tooltip("任务正常完成后自动关闭游戏；出错、暂停、停止或中断时保留现场")
 	}
 	if s.d.Quit != nil {
 		ui.Row(c).Key("close-self-after").Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 			ui.Switch(c, &selfOn)
 			ui.Text(c, "跑完关助手").FontSize(kit.FNote).TextColor(kit.Ink2)
-		}).Tooltip("任务结束（完成或出错）后自动关闭助手（手动停止时不关闭）")
+		}).Tooltip("任务正常完成后自动关闭助手（出错、暂停或停止时不关闭）")
 	}
 	if closeOn != st.CloseGameAfter || selfOn != st.CloseSelfAfter {
 		st.CloseGameAfter, st.CloseSelfAfter = closeOn, selfOn
@@ -439,6 +468,7 @@ func gameHint() string {
 func (s *S) checks(h plugin.Host) []plugin.Check {
 	s.devMu.Lock()
 	text, ok, probing := s.device, s.deviceOK, s.probing
+	plat := s.doctor["platform"]
 	s.devMu.Unlock()
 	game := plugin.Check{Name: "游戏", Value: text, Fix: "检测连接", Run: func(h plugin.Host) { s.Probe(h) }}
 	switch {
@@ -453,6 +483,14 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 		game.Value, game.Fix, game.Busy = "正在检测游戏连接…", "", probing
 	case probing: // 没连上之后又点了检测：照旧算没连上，按钮写「检测中…」
 		game.Value, game.Busy = "正在检测游戏连接…", true
+	case plat.NeedAccessibility || plat.NeedAdmin:
+		// N259（12-07 Mac）：游戏其实连上了，差的是权限（Mac 辅助功能 / Windows 管理员）。原来照样写「打开学マス并停在首页；
+		// PlayCover 里要打开 maaTools 开关」，首页、对话顶上、确认卡都看不出真正原因，只有「设置 → 游戏与账号」里写了。
+		game.Value = plat.Detail
+		game.Fix, game.Run = "去设置", func(h plugin.Host) {
+			s.lastRoute = "" // 上次也从 game 进、之后切了别的标签时，设置页只在 route 变了才切标签：清掉让它重新选（CodeRabbit #426）
+			h.OpenPanel("settings", "game")
+		}
 	default:
 		game.Value = gameHint()
 		if !s.probedAt.IsZero() {
@@ -472,6 +510,35 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 	return []plugin.Check{game, model}
 }
 
+// reprobeAfterJob：N234（12-06 Mac）任务开始前试连失败过（比如那时游戏被命令行任务占着），之后任务都正常连上了游戏，
+// 首页和对话顶上却一直挂着「刚检测过，还是没连上：…PlayCover 里要打开 maaTools 开关」——没有任何地方会再试连。
+// 任务结束（完成 / 出错）时状态还是「没连上」就隔 closeWait 再试连一次（那时「全部开始」的下一项已经开了就不试，Probe 自己会跳过）。
+// 「跑完关游戏」开着时不试：closeGameAfter 会把状态改成「游戏已关闭」。
+func (s *S) reprobeAfterJob(h plugin.Host, v *plugin.JobView) {
+	if v == nil || (v.State != "done" && v.State != "failed") {
+		return
+	}
+	if st := s.d.Settings(); st.CloseGameAfter && CloseGameSupported {
+		return
+	}
+	stale := func() bool {
+		s.devMu.Lock()
+		defer s.devMu.Unlock()
+		return s.deviceOK != nil && !*s.deviceOK
+	}
+	if !stale() {
+		return
+	}
+	h.Go(func() func() {
+		time.Sleep(closeWait)
+		return func() {
+			if stale() {
+				s.Probe(h)
+			}
+		}
+	})
+}
+
 // CloseGameSupported 是这个平台能不能自动关游戏（game close 只支持 Windows 上的 DMM / MuMu / 雷电；测试里可改）。
 var CloseGameSupported = runtime.GOOS == "windows"
 
@@ -481,7 +548,8 @@ var closeWait = 5 * time.Second
 // closeRetries 是助手忙 / 有确认卡在等时最多再看几次（每次隔 closeWait，约 2 分钟）。
 var closeRetries = 24
 
-// closeGameAfter：「跑完关游戏」开着时，任务做完（完成 / 出错，不含被你停下的）后关游戏。
+// closeGameAfter：「跑完关游戏」开着时，仅在任务正常完成（done）后关游戏；
+// 出错、暂停、手动停止或进程中断均保留现场，不关游戏也不关助手。
 // 等 5 秒再看：「全部开始」排着的下一项这时已经开始了，就不关（不然下一项连不上游戏）。
 // 「跑完关助手」也在这里：游戏要关的先关游戏，关成了再关助手（没关成留着窗口，让你看到原因）。
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
@@ -489,16 +557,24 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 		st := s.d.Settings()
 		return st.CloseGameAfter && CloseGameSupported, st.CloseSelfAfter && s.d.Quit != nil
 	}
-	if g, me := want(); v == nil || (v.State != "done" && v.State != "failed") || (!g && !me) {
+	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
 	if v.Job != nil && v.Job.Kind == "fit-window" {
 		return
 	}
+	previewManual := func() bool {
+		var preview struct {
+			Manual bool `json:"manual"`
+		}
+		r := h.Call(context.Background(), []string{"game", "preview"})
+		return r.Decode(&preview) == nil && preview.Manual
+	}
 	var check func(left int)
 	check = func(left int) {
 		h.Go(func() func() {
 			time.Sleep(closeWait)
+			manual := previewManual()
 			return func() {
 				// 下一项已经开始：不关
 				game, self := want()
@@ -513,6 +589,10 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 					} else {
 						h.Post("已跳过「跑完关游戏 / 关助手」：助手繁忙或存在待确认操作。", nil)
 					}
+					return
+				}
+				if manual {
+					h.Post("已跳过「跑完关游戏 / 关助手」：正在手动接管游戏。", nil)
 					return
 				}
 				quit := func() {
@@ -537,6 +617,8 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 						Closed bool `json:"closed"`
 					}
 					ok := r.OK && r.Decode(&d) == nil && d.Closed
+					_, self := want()
+					manual := ok && self && previewManual()
 					return func() {
 						if !ok {
 							why := "关闭游戏失败（DMM 版需以管理员权限运行助手）"
@@ -552,6 +634,10 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 						s.device, s.deviceOK, s.probedAt = "游戏已关闭（点击重连）", &off, h.Now()
 						s.devMu.Unlock()
 						h.Post("已按设置自动关闭游戏。下次启动前请先手动打开游戏。", nil)
+						if manual {
+							h.Post("已跳过「跑完关助手」：正在手动接管游戏。", nil)
+							return
+						}
 						quit()
 					}
 				})
@@ -768,12 +854,32 @@ func (s *S) permNote(c *ui.Context) {
 const (
 	examEngineLabel         = "使用独立考试引擎（实验功能）"
 	examEngineSeedlockLabel = "种子还原（会提前知道抽牌）"
+	examUINetLabel          = "使用 UINet 出牌"
+	examUINetResidentLabel  = "在后台常驻 UINet"
 )
+
+func (s *S) examUINetSection(c *ui.Context, st *Settings, changed *bool) {
+	on := !st.ExamUINetOff
+	ui.Row(c).Key("exam-uinet").Children(func() { ui.Checkbox(c, &on, examUINetLabel) })
+	resident := on && st.ExamUINetResident
+	shown := resident
+	ui.Row(c).Key("exam-uinet-resident").Children(func() {
+		ui.Checkbox(c, &resident, examUINetResidentLabel).Disabled(!on)
+	})
+	kit.Note(c, "开启后在后台预载 UINet 模型供后续培育复用，约占 240 MB 内存。")
+	if !on != st.ExamUINetOff {
+		st.ExamUINetOff, *changed = !on, true
+	}
+	if on && resident != shown {
+		st.ExamUINetResident, *changed = resident, true
+	}
+}
 
 // examEngineSection：独立考试出牌引擎（gakumas-engine）的两个开关。12-03 用户定：默认关、作为可选项；
 // 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
 func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
-	kit.Section(c, "考试出牌（实验）")
+	kit.Section(c, "考试出牌")
+	s.examUINetSection(c, st, changed)
 	on := st.ExamEngineGakumas
 	// 子开关只在引擎开着时生效（Python 端也忽略）：引擎关着时置灰、显示成未勾，存着的值保持不动。
 	// 只有玩家真点了子开关（显示值变了）才改存着的值；开关引擎都不隐式改它。
@@ -800,11 +906,12 @@ func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
 const formationReservedLabel = "开局用固定编成位 18–20"
 
 const (
-	memorySlicesLabel    = "回忆分组增量扫描"
-	scanBeforeStartLabel = "开局前自动补扫回忆"
+	memorySlicesLabel     = "回忆分组增量扫描"
+	memoryScanResumeLabel = "回忆扫描从断点接着扫"
+	scanBeforeStartLabel  = "开局前自动补扫回忆"
 )
 
-// scanSection：回忆分组增量扫描（D10 缺省开）、开局前自动补扫（缺省关）两个开关（设计 5.6 / D4，#116 审查重要 5）。
+// scanSection：回忆分组增量扫描（D10 缺省开）、从断点接着扫（#454 缺省开）、开局前自动补扫（缺省关）三个开关（设计 5.6 / D4，#116 审查重要 5）。
 func (s *S) scanSection(c *ui.Context) {
 	st := s.d.Settings()
 	slices := !st.MemorySlicesOff // D10：缺省开
@@ -812,13 +919,47 @@ func (s *S) scanSection(c *ui.Context) {
 		ui.Checkbox(c, &slices, memorySlicesLabel)
 	}).Tooltip("按流派 × 模式分 12 组增量扫描；首次进入走一键全收集。扫描期间会临时调整排序与筛选，完成后恢复。")
 	kit.Note(c, "仅补扫新增回忆，扫描后恢复默认排序。")
+	resume := !st.MemoryScanResumeOff // #454：缺省开
+	ui.Row(c).Key("memory-scan-resume").Children(func() {
+		ui.Checkbox(c, &resume, memoryScanResumeLabel)
+	}).Tooltip("需开启上方分组增量扫描。某组没读完就停了（停止、超时、出错）时，下次核对列表没变后从停下的地方接着读；12 小时内读完的组不再重读。按入手时间排序，排序核对不上时从头读。")
+	kit.Note(c, "中途停下的分组下次接着读，不从头再来。")
 	before := st.ScanBeforeStart
 	ui.Row(c).Key("scan-before-start").Children(func() {
 		ui.Checkbox(c, &before, scanBeforeStartLabel)
 	}).Tooltip("需开启上方分组增量扫描。开新局前若相关回忆超过 1 天未扫则自动补扫；超时 3 分钟先开局，局后再补。")
 	kit.Note(c, "需开启上方增量扫描；超过 1 天未扫时自动补扫（限时 3 分钟）。")
-	if slices == st.MemorySlicesOff || before != st.ScanBeforeStart {
-		st.MemorySlicesOff, st.ScanBeforeStart = !slices, before
+	if slices == st.MemorySlicesOff || resume == st.MemoryScanResumeOff || before != st.ScanBeforeStart {
+		st.MemorySlicesOff, st.MemoryScanResumeOff, st.ScanBeforeStart = !slices, !resume, before
+		_ = s.d.Save(st, "")
+	}
+}
+
+const (
+	produceAILabel = "育成兜底"
+	assistantLabel = "通用助手"
+	aiShotsLabel   = "出错分析附截图"
+)
+
+// aiModeSection：AI 两种模式（设计 2026-12-04），缺省都开，取消勾选才记 produce_ai_off / assistant_off。
+func (s *S) aiModeSection(c *ui.Context) {
+	st := s.d.Settings()
+	produce, assistant := !st.ProduceAIOff, !st.AssistantOff
+	ui.Row(c).Key("ai-produce").Children(func() {
+		ui.Checkbox(c, &produce, produceAILabel)
+	}).Tooltip("一局育成里规则和模拟拿不准的时候问模型（选行动、抓卡、认不出的画面、考试出牌）。关掉后育成只按规则和算法打，不花模型钱。")
+	kit.Note(c, "育成里拿不准时问模型；关掉则只按规则和算法打。")
+	ui.Row(c).Key("ai-assistant").Children(func() {
+		ui.Checkbox(c, &assistant, assistantLabel)
+	}).Tooltip("AI 助手对话；任务出错时自动查看原因、给出修复步骤。关掉后对话不调模型，出错也不自动分析。")
+	kit.Note(c, "AI 助手对话，任务出错时自动分析原因并给出修复步骤。")
+	shots := !st.ErrorShotsToModelOff
+	ui.Row(c).Key("ai-shots").Children(func() {
+		ui.Checkbox(c, &shots, aiShotsLabel)
+	}).Tooltip("分析出错时把出错时的游戏画面作为图片发给模型。截图里可能有你的昵称和 ID；模型不支持看图时会自动只发文字。")
+	kit.Note(c, "把出错时的游戏画面发给模型一起看（画面里可能有昵称和 ID）。")
+	if produce == st.ProduceAIOff || assistant == st.AssistantOff || shots == st.ErrorShotsToModelOff {
+		st.ProduceAIOff, st.AssistantOff, st.ErrorShotsToModelOff = !produce, !assistant, !shots
 		_ = s.d.Save(st, "")
 	}
 }
@@ -1278,14 +1419,6 @@ func (s *S) secretsSection(c *ui.Context, h plugin.Host) {
 // ---- 设置面板 ----
 
 func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
-	if route == "plugins" {
-		if s.d.PluginsPanel != nil {
-			s.d.PluginsPanel(c, h)
-		} else {
-			kit.Note(c, "尚未安装外部插件。")
-		}
-		return
-	}
 	if route == "storage" {
 		s.storagePanel(c, h)
 		return
@@ -1303,25 +1436,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 			s.tab = 0
 		}
 	}
-	tabs := [4]struct{ key, label string }{
-		{"general", "常规与培育"},
-		{"model", "AI 模型"},
-		{"game", "游戏与账号"},
-		{"env", "运行环境"},
-	}
-	ui.Row(c).Gap(kit.S2).Wrap().Padding(0, 0, kit.S1, 0).Children(func() {
-		for i, t := range tabs {
-			b := ui.Button(c, t.label).Key("settings-tab-"+t.key).FontSize(kit.FNote).Padding(kit.S1, kit.S4).Radius(99)
-			if i == s.tab {
-				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
-			} else {
-				b = b.Background(kit.CardBg).TextColor(kit.Ink2).Border(kit.Hair, kit.Line)
-			}
-			if b.Clicked() {
-				s.tab = i
-			}
-		}
-	})
+	kit.Tabs(c, "settings-tab", &s.tab, "常规与培育", "AI 模型", "游戏与账号", "运行环境")
 	if s.tab != 3 {
 		s.data.seen = false // 下次打开运行环境页再查一次游戏数据
 	}
@@ -1347,6 +1462,8 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		ui.Text(c, "AI 模型").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		kit.Note(c, "用于 AI 助手对话及培育疑难决策；不配置亦可正常使用全部页面功能。")
 		s.modelSection(c, h)
+		ui.Text(c, "AI 用在哪").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
+		s.aiModeSection(c)
 	case 2:
 		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.deviceLine(c, h)

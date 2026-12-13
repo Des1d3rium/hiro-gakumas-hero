@@ -50,9 +50,43 @@ def _python() -> dict:
     return _item("python", "Python 环境", True, f"Python {v.major}.{v.minor}.{v.micro}，依赖齐全")
 
 
+def _scrcpy_probe() -> tuple[int, int, bool]:
+    from hiro.devices.base import DeviceUnavailable
+    from hiro.devices.scrcpy import ScrcpyDevice, _import_av, resolve_server_path
+    from hiro.devices.scrcpy_session import ScrcpySessionClient, find_active_session
+
+    import cv2
+    import numpy as np
+
+    device = ScrcpyDevice()
+    device.validate_stream_config()
+    resolve_server_path()
+    _import_av()
+    if found := find_active_session(
+        display_mode=device.display_mode, new_display=device.new_display, codec=device.codec, package=device.package
+    ):
+        # 诊断连接不计入会话生命周期，断开时不会触发最后一个客户端的清理。
+        client = ScrcpySessionClient(*found, attach=False)
+        try:
+            h, w, _ = client.shot()
+            return h, w, True
+        finally:
+            client.close()
+
+    device._select_device()
+    device.check_emulator()  # N294：模拟器上虚拟屏白屏，诊断时就说清楚，别等开任务才失败
+    png = device._adb("exec-out", "screencap", "-p")
+    img = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise DeviceUnavailable("无法解码 ADB 截图")
+    return img.shape[0], img.shape[1], False
+
+
 def _platform(probe: bool) -> dict:
     dev = (os.environ.get("HIRO_DEVICE") or "auto").lower()
-    if dev in ("mumu", "adb", "leidian"):
+    if dev == "scrcpy":
+        label, testing = "Android · scrcpy", True
+    elif dev in ("mumu", "adb", "leidian"):
         label, testing = {"mumu": "MuMu 模拟器", "adb": "安卓设备（adb）", "leidian": "雷电模拟器"}[dev], True
     elif dev == "dmm" or (dev == "auto" and sys.platform == "win32"):
         label, testing = "Windows · DMM 版", False
@@ -76,13 +110,36 @@ def _platform(probe: bool) -> dict:
             "platform", "游戏平台", None, f"{label}{suffix}：未检测连接", "请打开游戏并停在首页，点击「检测连接」"
         )
     try:
-        from hiro.devices import open_device
+        if dev == "scrcpy":
+            h, w, streaming = _scrcpy_probe()
+            detail = "已连接实时预览" if streaming else "手机已连接，尚未验证游戏实时画面"
+            return _item("platform", "游戏平台", True, f"{label}{suffix}：{detail}（{w}×{h}）")
+        else:
+            from hiro.devices import open_device
 
-        d = open_device("dmm" if dev == "auto" and sys.platform == "win32" else None)
-        d.connect()
-        img = d.screenshot()
-        d.close()
+            d = open_device("dmm" if dev == "auto" and sys.platform == "win32" else None)
+            d.connect()
+            h, w = d.screenshot().shape[:2]
+            d.close()
     except Exception as e:  # noqa: BLE001 连不上的原因都转成白话
+        if dev == "scrcpy":
+            from hiro.devices.scrcpy import EmulatorUnsupported
+
+            if isinstance(e, EmulatorUnsupported):  # N294
+                return _item(
+                    "platform",
+                    "游戏平台",
+                    False,
+                    f"{label}{suffix}：连的是安卓模拟器，scrcpy 虚拟屏在模拟器上是白屏，不能用",
+                    "MuMu 请把 HIRO_DEVICE 改成 mumu（雷电改成 leidian，其它模拟器改成 adb），然后完全退出初星助手再打开",
+                )
+            return _item(
+                "platform",
+                "游戏平台",
+                False,
+                f"{label}{suffix}：无法连接游戏（{e}）",
+                "请安装 av、运行 python tools/assets/scrcpy_server.py，并确认 ADB 已授权",
+            )
         if sys.platform == "win32" and _access_denied(e) and not _is_admin():
             # G3（11-26 Windows 小白验收）：DMM 版游戏以管理员身份运行，安装包装的初星助手是普通权限，PrintWindow 报 WinError 5。
             # 原来只显示技术原文，小白要自己关掉再右键「以管理员身份运行」；现在说清楚，界面据 need_admin 给「以管理员身份重新打开」按钮
@@ -91,12 +148,17 @@ def _platform(probe: bool) -> dict:
                        "请点击「以管理员身份重新打开」，并在系统提示中允许")  # fmt: skip
             it["need_admin"] = True
             return it
-        hint = {
-            "darwin": "请确认游戏已启动、使用 hguandl 分支 PlayCover 且已开启 maaTools",
-            "win32": "请确认 DMM 版游戏已启动、窗口未最小化，并以管理员权限运行助手",
-        }.get(sys.platform, "请确认游戏已启动")
+        if dev == "mumu":
+            # N287：原来 MuMu 连不上也提示「请确认 DMM 版游戏已启动…」
+            hint = "请确认 MuMu 模拟器和学マス已打开；多开时用 HIRO_EMULATOR_INSTANCE 指定实例号（MuMu 多开器里的编号）"
+        elif dev in ("adb", "leidian"):
+            hint = "请确认模拟器 / 设备已打开学マス，并用 HIRO_ADB 指定 adb 地址"
+        else:
+            hint = {
+                "darwin": "请确认游戏已启动、使用 hguandl 分支 PlayCover 且已开启 maaTools",
+                "win32": "请确认 DMM 版游戏已启动、窗口未最小化，并以管理员权限运行助手",
+            }.get(sys.platform, "请确认游戏已启动")
         return _item("platform", "游戏平台", False, f"{label}{suffix}：无法连接游戏（{e}）", hint)
-    h, w = img.shape[:2]
     if sys.platform == "darwin" and dev in (
         "auto",
         "maatools",
@@ -235,10 +297,13 @@ def _plugins() -> dict | None:
     cfg = load(path)
     want = cfg.referenced_plugins()
     bad = []
-    for kind, pid in want:
-        if plugins.get_by_id(kind, pid) is None:
-            why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
-            bad.append(f"{pid}（{why}）")
+    from hiro.plugins_external import use_home
+
+    with use_home(path.parent):  # 外部插件（advisors.json）按这个数据目录找
+        for kind, pid in want:
+            if plugins.get_by_id(kind, pid) is None:
+                why = next((x.error for x in plugins.available(kind) if x.id == pid), None) or "没装"
+                bad.append(f"{pid}（{why}）")
     problems = bad + list(cfg.warnings)
     if problems:
         return _item(
@@ -315,6 +380,44 @@ def _ocr() -> dict:
     )
 
 
+# 识别用的游戏原图（tools/assets/game_images.py 下载，Release game-images-b9577da）：每类至少多少张才算装全。
+# 正常是 技能卡 1916 / 偶像卡 504 / 饮料 29；下载中断时常见某一类是空的或缺一大截（12-03 群友：选饮料、选卡全部认不出）
+GAME_IMAGE_MIN = {"skill_cards": 1000, "idol_cards": 300, "drinks": 20}
+GAME_IMAGE_NAMES = {"skill_cards": "技能卡", "idol_cards": "偶像卡", "drinks": "饮料"}
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _game_data_root() -> Path:
+    """和任务里识别读的是同一个目录：环境变量优先，没设时同任务启动时补的缺省（hiro.cli.paths.runtime_env，CodeRabbit #373）。"""
+    from hiro.cli.paths import REPO
+
+    raw = os.environ.get("HIRO_KAA_GAME_DATA")
+    return Path(raw) if raw else REPO / "resources" / "game_data"
+
+
+def _game_images() -> dict:
+    root = _game_data_root()
+    counts = {}
+    for cat in GAME_IMAGE_MIN:
+        d = root / cat
+        counts[cat] = sum(1 for p in d.iterdir() if p.suffix.lower() in IMAGE_EXT) if d.is_dir() else 0
+    short = [GAME_IMAGE_NAMES[c] for c, n in counts.items() if n < GAME_IMAGE_MIN[c]]
+    summary = "、".join(f"{GAME_IMAGE_NAMES[c]} {n} 张" for c, n in counts.items())
+    if short:
+        item = _item(
+            "game_images",
+            "识别用的游戏原图",
+            False,
+            f"{'、'.join(short)}的原图没装全（{summary}）：选卡、选饮料等画面会认不出",
+            "请前往「设置 → 运行环境」点「重装运行环境」重新下载（约 125 MB，网络不好时开着代理）",
+        )
+    else:
+        item = _item("game_images", "识别用的游戏原图", True, summary)
+    item["counts"] = counts
+    item["path"] = str(root)
+    return item
+
+
 @command(
     "doctor",
     Risk.READ,
@@ -349,6 +452,7 @@ def _doctor(a: dict) -> dict:
         _catalog(),
         _scan(),
         _ocr(),
+        _game_images(),
     ]
     if (pl := _plugins()) is not None:
         items.append(pl)

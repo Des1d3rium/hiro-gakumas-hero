@@ -131,6 +131,30 @@ def test_select_scenario_retaps_when_page_did_not_change(monkeypatch):
     assert rt.raw_device.taps == [nxt, nxt]
 
 
+@pytest.mark.parametrize(
+    ("open_screen", "diagnostic", "progress"),
+    [
+        (
+            lambda rt: opening.select_scenario(rt, "Produce.LogoHajime", timeout=0),
+            "翻到 Produce.LogoHajime",
+            "翻到初剧本",
+        ),
+        (lambda rt: opening.choose_mode(rt, "qualify", timeout=0), "进 H.I.F qualify", "进入 H.I.F 选拔"),
+        (lambda rt: opening.choose_mode(rt, "main", timeout=0), "进 H.I.F main", "进入 H.I.F 本战"),
+    ],
+)
+def test_opening_progress_keeps_diagnostics_separate(monkeypatch, capsys, open_screen, diagnostic, progress):
+    from hiro.progress import parse
+
+    monkeypatch.setenv("HIRO_JOB_ID", "opening-test")
+    rt, _ = rig(monkeypatch, [frame({})])
+    with pytest.raises(ResumeBlocked) as err:
+        open_screen(rt)
+    assert str(err.value) == f"{diagnostic}：0s 没完成"
+    events = [e for line in capsys.readouterr().out.splitlines() if (e := parse(line))]
+    assert [(text, page) for text, page, _ in events] == [(progress, "")]
+
+
 def test_choose_mode_refills_ap_once(monkeypatch):
     calls = []
 
@@ -330,9 +354,21 @@ def test_step3_confirms_rent_tip_then_next(monkeypatch):
     assert checked == [5] and rt.raw_device.taps == [(500, 1160), (360, 900)]
 
 
-def test_step4_sets_boost_checkboxes(monkeypatch):
-    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": False}
-    monkeypatch.setattr("hiro.vision.ui_templates.checkbox_checked", lambda img, m: states[m.name])
+def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0):
+    """第 4 步画面上两个加成勾。点击后：flip = 勾翻过来（late = 前几次读数还是原样，晚一步才变），
+    none = 没变（点击丢了），popup = 离开第 4 步（弹了框）。点完勾的模板一律找不到（12-04 实机：点击波纹把分数拉到 0.6 以下）。"""
+    pending = {}
+
+    def checked(img, m):
+        if m.name in pending:
+            if pending[m.name] == 0:
+                del pending[m.name]
+                states[m.name] = not states[m.name]
+            else:
+                pending[m.name] -= 1
+        return states[m.name]
+
+    monkeypatch.setattr("hiro.vision.ui_templates.checkbox_checked", checked)
     s4 = frame(
         {
             "Produce.TextStepIndicator4Or2": (1, 1),
@@ -341,14 +377,110 @@ def test_step4_sets_boost_checkboxes(monkeypatch):
         }
     )
     rt, _ = rig(monkeypatch, [s4])
-    real_find = nav.find
-    monkeypatch.setattr(
-        nav,
-        "find",
-        lambda f, name, **kw: (m := real_find(f, name, **kw)) and type("M", (), {"rect": m.rect, "name": name})(),
-    )
+    gone = set()
+    real_find, real_tap = nav.find, nav.tap_match
+
+    def find(f, name, **kw):
+        if name in gone:
+            return None
+        return (m := real_find(f, name, **kw)) and type("M", (), {"rect": m.rect, "name": name})()
+
+    def tap(rt, m):
+        real_tap(rt, m)
+        gone.add(m.name)
+        if on_tap == "flip":
+            pending[m.name] = late
+        elif on_tap == "popup":
+            gone.add("Produce.TextStepIndicator4Or2")
+
+    monkeypatch.setattr(nav, "find", find)
+    monkeypatch.setattr(nav, "tap_match", tap)
+    return rt
+
+
+def test_step4_sets_boost_checkboxes(monkeypatch):
+    rt = _boost_rig(monkeypatch, {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": False})
     opening.step4(rt, note_boost=False, pt_boost=False)
     assert rt.raw_device.taps == [(100, 800)]  # 只把勾着的 NoteBoost 取消，PtBoost 本来就没勾
+
+
+def test_step4_without_boost_flag_unchecks_both(monkeypatch):
+    """12-06 用户：不给 --boost = 缺省不用券（等价 --boost off），把画面上事先勾着的两个「使う」取消。"""
+    rt = _boost_rig(monkeypatch, {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True})
+    opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == [(100, 800), (100, 900)]
+
+
+def test_step4_boost_on_checks_both(monkeypatch):
+    rt = _boost_rig(monkeypatch, {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False})
+    opening.step4(rt, **opening.boost_kw("on"))
+    assert rt.raw_device.taps == [(100, 800), (100, 900)]
+
+
+def test_step4_boost_on_only_taps_unchecked(monkeypatch):
+    rt = _boost_rig(monkeypatch, {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": True})
+    opening.step4(rt, **opening.boost_kw("on"))
+    assert rt.raw_device.taps == [(100, 800)]  # 只勾没勾的 NoteBoost
+
+
+def test_prepare_finals_start_page_leaves_boost(monkeypatch, caplog):
+    """选拔后保留的本战（「H.I.F本戦へ」页）不走第 4 步，加成勾的位置在这种页上没核对过：不点，记一行。"""
+    called = []
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "_set_checkbox", lambda rt, name, want: called.append(name) or True)
+    monkeypatch.setattr(opening, "_press_finals_start", lambda rt: True)
+    monkeypatch.setattr(opening, "_finals_start", lambda f: True)
+    rt, _ = rig(monkeypatch, [frame({})])
+    assert opening.prepare(rt, "main", idol="x", **opening.boost_kw("on")) is True
+    assert called == []
+    assert "--boost 不生效" in caplog.text  # 只记 warning，不停机
+    caplog.clear()
+    assert opening.prepare(rt, "main", idol="x") is True  # 没给 --boost：不用提示
+    assert "--boost 不生效" not in caplog.text
+
+
+def test_step4_waits_for_late_toggle_without_retapping(monkeypatch):
+    """12-04 实机帧：点完约 1.2 秒勾还没变、模板也被波纹盖住。等它变过来，不重点（重点会把它点回去），也不当成弹框停机。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False}
+    rt = _boost_rig(monkeypatch, states, late=4)
+    opening.step4(rt, **opening.boost_kw("on"))
+    assert rt.raw_device.taps == [(100, 800), (100, 900)]
+    assert states == {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True}
+
+
+def test_step4_stops_after_tap_did_not_take(monkeypatch):
+    """点了第一个勾等满也没变、还在第 4 步（点击丢了）：不重点，也不再在这个画面上点第二个勾。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False}
+    rt = _boost_rig(monkeypatch, states, on_tap="none")
+    opening.step4(rt, **opening.boost_kw("on"))
+    assert rt.raw_device.taps == [(100, 800)]
+
+
+def test_step4_stops_run_when_tap_opens_dialog(monkeypatch):
+    """点了勾以后离开了第 4 步（弹了道具详情 / 道具不够的框）：停机，不往下点开始（框上可能有「確認」）。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False}
+    rt = _boost_rig(monkeypatch, states, on_tap="popup")
+    with pytest.raises(ResumeBlocked, match="离开了开始确认页"):
+        opening.step4(rt, **opening.boost_kw("on"))
+    assert rt.raw_device.taps == [(100, 800)]
+
+
+def test_step4_dialog_covering_checkbox_is_not_success(monkeypatch):
+    """弹的框盖住勾、那块读成「不勾」= 正好是想要的：不能当成功去点第二个勾，要停机。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True}
+    rt = _boost_rig(monkeypatch, states, on_tap="popup")
+    monkeypatch.setattr(
+        "hiro.vision.ui_templates.checkbox_checked", lambda img, m: False if rt.raw_device.taps else states[m.name]
+    )
+    with pytest.raises(ResumeBlocked, match="离开了开始确认页"):
+        opening.step4(rt, **opening.boost_kw("off"))
+    assert rt.raw_device.taps == [(100, 800)]
+
+
+def test_boost_kw():
+    assert opening.boost_kw(None) == {}  # 不给 = 走 step4 / prepare 的缺省（不勾）
+    assert opening.boost_kw("on") == {"note_boost": True, "pt_boost": True}
+    assert opening.boost_kw("off") == {"note_boost": False, "pt_boost": False}
 
 
 def test_check_main_memory(monkeypatch):
@@ -373,7 +505,9 @@ def test_prepare_main_skips_formation_steps(monkeypatch):
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append(("memory", expect)))
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append(("step4", kw)))
     monkeypatch.setattr(opening, "step1", lambda *a, **k: called.append("step1"))
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (1, 1), "Produce.Step1.ButtonNext": (500, 1160)})
+    s1.selected = True
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (1, 1)})])
     opening.prepare(rt, "main", idol="i_card-skin-hski-3-007", expect_memory=("1", "2", "3"))
     assert called == [("memory", ("1", "2", "3")), ("step4", {"note_boost": False, "pt_boost": False})]
@@ -456,11 +590,79 @@ def test_prepare_main_does_not_tap_bottom_button_without_step1_indicator(monkeyp
     with pytest.raises(ResumeBlocked, match="本战第 1 步"):
         opening.prepare(rt, "main", idol="i", expect_memory=("1",))
     assert rt.raw_device.taps == []
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    s1.selected = True
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
     assert opening.prepare(rt, "main", idol="i") is False and rt.raw_device.taps == [(360, 1150)]  # 认出第 1 步才点
+
+
+def test_prepare_main_checks_idol_on_step1_before_next(monkeypatch):
+    """12-08：界面选了広（Campus mode）开本战，游戏第 1 步默认选着上次的千奈，原来本战第 1 步直接点「次へ」，用千奈的选拔回忆开了局。
+    本战第 1 步也是「1.アイドル選択」，选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」）：选中的是目标才点次へ。"""
+    _step1(monkeypatch, None)
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    s1.selected = True
+    rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
+    assert opening.prepare(rt, "main", idol="i_card-shro-3-007") is False
+    assert rt.raw_device.taps == [(360, 1150)]
+
+
+def test_prepare_main_idol_check_waits_for_carousel(monkeypatch):
+    """本战读错就停机：轮播入场时右上名字还没换过来（前几帧读成别人），多看一会儿，后面对上就照常点次へ。"""
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    seen = []
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: seen.append(1) or len(seen) > 6)
+    s1 = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)})
+    rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (65, 49)})])
+    assert opening.prepare(rt, "main", idol="i_card-shro-3-007") is False
+    assert rt.raw_device.taps == [(360, 1150)]
+
+
+def test_prepare_main_wrong_idol_stops_with_clear_reason(monkeypatch):
+    """本战第 1 步选中的是别的偶像：不点次へ、不开局，也不去点本战一览（「一覧」按钮图标和选拔不同，模板认不出，会白等 20 秒），
+    停机说明写清选中的是谁、要手动选好哪张卡。"""
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: False)
+    monkeypatch.setattr(opening, "select_idol", lambda *a, **k: pytest.fail("本战不去偶像一览"))
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: pytest.fail("不该走到核对"))
+    s1 = frame(
+        {"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
+        _texts(
+            ("口", 420, 140), ("[雨上がりのアイリス]", 560, 140), ("倉本千奈", 600, 175), ("1.アイドル選択", 90, 50)
+        ),
+    )
+    rt, _ = rig(monkeypatch, [s1])
+    with pytest.raises(ResumeBlocked, match="i_card-shro-3-007") as e:
+        opening.prepare(rt, "main", idol="i_card-shro-3-007")
+    assert (
+        "倉本千奈" in str(e.value)
+        and "手动选好" in str(e.value)
+        and "口" not in str(e.value)
+        and rt.raw_device.taps == []
+    )
+
+
+@pytest.mark.synthetic  # 不读 tests/fixtures，由 FINALS_STEP1_FRAME 决定跑不跑
+def test_idol_selected_on_real_finals_step1():
+    """实机帧（私有，不进仓库）：本战第 1 步，选中【Campus mode!!】篠澤 広（右上選抜試験メモリー）。"""
+    from hiro.vision.ocr import screen_texts
+
+    import cv2
+    from PIL import Image
+
+    p = os.environ.get("FINALS_STEP1_FRAME")
+    if not p:
+        pytest.skip("要 FINALS_STEP1_FRAME 指向本战第 1 步截图（选中 篠澤広 Campus mode）")
+    img = cv2.resize(cv2.cvtColor(np.array(Image.open(p).convert("RGB")), cv2.COLOR_RGB2BGR), (720, 1280))
+    f = Frame(img, 0.0)
+    f.__dict__.update(texts=screen_texts(img))
+    assert opening.idol_selected(f, "i_card-shro-3-007")
+    assert not opening.idol_selected(f, "i_card-kcna-3-019")
 
 
 def test_prepare_main_finals_start_by_button_template(monkeypatch):
@@ -531,7 +733,9 @@ def test_step1_next_is_not_tapped_twice_while_page_changes(monkeypatch):
     called = []
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append("memory"))
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append("step4"))
+    _step1(monkeypatch, None)
     s1 = frame({"Produce.TextStepIndicator1": (93, 49), "Produce.Step1.ButtonNext": (353, 1093)})
+    s1.selected = True
     confirm = frame({"Produce.TextStepIndicator4Or2": (123, 49), "Produce.Step4.ButtonProduceStart": (361, 1078)},
                     _texts(("2.開始確認", 111, 49)))  # fmt: skip
     rt, _ = rig(monkeypatch, [s1, s1, s1, s1, confirm])
@@ -795,3 +999,83 @@ def test_step2_rent_tip_real_frame_n207():
     assert 150 < x < 330 and 1130 < y < 1190
     s2 = Frame(load(cv2.imread(s2_path)), 0.0)
     assert nav.find(s2, "Produce.TextStepIndicator2") is not None and nav.find(s2, "Produce.TextRentAvailable") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "skin", "want"),
+    [
+        ("step1-wrong-idol-hski-want-kllj-acct3-20261206.jpg", "i_card-kllj-1-001", False),
+        ("step1-right-idol-jsna-acct3-20261206.jpg", "i_card-jsna-3-011", True),
+        ("step1-right-idol-ttmr-acct3-20261206.jpg", "i_card-ttmr-1-000", True),
+    ],
+)
+def test_idol_selected_vetoed_by_readable_name(name, skin, want):
+    """N233（12-06 Mac 账号 3 N.I.A PRO）：轮播入场时「已选偶像」框按图误认成【初心】葛城リーリヤ，右上读得到
+    「[雨上がりのアイリス] 花海咲季」——名字明确是别的卡时不认；选对的两帧照旧认。"""
+    import os
+    from pathlib import Path
+
+    from hiro.runtime import opening
+    from hiro.runtime.frame import Frame
+
+    import cv2
+
+    p = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures")) / "pages" / name
+    if not p.exists():
+        pytest.skip(f"需要实机截图 pages/{name}")
+    assert opening.idol_selected(Frame(cv2.imread(str(p)), 0.0), skin) is want
+
+
+def test_selected_name_contradicts_rules(monkeypatch):
+    from hiro.produce import idol_select
+
+    monkeypatch.setattr(idol_select, "card_names", lambda sid: ("初心", "葛城リーリヤ"))
+    monkeypatch.setattr(idol_select, "sibling_titles", lambda sid: frozenset({"学園生活", "白線"}))
+    monkeypatch.setattr(idol_select, "_all_charas", lambda: frozenset({"葛城リーリヤ", "花海咲季"}))
+
+    def tx(*ts):
+        return [(t, (400, 40 + 40 * i, 650, 70 + 40 * i)) for i, t in enumerate(ts)]
+
+    assert idol_select.selected_name_contradicts(tx("[雨上がりのアイリス]", "花海咲季"), "x")  # 别的偶像
+    assert idol_select.selected_name_contradicts(tx("[学園生活]", "葛城リーリヤ"), "x")  # 同一偶像、别的卡
+    assert not idol_select.selected_name_contradicts(tx("[初心]", "葛城リーリヤ"), "x")
+    assert not idol_select.selected_name_contradicts(
+        tx("[初心者]", "葛城リーリヤ"), "x"
+    )  # 读错、找不到对应的卡：不否决
+    assert not idol_select.selected_name_contradicts(tx("1.アイドル選択"), "x")  # 读不到名字：不否决
+    assert not idol_select.selected_name_contradicts(
+        tx("[雨上がりのアイリス]"), "x"
+    )  # 只读到卡名、没读到角色名：不否决
+
+
+def test_selected_name_misread_title_not_vetoed(monkeypatch):
+    """目标 shro-3-002「仮装狂騒曲」，OCR 把卡名读成「仮装狂騒局」：读到的不是同角色任何一张卡的卡名、和目标又很像，不能误拒；
+    读到的卡名精确等于同角色另一张卡（且和目标不像）才否决。"""
+    from hiro.produce import idol_select
+
+    monkeypatch.setattr(idol_select, "card_names", lambda sid: ("仮装狂騒曲", "篠澤広"))
+    monkeypatch.setattr(idol_select, "sibling_titles", lambda sid: frozenset({"初", "仮装狂騒曲改"}))
+    monkeypatch.setattr(idol_select, "_all_charas", lambda: frozenset({"篠澤広", "花海咲季"}))
+
+    def tx(*ts):
+        return [(t, (400, 40 + 40 * i, 650, 70 + 40 * i)) for i, t in enumerate(ts)]
+
+    assert not idol_select.selected_name_contradicts(tx("[仮装狂騒局]", "篠澤広"), "x")
+    assert not idol_select.selected_name_contradicts(
+        tx("[仮装狂騒曲改]", "篠澤広"), "x"
+    )  # 兄弟卡但和目标模糊相似：不否决
+    assert idol_select.selected_name_contradicts(tx("[初]", "篠澤広"), "x")  # 精确等于另一张卡、和目标不像：否决
+    assert idol_select.selected_name_contradicts(tx("[仮装狂騒局]", "花海咲季"), "x")  # 角色不符照旧否决
+
+
+def test_sibling_titles_from_catalog():
+    """真主数据：shro-3-002 的兄弟卡卡名（同角色、id 不同），不含目标自己；卡名读错一个字不否决。"""
+    from hiro.produce import idol_select
+
+    sib = idol_select.sibling_titles("i_card-shro-3-002")
+    if not sib:
+        pytest.skip("需要主数据")
+    assert idol_select.card_names("i_card-shro-3-002")[0] not in sib
+    assert not idol_select.selected_name_contradicts(
+        [("[仮装狂騒局]", (400, 40, 650, 70)), ("篠澤広", (400, 80, 650, 110))], "i_card-shro-3-002"
+    )

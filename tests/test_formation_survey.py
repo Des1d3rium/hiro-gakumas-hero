@@ -1,10 +1,17 @@
 """编成位现状（hiro.produce.formation_survey）：切模式、翻 1–20 号，记每个编成几格有东西；只翻页不点格子。"""
 
+import json
+
 from hiro.produce import formation_menu as fm
 from hiro.produce import formation_survey as m
 
+import pytest
+
 
 def test_survey_reads_every_set(monkeypatch):
+    monkeypatch.setenv(
+        "HIRO_SCAN_PIPELINE", "0"
+    )  # 假 _settled_step2 不带编成号；流水线那条路见 tests/test_scan_pipeline.py::test_formation_recalls_unread_and_empty_sets
     seen = []
     monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: None)
     monkeypatch.setattr(fm.Menu, "open", lambda self: seen.append("open"))
@@ -32,6 +39,39 @@ def test_survey_reads_every_set(monkeypatch):
     assert mem[5] == 4 and mem[1] == 0 and out["complete"] is True and out["mode"] == "hif"
 
 
+def test_survey_recovers_menu_after_a_failed_set(monkeypatch):
+    """#479：同步读（HIRO_SCAN_PIPELINE=0）也一样，一格等不到编成页后先 Menu.open() 回来、切回模式和页签，后面的格照读。"""
+    from hiro.produce.formation_writer import FormationWriteError
+
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+    seen, state = [], {"overlay": False}
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: None)
+
+    def open_menu(self):
+        seen.append("open")
+        state["overlay"] = False
+
+    def set_(self, n):
+        if state["overlay"] or (n == 3 and "covered" not in seen):
+            seen.append("covered")
+            state["overlay"] = True
+            raise FormationWriteError("等不到プロデュース編成页")
+
+    monkeypatch.setattr(fm.Menu, "open", open_menu)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, mode: seen.append(mode))
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, tab: seen.append(tab))
+    monkeypatch.setattr(fm.Menu, "ensure_set", set_)
+    icons = lambda img: [{"empty": True}] * 4  # noqa: E731
+
+    class Dev:
+        def shoot(self):
+            return None
+
+    out = m.survey(Dev(), "nia", kinds=("memory",), sets=(1, 2, 3, 4, 5), read_icons=icons)
+    assert [r["filled"] for r in out["sets"]] == [0, 0, None, 0, 0]
+    assert seen == ["open", "nia", "memory", "covered", "open", "nia", "memory"]
+
+
 def test_survey_stop_at_blank_reads_until_first_empty(monkeypatch):
     """N33（G1 第 3 轮 11-26）：开局前只要一个空位，读到第一个空的就停；全满的那样照旧读完。"""
     seen = []
@@ -56,3 +96,261 @@ def test_survey_stop_at_blank_reads_until_first_empty(monkeypatch):
     assert [r["set"] for r in mem] == [1, 2, 3] and mem[-1]["filled"] == 0  # 回忆读到 3 号空的就停
     assert out["complete"] is False and out["stopped_at_blank"] is True
     assert len(seen) == 23
+
+
+# ---- 低等级账号（设计 2026-12-03 low-level-account-fallback 5.1）：读所有开放的模式，锁住 / 切不过去的跳过
+
+
+def _rows(mode):
+    return {
+        "mode": mode,
+        "complete": True,
+        "sets": [{"kind": "support", "set": 1, "filled": 0, "name": None, "cards": []}],
+    }
+
+
+def test_survey_modes_skips_locked_in_archive_without_touching(monkeypatch):
+    import time
+
+    called = []
+    arch = {
+        "modes": {
+            "hif": {"state": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放", "checked_at": time.time() - 3600}
+        }
+    }
+    out = m.survey_modes(
+        None, ("hajime", "nia", "hif"), arch, survey_fn=lambda dev, mode, **kw: called.append(mode) or _rows(mode)
+    )
+    assert called == ["hajime", "nia"]  # 档案里锁着的不去切
+    assert out["modes"] == ["hajime", "nia"] and out["complete"] is True
+    assert {r["mode"] for r in out["sets"]} == {"hajime", "nia"}
+    assert out["skipped"] == [{"mode": "hif", "reason": "locked", "hint": "いずれかのアイドルの親愛度Lv27で解放"}]
+
+
+@pytest.mark.parametrize("checked_at", [None, "stale", "future"])
+def test_survey_modes_rechecks_stale_locked_mode(monkeypatch, checked_at):
+    """#535 CodeRabbit：档案里的锁过期（超过 idol_locks.TTL_DAYS 天）或没有记录时刻：照常去切一次，
+    玩家已经解锁了就读到、回写 open；还锁着由 ModeLocked 接住跳过（另见 test_survey_modes_mode_locked_at_runtime_is_recorded）。"""
+    import time
+
+    from hiro.state import idol_locks, unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+    node: dict[str, object] = {"state": "locked", "hint": "親愛度Lv27で解放"}
+    if checked_at == "stale":
+        node["checked_at"] = time.time() - (idol_locks.TTL_DAYS + 1) * 86400
+    elif checked_at == "future":  # 本机时钟往回调过：超前 FUTURE_SLACK_S 以上按没有记录
+        node["checked_at"] = time.time() + idol_locks.FUTURE_SLACK_S + 3600
+    called = []
+    out = m.survey_modes(
+        None,
+        ("hajime", "hif"),
+        {"modes": {"hif": node}},
+        survey_fn=lambda dev, mode, **kw: called.append(mode) or _rows(mode),
+    )
+    assert called == ["hajime", "hif"] and out["modes"] == ["hajime", "hif"] and out["skipped"] == []
+    assert ("modes.hif", "open", None) in rec
+
+
+def test_survey_modes_mode_locked_at_runtime_is_recorded(monkeypatch):
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+
+    def fn(dev, mode, **kw):
+        if mode == "hif":
+            raise fm.ModeLocked("modes.hif", "親愛度Lv27で解放")
+        return _rows(mode)
+
+    out = m.survey_modes(None, ("hajime", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == ["hajime"] and out["skipped"][0]["reason"] == "locked" and out["complete"] is True
+    assert [r for r in rec if r[1] == "locked"] == [("modes.hif", "locked", "親愛度Lv27で解放")]
+
+
+def test_survey_modes_success_records_open(monkeypatch):
+    """读成功的模式回写 open（档案里 unknown 的变 open）；档案已是 open 的不重复写；锁住 / 读失败的不写 open。"""
+    from hiro.produce.formation_writer import FormationWriteError
+    from hiro.state import unlocks
+
+    rec = []
+    monkeypatch.setattr(unlocks, "record", lambda f, s, h=None: rec.append((f, s, h)))
+
+    def fn(dev, mode, **kw):
+        if mode == "nia":
+            raise FormationWriteError("等不到模式切到N.I.A")
+        if mode == "hif":
+            raise fm.ModeLocked("modes.hif", "x")
+        return _rows(mode)
+
+    m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert [r for r in rec if r[1] == "open"] == [("modes.hajime", "open", None)]
+    rec.clear()
+    m.survey_modes(None, ("hajime",), {"modes": {"hajime": {"state": "open", "hint": None}}}, survey_fn=fn)
+    assert rec == []
+
+
+def test_survey_modes_switch_failure_skips_that_mode_only():
+    from hiro.produce.formation_writer import FormationWriteError
+
+    def fn(dev, mode, **kw):
+        if mode == "nia":
+            raise FormationWriteError("等不到模式切到N.I.A")
+        return _rows(mode)
+
+    out = m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == ["hajime", "hif"]
+    assert out["skipped"] == [{"mode": "nia", "reason": "failed", "hint": "等不到模式切到N.I.A"}]
+    assert out["complete"] is False  # 开放的模式没读成：不算读全
+
+
+def test_normalize_formations_uses_row_mode():
+    from hiro.cli.cmd_info import normalize_formations
+
+    inv = {"mode": "open", "sets": [{"mode": "nia", "kind": "memory", "set": 2, "filled": 0, "cards": []}]}
+    assert normalize_formations(inv)[0]["mode"] == "nia"
+
+
+def test_scan_formations_job_accepts_open(tmp_path):
+    from hiro.cli.jobs import KINDS
+
+    k = KINDS["scan-formations"]
+    argv = k.argv({"scenario": "open"}, tmp_path)
+    assert argv[argv.index("--mode") + 1] == "open" and k.summary({"scenario": "open"}) == "读取所有已开放模式的编成位"
+
+
+def test_survey_modes_menu_unreachable_collapses_to_one_skip():
+    """终审 Important 5 / 设计 8.1-6：编成菜单整个进不去（每个模式都失败）：记一条「编成菜单进不去」，一个模式都没读。"""
+    from hiro.produce.formation_writer import FormationWriteError
+
+    def fn(dev, mode, **kw):
+        raise FormationWriteError("游戏不在首页，也没能自己退回首页：请先回到首页再试")
+
+    out = m.survey_modes(None, ("hajime", "nia", "hif"), {}, survey_fn=fn)
+    assert out["modes"] == [] and out["sets"] == []
+    assert out["skipped"] == [
+        {"mode": "all", "reason": "menu", "hint": "游戏不在首页，也没能自己退回首页：请先回到首页再试"}
+    ]
+
+
+def test_main_open_reads_every_mode_and_skips_locked(tmp_path, monkeypatch, capsys):
+    """N246：不传模式（scan-formations 缺省 open）时初 / N.I.A / H.I.F 都去读；档案里锁着的跳过、不报错，结果里写明。"""
+    import sys
+    import time
+
+    from hiro.state import unlocks
+
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setattr(
+        unlocks,
+        "load",
+        lambda: {"modes": {"hif": {"state": unlocks.LOCKED, "hint": "PLv 不够", "checked_at": time.time()}}},
+    )
+    monkeypatch.setattr(unlocks, "record", lambda *a, **kw: None)
+    called = []
+
+    def fake_survey(dev, mode, **kw):
+        called.append(mode)
+        return {"complete": True, "sets": [{"kind": "support", "set": 1, "filled": 0, "name": None, "cards": []}]}
+
+    monkeypatch.setattr(m, "survey", fake_survey)
+    assert m.main() == 0
+    assert called == ["hajime", "nia"]  # H.I.F 锁着：不去切
+    out = json.loads((tmp_path / "o.json").read_text(encoding="utf-8"))
+    assert out["modes"] == ["hajime", "nia"] and {r["mode"] for r in out["sets"]} == {"hajime", "nia"}
+    assert out["skipped"] == [{"mode": "hif", "reason": "locked", "hint": "PLv 不够"}]
+    assert "跳过 H.I.F 编成：未解锁" in capsys.readouterr().out
+
+
+def test_main_danger_blocked_exits_keep_scene(tmp_path, monkeypatch):
+    """#371 CodeRabbit：读编成位时危险点击拦截（DangerBlocked）要按「保留现场」退出（5），一键全收集据此整体停下。"""
+    import sys
+
+    from hiro.runtime.guard import DangerBlocked
+
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+
+    def boom(*a, **kw):
+        raise DangerBlocked("点在「決定」上")
+
+    monkeypatch.setattr(m, "survey_modes", boom)
+    assert m.main() == 5
+
+
+def test_main_prints_menu_unreachable_skip(tmp_path, monkeypatch, capsys):
+    """#371 CodeRabbit：编成菜单进不去（mode=all）时 main 打印跳过，不因查模式名抛 KeyError。"""
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    out = {
+        "mode": "open",
+        "modes": [],
+        "sets": [],
+        "complete": False,
+        "skipped": [{"mode": "all", "reason": "menu", "hint": "游戏不在首页"}],
+    }
+    monkeypatch.setattr(m, "survey_modes", lambda *a, **kw: out)
+    assert m.main() == 0
+    assert "编成菜单进不去" in capsys.readouterr().out
+
+
+def test_sync_survey_confirms_empty_by_pixels(monkeypatch):
+    """同步读（开局前找空编成 stop_at_blank、或 HIRO_SCAN_PIPELINE=0）：翻到号后两帧 5 格都是「＋」就当空，不做稳定读。"""
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import cv2
+    import pytest
+
+    p = (
+        Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
+        / "formation_menu"
+        / "hajime-support13-acct3.jpg"
+    )
+    if not p.exists():
+        pytest.skip("需要实机截图 formation_menu/hajime-support13-acct3.jpg")
+    empty = cv2.resize(cv2.imread(str(p)), (720, 1280))
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))
+    monkeypatch.setattr(fm.Menu, "open", lambda self: None)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, mode: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, tab: None)
+    monkeypatch.setattr(fm.Menu, "ensure_set", lambda self, n: None)
+    settled = []
+    monkeypatch.setattr("hiro.produce.formation_writer._settled_step2", lambda *a, **k: settled.append(1))
+    dev = SimpleNamespace(shoot=lambda: empty, sleep=lambda _: None)
+    out = m.survey(dev, "nia", kinds=("support",), sets=(1, 2, 3), stop_at_blank=True)
+    assert settled == [] and out["stopped_at_blank"] and [r["filled"] for r in out["sets"]] == [0]
+
+
+def test_stop_at_blank_keeps_reading_from_set_1(monkeypatch):
+    """开局前找空编成（stop_at_blank）要从小号找起：不按当前停的号倒着读（不然会挑最大的空号）。"""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+    moves = []
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))
+    monkeypatch.setattr(fm.Menu, "open", lambda self: None)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, mode: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, tab: None)
+    monkeypatch.setattr(fm.Menu, "ensure_set", lambda self, n: moves.append(n))
+    monkeypatch.setattr(fm, "_dot_number", lambda img: 20)
+    monkeypatch.setattr(
+        "hiro.produce.formation_writer._settled_step2",
+        lambda *a, **k: {"slots": [{"support_card_id": None, "level": None}] * 5},
+    )
+    dev = SimpleNamespace(shoot=lambda: np.zeros((1280, 720, 3), np.uint8), sleep=lambda _: None)
+    m.survey(dev, "nia", kinds=("support",), sets=range(1, 21), stop_at_blank=True)
+    assert moves == [1]

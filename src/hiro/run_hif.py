@@ -21,6 +21,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from hiro import outcome
 from hiro.contracts import TraceWriter
 from hiro.loop import manifest as manifest_mod
 from hiro.loop.report import markdown, report
@@ -37,6 +38,9 @@ def last_run_identity(mode: str, root: Path | None = None) -> dict | None:
     from hiro.contracts.trace import TRACES
 
     best = None
+    from hiro.state import idol_locks
+
+    account, since = idol_locks.current_account_info()
     for f in (root or TRACES).glob("*/run.json"):
         try:
             meta = json.loads(f.read_text(encoding="utf-8"))
@@ -44,6 +48,8 @@ def last_run_identity(mode: str, root: Path | None = None) -> dict | None:
             continue
         if meta.get("mode") != mode or not meta.get("idol"):
             continue
+        if not idol_locks.trace_matches_account(f.parent, account, since):
+            continue  # 换过账号：不接上一个账号的局（N205）
         if best is None or (meta.get("started") or 0) > (best.get("started") or 0):
             best = {**meta, "trace": f.parent.name}
     return best
@@ -79,6 +85,12 @@ def main():
         choices=["Vo", "Da", "Vi"],
         default=None,
         help="主属性（按支援卡编成定）；不给时按识别到的支援卡，再不行按成长率推测",
+    )
+    parser.add_argument(
+        "--boost",
+        choices=["on", "off"],
+        default=None,
+        help="开局用不用双倍券（開始確認页「獲得量上昇アイテム」两项）；不给 = off（缺省不用券）",
     )
     parser.add_argument("--exams-done", type=int, default=0, help="续跑时已完成的考试场数（决定 qualify-N 标签）")
     parser.add_argument("--trace", default=None, help="trace 目录名（默认时间戳）")
@@ -135,7 +147,11 @@ def main():
         for p in manifest.problems:
             logger.error("资源清单：%s", p)
         if not args.force:
-            print("资源清单不一致，停止。确认无误可加 --force。", file=sys.stderr)
+            # 原因写出具体哪项（任务卡原来看的是上面那条 ERROR；#537 复审）：前 2 项，其余只报个数，全部在日志里
+            shown = "；".join(manifest.problems[:2])
+            more = len(manifest.problems) - 2
+            more_text = f"；另有 {more} 项见日志" if more > 0 else ""
+            outcome.stop(f"资源清单不一致：{shown}{more_text}。确认无误可加 --force。", kind="usage")
             return 2
 
     name = args.trace or datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -150,6 +166,10 @@ def main():
     try:
         return play.run(args, session)
     finally:
+        try:
+            session.flush()  # N266：最終結算页等还在缓冲里的观察补写进 trace（报告取结算分）
+        except Exception as e:  # noqa: BLE001 补写失败不能挡住关 trace、写报告
+            logger.warning("结束前补写观察失败：%s", e)
         trace.close()
         _write_report(trace, name)
 
@@ -168,4 +188,4 @@ def _write_report(trace, name: str) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(outcome.main(main))

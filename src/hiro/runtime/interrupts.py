@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 # 维护进行中 / 别处登录被踢：用户 11-14 定直接停机，不重试、不等待。宁窄勿宽：登录后的「メンテナンスのお知らせ」（预告）
 # 不能停，所以只认进行中的说法，或者标题就是「メンテナンス」的弹窗。还没有实机样本，碰到新说法再补（配实机帧当用例）。
 STOP_WORDS = ("メンテナンス中", "メンテナンスを実施", "他の端末でログイン", "別の端末でログイン")
+# 「通信エラー / 別の端末でログインされたか、アクセストークンの有効期限が切れたため、タイトルへ戻ります。」只有「タイトルへ」
+# （12-05 rc013 偶像之路：comm 认出框读不到リトライ / 閉じる，返回 unknown 当成已处理，stop_notice 轮不到，空转 10 多分钟）
+KICK_WORDS = ("他の端末でログイン", "別の端末でログイン", "アクセストークン")
+# 标题页「確認：機種変更をした場合は、データ連携をしてアプリの再起動をお願いします。アプリを再起動してもゲームを開始できない場合は…
+# お問い合わせ」（閉じる / お問い合わせ）：本机的登录已经失效，点開始就弹，重启游戏也一样（N240，12-06 Mac 重启后账号 3）。
+# 两个词都在才算（只有「データ連携」的是标题页的按钮）
+RELINK_WORDS = ("機種変更", "データ連携")
 
 
 TAP_GAP_S = 1.5  # 同一个中断点了同一个框之后，这么久之内框还在就不再点（框淡出要时间：カスタマイズ確認 0.5 秒点了两次「決定」，h10 11-15）
@@ -62,13 +69,43 @@ def red_line(frame, rt) -> str | None:
 COMM_RETRY_MAX = 10  # 通信エラー 连着点リトライ 这么多次还在就停机报警（11-17 Mac：10 分钟点了 162 次，没上限）
 COMM_RETRY_MAX_S = 300.0  # 或者从第一次点起这么久还在
 COMM_RESET_S = 60.0  # 这么久没再见到通信エラー 才重新计数（两次之间是读取画面，不能每拍清零）
+COMM_UNKNOWN_MAX_S = 120.0  # 认出通信エラー、两种按钮都读不到，这么久还在就存帧停机（原来一直不点也不停）
 
 
 def _comm_frame(rt, f) -> str | None:
+    """停机前存一帧：有对局记录（trace）存进 trace；扫描等没有 trace 的任务存进任务目录 stop/（N295：原来这类任务一律「帧 None」）。"""
     try:
-        return rt.session.trace.save_frame(rt.session.trace.next_seq(), f.img) if rt.session is not None else None
+        if getattr(rt, "session", None) is not None:
+            return rt.session.trace.save_frame(rt.session.trace.next_seq(), f.img)
     except Exception:  # noqa: BLE001
+        pass
+    return save_stop_frame(f.img, "comm")
+
+
+def save_stop_frame(img, tag: str, env=None) -> str | None:
+    """没有 trace 的任务（扫描 / 读首页数值等）停机时把画面存进任务目录 stop/<tag>-<时间>.jpg，返回路径；
+    任务目录按任务服务设的 HIRO_LIVE_DIR（<任务目录>/live）找，没设（命令行直接跑）或存不下来返回 None。"""
+    import os
+    import time
+    from pathlib import Path
+
+    import cv2
+
+    live = (os.environ if env is None else env).get("HIRO_LIVE_DIR")
+    if not live or img is None:
         return None
+    try:
+        d = Path(live).parent / "stop"
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{tag}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+        return str(path) if cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90]) else None
+    except Exception:  # noqa: BLE001  存帧失败不能盖掉停机原因
+        return None
+
+
+def _shot_note(shot: str | None) -> str:
+    # 「（截图在 …）」：任务的出错原因（jobs.failure_reason 的 _SHOT_SUFFIX）会去掉这段，路径只留在日志里，原因不被截断（#521 review）
+    return f"（截图在 {shot}）" if shot else ""
 
 
 def _comm_title_y(frame) -> int | None:
@@ -127,8 +164,32 @@ def comm(frame, rt) -> str | None:
         first = st[0] if st else now
         if n > COMM_RETRY_MAX or now - first > COMM_RETRY_MAX_S:
             shot = _comm_frame(rt, f2)
-            raise ResumeBlocked(f"通信エラー 点了 {n - 1} 次リトライ（{now - first:.0f}s）还在，停机（帧 {shot}）")
+            # N295（12-09 MuMu 断网实测）：原来是「通信エラー 点了 10 次リトライ（40s）还在，停机（帧 None）」，玩家看不懂该做什么
+            raise ResumeBlocked(
+                f"游戏连不上服务器（通信エラー）：自动点了 {n - 1} 次「リトライ」、{now - first:.0f} 秒还是失败，已停下。"
+                f"请检查网络（Wi-Fi、代理或加速器），确认游戏能正常联网后点「重试」{_shot_note(shot)}"
+            )
         rt._comm_retry = (first, now, n)
+    if e2["kind"] == "unknown":
+        kick = next((t.text for t in f2.texts if any(w in t.text.replace(" ", "") for w in KICK_WORDS)), None)
+        # 被别的设备挤下线 / 登录过期：不点「タイトルへ」，也不自己重新登录（会把另一台设备挤下线）
+        if kick is not None:
+            raise ResumeBlocked(
+                f"账号在别的设备登录了，或登录已过期，游戏要回标题：「{kick}」。已停下，没点「タイトルへ」、"
+                "也没重新登录；确认没有别的设备在用这个账号后，从首页重新开始"
+            )
+        now = rt.clock() if callable(getattr(rt, "clock", None)) else 0.0
+        st = getattr(rt, "_comm_unknown", None)  # (第一次, 最近一次)
+        if st is not None and now - st[1] > COMM_RESET_S:
+            st = None
+        first = st[0] if st else now
+        if now - first > COMM_UNKNOWN_MAX_S:
+            shot = _comm_frame(rt, f2)
+            raise ResumeBlocked(
+                f"游戏弹出了通信错误框（通信エラー），{now - first:.0f} 秒都没找到「リトライ」/「閉じる」按钮，已停下。"
+                f"请在游戏里手动关掉这个框、确认能正常联网后点「重试」{_shot_note(shot)}"
+            )
+        rt._comm_unknown = (first, now)
     r = comm_error.handle(f2.boxes, rt.device.tap, sleep=rt.sleep)
     return f"通信エラー：{r}" if r else None
 
@@ -143,6 +204,14 @@ def stop_notice(frame, rt) -> str | None:
         hit = title
     if hit is not None:
         raise ResumeBlocked(f"游戏维护 / 被踢下线：「{hit}」，停机（不重试）")
+    joined = "".join(t.text.replace(" ", "") for t in frame.texts)
+    if all(w in joined for w in RELINK_WORDS):
+        # N240：原来没有处理器，交 LLM 兜底点了两次「閉じる」后停，只说「DIALOG 页认不出」
+        raise ResumeBlocked(
+            "游戏的登录失效了：标题页提示「機種変更をした場合は、データ連携をしてアプリの再起動を…」，点开始进不去。"
+            "请在游戏标题页点「データ連携」，用这个账号的万代 ID 重新连上（确认框里核对プロデューサーID），再从首页开局；"
+            "初星助手不替你做データ連携"
+        )
     return None
 
 
@@ -324,13 +393,13 @@ AFFECTION_CLOSE = (360, 1200)
 USE_LIMIT_CANCEL = (212, 1161)  # 「使用期限確認」只有左下一个「キャンセル」
 
 
-def _close_button(img) -> bool:
+def _close_button(img, center: tuple[int, int] = AFFECTION_CLOSE) -> bool:
     import cv2
     import numpy as np
 
     if img is None or img.shape[:2] != (1280, 720):
         return False
-    cx, cy = AFFECTION_CLOSE
+    cx, cy = center
     yy, xx = np.mgrid[cy - 40 : cy + 40, cx - 40 : cx + 40]
     d = np.hypot(xx - cx, yy - cy)
     hsv = cv2.cvtColor(img[cy - 40 : cy + 40, cx - 40 : cx + 40], cv2.COLOR_BGR2HSV)
@@ -351,6 +420,42 @@ def affection_unlock(frame, rt) -> str | None:
     rt.device.tap(*AFFECTION_CLOSE)
     _tapped(rt, "affection_unlock")
     return "親愛度解放通知：点 ×"
+
+
+# 活动模式培育结算的活动奖励弹层（12-09 千奈 H.I.F 活动模式 r3）：プロデュース完了 上先后弹「あさり先生シール獲得」
+# 「アイテム獲得」（活动代币ゼミたぬき），只有底部白色圆钮 ✕ 关得掉，点左上角没用。判页认不出，主循环一直点 (12,12)；
+# 第一个靠 LLM 兜底 tap_close 关掉，第二个停到用户接手。✕ 比親愛度通知的高 14 像素（实机帧圆面 y 1148–1224）。
+REWARD_CLOSE = (360, 1186)
+REWARD_TITLE_Y = (220, 420)  # 弹层大标题的中心 y（シール獲得 275、アイテム獲得 338）
+REWARD_TITLE_DX = 80  # 标题居中：中心 x 离 360 不超过这么多
+REWARD_TITLE_W = 150  # 大字标题至少这么宽（小字「Pアイテム獲得時…」说明不算）
+# 主页初星課題的「課題CLEAR / 報酬獲得」弹窗（「報酬は自動で受け取られます」）长得一样，归 daily.main_task 点并记进 rewards
+REWARD_LEAVE = "自動で受け取"
+
+
+def reward_popup(frame, rt) -> str | None:
+    """活动奖励弹层（「…獲得」大标题 + 底部白色圆钮 ✕）：点 ✕。先看 ✕ 的像素（约 1 ms）再读字；
+    画面有购买 / 危险字样、是选择页、✕ 的位置是文字按钮时不点（同 LLM 兜底 tap_close 的核对）。"""
+    if not _close_button(frame.img, REWARD_CLOSE):
+        return None
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if any(REWARD_LEAVE in t for t in texts):
+        return None
+    title = next((s for s, t in zip(texts, frame.texts)
+                  if s.endswith("獲得") and t.rect.w >= REWARD_TITLE_W
+                  and REWARD_TITLE_Y[0] <= t.rect.center.y <= REWARD_TITLE_Y[1]
+                  and abs(t.rect.center.x - REWARD_CLOSE[0]) <= REWARD_TITLE_DX), None)  # fmt: skip
+    if title is None:
+        return None
+    from hiro.loop.rescue import check
+
+    if check({"action": "tap_close"}, frame.boxes)[1] is not None:
+        return None
+    if _recently(rt, "reward_popup"):
+        return f"活动奖励「{title}」：刚点过 ✕，等它关掉"
+    rt.device.tap(*REWARD_CLOSE)
+    _tapped(rt, "reward_popup")
+    return f"活动奖励「{title}」：点 ✕"
 
 
 def use_limit(frame, rt) -> str | None:
@@ -498,6 +603,28 @@ def kenshu_guide(frame, rt) -> str | None:
     rt.device.tap(*btn.rect.center)
     _tapped(rt, "kenshu_guide")
     return "研修案内：点「キャンセル」，不去研修、继续培育"
+
+
+TURN_END_NO = (240, 1160)  # 「ターン終了」框的「いいえ」读不到时点的位置（实机帧 turn-end-dialog-resume-dmm-20261209）
+
+
+def turn_end_confirm(frame, rt) -> str | None:
+    """考试里「ターン終了」确认框（还有牌可打时跳过回合：「本当にターン終了しますか？」いいえ / はい）出现在主循环里：点「いいえ」。
+    N290（12-09 DMM H.I.F 本战 2d0e → 续跑 7c14）：停下时框还开着，续跑一进来判成 DIALOG（kind=turn_end），考试循环里的
+    HIF_DIALOGS 会点「はい」，但续跑时还没进考试循环，没有处理器，180 秒停机。不知道之前是不是真要跳过，点「いいえ」回考试画面，
+    考试处理器按局面重新决定（要跳的话它自己点跳过、在考试循环里确认）。中断层只在主循环跑，进了考试循环不插手。"""
+    if not frame.has_dialog:
+        return None
+    d = frame.dialog or {}
+    title = str(d.get("title") or "")
+    if d.get("kind") != "turn_end" and "ターン終了" not in title and "ーン終了" not in title:
+        return None
+    if _recently(rt, "turn_end_confirm"):
+        return "ターン終了：刚点过「いいえ」，等框关"
+    btn = next((t for t in frame.texts if t.text.replace(" ", "").strip() == "いいえ" and t.rect.center.y > 1000), None)
+    rt.device.tap(*(btn.rect.center if btn is not None else TURN_END_NO))
+    _tapped(rt, "turn_end_confirm")
+    return "ターン終了 框在主循环里（续跑时框还开着）：点「いいえ」回考试画面，交给考试处理器重新决定"
 
 
 def _decline(rt, option: str) -> None:
@@ -668,8 +795,9 @@ def retry_end_confirm(frame, rt) -> str | None:
     if not any(RETRY_END_ASK in t for t in texts):
         return None
     raise ResumeBlocked(
-        "试镜不合格后弹「再挑戦確認」（再挑戦が可能ですが本当に終了しますか）：程序没有再挑戦（次数到上限 / 关了自动再挑戦 / "
-        "只剩要花ジュエル的次数），选「プロデュース終了」这局就算失败，不替你选；要再挑戦就点「再挑戦」后让我继续"
+        "考试不合格 / 本战没拿第 1 后弹「再挑戦確認」（再挑戦が可能ですが本当に終了しますか）：程序没有再挑戦（次数到上限 / "
+        "关了自动再挑戦 / 只剩要花ジュエル的次数 / H.I.F 本战离第 1 差距太大，原因见前面的日志），选「プロデュース終了」"
+        "游戏按失败结束这局，不替你选；要再挑戦就点「再挑戦」后让我继续，确定结束就自己点「プロデュース終了」"
     )
 
 
@@ -733,6 +861,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     reroll_confirm,
     achievement_toast,
     affection_unlock,
+    reward_popup,
     use_limit,
     live_setting,
     consult_end_confirm,
@@ -740,6 +869,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     drink_detail,
     rest_confirm,
     kenshu_guide,
+    turn_end_confirm,
     lesson_param_cap,
     decision_confirm,
     support_event_effect,

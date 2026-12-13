@@ -220,16 +220,49 @@ def _wait(r: Run, check, timeout=STEP_TIMEOUT):
 _DASHES = str.maketrans({"一": "ー", "－": "ー", "-": "ー", "―": "ー", "ｰ": "ー"})
 
 
+MENU_NAME_REGION = (150, 150, 720, 520)  # 菜单页上方选中卡的卡名
+MENU_NAME_WAIT_S = 2.0  # 菜单页刚出来卡名可能还没画出来：读不到就再等这么久、至少再看 MENU_NAME_CHECKS 帧
+MENU_NAME_CHECKS = 3
+
+
+def _menu_name_ok(r: Run, img, boxes, name: str) -> bool:
+    """菜单页上方的卡名是不是 name（「+」不比）。N255（12-06 Windows 第 35 张）：一览页两种 OCR 都读对「願いの力+」，
+    进菜单页只核对一次就判「不是」退回一览——多半是卡名还没画出来。读不到就再看几帧；最后还不对就把菜单页这帧存下来再判失败。"""
+    want = name.rstrip("+")
+    if _name_in(boxes, want, MENU_NAME_REGION):
+        return True
+    got: dict = {}
+
+    def check(im):
+        got["img"], got["b"] = im, r.ocr(im)
+        return _name_in(got["b"], want, MENU_NAME_REGION)
+
+    ok, _ = r.until(check, MENU_NAME_WAIT_S, min_checks=MENU_NAME_CHECKS)
+    if ok:
+        logger.info("特別指導：菜单页卡名「%s」第一次没读到，再看几帧后对上了", want)
+        return True
+    last_img, last_b = got.get("img", img), got.get("b", boxes)
+    read = [t for t, _, (x1, y1, x2, y2) in last_b
+            if MENU_NAME_REGION[0] <= (x1 + x2) // 2 <= MENU_NAME_REGION[2]
+            and MENU_NAME_REGION[1] <= (y1 + y2) // 2 <= MENU_NAME_REGION[3]]  # fmt: skip
+    logger.warning("特別指導：菜单页卡名对不上「%s」，读到 %s", want, read[:6])
+    r.keep(last_img, "menu-name-mismatch")
+    return False
+
+
 def _name_in(boxes, name: str, region) -> bool:
-    """卡名在不在区域里：长音符号统一后再比（RapidOCR 常把「ー」读成「一」，DMM dmm2 第 19 天「えいえいおー+」对不上，退回一览）。"""
-    want = name.replace(" ", "").translate(_DASHES)
+    """卡名在不在区域里：长音符号统一、全角半角统一（NFKC）后再比。RapidOCR 常把「ー」读成「一」（DMM dmm2 第 19 天「えいえいおー+」
+    对不上，退回一览）；N241（12-06 Windows 第 26 张）：主数据卡名「届いて！」是全角「！」，SIMD / RapidOCR 都读成半角「届いて!+」，
+    两次定制都在菜单页核对失败退回一览。"""
+    import unicodedata
+
+    def norm(s: str) -> str:
+        return unicodedata.normalize("NFKC", s).replace(" ", "").translate(_DASHES)
+
+    want = norm(name)
     for text, _, (x1, y1, x2, y2) in boxes:
         cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-        if (
-            region[0] <= cx <= region[2]
-            and region[1] <= cy <= region[3]
-            and want in text.replace(" ", "").translate(_DASHES)
-        ):
+        if region[0] <= cx <= region[2] and region[1] <= cy <= region[3] and want in norm(text):
             return True
     return False
 
@@ -402,7 +435,7 @@ def customize(
     r.snap(img, "menu")
     if not ok:
         return r.result(False, "点「カスタマイズ」后没进定制菜单")
-    if name and not _name_in(boxes, name.rstrip("+"), (150, 150, 720, 520)):
+    if name and not _menu_name_ok(r, img, boxes, name):
         r.tap(BACK_TAP)
         return r.result(False, f"菜单页的卡不是「{name}」，已回到一览")
     done = 0

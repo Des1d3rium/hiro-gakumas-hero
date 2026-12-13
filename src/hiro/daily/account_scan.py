@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 
+from hiro import outcome
 from hiro.daily import common
 from hiro.runtime import nav
 from hiro.vision.home_values import read_home_values
@@ -66,8 +67,44 @@ def _menu_profile(boxes: list[Box]) -> tuple[int, int] | None:
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
+MAX_DATE_CHANGES = 2
+
+
 def run(rt) -> dict:
-    """首页读数值 → 菜单 → プロフィール 读 ID → 回首页。返回 {plv, ap, ap_max, jewel, producer_id, name}。"""
+    """首页读数值 → 菜单 → プロフィール 读 ID → 回首页。返回 {plv, ap, ap_max, jewel, producer_id, name}。
+    12-09 DMM 账号 1（读账号 ad3f）：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败退出。
+    日切换（含通信错误回标题）按 back_home 的路回首页（タイトルへ → TAP TO START → 首页），从头再读一遍，最多 MAX_DATE_CHANGES 次。"""
+    from hiro.loop.date_change import DateChanged
+
+    for n in range(MAX_DATE_CHANGES + 1):
+        try:
+            return _run_once(rt)
+        except DateChanged as e:
+            if n == MAX_DATE_CHANGES:
+                raise
+            logger.warning("读首页数值时游戏%s：回标题再进首页，重新读", _why(e))
+            if not nav.recover_date_change_home(rt):
+                raise
+    raise AssertionError("unreachable")
+
+
+def go_home(rt) -> None:
+    """回首页；中途碰到日切换就回标题再进首页（回不去照样抛 DateChanged）。"""
+    from hiro.loop.date_change import DateChanged
+
+    try:
+        nav.goto_home(rt)
+    except DateChanged as e:
+        logger.warning("回首页时游戏%s：回标题再进首页", _why(e))
+        if not nav.recover_date_change_home(rt):
+            raise
+
+
+def _why(e: Exception) -> str:
+    return "通信错误回标题" if type(e).__name__ == "CommErrorToTitle" else "日切换（日付変更）"
+
+
+def _run_once(rt) -> dict:
     nav.goto_home(rt)
     vals = read_home_values(common.frame(rt).img) or {}
     if not vals:
@@ -85,8 +122,39 @@ def run(rt) -> dict:
 
     prof = rt.drive(step, TIMEOUT, "进プロフィール读プロデューサーID", every=0.5)
     logger.info("账号：プロデューサーID %s（%s）", prof["producer_id"], prof["name"] or "?")
-    nav.goto_home(rt)
+    from hiro.loop.date_change import DateChanged
+
+    try:
+        go_home(rt)  # ID 已经读到：收尾回首页时日切换就回标题再进首页，不重读
+    except DateChanged as e:  # 回标题后也回不到首页：读到的照样返回，不让外层再恢复一遍、重读（#519 review）
+        logger.warning("读完账号后没回到首页（%s），读到的结果照样返回", e)
     return {**{k: vals.get(k) for k in ("plv", "ap", "ap_max", "jewel")}, **prof}
+
+
+def read_unlocks_safe(dev, *, go_home) -> dict:
+    """首页 → 编成菜单 → 看切替框里哪些模式开放 → 回首页（低等级账号设计 4.1）。读不出来返回 {}，不让读首页数值失败。
+    dev 是设备（screenshot / tap / swipe）；go_home() 回首页（出错也回）。"""
+    from hiro.loop.errors import ResumeBlocked
+    from hiro.produce import formation_menu as fm
+
+    try:
+        menu = fm.Menu(fm.tool_device(dev) if hasattr(dev, "screenshot") else dev)
+        menu.open()
+        return {"modes": menu.read_unlocks()}
+    except ResumeBlocked:
+        go_home = None  # 危险弹窗等停机信号（#371 CodeRabbit）：不吞、不回首页，画面留给人看
+        raise
+    except Exception as e:  # noqa: BLE001  开放情况只是提示：读不到就全当不知道，运行中再兜底
+        logger.warning("没读出开放情况（%s），先全当不知道", e)
+        return {}
+    finally:
+        if go_home is not None:
+            try:
+                go_home()
+            except ResumeBlocked:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.warning("读完开放情况回首页失败：%s", e)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -108,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     dev.connect()
     rt = make_runtime(dev, popup=Popup())
     result = run(rt)
+    # 走 rt.device（带危险点击拦截，终审 Important 4），不用裸设备
+    result["unlocks"] = read_unlocks_safe(rt.device, go_home=lambda: go_home(rt))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(
         json.dumps({"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), **result}, ensure_ascii=False), encoding="utf-8"
@@ -117,4 +187,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(outcome.main(main))

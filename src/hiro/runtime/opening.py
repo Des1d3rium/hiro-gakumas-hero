@@ -17,9 +17,11 @@ new_produce：培育入口 → 翻到 H.I.F → 选拔 / 本战（AP）→ 编�
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime import nav
+from hiro.runtime.loop import TakeoverInterrupted
 from hiro.vision.ocr import screen_texts
 from hiro.vision.ui_templates import box, point
 
@@ -31,8 +33,10 @@ MODE_TIMEOUT = 40.0
 START_RETAP_S = 2.5  # 点「プロデュース開始」后还在第 4 步：隔这么久再点
 START_SKIP_S = 5.0  # 点开始后这么久内一直找「跳过交流」单选框 / 确认按钮（同 KAA）
 
-LOGOS = ("Produce.LogoHajime", "Produce.LogoNia", "Produce.LogoHif")
-MODE_BUTTON = {"qualify": "Produce.ButtonHifQualify", "main": "Produce.ButtonHifMain"}
+# 剧本页从左到右的顺序。
+SCENARIO_NAMES = {"Produce.LogoHajime": "初", "Produce.LogoNia": "N.I.A", "Produce.LogoHif": "H.I.F"}
+SCENARIO_ORDER = tuple(SCENARIO_NAMES)
+HIF_MODES = {"qualify": ("Produce.ButtonHifQualify", "选拔"), "main": ("Produce.ButtonHifMain", "本战")}
 DISCARD = (
     "游戏提示「プロデュースデータの破棄」：其他端末有进行中的培育。已点「キャンセル」，不自动新开；是否破弃由用户决定"
 )
@@ -52,7 +56,7 @@ def enter_produce(rt, *, new: bool, timeout: float = ENTER_TIMEOUT) -> str:
             if (c := next((t for t in f.texts if "キャンセル" in t.text), None)) is not None:
                 rt.device.tap(*c.rect.center)
             raise ResumeBlocked(DISCARD)
-        if any(nav.find(f, n) is not None for n in LOGOS):
+        if any(nav.find(f, n) is not None for n in SCENARIO_ORDER):
             return "new"
         if nav.find(f, "Produce.ButtonResume") is not None:
             if new:
@@ -65,7 +69,6 @@ def enter_produce(rt, *, new: bool, timeout: float = ENTER_TIMEOUT) -> str:
     return rt.drive(step, timeout, "进培育入口")
 
 
-SCENARIO_ORDER = ("Produce.LogoHajime", "Produce.LogoNia", "Produce.LogoHif")  # 剧本页从左到右：初、N.I.A、H.I.F
 FLIP_WAIT_S = 4.0  # 点了左右箭头后等画面换到别的剧本；这么久还是原来那个（或认不出）才再点
 
 
@@ -85,12 +88,12 @@ def select_scenario(rt, logo: str, timeout: float = LOGO_TIMEOUT) -> None:
         if cur is None:
             return None  # 认不出是哪个剧本（还没到剧本页 / 动画中）：不点
         name = "Produce.PointPrev" if SCENARIO_ORDER.index(cur) > SCENARIO_ORDER.index(logo) else "Produce.PointNext"
-        logger.info("剧本页：现在是 %s，要 %s，点 %s", cur, logo, name)
+        logger.info("剧本页：正在从 %s 翻往 %s", SCENARIO_NAMES[cur], SCENARIO_NAMES[logo])
         rt.device.tap(*point(name))
         state["at"], state["from"] = now, cur
         return None
 
-    rt.drive(step, timeout, f"翻到 {logo}")
+    rt.drive(step, timeout, f"翻到 {logo}", progress_text=f"翻到{SCENARIO_NAMES[logo]}剧本")
 
 
 def select_hif(rt, timeout: float = LOGO_TIMEOUT) -> None:
@@ -137,7 +140,7 @@ def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = 
     返回 "started"，开局到此为止（Mac 账号 2 11-17：原来接着等「本战第 1 步」，20 秒超时停机）。"""
     from hiro.loop import ap_refill
 
-    name = MODE_BUTTON[mode]
+    name, mode_label = HIF_MODES[mode]
     extra = (0 if mode == "main" else 20) if extra_ap is None else extra_ap
     refilled = {"done": False}
 
@@ -158,11 +161,11 @@ def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = 
             refilled["done"] = True
             return None
         if (m := nav.find(f, name)) is not None:
-            logger.info("进 H.I.F %s：点 %s %s", mode, name, tuple(m.rect.center))
+            logger.info("正在进入 H.I.F %s", mode_label)
             nav.tap_match(rt, m)
         return None
 
-    return rt.drive(step, timeout, f"进 H.I.F {mode}")
+    return rt.drive(step, timeout, f"进 H.I.F {mode}", progress_text=f"进入 H.I.F {mode_label}")
 
 
 def start(rt, timeout: float = 20.0) -> None:
@@ -181,7 +184,7 @@ def start(rt, timeout: float = 20.0) -> None:
             state["last"] = rt.clock()
         return None
 
-    rt.drive(press, timeout, "点プロデュース開始")
+    rt.drive(press, timeout, "点プロデュース開始", progress_text="开始培育")
     t0 = rt.clock()
     while rt.clock() - t0 < START_SKIP_S:
         f, done = rt.tick()
@@ -202,19 +205,23 @@ IDOL_TRIES = 5
 
 def idol_selected(f, skin_id: str) -> bool:
     """第 1 步左上「已选偶像」框里是不是 skin_id（偶像卡图库，hiro.vision.idols）；skin_id 带不带 skin- 都行。"""
-    from hiro.produce.idol_select import card_key, has_image, selected_by_name
+    from hiro.produce.idol_select import card_key, has_image, selected_by_name, selected_name_contradicts
     from hiro.vision import idols
 
+    def boxes():
+        return [(t.text, tuple(int(v) for v in t.rect)) for t in (getattr(f, "texts", None) or [])]
+
     def by_name() -> bool:  # 读右上「[卡名] / 角色名」
-        texts = getattr(f, "texts", None) or []
-        return selected_by_name([(t.text, tuple(int(v) for v in t.rect)) for t in texts], skin_id)
+        return selected_by_name(boxes(), skin_id)
 
     if not has_image(skin_id):  # 图库没这张卡（新卡，11-28 【標】有村麻央）
         return by_name()
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
     if hit is not None and card_key(hit[0]) == card_key(skin_id):
-        return True
+        # N233（12-06 Mac 账号 3 N.I.A PRO【初心】葛城リーリヤ）：轮播入场时「已选偶像」框按图误认成目标（距离 11.8 / 14.6，阈值 20），
+        # 右上明明读得到「[雨上がりのアイリス] 花海咲季」，就点了次へ，用错的偶像开局。名字读得到、而且明确是别的卡时不认
+        return not selected_name_contradicts(boxes(), skin_id)
     # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows 账号 1）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
     return by_name()
 
@@ -249,7 +256,7 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
                              swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
                              tap=rt.device.tap,
                              ocr=lambda: [(t.text, tuple(int(v) for v in t.rect)) for t in rt.screen.shot().texts],
-                             by_name=by_name)  # fmt: skip
+                             by_name=by_name, learned=idol_select.load_learned())  # fmt: skip
     if pos is None:
         why = "" if idol_select.has_image(skin_id) else "（这张卡偶像卡图库里没有图，按名字也没认出）"
         raise ResumeBlocked(f"偶像一览里找不到 {skin_id}{why}")
@@ -279,6 +286,8 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
     rt.drive(confirm, STEP_TIMEOUT, "确认偶像")
 
 
+FINALS_SELECTED_WAIT_S = 5.0  # 本战第 1 步核对选中的偶像最多看这么久（不对就停机，宁可多等）
+FINALS_SELECTED_EVERY_S = 0.5
 CONFIRM_RETAP_S = 2.0  # 偶像一览点过「決定」后一览还在时，隔这么久才补点「決定」
 SELECTED_RECHECKS = 2  # 第 1 步判「已选偶像」不是目标时再看几帧（轮播入场动画中读不准）
 SELECTED_RECHECK_WAIT = 0.6
@@ -309,20 +318,49 @@ def step1_next_disabled(img) -> bool:
     return m is not None and primary_button_enabled(img, m) is False
 
 
+def _selected_label(f) -> str:
+    """第 1 步右上读到的「[卡名] 角色名」（停机说明用）。"""
+    top = [t.text for t in (getattr(f, "texts", None) or []) if t.rect.center[1] < 200 and t.rect.center[0] > 300]
+    # 单字是图标（「口」）；一个都没读到多半是弹窗挡住了（这段核对不经过中断层）
+    names = [t for t in top if len(t) > 1 and ("[" in t or "【" in t or len(t) <= 6)]
+    return " ".join(names) or "读不出（可能被弹窗挡住）"
+
+
+def pick_idol(rt, f, skin_id: str, *, overview: bool = True) -> None:
+    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
+    overview=False（本战）：不去一览，选中的不是就停——本战第 1 步的「一覧」按钮图标和选拔不一样（模板 0.46 认不出），
+    本战一览的布局也还没有实机帧，硬去点只会在「打开偶像一览」上等 20 秒停机（12-08 审查）。"""
+    if not overview:
+        # 本战读错就停机（选拔读错只是多开一次一览）：轮播入场时右上名字还没换过来，多看一会儿，有一帧对上就算选中；这里不点任何东西
+        t0 = rt.clock()
+        while not idol_selected(f, skin_id):
+            if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
+                break
+            rt.sleep(FINALS_SELECTED_EVERY_S)
+            f = rt.screen.shot()
+        else:
+            return
+        got = _selected_label(rt.screen.frame if getattr(rt.screen, "frame", None) is not None else f)
+        raise ResumeBlocked(
+            f"本战第 1 步选中的不是 {skin_id}（右上：{got}）。本战的偶像一览还没适配，请在游戏里本战第 1 步手动选好这张卡"
+            "（游戏会记住，之后默认就是它）再开始"
+        )
+    for n in range(IDOL_TRIES):
+        if _selected_settled(rt, f, skin_id):
+            return
+        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
+        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
+        select_idol(rt, skin_id, by_name=n >= 1)
+        f = rt.screen.shot()
+    raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
+
+
 def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
     """第 1 步：目标偶像没选上就去一览里选（最多 IDOL_TRIES 次），然后点「次へ」到第 2 步。"""
     f = rt.drive(
         lambda f: f if nav.find(f, "Produce.TextStepIndicator1") is not None else None, STEP_TIMEOUT, "等第 1 步"
     )
-    for n in range(IDOL_TRIES):
-        if _selected_settled(rt, f, skin_id):
-            break
-        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
-        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
-        select_idol(rt, skin_id, by_name=n >= 1)
-        f = rt.screen.shot()
-    else:
-        raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
+    pick_idol(rt, f, skin_id)
 
     def next_step(f):
         if (
@@ -367,7 +405,7 @@ def step1(rt, skin_id: str, *, scope: str | None = None) -> None:
 
     dim: dict = {}
     switch: dict = {}  # 「プロデュースアイドル変更」第一次认出（按钮还没出来）的时刻
-    rt.drive(next_step, STEP_TIMEOUT, "第 1 步点次へ")
+    rt.drive(next_step, STEP_TIMEOUT, "第 1 步点次へ", progress_text="偶像确认后进入支援卡编成")
 
 
 # 第 1 步点「次へ」后可能弹：「新しく切り替え可能なプロデュースアイドルを入手しています。切り替えますか？」
@@ -405,8 +443,11 @@ class _RentalDevice:
     def click(self, x, y):
         self.rt.device.tap(x, y)
 
-    def swipe(self, x1, y1, x2, y2, duration=None):
-        self.rt.device.swipe(x1, y1, x2, y2, duration=0.3 if duration is None else duration)
+    def swipe(self, x1, y1, x2, y2, duration=None, hold=None):
+        # hold：formation_writer 的支援卡列表滑动要终点停一下再松手（N291 重开，#527）；不收这个参数开局自动编成会 TypeError
+        self.rt.device.swipe(
+            x1, y1, x2, y2, duration=0.3 if duration is None else duration, hold=0.0 if hold is None else hold
+        )
 
 
 def _next_enabled(f, name: str):
@@ -487,7 +528,7 @@ def step2(
             _tap_next_once(rt, f, "Produce.TextStepIndicator2", m, 2)
         return None
 
-    rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ")
+    rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ", progress_text="支援卡确认后进入回忆编成")
 
 
 def _rent_tip_is_memory(f) -> bool:
@@ -549,28 +590,69 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
             _tap_next_once(rt, f, "Produce.TextStepIndicator3", m, 3)
         return None
 
-    rt.drive(next_step, STEP_TIMEOUT, "第 3 步点次へ")
+    rt.drive(next_step, STEP_TIMEOUT, "第 3 步点次へ", progress_text="回忆确认后进入开局确认")
 
 
 # ---------------------------------------------------------------- 第 4 步：加成 / 本战开局前的选拔回忆
-def _set_checkbox(rt, name: str, want: bool) -> None:
+CHECKBOX_WAIT_S = 3.0  # 点完等勾变过来；12-04 实机帧：点完约 1.2 秒还没变、还带点击波纹
+CHECKBOX_POLL_S = 0.3
+
+
+def _set_checkbox(rt, name: str, want: bool | None) -> bool:
+    """按设置勾 / 不勾，只点一次。点完在原位置等它变过来（不再按模板重找：勾上后模板分只有 0.62–0.69，
+    叠上点击波纹会掉到 0.6 以下；也不重点：晚一步生效时第二下会把它点回去）。
+    等满还没变：第 4 步指示器不见了 = 弹了框（道具详情 / 道具不够等）→ 停机，不往下点开始（框上可能有「確認」）；
+    还在第 4 步 = 点击丢了 → 返回 False，调用方别再在这个画面上点别的。"""
     from hiro.vision.ui_templates import checkbox_checked
 
+    if want is None:
+        return True  # 没指定：画面上勾成什么样就是什么样
+    label = name.rsplit(".", 1)[-1]
+    word = "勾上" if want else "不勾"
     f = rt.screen.shot()
     if (m := nav.find(f, name, threshold=0.6)) is None:
-        return
-    if (state := checkbox_checked(f.img, m)) is not None and state != want:
-        nav.tap_match(rt, m)
-        rt.sleep(1.0)
+        logger.warning("开局加成 %s：画面上没找到这个勾，没法设成%s", label, word)
+        return True
+    if (state := checkbox_checked(f.img, m)) is None:
+        logger.warning("开局加成 %s：读不出勾没勾，不点", label)
+        return True
+    if state == want:
+        logger.info("开局加成 %s：已经是%s", label, word)
+        return True
+    nav.tap_match(rt, m)
+    after = state
+    for _ in range(round(CHECKBOX_WAIT_S / CHECKBOX_POLL_S)):
+        rt.sleep(CHECKBOX_POLL_S)
+        f = rt.screen.shot()
+        # 只在还在第 4 步时才算变过来：弹的框盖住勾时那块颜色也会变（不勾 → 误读成功）
+        if (after := checkbox_checked(f.img, m)) == want and nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
+            logger.info("开局加成 %s：%s → %s", label, "勾上" if state else "不勾", word)
+            return True
+    if nav.find(f, "Produce.TextStepIndicator4Or2") is None:
+        raise ResumeBlocked(
+            f"开局加成 {label}：点了以后离开了开始确认页（可能弹了道具详情 / 道具不够的框），停下，没点开始"
+        )
+    logger.warning("开局加成 %s：点了 %.0f 秒没变成%s（现在：%s），另一项不再点", label, CHECKBOX_WAIT_S, word, after)
+    return False
+
+
+def boost_kw(boost: str | None) -> dict:
+    """--boost on / off →「獲得量上昇アイテム」两项（ノート数 / 支援強化Pt，玩家叫「双倍券」）的勾法；
+    不给 = 空（走 prepare / step4 的缺省：两项都不勾，取消画面上事先勾着的，缺省不消耗券，12-06 用户定）。
+    12-04 千奈本战：原来两项写死「不勾」，玩家想用券也勾不上，所以加了这个选项。"""
+    if boost is None:
+        return {}
+    on = boost == "on"
+    return {"note_boost": on, "pt_boost": on}
 
 
 def step4(rt, *, note_boost: bool = False, pt_boost: bool = False) -> None:
-    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）。"""
+    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）；缺省都不勾。"""
     rt.drive(
         lambda f: True if nav.find(f, "Produce.TextStepIndicator4Or2") is not None else None, STEP_TIMEOUT, "等第 4 步"
     )
-    _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost)
-    _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
+    if _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost):
+        _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
 
 
 def check_main_memory(rt, expect: tuple[str, ...]) -> None:
@@ -595,35 +677,75 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 # ---------------------------------------------------------------- 串起来
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
-            note_boost: bool = False, pt_boost: bool = False, scope: str | None = None) -> bool:  # fmt: skip
-    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步直接次へ到「2.開始確認」→ 核对选拔回忆 → 加成
+            note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
+    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就停、请手动选）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
-    if mode == "qualify":
-        step1(rt, idol, scope=scope)
-        step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
-        step3(rt, set_no=memory_set, plan=plan)
-    else:
 
-        def to_confirm(f):
-            if _finals_start(f):
-                return "finals_start"
-            if nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
-                return "step4"
-            if _in_produce(rt, f):
-                return "started"
-            _tap_step1_next(rt, f)  # 只在认出第 1 步页时点；认不出的页等，不点底部大按钮
-            return None
+    def to_confirm(f):
+        if _finals_start(f):
+            return "finals_start"
+        if nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
+            return "step4"
+        if _in_produce(rt, f):
+            return "started"
+        _tap_step1_next(rt, f)  # 只在认出第 1 步页时点；认不出的页等，不点底部大按钮
+        return None
 
-        r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ")
-        if r == "started":
-            logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
+    def finals_step1(f):
+        """本战：到了第 1 步 → 帧（去选偶像）；已经过了第 1 步（开始确认页 / 已在培育里）→ True（不选，交给 to_confirm）。"""
+        if _finals_start(f) or nav.find(f, "Produce.TextStepIndicator4Or2") is not None or _in_produce(rt, f):
             return True
-        check_main_memory(rt, expect_memory)
-        if r == "finals_start":
-            return _press_finals_start(rt)
-    step4(rt, note_boost=note_boost, pt_boost=pt_boost)
-    return False
+        return f if nav.find(f, "Produce.TextStepIndicator1") is not None else None
+
+    first_step = 1
+    in_step = getattr(rt, "step_scope", nullcontext)
+    while True:
+        try:
+            with in_step():
+                if mode == "qualify":
+                    if first_step <= 1:
+                        step1(rt, idol, scope=scope)
+                    if first_step <= 2:
+                        step2(rt, set_no=support_set, plan=plan, rental_attr=rental_attr, main_attr=main_attr)
+                    if first_step <= 3:
+                        step3(rt, set_no=memory_set, plan=plan)
+                else:
+                    if first_step <= 1 and idol:
+                        # 本战第 1 步也是「1.アイドル選択」：选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」，游戏取这张卡的），
+                        # 游戏默认选着上次用的偶像。12-08：界面选了広，原来直接点次へ，用千奈的回忆开了本战。核对选中的是它才点次へ，
+                        # 不是就停、请手动选（本战一览还没适配：一覧按钮图标和选拔不同，一览布局没有实机帧）
+                        f1 = rt.drive(finals_step1, STEP_TIMEOUT, "等本战第 1 步", progress_text="核对本战选中的偶像")
+                        if f1 is not True:
+                            pick_idol(rt, f1, idol, overview=False)
+                    r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ", progress_text="进入本战开局确认")
+                    if r == "started":
+                        logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
+                        return True
+                    check_main_memory(rt, expect_memory)
+                    if r == "finals_start":
+                        if note_boost is not None or pt_boost is not None:
+                            # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
+                            # 不去点（误中别的东西会点开回忆列表），记一行
+                            logger.warning(
+                                "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
+                            )
+                        return _press_finals_start(rt)
+                step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
+                return False
+        except TakeoverInterrupted:
+            f = rt.screen.shot()
+            if mode != "qualify" and _finals_start(f):
+                continue
+            for first_step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
+                if (mode == "qualify" or first_step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
+                    break
+            else:
+                if _in_produce(rt, f):
+                    if mode != "qualify":
+                        return True
+                    raise ResumeBlocked("接管后培育已开始，请改用 resume 继续") from None
+                raise ResumeBlocked("接管后不在开局编成或开始确认页，无法继续开局") from None
 
 
 def _press_finals_start(rt) -> bool:
@@ -638,7 +760,7 @@ def _press_finals_start(rt) -> bool:
             rt.sleep(1.5)
         return None
 
-    rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ")
+    rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ", progress_text="开始 H.I.F 本战")
     return True
 
 

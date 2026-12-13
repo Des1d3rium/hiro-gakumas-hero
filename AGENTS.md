@@ -19,7 +19,7 @@
 | 不按「破棄」「リタイア」，不放弃进行中的培育 | `runtime/guard.py`（危险弹窗 / 危险字样拦点击）、`loop/rescue.py` |
 | 在别的设备开着的培育：开局确认页绝不按「開始する」（会破弃另一台设备的进度），停下来 | `runtime/opening.py`（点キャンセル并停）、`runtime/guard.py` |
 | 通信错误弹窗不点「タイトルへ」 | `loop/comm_error.py`、`loop/rescue.py` |
-| LLM 兜底只能点 OCR 识别出的文字框或固定空白处；选择页、考试画面不点；点之前重新截图核对；次数有上限 | `loop/rescue.py` |
+| LLM 兜底只能点 OCR 识别出的文字框、固定空白处或底部中间固定的 ✕ 关闭钮（点之前核对是浅色圆钮面）；选择页、考试画面不点；点之前重新截图核对；次数有上限 | `loop/rescue.py` |
 | 再挑戦只用免费次数 / 再挑戦チケット，最多 3 次 | `produce/hif.py` |
 | 不默认选第一个：换卡 / 删卡认不出或全是保护卡就キャンセル；租借格挑不到就停；考试决策越界时按规则重选，不退回第一个合法动作 | `produce/`、`defaults/advisor.py` |
 
@@ -103,8 +103,10 @@
    | `leidian` | 雷电模拟器 | `adb` / `uiautomator2` | 未实机验证 |
    | `dmm` | Windows DMM 版 | `windows_background`（缺省：PrintWindow 截图 + SendMessage 点击，窗口不用在前台）/ `windows_native` | 作者实机开局验证（2026-11-10，见下） |
 
-   - `HIRO_ADB=ip:port` 指 adb 地址（`adb` / `leidian` 用，缺省 `127.0.0.1:5555`；`mumu` 不设时由 MuMu SDK 自动取）；
-     `HIRO_EMULATOR_INSTANCE` 指 MuMu / 雷电的实例 ID（MuMu 缺省 `0`，多开时指定）。
+   - `HIRO_ADB=ip:port` 指 adb 地址（`adb` / `leidian` 缺省 `127.0.0.1:5555`）；`HIRO_EMULATOR_INSTANCE` 指 MuMu / 雷电的实例 ID
+     （MuMu 多开器里的编号，缺省 `0`）。`mumu` 不设 `HIRO_ADB` / `HIRO_ADB_PATH` 时自己找（`hiro.devices.mumu`，N287）：
+     adb 用 MuMu 自带的 `adb.exe`（`HIRO_MUMU_DIR` → 注册表 → `Netease\MuMu\nx_main`、`Netease\MuMuPlayer\nx_main` 等常见目录），
+     地址问 `MuMuManager info -v <实例>`，问不到按 `127.0.0.1:(16384 + 32·实例号)`。
      MuMu 缺省开后台模式（按游戏包名截它所在的显示；MuMu 6 把应用放在单独的显示里，不开时截到的是模拟器桌面），
      `HIRO_MUMU_BACKGROUND=0` 关掉。
    - 非 PlayCover 后端不做 PlayCover 专用的退路（横屏 LIVE 黑屏时切全屏、MaaTools 点了没反应时用真实鼠标再点）。
@@ -177,7 +179,9 @@ HIRO_SUPPORT_SET=… HIRO_MEMORY_SET=… \
   python tools/play_game.py --main-only --idol <…> --main-attr <…> [--memory Vo,Da,Vi]
 
 # 底层单段命令（play_game 就是把这两段串起来）
-PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…>
+PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…> [--boost on|off]
+#   --boost：開始確認页「獲得量上昇アイテム」（双倍券）两项都勾 / 都不勾；不给 = off（缺省不消耗券，会取消画面上事先勾着的；助手开局页缺省也不勾，按「使用双倍券」总会带上）
+#   选拔后直接进本战的「H.I.F本戦へ」开始页 --boost 不生效，只记 warning（画面上的勾保持原样）
 PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进行中的培育
 ```
 
@@ -198,13 +202,14 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | `HIRO_BENCH_ADVISOR` / `HIRO_BENCH_ALGO` | 考试出牌（缺省开）：用 gakumas-bench 的开源算法，`HIRO_BENCH_ALGO` 写法同 bench（缺省 `uinet`，也可 `my.py:Cls`）；出错 / 不合法 / 缺依赖时这一步退回社区规则（不调 LLM）。`HIRO_BENCH_ADVISOR=0` 关掉，回到社区规则 + LLM。模型和主数据缓存在 `~/.cache/hiro/bench`（`HIRO_BENCH_CACHE`），`python -m hiro.bench_bridge check` 查能不能用 |
 | `HIRO_EXAM_ADVISOR` | 考试出招插件（`模块:类`）。缺省 `hiro.search.advisor:SearchAdvisor`（用户 11-14 定）：本战 R1 / R2 每步用 Rust GNRPA 搜 15 秒、8 个世界、CPU 核数 − 1 个线程（`hiro.search.advisor.BUDGET`），局面来自模拟器跟踪、开局是这一局的编成，和画面核对过；要求局面来源是 `SimScreenExamStateSource`（`play.ps1` 缺省就是）和带 `search` 的 Rust 后端，没有就整局退回 bench 中转层（日志写明）；搜不了的步（选拔考试、核不上、出错）也退回。设 `hiro.bench_bridge.advisor:BenchAdvisor` 换回 bench 中转层。偶像之路场次另由 `HIRO_TOWER_ALGO` 选（缺省 `hiro.search.tower_algo:TowerGnrpa`，每步 5 秒；Rust 后端没有 search / plan_many 时退回 uinet，理由里写明）|
 | `HIRO_GAKUMAS_ENGINE` / `HIRO_GAKUMAS_ENGINE_MODE` | 可选的独立考试引擎（gakumas-engine，实验功能，12-03 用户定默认关）。`HIRO_GAKUMAS_ENGINE=1`（设置页「使用独立考试引擎」）才把它当缺省考试出牌，没设 / 空 = 仍是 `SearchAdvisor`，`0` = 关（显式选了这个类也退回）。打开后 `HIRO_GAKUMAS_ENGINE_MODE` 缺省 `public-tree`（不看种子）；`auto` / `seedlock-fast` / `seedlock` / `hybrid` 会反推随机种子、提前知道抽牌（设置页「种子还原」），真的锁到种子的对局写 `plugins.json` 的 `uses_hidden`（`hidden_fields` 含 `seed`），报告和成绩标「用了种子还原，战绩单独统计」。预编译包只在打开时由 `scripts/setup.*` 下载（`tools/assets/gakumas_engine.py install --if-enabled`）；没装好退回 `SearchAdvisor` |
-| `HIRO_EXAM_SEARCH_HIF` | H.I.F 选拔考试也走 GNRPA 搜索（缺省关）：`final` = 只有选拔第 3 场，`all` = 三场，也可写场次号 `1,3`。同初 / N.I.A：中转层按培育记账现拼编成（主数据的选拔试镜行 + 这一局的牌组 / P 道具 / 支援卡），引擎按 battle config 开局，出牌用 `hiro.search.exam_algo:ExamGnrpa`，每步约 5 秒（`HIRO_BENCH_BUDGET_S`）。三属性倍率要三项都读到才开搜（H.I.F 实读和粗算的比例三项差很多），没读全的步用 UINet；配合 `HIRO_EXAM_SCHEDULE_PROBE=1` 第 1 回合就能读全。本战 R1 / R2 不归它管 |
+| `HIRO_EXAM_SEARCH_HIF` | H.I.F 选拔考试也走 GNRPA 搜索（缺省关）：`final` = 只有选拔第 3 场，`all` = 三场，也可写场次号 `1,3`。同初 / N.I.A：中转层按培育记账现拼编成（主数据的选拔试镜行 + 这一局的牌组 / P 道具 / 支援卡），引擎按 battle config 开局，出牌用 `hiro.search.exam_algo:ExamGnrpa`，每步约 5 秒（`HIRO_BENCH_BUDGET_S`）。三属性倍率按三维 + スター性 + 场次推算（`hiro/bench_bridge/hif_permil.py`，公式来自 GKMS），考前说明页读到的三项是本场真值、直接用，考试画面的读数只用来核对（超出可能范围的丢掉、差得多但在范围内的那一项按读数），三维没记账时才要等画面三项都读到。本战 R1 / R2 不归它管 |
 | `HIRO_EXAM_POLICY` | 有预演时怎么用：`llm`（缺省，预演写进提示词给 LLM 参考）/ `expert`（按预演期望 + 硬规则链直接选） |
 | `HIRO_PRODUCE_LLM` | 培育决策点补全：规则 / 模拟拿不准时交 LLM 在候选里选（LLM 不可用或输出非法按规则兜底）。缺省（不设）或 `all` 全开（用户 11-14 定），`off` 全关，逗号分隔写名字只开这几条：`change_remove`（换卡第 2 段换出哪张）、`remove_card`（删卡）、`select_drink`（饮料三选一）、`consult`（相談买饮料）、`drink_overflow`（饮料满丢哪瓶）、`interval`（轮间：社区默认方案 / 模拟方案二选一）、`select_pitem`（P 道具三选一）、`special_guidance`（特別指導：优先表做完后表外定制做不做）、`event_choice`（事件选项页：没有全面更好的选项时）、`card_move`（考试里的技能卡移动对话框：前两名差不多或有卡没认出时）。每局报告里有各决策器的来源统计和兜底次数；离线回放黄金用例：`python -m hiro.brain.cases --llm claude:sonnet` |
 | `HIRO_HIF_GUIDES` | H.I.F 用偶像卡攻略包（`hiro.brain.guides`，开局自动下载，24 小时更新一次，新版下好后删旧版）：`1` 时广以外的偶像在选卡 / 删卡 / 换卡 / 强化上按自己的流派 + 攻略条目（同初 / N.I.A），不再按广的必拿表刷新、禁用；缺省 `0` 照旧。广仍要 `HIRO_GUIDES_HIRO=1` 才从条目读。见 `hiro/brain/idol_know.py` |
 | `HIRO_FARM` / `HIRO_FARM_TARGET` / `HIRO_FARM_BAD_MARGIN` | 刷回忆（メモリー転写，实验，缺省关）：`bad` = 「初」BAD 育成，目标评价 B（社区方法见 `docs/memory-transcription.md`；初星助手开局页「初」→「刷回忆」，或 `hiro run start hajime --farm bad --farm-target <卡名或 id>`）：13 周固定日程（上课 / 休息 / 追い込み / 第 7 周相談或外出），练习课离通关线还差「通关线 × `HIRO_FARM_BAD_MARGIN`（缺省 0.4）+ 好印象之后每回合自动加的分 × 1.2」以内就不再出牌（刚好没过、不掉卡），事件选项里拿技能卡的算坏处，相談把这局拿到的卡全删（初始卡 / 偶像固有卡 / 转写目标除外）。转写目标 `HIRO_FARM_TARGET`（技能卡 id 或卡名，逗号分隔；不设用回忆编成带的卡）。考试照常打。回忆结果页读出生成的回忆带的卡，不是目标、还有次数就「再生成」一次（确认框有ジュエル或认不出确认按钮一律キャンセル）。租借回忆程序不会选：玩家在游戏里开好局后 `--command resume` 接手。见 `hiro/brain/farm.py` |
 | `HIRO_CONTEST_PICK` / `HIRO_SHOP` / `HIRO_SHOP_ITEMS` / `HIRO_SHOP_AP` / `HIRO_SHOP_REFRESH` / `HIRO_COIN_GACHA` | 日常（`tools/daily/run_daily.py`，初星助手开局页的「日常」选项会传）：竞赛挑哪个对手（`lowest` 缺省 / `1` `2` `3`）；商店每日兑换所（`off` 缺省 / `recommended` 买おすすめ，没有就买最便宜的一件 / `all`），`HIRO_SHOP_ITEMS` 另外按名字买（逗号分隔，中日文都行）；体力商店 `pt,note,retry,regen`（缺省不买）；`HIRO_SHOP_REFRESH=on` 买完用每日免费刷新再买一轮（缺省 off；只在右上角一字不差读到「リスト更新:1回無料」时点，点了出任何确认框都点空白关掉、绝不确认）；硬币扭蛋（`off` 缺省 / `auto` 抽 1 次 / `friend:1,sense:2`）。只用マニー / AP / 各池的币：确认框里没有「マニーを使用して」「APを使用して」「コインを消費」或出现「ジュエル」一律キャンセル。见 `hiro/daily/shop.py`、`coin_gacha.py` |
 | `HIRO_SIM=0` | 不用模拟器（轮间 / 饮料 / 相談只按社区规则） |
+| `HIRO_MEMORY_SLICES` / `HIRO_MEMORY_SCAN_RESUME` | 回忆扫描（`python -m hiro.memory_scan`，初星助手「扫描回忆」「一键全收集」、开局前补扫都走它）。`HIRO_MEMORY_SLICES`：按片扫描（缺省开，设置页「回忆分组增量扫描」，`0` = 整表滚动扫）：12 片 = 技能卡流派 × 获得模式，每片打开「ソート・フィルタ」设筛选、排序设成「入手」（新的在前）后从顶读到底，进度写「回忆扫描 第 N / 12 片（流派 · 模式）：第 5 页，这片已读 X 张」。`HIRO_MEMORY_SCAN_RESUME`：从断点接着扫（缺省开，12-08 matto 定；设置页「回忆扫描从断点接着扫」，`0` 或 settings.json `memory_scan_resume_off: true` / `memory_scan_resume: false` 关）：一片没读完就停了（停止、预算到、出错），资料库记下读到第几行，下次先核对第 1 行和上次一样、再滑过已读的行接着读，对不上就从头读；全读（一键全收集）时 12 小时内完整读过的片跳过；正在读的片每页落盘。断点和增量补扫都靠入手排序：设完筛选后排序按钮没确认是「入手」、新的在前，这一片不续读、不增量，从头全读并写明原因。整表扫描（按片关掉、或一键全收集里按片失败后的退路）不碰排序、也不续读，从顶读到底。赠送回忆（新手礼物等，没有获得模式）不在任何一片，按片扫描读不到（#454） |
 | `HIRO_DECK_REVIEW` | 培育中主动打开牌组一览读全量（约 10 秒一次）。缺省：本战开局牌组为空时读一次；牌组标成待复核时（跳过剧情后支援事件可能给了卡、删卡没对上等）到选行动页读一次，同一天只试一次。`1` = 另外每个考试段第一次到选行动页都读（调试）；`0` = 只保留开局那次，待复核不读 |
 | `HIRO_KEEP_AWAKE` | 初星助手开的任务运行时不让系统自动睡眠（缺省开，`0` 关）：Windows 用 `SetThreadExecutionState`、macOS 起 `caffeinate -i`；最后一个任务结束后再撑 2 分钟才放开（留给跑完关游戏、排着的下一项），放开后要再空闲满系统的睡眠时间才睡。DMM 版另外不让显示器空闲关掉（关屏后常会锁屏，锁屏时后台点击读不到光标）；MuMu / 雷电不管显示器。不挡合盖和手动睡眠。见 `hiro/cli/keep_awake.py` |
 | `HIRO_SAVE_SHOTS` / `HIRO_SHOTS_KEEP_ERROR` / `HIRO_SAVE_DAILY_SHOTS` | 截图存不存（`hiro/shots.py`）：`off` = 不保存（每个截图目录只留最近 30 张，`HIRO_SHOTS_KEEP_ERROR=0` 时 3 张；正常结束后服务删光，出错停下的留着查问题）/ `7d` = 留 7 天 / `all` = 都存（没设时照旧都存）。初星助手按设置「存储空间」页设（缺省 off，settings.json 的 `shots` / `daily_shots` / `error_shots_off`），对局记录（steps.jsonl、考试记忆）照存。自动清理上限（settings.json 的 `storage_cap`：1 / 2（缺省）/ 5 / 10 / 20 GB / 0 不清理；超过时从最旧的局删截图，复盘页和对局记录不删）。占用统计、按任务删、按保留天数 / 上限清理：`hiro storage usage / delete / clear-cache / prune`（`hiro/cli/storage.py`） |
@@ -212,7 +217,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | `HIRO_CLOSE_GAME` | 跑完（不管成败）关游戏：`off`（缺省）/ `on`·`emulator`（MuMu 关模拟器、雷电设了 `HIRO_LDCONSOLE` 时关模拟器、DMM 关游戏 + DMM Game Player）/ `game`（只关游戏）。只由整局的发起方关一次：`play_game` 整局结束关（选拔和本战之间不关）；单段的 `run_hif` 不关。`play.ps1 -CloseGame`。见 `hiro/runtime/close_game.py` |
 | `HIRO_UNREAD_STORY` / `HIRO_UNREAD_TIMEOUT_S` | 未读剧情：`skip`（缺省，照旧跳过）/ `stop`：未读确认框点キャンセル、暂停、发系统通知、写等人文件 `%LOCALAPPDATA%\hiro\waiting-for-user.txt`（`HIRO_WAIT_FILE`）；看完剧情自动继续，删掉文件 = 跳过这段继续；剧情框文字（OCR）`HIRO_UNREAD_TIMEOUT_S` 秒（缺省 60）没变 = 没人在看，关游戏并退出（码 3，之后 `resume`）。按文字判断，因为剧情画面一直在动。stop 时开局设置不打开「未読コミュでも早送り」（打开着的会关掉）。`play.ps1 -UnreadStory stop`。见 `hiro/runtime/unread_story.py` |
 | `HIRO_RETRY_MAX` | 同一场考试失败后最多再挑戦几次（0–3，缺省 3 = 游戏上限）。设成小于 3 时，这一场用了几次按本局 trace 记录数：画面「あと N回」是当天全局共用、每天重置的次数，只用来判断还有没有（あと0回 就不点）。`play.ps1 -RetryMax` |
-| `HIRO_RETRY_HANDOFF` / `HIRO_RETRY_HANDOFF_TIMEOUT_S` | 考试没过线、要不要再挑戦之前停下交给人（缺省关）：发通知、DMM 窗口居中，看画面判断：`HIRO_RETRY_HANDOFF_TIMEOUT_S` 秒（缺省 60）内你点了「再挑戦」就等你亲手打完（不计时），打完离开结算页程序接着走、又没过再给 60 秒；没人动 = 交回程序按规则决定；你点了次へ 不打了 = 从当前画面接着走。不用删文件。用来分清是打牌还是养成的问题。`play.ps1 -RetryHandoff`。见 `hiro/runtime/retry_handoff.py` |
+| `HIRO_RETRY_HANDOFF` / `HIRO_RETRY_HANDOFF_TIMEOUT_S` | 考试没过线、要不要再挑戦之前停下交给人（缺省关）：发通知、DMM 窗口居中，看画面判断：`HIRO_RETRY_HANDOFF_TIMEOUT_S` 秒（缺省 60）内你点了「再挑戦」就等你亲手打完（不计时），打完回到结算页连着两拍读到「突破」就交回程序（程序随即点次へ：过线后想再刷分要在这几秒内点再挑戦）、打完离开结算页程序接着走、又没过再给 60 秒，交回程序时按新画面重新判断：你没打过就用新按钮再挑戦，你打过就重读结果（敗退才再挑戦；读不出按等你时最后读到的，也没读到就停机交给人，不点次へ；连看 3 帧读不到再挑戦按钮、又不能确认已离开结算页（读到字却没有「突破 / 敗退」）也停机交给人，那时已经在考试里就当你点了再挑戦、接着打）；没人动 = 交回程序按规则决定；你点了次へ 不打了 = 从当前画面接着走。不用删文件。用来分清是打牌还是养成的问题。`play.ps1 -RetryHandoff`。见 `hiro/runtime/retry_handoff.py` |
 | `HIRO_PHOTO_PICK` / `HIRO_PHOTO_TIMEOUT_S` | LIVE 后的选回忆照片页（「メモリーにするフォト」）：`auto`（缺省，用默认的第一张）/ `stop`：不点，发通知、写等人文件，等你自己选照片、点「次へ」「決定」，两种画面都不在了自动继续；删掉等人文件或 `HIRO_PHOTO_TIMEOUT_S` 秒（缺省 600）没人管 = 用默认的那张继续。`play.ps1 -PhotoPick stop`。见 `hiro/runtime/photo_pick.py` |
 | `HIRO_LIVE` / `HIRO_LIVE_TIMEOUT_S` | 培育结束后的 LIVE：`play`（缺省，照旧点开始、播完，照片按 `HIRO_PHOTO_PICK`）/ `watch`（我亲自看：曲目页开始前停下，像未读剧情一样发通知、写等人文件、DMM 窗口居中，你点开始看完程序接着走，照片自己选；`HIRO_LIVE_TIMEOUT_S` 秒（缺省 60）没人点开始就关游戏并退出（码 3）；删等人文件 = 这场跳过）/ `pick`（跳过 LIVE，照片自己选）/ `auto`（跳过 LIVE，照片用默认）。跳过 = 点右上角 SKIP（认不到时点画面中间调出菜单，有次数上限）。`play.ps1 -Live`。见 `hiro/runtime/live_mode.py` |
 | （初星助手 / `hiro run start` 开的局） | 上面几项的等待秒数（`HIRO_RETRY_HANDOFF_TIMEOUT_S`、`HIRO_PHOTO_TIMEOUT_S`、`HIRO_LIVE_TIMEOUT_S`）和未读剧情的等待，由设置页「等待时间」统一覆盖：任务启动时 `Job.child_env()` 按 `settings.json` 的 `user_wait`（缺省 60 秒，可选 30–300 秒）写进环境（见 `hiro/cli/play_prefs.py`）。只有直接跑 `play.ps1` 或 `python -m hiro.runtime.*` 这类底层入口时，才按各自的缺省（照片 600 秒等）。 |
@@ -236,6 +241,8 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 
 - 每一步写进 `traces/<run>/steps.jsonl`（截图在同目录）。
 - 看门狗：画面和局面 3 分钟没有进展就停机报警（`loop/repeat_guard.py`），不会自动重启。
+- 执行层看门狗：页面处理器（考试循环等）连续 5 分钟没观测到新局面，就在检查点打断它、交回主循环重新判页（`runtime/loop.py` 的 `EXEC_STALL_S`），
+  同一局第 3 次停机；考试里画面明确离开考试（选行动页、牌组一览之外的培育页等）也交回主循环，同一局第 10 次停机；考试 3 分钟没有进展（`exec/exam.py` 的 `EXAM_STALL_S`）同样交回、能接着打就接着打（同一场重进后还是没进展就停机，同一局最多 5 次）。两个看门狗都不计进程 / 系统被卡住（两次检查之间隔 5 分钟以上）的时间。日志关键字「执行层交回主循环」。
 - 外部暂停：设了 `HIRO_PAUSE_FLAG=<文件路径>` 时，那个文件存在就暂停对局，删掉就继续（录屏中断时用）。
 - 日志 `reports/live/<trace>.log`，每局报告 `reports/runs/<trace>.json`（含 LLM 调用次数、输入 / 缓存 / 输出 token、费用）。
 - 选拔进程非 0 退出时 `play_game` 不会自动续跑本战：先看日志，确认没问题再 `run_hif resume`。
@@ -250,6 +257,13 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | 页面认不出 | `hiro/vision/quick.py`、`hiro/vision/pages.py`；未知页面会交给 LLM 兜底（`loop/rescue.py`） |
 
 改代码后：`PYTHONPATH=src pytest -q`。没有截图样例时，读截图的用例会自动跳过；有自己的截图可以设 `HIRO_FIXTURES`。
+
+任务结果（`src/hiro/outcome.py`）：任务卡上的结束原因、「没用上的功能」和「做了什么」都来自程序写的结果文件，不再从日志里猜。
+- 新的任务入口一律 `raise SystemExit(outcome.main(main))`（没接住的异常、`sys.exit("说明")`、非 0 退出都会留下原因）。
+- 要停下就 `outcome.stop("给人看的原因")`（或抛 `ResumeBlocked`），做成了什么用 `outcome.result(...)`；不要再手写 `print("停下：…")` / `print("结果：…")`。
+- 功能没用上、退回别的办法（搜索退回 UINet、LLM 失败走规则、按片扫描改整表…）记 `outcome.degraded(什么, 原因, fallback=改用什么, where=出处)`；
+  日志里写了「改用 / 退回 / 兜底 / 照常 …」但不是功能降级的（导航退回首页、重试），在那一行末尾写 `# 不算降级`。`tests/test_outcome_entries.py` 会检查这两条。
+- 包装别的任务的进程（一键全收集、开局前核对）：子步骤的停下已经处理、接着往下做时调 `outcome.handled()`。
 
 ## 六、改策略的规矩
 
