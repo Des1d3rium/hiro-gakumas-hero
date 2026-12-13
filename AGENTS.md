@@ -143,7 +143,7 @@
        另有两个不在统一接口里的可选方法，各自只给一个调用方：`MaaToolsDevice.real_tap`（drink_swap 的 PlayCover 真实鼠标兜底）、
        `AdbDevice.shell`（`hiro.loop.game_app` 的 `foreground(shell)` / `relaunch(shell)`）。横屏判断看 `dev.orientation`。
      - `DmmWin32Device`（`hiro/devices/dmm_win32.py`）自己调 Win32（ctypes），不依赖 MaaFramework / pywin32（2026-11-25 去掉 maafw）。
-       截图 `HIRO_DMM_CAPTURE`：`printwindow`（缺省，做法同 KAA 的 DMM 截图）/ `gdi`（BitBlt 窗口 DC，普通权限实测约 11 ms 一张，窗口被挡住的部分截不到，实验）；
+       截图 `HIRO_DMM_CAPTURE`：`printwindow`（缺省，做法同 KAA 的 DMM 截图）/ `gdi`（BitBlt 窗口 DC，普通权限实测约 11 ms 一张，窗口被挡住的部分截不到，实验）/ `wgc`（Windows.Graphics.Capture，不经游戏窗口线程，缺省关；windows-capture 不进可选组，setup 时设 `HIRO_DMM_CAPTURE=wgc` 由 setup.ps1 `--no-deps` 装、自检不过就卸掉退回 PrintWindow）；
        点击 / 滑动和上面的后台点击同一种做法（挪窗口让目标点落在光标下 + PostMessage），读光标「拒绝访问」时同样等桌面恢复。
        2026-11-25 hiro-w4 实机（管理员）：PrintWindow 约 34 ms 一张，窗口被挡着也截得对；点击、底部导航 3/3、横幅滑动 2/2 通过。
      - 游戏窗口尺寸（用户 2026-11-14 定）：客户区按显示器自适应，9:16，高 = 主显示器工作区高（去掉任务栏）− 窗口外框高，
@@ -179,9 +179,13 @@ HIRO_SUPPORT_SET=… HIRO_MEMORY_SET=… \
   python tools/play_game.py --main-only --idol <…> --main-attr <…> [--memory Vo,Da,Vi]
 
 # 底层单段命令（play_game 就是把这两段串起来）
-PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…> [--boost on|off]
+PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --main-attr <…> [--boost on|off] [--event on|off]
 #   --boost：開始確認页「獲得量上昇アイテム」（双倍券）两项都勾 / 都不勾；不给 = off（缺省不消耗券，会取消画面上事先勾着的；助手开局页缺省也不勾，按「使用双倍券」总会带上）
 #   选拔后直接进本战的「H.I.F本戦へ」开始页 --boost 不生效，只记 warning（画面上的勾保持原样）
+#   --event：H.I.F 页「イベントモード」开关，on = 活动模式、off = 普通模式；不给 = 保持游戏现状（助手开局页总会带上，勾「活动模式」= on）。
+#   点「選抜試験 / 本戦」前读开关（OCR「ON / OFF」+ 橙底核对），不对就点开关、等它变过来；点 2 次还不变、点了弹框（框里按钮不点）、
+#   要开但这一期没有开关（不在活动期间）都停下不开局。活动模式本战只能用活动模式下打出的选拔回忆（没有时「本戦」按钮是灰的，超时停下时写明）。
+#   选拔后直接进本战的开始页不经过 H.I.F 页，--event 不生效（跟着选拔那一局）
 PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进行中的培育
 ```
 

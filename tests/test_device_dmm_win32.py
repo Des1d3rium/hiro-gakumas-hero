@@ -172,7 +172,7 @@ def test_capture_method_from_env(monkeypatch):
 def test_unknown_capture_env_falls_back_to_printwindow(monkeypatch, caplog):
     """N206（12-03 Windows）：应用内更新换掉了代码（没有 wgc），环境变量 HIRO_DMM_CAPTURE=wgc 还在，
     每个任务一启动就「HIRO_DMM_CAPTURE='wgc' 不认识」失败。环境变量里不认识的值：记警告、按 printwindow 照常截图。"""
-    monkeypatch.setenv("HIRO_DMM_CAPTURE", "wgc")
+    monkeypatch.setenv("HIRO_DMM_CAPTURE", "dxgi")  # 这份代码不认识的值（当时是 wgc：那份代码里还没有）
     api = FakeWin32()
     with caplog.at_level("WARNING"):
         dev = DmmWin32Device(api=api)
