@@ -12,7 +12,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from hiro.vision.textnorm import contains_any
+from hiro.vision.textnorm import contains, contains_any
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,13 @@ TAP_TO_START = ("TAPTOSTART",)
 CLOSE = ("閉じる", "キャンセル")
 PURCHASE_HINTS = ("購入", "ジュエル", "パック", "ショップ", "円")
 LOGIN_BONUS = "ログインボーナス"  # 每日登录奖励页标题（送ジュエル，不是购买）
+
+
+def is_login_bonus(text: str) -> bool:
+    """一段文字是不是登录奖励页标题：容错匹配（N320，12-13 MuMu：Windows 缺省 OCR（SIMD）读成「ログインボーナズ」）。"""
+    return contains(text.replace(" ", ""), LOGIN_BONUS)
+
+
 MAX_RECOVER_S = 900.0  # 下载会续时间，但总共不超过 15 分钟
 BLANK_TAP = (360, 220)  # 登录奖励 / 公告：点空白推进（画面上方，避开底部按钮与横幅）
 
@@ -182,7 +189,7 @@ def recover_to_home(shoot: Callable, click: Callable[[int, int], None], ocr: Cal
 
                 logger.info("日期切换：活动登录奖励，点底部空白")
                 click(*LOGIN_BONUS_TAP)
-        elif any(LOGIN_BONUS in t for t, _ in texts) and not _purchase_texts([t for t, _ in texts]):
+        elif any(is_login_bonus(t) for t, _ in texts) and not _purchase_texts([t for t, _ in texts]):
             # 每日登录奖励（N119 11-30 Mac）：奖励里有「ジュエル」会命中下面的购买字样，这一页没有「閉じる」，点空白翻页
             logger.info("日期切换：登录奖励，点空白")
             click(*BLANK_TAP)
