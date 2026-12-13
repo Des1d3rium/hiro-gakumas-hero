@@ -80,6 +80,13 @@ def _at_slot(e: dict, i: int) -> dict:
     return {**e, "slot": i, "cell": [i // 3, i % 3]}
 
 
+def _unshift(e: dict, off: dict) -> dict:
+    """属性扣掉偏移（N315），原来读到的留在 stats_read。"""
+    stats = e.get("stats") or {}
+    out = {k: v - int(off.get(k) or 0) if isinstance(v, int | float) else v for k, v in stats.items()}
+    return {**e, "stats": out, "stats_read": stats}
+
+
 def now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -250,8 +257,8 @@ class Store:
     ) -> dict:
         """存一片的扫描结果（扫描原始条目）。mode=full 且 complete：整片替换成这次读到的（卖掉、删掉的不在了）；
         全读中途停了：已有数据时只记断点、不动原来的回忆，第一次读时先存下读到的；
-        增量补扫：只追加第一份资料库里已有的（按 memory_sig.KnownSet 认）之前的；没读完又一份已知的都没认出时不追加（N315）。
-        返回 {read, added}。"""
+        增量补扫：只追加第一份资料库里已有的（按 memory_sig.KnownSet 认，先按这批读数估出属性偏移）之前的，追加的属性换算成库里的读法；
+        没读完又一份已知的都没认出时不追加（N315）。返回 {read, added}。"""
         from hiro.produce.memory_sig import KnownSet
 
         acc, at = self._acc(), scanned_at or now()
@@ -260,11 +267,10 @@ class Store:
         prev = self.slice_coverage().get(slice_key) or {}
         same_ctx = _same_context(prev.get("context") or {}, context or {})
         # N315（12-10 Windows 账号 1）：同一份回忆在不同次扫描里读到的属性差一个常数偏移，空编成、同一个编成组隔天也会变，
-        # 增量补扫一份都认不出。读到一半预算到了（开局前补扫 --budget-s 180），读到的一份已知的都没有：没法区分新入手和换了偏移，
-        # 追加会整片重复入库、旧格子整体下移（找不到格子）。按上下文不同处理：不追加，只记没读完，下次全读
-        lost = (
-            not replace and old and mode != "full" and not complete and not any(KnownSet(old).take(e) for e in entries)
-        )
+        # 精确比一份都认不出（KnownSet 先估偏移再认）。读到一半预算到了（开局前补扫 --budget-s 180），估了偏移还是一份已知的都没有：
+        # 没法区分新入手和读法变了，追加会整片重复入库、旧格子整体下移（找不到格子）。按上下文不同处理：不追加，只记没读完，下次全读
+        known = KnownSet(old).fit(entries)
+        lost = not replace and old and mode != "full" and not complete and not any(known.take(e) for e in entries)
         if not replace and old and (not same_ctx or lost):
             # 编成上下文不同（一个从空编成读、一个带偏移）又不是完整全读：签名对不上，合并会重复入库。不合并，旧数据和上下文不动，
             # 只标最近一次没读完（complete=0：下次全读），完整全读时间保留，原来的数据照样能用（#116 第二轮 / 第三轮审查）
@@ -289,12 +295,13 @@ class Store:
                      acc, slice_key),
                 )  # fmt: skip
             return {"read": len(entries), "added": 0}
+        shift = None
         if replace:
-            known = KnownSet(old)
+            known = KnownSet(old).fit(entries)
             added = sum(not known.take(e) for e in entries)
             keep = [dict(e, slice=slice_key) for e in entries]
         else:
-            known = KnownSet(old)
+            known = KnownSet(old).fit(entries)
             hit = [known.take(e) for e in entries]
             if mode != "full" and any(hit):
                 # 增量补扫（N315 审查）：入手排序下新回忆都在最上面，只追加第一份已知之前的。已知之后又认不出的是旧回忆换了读法
@@ -302,6 +309,11 @@ class Store:
                 picked = entries[: hit.index(True)]
             else:
                 picked = [e for e, h in zip(entries, hit) if not h]
+            off = known.offset or {}
+            if old and any(off.values()):
+                # N315：这次读数整体差一个偏移，追加的换算成库里的读法（片里不混两种偏移，N316），片的上下文照旧
+                shift = off
+                picked = [_unshift(e, off) for e in picked]
             new = [dict(e, slice=slice_key) for e in picked]
             # 入手排序下新回忆在最上面，旧的整体往后挪：新的放前面、整片重算格子位置（终审 C1：写编成按行 / 列找）
             added, keep = len(new), [_at_slot(e, i) for i, e in enumerate(new + old)]
@@ -318,7 +330,7 @@ class Store:
                 "INSERT OR REPLACE INTO slice_coverage(account, slice, scanned_at, full_at, mode, complete, context, read,"
                 " added, resume) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (acc, slice_key, at, at if replace else prev.get("full_at"), mode, int(complete),
-                 json.dumps(context or {}, ensure_ascii=False), len(entries), added,
+                 json.dumps((prev.get("context") if shift else context) or {}, ensure_ascii=False), len(entries), added,
                  None if resume is None else json.dumps(resume, ensure_ascii=False)),
             )  # fmt: skip
         return {"read": len(entries), "added": added}

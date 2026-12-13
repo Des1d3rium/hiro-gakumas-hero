@@ -3,12 +3,14 @@
 数据是实机扫描片段（tests/data/n315-memory-offset.json，原始数据在 digital-hiro/.temp/n315-incremental）：
 - 2683（H.I.F 17 号空编成）和 4a72（N.I.A 16 号空编成）读的 common:hif，卡的顺序一样，属性差一个常数；
 - 4f2a 和 2391（都是 N.I.A 16 号，相隔几分钟）读的 sense:hajime 前 12 份，属性一模一样。
-同一个编成上下文隔天也会变（4d2a→2683 都是 H.I.F 17 号，0 份认出），所以不能靠比上下文挡住，要在入库 / 续读时自己防。"""
+同一个编成上下文隔天也会变（4d2a→2683 都是 H.I.F 17 号，0 份认出），所以不能靠比上下文挡住。
+同一对扫描之间，所有片的偏移是同一个常数向量（12-07～12-10 六次扫描、12 片逐对回放，见 digital-hiro/.temp/n315-incremental/replay），
+所以 KnownSet 从读到的回忆里估出这个向量、扣掉再认。"""
 
 import json
 from pathlib import Path
 
-from hiro.cli.store import Store
+from hiro.cli.store import Store, _at_slot
 from hiro.produce import memory_picker as mp
 from hiro.produce.memory_sig import KnownSet
 
@@ -25,12 +27,45 @@ def _ident(rows):
     return [(e["card"]["card_id"], e["stats"], e.get("cell")) for e in rows]
 
 
-def test_known_set_misses_every_memory_read_with_another_offset():
-    """偏移不同：一份也认不出；偏移相同（同一天、同一编成）：全部认出。"""
+OFFSET = {"Vo": -114, "Da": -13, "Vi": 111, "hp": 0}  # 4a72（N.I.A 16 号）读数 − 2683（H.I.F 17 号）读数
+
+
+def _shift(e, d):
+    return dict(e, stats={k: v + d.get(k, 0) for k, v in e["stats"].items()})
+
+
+def test_known_set_recognizes_memories_read_with_another_offset():
+    """偏移不同：精确比一份也认不出；先按这批读数估出常数偏移（fit）再认，除了 OCR 读岔的那格都认出。
+    读岔的是第 [2, 2] 格：能力数字两次差 2 个，不是偏移的问题。"""
+    exact = KnownSet(_ents(HIF17), offset=False)
+    assert sum(exact.take(e) for e in _ents(NIA16)) == 0
+    ks = KnownSet(_ents(HIF17)).fit(_ents(NIA16))
+    assert ks.offset == OFFSET
+    assert [e["cell"] for e in _ents(NIA16) if not ks.take(e)] == [[2, 2]]
+
+
+def test_take_locks_the_offset_once_two_memories_agree():
+    """补扫时一格一格认（memory_picker 连续 3 格已知就停）：第一格只投票，第二格同一个偏移再出现就锁定，之后按它认。"""
     ks = KnownSet(_ents(HIF17))
-    assert sum(ks.take(e) for e in _ents(NIA16)) == 0
+    got = [ks.take(e) for e in _ents(NIA16)]
+    assert got[0] is False and got[1] is True and ks.offset == OFFSET
+    assert sum(got) == 9
+
+
+def test_same_offset_is_recognized_from_the_first_memory():
+    """偏移一样（同一天、同一编成）：第一格就认出，偏移是 0。"""
     ks = KnownSet(_ents(SAME_A))
-    assert sum(ks.take(e) for e in _ents(SAME_B)) == len(SAME_B["entries"])
+    assert [ks.take(e) for e in _ents(SAME_B)] == [True] * len(SAME_B["entries"])
+    assert ks.offset == {"Vo": 0, "Da": 0, "Vi": 0, "hp": 0}
+
+
+def test_no_common_offset_recognizes_nothing():
+    """每格差的不一样（不是同一个常数）：估不出偏移，一份也不认。"""
+    noisy = [_shift(e, {"Vo": 7 * (i + 1)}) for i, e in enumerate(_ents(NIA16))]
+    ks = KnownSet(_ents(HIF17)).fit(noisy)
+    assert ks.offset is None and sum(ks.take(e) for e in noisy) == 0
+    ks = KnownSet(_ents(HIF17))
+    assert sum(ks.take(e) for e in noisy) == 0
 
 
 def _store(path, base, ctx):
@@ -40,13 +75,14 @@ def _store(path, base, ctx):
 
 
 def test_unfinished_incremental_that_knows_nothing_leaves_slice_alone(tmp_path):
-    """开局前补扫（--incremental --budget-s 180）读到一半预算到了，这次读到的一份也认不出（属性偏移不同）：
+    """开局前补扫（--incremental --budget-s 180）读到一半预算到了，这次读到的一份也认不出（每格差的不一样，估不出偏移）：
     不当新回忆追加（原来会整片重复入库、旧格子整体下移），旧数据不动，只记最近一次没读完（下次全读）。
-    上下文一样也会这样（4d2a→2683 同是 H.I.F 17 号），所以按两种上下文都测。"""
+    上下文一样也可能这样，所以按两种上下文都测。"""
     for ctx in ({"mode": "nia", "formation_set": 16, "empty": True}, HIF17["context"]):
         st = _store(tmp_path / f"{ctx['mode']}.db", _ents(HIF17), HIF17["context"])
         before = st.slice_entries("common:hif")
-        r = st.save_slice("common:hif", _ents(NIA16)[:6], mode="incremental", complete=False, context=ctx,
+        noisy = [_shift(e, {"Vo": 7 * (i + 1)}) for i, e in enumerate(_ents(NIA16)[:6])]
+        r = st.save_slice("common:hif", noisy, mode="incremental", complete=False, context=ctx,
                           scanned_at="2026-12-10 20:20:00")  # fmt: skip
         assert r == {"read": 6, "added": 0}
         assert _ident(st.slice_entries("common:hif")) == _ident(before)
@@ -54,6 +90,24 @@ def test_unfinished_incremental_that_knows_nothing_leaves_slice_alone(tmp_path):
         assert cov["complete"] is False and cov["full_at"] == "2026-12-10 12:49:58"
         assert cov["context"] == HIF17["context"]  # 旧数据是在哪读的照旧
         assert st.slice_resume("common:hif") is None  # 增量补扫读到的不当续读点
+
+
+def test_incremental_with_another_offset_adds_only_new_memories_in_baseline_terms(tmp_path):
+    """N315 实机场景：基线是 H.I.F 17 号读的，这次在 N.I.A 16 号补扫（属性整体差 OFFSET）。新入手的一份在最上面，
+    下面是旧回忆：认出旧的、只追加新的那份；追加的属性换算回基线的读法（扣掉偏移），片里不混两种偏移（N316）。
+    读完（连续已知停下）和预算停下（没读完）都一样。"""
+    fresh = dict(_ents(NIA16)[0], card={"card_id": "p_card-new", "name": "新", "upgrade": 0}, card_text="新入手")
+    for complete in (True, False):
+        st = _store(tmp_path / f"o{complete}.db", _ents(HIF17), HIF17["context"])
+        seen = [fresh, *_ents(NIA16)[:5]]
+        r = st.save_slice("common:hif", seen, mode="incremental", complete=complete, context=NIA16["context"])
+        assert r == {"read": 6, "added": 1}, (complete, r)
+        rows = st.slice_entries("common:hif")
+        assert len(rows) == len(HIF17["entries"]) + 1
+        assert rows[0]["card_text"] == "新入手"
+        assert rows[0]["stats"] == {k: v - OFFSET[k] for k, v in fresh["stats"].items()}
+        assert _ident(rows[1:]) == _ident([_at_slot(e, i + 1) for i, e in enumerate(_ents(HIF17))])
+        assert st.slice_coverage()["common:hif"]["context"] == HIF17["context"]  # 片里还是基线的读法
 
 
 def test_incremental_only_appends_what_comes_before_the_first_known(tmp_path):
