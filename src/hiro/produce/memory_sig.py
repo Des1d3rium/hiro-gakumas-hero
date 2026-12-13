@@ -76,6 +76,7 @@ class KnownSet:
         else:
             self._off = None
         self._votes: Counter = Counter()
+        self._match: dict = {}  # 逐格投票时每个偏移的「格 ↔ 已有回忆」匹配（见 _vote）
         self._fitted = False
 
     @property
@@ -87,9 +88,10 @@ class KnownSet:
         """用一整批读数估偏移（不认领）。已经有偏移的不变。"""
         if self._off is None:
             votes: Counter = Counter()
+            match: dict = {}
             for e in entries:
                 key, stats = _key_stats(_head(e))
-                votes.update(self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
+                self._vote(votes, match, self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
             top = votes.most_common(2)
             mixed = len(top) == 2 and top[1][1] >= LOCK_VOTES and top[1][1] * MIXED_RATIO > top[0][1]
             self._off = None if mixed else _pick(votes)
@@ -109,22 +111,37 @@ class KnownSet:
             return False
         return self._take(key, stats, Counter(nums))
 
-    def _candidates(self, key: str, stats: tuple, nums: Counter) -> set[tuple]:
-        out = set()
+    def _candidates(self, key: str, stats: tuple, nums: Counter) -> dict[tuple, list[tuple]]:
+        """这格能投的偏移 → 经由哪几份已有回忆（按内容：卡、强化、属性、能力数字；能力数字最接近的排前面）。"""
+        out: dict[tuple, list[tuple[int, tuple]]] = {}
         for s, n in self._left.get(key) or []:
-            if _diff(n, nums) > 1:
+            if (d := _diff(n, nums)) > 1:
                 continue
+            content = (key, s, tuple(sorted(n.items())))
             if s == stats:
-                out.add(_ZERO)
+                out.setdefault(_ZERO, []).append((d, content))
             elif None not in s and None not in stats:
-                out.add(tuple(a - b for a, b in zip(stats, s)))
-        return out
+                out.setdefault(tuple(a - b for a, b in zip(stats, s)), []).append((d, content))
+        return {v: [c for _d, c in sorted(via, key=lambda x: x[0])] for v, via in out.items()}
+
+    @staticmethod
+    def _vote(votes: Counter, match: dict, cands: dict) -> None:
+        """同样内容的已有回忆对同一个偏移只算一票（d23553b #579 审查及其对抗审查）：两份一模一样的新回忆经由库里同一份（或两份
+        一模一样的）旧回忆投的向量只算 1 票，不然会压过真偏移。票数 = 这个偏移下「格 ↔ 已有回忆内容」二分图的最大匹配数
+        （#582 审查：贪心先认最接近的，会因为读序让先来的格占掉后来的格唯一能经由的那份，少一票）；每来一格找一条增广路，
+        找不到就试着把占着的格挪到它别的候选上。这个偏移见过的内容都已经配上了，就不会再有增广路，不用找。"""
+        for d, via in cands.items():
+            cells, owner, contents = match.setdefault(d, ([], {}, set()))
+            cells.append(via)
+            contents.update(via)
+            if len(owner) < len(contents) and _augment(cells, owner, len(cells) - 1):
+                votes[d] += 1
 
     def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
         if self._off is None:
             if self._fitted:
                 return False
-            self._votes.update(self._candidates(key, stats, nums))
+            self._vote(self._votes, self._match, self._candidates(key, stats, nums))
             self._off = _pick(self._votes)
             if self._off is None:
                 return False
@@ -138,6 +155,35 @@ class KnownSet:
             return False
         left.pop(best)
         return True
+
+
+def _augment(cells: list[list[tuple]], owner: dict, i: int) -> bool:
+    """Kuhn 增广：给第 i 格找一份已有回忆内容（cells[i] 能经由的内容，按能力数字由近到远）；有空着的直接认，
+    都被占着就让占着的格换一份，一路换下去。用显式栈不递归（同卡同属性的旧回忆连成长链时增广路可以很长，#582 对抗审查）。"""
+    if (free := next((c for c in cells[i] if c not in owner), None)) is not None:
+        owner[free] = i
+        return True
+    seen: set = set()
+    stack, path = [(i, iter(cells[i]))], []  # path[k]：stack[k] 那格要接手的内容（现在归 stack[k + 1] 那格）
+    while stack:
+        cell, todo = stack[-1]
+        for c in todo:
+            if c in seen:
+                continue
+            seen.add(c)
+            if (j := owner.get(c)) is None:
+                owner[c] = cell
+                for (k, _), taken in zip(stack, path):
+                    owner[taken] = k
+                return True
+            path.append(c)
+            stack.append((j, iter(cells[j])))
+            break
+        else:
+            stack.pop()
+            if path:
+                path.pop()
+    return False
 
 
 def _key_stats(head) -> tuple[str, tuple]:
