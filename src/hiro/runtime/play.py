@@ -38,6 +38,10 @@ END_MARKERS = ("メモリーにするフォト", "選抜試験突破者")
 # 第一下已经跳过、第二下落在刚出来的选行动页上，点开「Pドリンク詳細」盖住页面，选行动读不到选项停机）。
 # 点过 SKIP 这么久之内不再点；点之前对新截的帧再核一次底栏还在
 COMMU_RETAP_S = 2.0
+# 快速判页带 tap 的页：同一页、同一位置，截图和上次点的那帧完全一样（游戏卡住，WGC / PrintWindow 一直给旧帧）就这么久之内不再点。
+# 12-13 Windows DMM：课程 PERFECT 页的 P 道具说明浮条，游戏卡了约 5 秒，每 0.1 秒点一次 (360,250)，54 下全排进卡住窗口的消息队列，
+# 之后才判出「応答なし」。画面在动就照旧点；等够这么久仍是同一帧再补一下（游戏真没收到那一下）
+QUICK_RETAP_FROZEN_S = 2.0
 QUICK_WAIT_TAP_POS = {"day_countdown": "safe"}  # 倒计时下面就是选行动页，(12,12) 会点进左上框：改点安全空白
 # 刚看到「選抜試験Nまで N日」倒计时的这几秒，认不出的画面不连点 (12,12)：倒计时后游戏自己切到选行动页，
 # 淡入时 HUD 还没出来、认不出，连点会落进刚出现的左上「選抜試験Nまで」框打开日程表（11-11 dmm2、12-02 千奈 H.I.F 都是这样停机）。
@@ -95,7 +99,7 @@ def advance(rt, frame, hit) -> bool:
     from hiro.vision.pages import dialog_header
 
     if (q := (getattr(hit, "fields", None) or {}).get("_quick")) is not None and q.get("dispatch") is None:
-        return _quick_tap(rt, q, frame.t)
+        return _quick_tap(rt, q, frame.t, frame.img)
     if scenes.live_start(rt, frame):
         return True
     if frame.img is not None and frame.img.shape[1] > frame.img.shape[0]:
@@ -180,8 +184,33 @@ def _after_countdown(rt, frame) -> bool:
     return True
 
 
-def _quick_tap(rt, q: dict, now: float) -> bool:
-    """快速判页带 tap 的页直接点；不带 tap 的页同一种等太久点兜底位置。返回是否点了。"""
+def _frozen_retap(rt, q: dict, now: float, img) -> bool:
+    """这一下是不是在对着卡住的游戏重复点：同一页、同一位置，截图和上次点时一样，且离上次不到 QUICK_RETAP_FROZEN_S 秒。
+    顺带记下这一下（不重复时）。没有截图（离线替身）不判。"""
+    import numpy as np
+
+    if img is None:
+        return False
+    key = (q["page"], (q.get("fields") or {}).get("kind"), tuple(q["tap"]))
+    thumb = np.ascontiguousarray(img[::8, ::8]).copy()  # 存一份缩略副本：截图通道复用缓冲区时也比得对
+    last = getattr(rt, "_quick_tap_last", None)
+    if last is not None and last[0] == key and now - last[1] < QUICK_RETAP_FROZEN_S and np.array_equal(last[2], thumb):
+        if not getattr(rt, "_quick_frozen_logged", False):
+            logger.info(
+                "快速判页 %s：画面和上次点的那帧一样（游戏可能卡住），%.0f 秒内不再点 %s",
+                q["page"],
+                QUICK_RETAP_FROZEN_S,
+                q["tap"],
+            )
+            rt._quick_frozen_logged = True
+        return True
+    rt._quick_tap_last, rt._quick_frozen_logged = (key, now, thumb), False
+    return False
+
+
+def _quick_tap(rt, q: dict, now: float, img=None) -> bool:
+    """快速判页带 tap 的页直接点；不带 tap 的页同一种等太久点兜底位置。返回是否点了。
+    img 是这一拍的截图：和上次点的那帧一样时不重复点（_frozen_retap）。"""
     from hiro.vision.quick import SAFE_BLANK_TAP
 
     if (q.get("fields") or {}).get("kind") == "day_countdown":
@@ -192,6 +221,8 @@ def _quick_tap(rt, q: dict, now: float) -> bool:
             "kind"
         )  # 剧情底栏 SKIP（事件台词框 event_dialogue 点的是台词框，不管）
         if skip and not _commu_tap_ok(rt):
+            return False
+        if not skip and _frozen_retap(rt, q, now, img):
             return False
         rt.device.tap(*q["tap"])
         if skip:
