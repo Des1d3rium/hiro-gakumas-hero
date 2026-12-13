@@ -203,9 +203,10 @@ def _api_json(url: str, timeout: float):
         return json.loads(r.read().decode("utf-8"))
 
 
-def upstream_status(published: str, api: str | None = None, timeout: float = 10) -> dict | None:
+def upstream_status(published: str, api: str | None = None, timeout: float = 5) -> dict | None:
     """上游 gakumasu-diff 的最新提交，以及我们发布的数据包（published）落后几个提交（N319：只比发布的版本，
-    数据包没人发的时候助手一直说「已经是最新」）。不查上游时 None；查不到返回 {"error": …}，不影响检查本身。"""
+    数据包没人发的时候助手一直说「已经是最新」）。不查上游时 None；查不到返回 {"error": …}，不影响检查本身。
+    最多两次请求，每次超时 5 s（国内网络连 api.github.com 慢时，打开运行环境页最坏多等 10 s，不是 20 s）。"""
     api = upstream_api() if api is None else (api.rstrip("/") or None)
     if not api:
         return None
