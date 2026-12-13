@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -26,11 +27,28 @@ func CharacterKey(id, idol string, names map[string]string) string {
 }
 
 // AvatarFilter 是按角色多选的一排头像（资料库偶像卡网格、偶像卡选择器网格共用）：选中的角色在搜索、翻页时保留，一个都不选 = 全部。
-// 角色从手上的偶像卡里来（不另读资料库），头像用这个角色编号最小那张卡的资料库缩略图（catalog sprite，多半是 R 卡）。
+// 角色从手上的偶像卡里来（不另读资料库）。头像先用素材包 ui/avatars/face_<角色>.png（透明头像，14 位），
+// 没有的角色退回这个角色编号最小那张卡的资料库缩略图（catalog sprite，多半是 R 卡）。
 type AvatarFilter struct {
 	open   bool
 	chosen map[string]bool
 	names  map[string]string // 偶像名 → 角色：Draw 时按列表记下，给没有编号的卡归组
+	faces  map[string]string // 角色 → 素材包头像路径（第一次画时查一次）
+}
+
+// face 是素材包里这个角色的透明头像；没有素材包或没有这个角色返回空串。
+func (f *AvatarFilter) face(h plugin.Host, key string) string {
+	if f.faces == nil {
+		f.faces = map[string]string{}
+		if pack := PackDir(h.Home()); pack != "" {
+			if paths, err := filepath.Glob(filepath.Join(pack, "ui", "avatars", "face_*.png")); err == nil {
+				for _, p := range paths {
+					f.faces[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "face_"), ".png")] = p
+				}
+			}
+		}
+	}
+	return f.faces[key]
 }
 
 type character struct{ key, name, card string }
@@ -109,8 +127,8 @@ func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []Id
 	cat := Shared.Lookup(h, cards...)
 	ui.Row(c).Key(key+"-avatars").Gap(kit.S2).Wrap().Children(func() {
 		for _, ch := range chars {
-			art := ""
-			if e := cat[ch.card]; e != nil {
+			art := f.face(h, ch.key)
+			if e := cat[ch.card]; art == "" && e != nil {
 				art = Shared.Sprite(h, e.Asset)
 			}
 			on := f.chosen[ch.key]
