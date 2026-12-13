@@ -147,7 +147,7 @@ def read_tile(
     _, _, index = _library()
     score, margin, key, (cx, cy) = _match(img, x, y, w, BADGE_BLANK if badge else None)
     if badge_fallback and not badge and score < MIN_SCORE:
-        # N272（12-07 Windows 账号 1）：「編成中」标记靠 OCR 找，这一帧没读到时带标记的卡退回 0.5 左右认不出（2-0007 一次 158、一次 157 张）。
+        # N272（12-07 Windows）：「編成中」标记靠 OCR 找，这一帧没读到时带标记的卡退回 0.5 左右认不出（2-0007 一次 158、一次 157 张）。
         # 没过线就不管 OCR，抹掉右上角再比一次；过线才用（列表页才开，素材库门槛不变）
         got = _match(img, x, y, w, BADGE_BLANK)
         if got[0] >= MIN_SCORE and got[1] >= BADGE_FALLBACK_MARGIN:
@@ -214,7 +214,7 @@ def _texts(img: MatLike, boxes):
         from hiro.vision.pages import _texts as t
 
         boxes = t(img)
-    # 「サポート」的「ポ」常被 OCR 读成「ボ」（11-16 Mac 账号 2 第 2 步标题「2.サボート選択」，整页认不出、自动编成失败），这里统一回「ポ」
+    # 「サポート」的「ポ」常被 OCR 读成「ボ」（11-16 Mac 第 2 步标题「2.サボート選択」，整页认不出、自动编成失败），这里统一回「ポ」
     return [(t.replace(" ", "").replace("サボート", "サポート"), b) for t, b in boxes]
 
 

@@ -82,7 +82,7 @@ UNKNOWN = [
 
 
 def test_pick_empty_set_takes_unknown_sets_when_no_confirmed_empty():
-    """12-08 rc.3 Mac 账号 3：编成补读失败，初 / N.I.A 的回忆 9–17 号全是 filled=None。没有确认空的，就挑不知道空不空的去现场核对。"""
+    """12-08 rc.3 Mac：编成补读失败，初 / N.I.A 的回忆 9–17 号全是 filled=None。没有确认空的，就挑不知道空不空的去现场核对。"""
     assert memory_scan.pick_empty_set(UNKNOWN, "nia") == ("nia", 17)
     assert memory_scan.pick_empty_set(UNKNOWN, "nia", unknown=False) is None
 

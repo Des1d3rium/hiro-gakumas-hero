@@ -137,7 +137,7 @@ def _in_produce(rt, f) -> bool:
 def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = MODE_TIMEOUT):
     """点 H.I.F 的选拔 / 本战，直到进了第 1 步（编成页）。AP 不足时喝 APドリンク 再点（只打选拔时本战还要 20 AP，一起补）。
     本战：选拔后保留的本战没有编成页，点了「本戦」直接到「開始確認」页（也算进了）；画面已经是培育里的页面（本战已经开始了）
-    返回 "started"，开局到此为止（Mac 账号 2 11-17：原来接着等「本战第 1 步」，20 秒超时停机）。"""
+    返回 "started"，开局到此为止（Mac 11-17：原来接着等「本战第 1 步」，20 秒超时停机）。"""
     from hiro.loop import ap_refill
 
     name, mode_label = HIF_MODES[mode]
@@ -219,10 +219,10 @@ def idol_selected(f, skin_id: str) -> bool:
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
     if hit is not None and card_key(hit[0]) == card_key(skin_id):
-        # N233（12-06 Mac 账号 3 N.I.A PRO【初心】葛城リーリヤ）：轮播入场时「已选偶像」框按图误认成目标（距离 11.8 / 14.6，阈值 20），
+        # N233（12-06 Mac N.I.A PRO【初心】葛城リーリヤ）：轮播入场时「已选偶像」框按图误认成目标（距离 11.8 / 14.6，阈值 20），
         # 右上明明读得到「[雨上がりのアイリス] 花海咲季」，就点了次へ，用错的偶像开局。名字读得到、而且明确是别的卡时不认
         return not selected_name_contradicts(boxes(), skin_id)
-    # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows 账号 1）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
+    # 图库有图、但游戏里的卡面对不上（N134，12-01 Windows）：一览里按名字点选上之后这里也要认得出，否则选满 IDOL_TRIES 次照样停
     return by_name()
 
 
@@ -571,7 +571,7 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
             return True
         if f.has_dialog and MEMORY_UNSET_TITLE in ((f.dialog or {}).get("title") or ""):
             # 「メモリー編成確認」：有回忆格空着。方案本来就不到 4 份（空格是有意的）才点「完了する」；
-            # 方案要 4 份（或没有方案）却空着：点キャンセル，停下（账号 2 11-16：原来没处理，卡在这个框）
+            # 方案要 4 份（或没有方案）却空着：点キャンセル，停下（11-16：原来没处理，卡在这个框）
             if 0 < want < 4:
                 if (
                     b := next((t for t in f.texts if "完了する" in t.text and t.rect.center.y > 1080), None)

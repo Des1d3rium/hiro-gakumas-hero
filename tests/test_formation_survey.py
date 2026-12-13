@@ -315,10 +315,10 @@ def test_sync_survey_confirms_empty_by_pixels(monkeypatch):
     p = (
         Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
         / "formation_menu"
-        / "hajime-support13-acct3.jpg"
+        / "hajime-support13.jpg"
     )
     if not p.exists():
-        pytest.skip("需要实机截图 formation_menu/hajime-support13-acct3.jpg")
+        pytest.skip("需要实机截图 formation_menu/hajime-support13.jpg")
     empty = cv2.resize(cv2.imread(str(p)), (720, 1280))
     monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
     monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: setattr(self, "last_texts", []))

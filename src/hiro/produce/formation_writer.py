@@ -54,7 +54,7 @@ class FormationWriteError(RuntimeError):
 def fix_plan(current: list[str | None], want: list[str]) -> list[tuple[int, str]]:
     """当前各格（卡键；None = 认不出 / 空）+ 方案要的卡 → [(格子序号, 要放的卡)]，改动最少。
     已在编成里的方案卡不动；缺的卡先放进「认出来但不在方案里」的格子，再放进认不出的格子。格子不够时报错。
-    按张数配对（N229，12-06 Mac 账号 3：回忆编成里有两份「トークタイム」，方案只要一份——原来按「在不在」判，两格都算对上，
+    按张数配对（N229，12-06 Mac：回忆编成里有两份「トークタイム」，方案只要一份——原来按「在不在」判，两格都算对上，
     缺 3 张只剩 2 个可换的格子，停机）：方案里每张卡只认领一个格子，同一张卡多出来的那格算「不在方案里」，可以换。"""
     remaining = list(want)
     kept: set[int] = set()
@@ -338,7 +338,7 @@ def fix_support(dev: Device, plan: dict, *, read_formation, read_list, view: str
 
 # 第 3 步四格回忆的插图（点开进回忆选择页）：720x1280，顺序 左上、右上、左下、右下（11-04 实机帧；技能卡小图标在其右侧）
 STEP3_SLOTS = ((152, 770), (478, 770), (152, 901), (478, 901))
-SEARCH_ROWS = 8  # 目标行上下各找几行（库存行号可能偏：扫描漏行 / 重扫后列表变了，11-16 账号 2 偏了十几行）
+SEARCH_ROWS = 8  # 目标行上下各找几行（库存行号可能偏：扫描漏行 / 重扫后列表变了，11-16 偏了十几行）
 ABILITY_SIMILAR = (
     0.85  # 能力文字（OCR 原文）相似度达到这个就算同一份；卡 / 强化 / 时机一致但能力不像的，整窗口找完没有更好的才用
 )
@@ -354,7 +354,7 @@ def memory_key(e: dict) -> str:
 
 def _core(key: str):
     """内容键里稳定的部分：卡、强化、时机。属性不比：选择页顶部显示的是「当前编成 + 这份回忆」的总加成，随编成变
-    （11-16 账号 2：扫描时和开局时读到的属性对不上）；能力文字是 OCR 原文，常差一两个字，另外按相似度比。"""
+    （11-16：扫描时和开局时读到的属性对不上）；能力文字是 OCR 原文，常差一两个字，另外按相似度比。"""
     try:
         return json.loads(key)[:3]
     except (TypeError, ValueError):
@@ -433,7 +433,7 @@ def closer_than_rivals(got_key: str, want_key: str, rivals) -> bool:
     rivals = 方案记的同一片里卡 / 强化 / 时机一样的另几份的能力数字（formation._slice_rivals）：同片没有别的（空列表）就是它；
     有的话，和方案那份的多重集差 ≤ NEAR_MAX_DIFF（读错一个数字 = 少一个、多一个，算 2）、并且比和同片每一份都严格更近，才认：
     要被同片另一份冒充，它得读错两处以上。rivals 是 None（旧方案）返回 False。
-    账号 1 库存 837 份：223 份同片没有三项一样的；其余到最近一份的数字差大多 ≥ 2（差 0 / 1 的 6 份，严格更近挡得住）。"""
+    实机回忆库存里：约四分之一同片没有三项一样的；其余到最近一份的数字差大多 ≥ 2（差 0 / 1 的 6 份，严格更近挡得住）。"""
     gap = rival_gap(got_key, want_key, rivals)
     if gap is None:
         return False
@@ -451,7 +451,7 @@ def rival_at_least_as_close(got_key: str, want_key: str, rivals) -> bool:
 def _same_numbers(a: str, b: str) -> bool:
     """两段能力文字里的数字是不是同一组（不看顺序）。N285（12-08 Windows）：方案那份在挪了 2 格的位置上读到了，数字按出现顺序比
     对不上，当成「同卡另一份」往后读了一大圈再回来选它。能力详情 OCR 的行序不固定（两列 / 折行），按多重集合比；
-    账号 1 库存 837 份、同片同卡 / 强化 / 时机的 1175 对里，按集合比和按顺序比分得开的一样多（都只有 1 对数字完全相同）。"""
+    实机回忆库存里同片同卡 / 强化 / 时机的各对之间，按集合比和按顺序比分得开的一样多（都只有 1 对数字完全相同）。"""
     return sorted(_numbers(a)) == sorted(_numbers(b))
 
 
@@ -624,7 +624,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
         "向前查找附近候选", strong, list(range(pos - SHIFT_BACK, pos))
     ):  # 往前 SHIFT_BACK 格照读（回忆用掉 / 分解后往前挪，真正那份可能在前面）
         return
-    # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）；N169：已经读到三项一致的就不是整行偏，不扫
+    # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 偏了十几行）；N169：已经读到三项一致的就不是整行偏，不扫
     if not core_at and walk(
         "检查同列附近几行", strong, [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)]
     ):

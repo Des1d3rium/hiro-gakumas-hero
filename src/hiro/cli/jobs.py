@@ -827,7 +827,7 @@ def resume_chain(
     提示词的「偶像」一节当成篠澤広写（藤田ことね的局 LLM 理由里出现「和篠澤広的打法契合」）。
     返回要并进参数的 {"trace": "<基名>-rN", "idol": ..., "difficulty": ...}；接不上返回 {}。调用方已给的 idol / difficulty 不覆盖。
 
-    N205（12-03 Mac 账号 3）：续打拿了上一个账号的 trace。account：现在的账号，跳过记了别的账号的任务；
+    N205（12-03 Mac）：续打拿了上一个账号的 trace。account：现在的账号，跳过记了别的账号的任务；
     switched_at：最近一次切换账号的时刻，在那之前就停了的任务不接（老任务没记账号）。"""
     prev = None
     for d in sorted(jobs.glob("*"), reverse=True):

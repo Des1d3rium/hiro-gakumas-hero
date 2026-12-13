@@ -365,7 +365,7 @@ def test_locked_skip_import_rechecks_archive_and_keeps_entries(tmp_path, monkeyp
     assert cov["common:nia"]["count"] == 1  # 已有条目：不覆盖
 
 
-# ---- N218（12-04 rc.1 账号 3）：扫描中途选择页被关（编成没被改）
+# ---- N218（12-04 rc.1）：扫描中途选择页被关（编成没被改）
 
 
 def _abort_first(monkeypatch, fakes):

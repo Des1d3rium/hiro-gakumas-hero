@@ -74,7 +74,7 @@ TAP_TIMEOUT = 3.0
 SELECTED_BAND = (2, 14)  # 选中框（橙色四角）在格子外沿外侧这么多像素里
 SELECTED_ARM = 40  # 每个角量横竖各这么长
 SELECTED_MIN = (
-    800  # 四角橙色像素合计 ≥ 这个算选中（11-19 账号 2 实机：选中格 1350–1570，其他格 ≤ 约 380，邻格的框会漏进来一点）
+    800  # 四角橙色像素合计 ≥ 这个算选中（11-19 实机：选中格 1350–1570，其他格 ≤ 约 380，邻格的框会漏进来一点）
 )
 SCROLL_SETTLE = 0.8
 OFFER_MAX_AGE = 1.5  # offer_frame 留下的帧放超过这么久就不用（中间可能出了别的事）
@@ -93,7 +93,7 @@ def grid_rows(img: np.ndarray) -> list[tuple[int, int]]:
     """可见的完整回忆行 [(y1, y2)]：按每条横线「不是背景」的像素占比找行间空隙，取高度够的段。"""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     # 「不是背景」的像素：有颜色或偏暗。行间空隙是近白的底，占比≈0；浅色 / 薄荷绿锁格的平均饱和度只有 26–39，按平均饱和度分不开
-    # （11-25 账号 3：B+ / F 行被当成空隙切碎，只认出 1 行，翻 20 页后「对不上」中止）
+    # （11-25：B+ / F 行被当成空隙切碎，只认出 1 行，翻 20 页后「对不上」中止）
     fg = (hsv[:, :, 1] >= FG_SAT_MIN) | (hsv[:, :, 2] <= FG_VAL_MAX)
     # 每列只看中间 ROW_PROBE_W 像素（选中格的橙色角框横臂 40 像素伸进空隙，量不到中间），3 列取最大（末行只有 1–2 格也认得出）
     frac = np.max([fg[:, cx - ROW_PROBE_W // 2 : cx + ROW_PROBE_W // 2].mean(1) for cx in COL_X], axis=0)
@@ -205,7 +205,7 @@ FUZZY_NAME_MARGIN = 0.05  # 而且要比第二像的高出这么多（同名不�
 
 
 def fuzzy_card(text: str) -> dict | None:
-    """卡名 OCR 漏字 / 错字时按相似度找主数据卡名（11-19 账号 2：「アイドル宣言」读成「アイドル言」，写编成找不到这份回忆；
+    """卡名 OCR 漏字 / 错字时按相似度找主数据卡名（11-19：「アイドル宣言」读成「アイドル言」，写编成找不到这份回忆；
     「嬉しい誤算+」读成「嬌しい誤算＋」）。最像的不够像、或和第二像的分不开就给 None，不猜。"""
     from difflib import SequenceMatcher
 
@@ -439,14 +439,14 @@ class Picker:
 
     def select_checked(self, cell: dict) -> tuple[bool, np.ndarray]:
         """点一格（只点一次），返回 (详情栏变了没有, 画面)。点之前核对还在选择页。
-        详情栏没变也不再点同一格：再点已选中的格子可能被游戏当成「決定」（11-16 账号 2：扫描中选择页关了、编成第 1 格被换成
+        详情栏没变也不再点同一格：再点已选中的格子可能被游戏当成「決定」（11-16：扫描中选择页关了、编成第 1 格被换成
         ラブリーウインク），只多等一会儿。"""
         before = self._take_offered()
         if before is None:
             before = self.shoot()
         self.ensure_open(img=before)
         if cell.get("rect") and cell_selected(before, cell):
-            # 已经是选中格（从空格子打开选择页时第一格默认选中）：再点会被当成「決定」（11-19 账号 2 扫描一开始就关了选择页），只读不点
+            # 已经是选中格（从空格子打开选择页时第一格默认选中）：再点会被当成「決定」（11-19 扫描一开始就关了选择页），只读不点
             logger.info("回忆选择页：第 %s 格已经选中，不点", cell.get("row", "?"))
             self._selected_img = before
             return True, before
@@ -620,7 +620,7 @@ def page_scroll_px(rows: list[list[dict]]) -> int:
 
 
 TOP_MAX_SWIPES = (
-    240  # 滑回顶部最多滑几次（一次 3 行）：720 行 ≈ 2160 份回忆。原来 80 次只够 240 行（#454：980 份约 327 行）
+    240  # 滑回顶部最多滑几次（一次 3 行）：720 行 ≈ 2160 份回忆。原来 80 次只够 240 行（#454：约一千份回忆就要三百多行）
 )
 
 
@@ -780,7 +780,7 @@ def iter_rows(picker: "Picker", *, max_pages: int = 600):
         prev = page_rows(prev_img) or rows
         if not prev:
             return  # 读不出行不等于到底：结束原因留空，调用方照旧报（#159 review）
-        # 滑多远和扫描用同一套（把上一页最后一个完整行滑到 SCROLL_TOP_TARGET 当锚点）：G3（11-26 Windows DMM，账号 1）
+        # 滑多远和扫描用同一套（把上一页最后一个完整行滑到 SCROLL_TOP_TARGET 当锚点）：G3（11-26 Windows DMM）
         # 写回忆编成时这里按「最后一行 - 第一行」滑，第 5 行就对不上停了，同一台机器上扫描 814 份却都对得上
         dy = page_scroll_px(prev)
         moved, img = scroll_moved(picker, prev_img, dy)
@@ -829,7 +829,7 @@ def _set_attr(picker, name: str, value) -> None:
 def mark_suspects(entries: list[dict]) -> int:
     """标可疑记录（suspect 写原因；formation_plan 不选可疑的）：
     - card_unread：卡名读不出；
-    - same_as_prev：和按格子顺序的上一格内容一模一样、但格子缩略图不同（点了格子详情栏没刷新，读到的是上一格；2026-11-15 账号 2）；
+    - same_as_prev：和按格子顺序的上一格内容一模一样、但格子缩略图不同（点了格子详情栏没刷新，读到的是上一格；2026-11-15）；
     - detail_not_refreshed：点了两次详情栏像素都没变，读到的内容也和上一格一样（缩略图不同的已经算 same_as_prev）。
     返回可疑条数。"""
     n = 0
@@ -890,7 +890,7 @@ def scan(
     """从顶部开始逐行读。每页读完重新截一张图当「上一页」（读的时候点了格子，选中框会留在上一页最后一格，不重截会和新页对不上），
     再把最后一个完整行滑到最上面；新页里找上一页最后一行的位置（align），之后的行是新的。
     对不上：一行一行往回滑（最多 SCAN_BACKTRACK 行）找上一页最后一行；还找不到就停止扫描（gaps 记下，complete=False），不接着往下记
-    （2026-11-15 账号 2：对不上后往回滑了 3 行接着记，旧行被当成新行记了一遍又一遍，行号全偏）。
+    （2026-11-15：对不上后往回滑了 3 行接着记，旧行被当成新行记了一遍又一遍，行号全偏）。
     到底的判定：连续 2 次滑动后回忆格区都完全不变。每格读完核对详情栏有没有刷新，最后 mark_suspects 标可疑记录。
     每个格子一条记录（slot = 全局行号 * 3 + 列，thumb = 格子缩略图指纹）；每读一格写一次 out。结束点「キャンセル」。只读。
     增量补扫（设计 5.4 / D6）：known（memory_sig.KnownSet，资料库这一片已有的）给了时，每格记 known，连续 stop_after_known 格
@@ -1021,7 +1021,7 @@ def scan(
                 break
             pages += 1
             if pages % PROGRESS_EVERY == 0:  # 初星助手的驾驶舱靠日志看进度
-                # G3（11-26 Windows 小白验收）：账号 1 回忆多，27 分钟才 86 页；界面只有「第 N 页、已读 M 格」，小白以为卡死了。
+                # G3（11-26 Windows 小白验收）：回忆多的库存 27 分钟才 86 页；界面只有「第 N 页、已读 M 格」，小白以为卡死了。
                 # 回忆列表不显示总数，算不出剩余时间：写上已用多久，第一次全量扫描再说一句要多久、会自己停
                 mins = int((picker.clock() - t0) // 60)
                 if label:  # #454：按片扫描每片都要重设筛选、从头读，进度行写清是第几片、这片读了多少

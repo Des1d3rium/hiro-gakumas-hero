@@ -394,7 +394,7 @@ def test_goto_home_closes_paid_pack_popup_on_real_frame():
 
 
 def test_plan_memory_error_stops_before_writing(home, calls, capsys):
-    """N216（12-04 Mac 账号 3 第 49 张）：方案的回忆段带 error（回忆库存没扫全），原来照样花 6 分钟写支援卡，开局时才报
+    """N216（12-04 Mac 第 49 张）：方案的回忆段带 error（回忆库存没扫全），原来照样花 6 分钟写支援卡，开局时才报
     「开局没有定用哪一套编成」（原因说错）。现在写编成之前就停，原因写回忆库存。"""
     from hiro.brain import formation_plan as fp
 

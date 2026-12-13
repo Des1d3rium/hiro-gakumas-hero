@@ -32,7 +32,7 @@ CARD_W, CARD_H = 149, 197
 MIN_H = 120  # 裁剪高度不足时不查（被底部遮住的行）
 ROW_STEP = 16
 MATCH_THRESHOLD = 12  # 实测命中距离 2–8，误匹配 ≥ 10
-# 确定的命中（N253）：距离 < SURE_HIT，或比别的卡近 MIN_MARGIN 以上。12-06 Windows 账号 1 第 32 张找【初心】姫崎莉波，
+# 确定的命中（N253）：距离 < SURE_HIT，或比别的卡近 MIN_MARGIN 以上。12-06 Windows 第 32 张找【初心】姫崎莉波，
 # 一览靠上的【雪解けに】月村手毬那格（窗口没对齐）各卡距离挤在 11.6–14，莉波恰好最小、领先 0.3，被当成命中点了进去
 # （真卡在列表下面，对齐后 5.4）；第 1 步核对出不对后按名字逐张点开找，多花 4 分半。
 # 只认确定的命中会漏掉盖着锁图标的卡（实测 11.3、领先约 1.0）：所以第一遍只认确定的，翻到底没有再回顶部按原规则找一遍
@@ -186,7 +186,7 @@ def _tap_points():
 
 # 记一览缩略图（N304）要对齐到卡：点击点为中心的裁剪图一般错位半张卡，下次滚动位置不同就对不上。按卡之间的空白行量卡的上下边：
 # 空白行在格子中段（左右各去 GAP_EDGE，选中卡的橙色角框伸到格外）灰度标准差 < GAP_STD、均值 > GAP_BRIGHT。
-# 实测（12-09 Windows 账号 1 一览 7 帧）：空白 0–3；卡面里的浅色行放宽到 8 会被当成空白（换算出的卡高对不上就不学）
+# 实测（12-09 Windows 一览 7 帧）：空白 0–3；卡面里的浅色行放宽到 8 会被当成空白（换算出的卡高对不上就不学）
 GAP_EDGE = 40
 GAP_STD = 4.0
 GAP_BRIGHT = 225
@@ -304,7 +304,7 @@ def find_on_page(img, skin_id: str, *, sure: bool = False, learned: LearnedThumb
     if best is None:
         return None
     # 取最小的，不取第一个过线的：窗口一半盖着上一行时距离 10–12 也会过线，点它的中心就落到上一行别的卡上
-    # （11-25 账号 3：Our Chant 在第 2 行，y=704 的窗口 11.8 先过线，点成了第 1 行的花海咲季；对齐的 y=800 是 4.0）
+    # （11-25：Our Chant 在第 2 行，y=704 的窗口 11.8 先过线，点成了第 1 行的花海咲季；对齐的 y=800 是 4.0）
     d, x, y, hh = best
     logger.info("偶像 %s 在 (%d, %d)，距离 %.1f", skin_id, x, y, d)
     return Box(x, y, x + CARD_W, y + hh)
@@ -385,7 +385,7 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
             return hit
         pages += pages2
     if names is None and tap is not None and ocr is not None and (names := card_names(skin_id)) is not None:
-        # N134（12-01 Windows 账号 1）：一览里的卡面和图库对不上（换了衣装 / 特训后的卡面等），按图从头到尾都找不到；
+        # N134（12-01 Windows）：一览里的卡面和图库对不上（换了衣装 / 特训后的卡面等），按图从头到尾都找不到；
         # 库存里明明有这张卡。再从头点开读名字找一遍
         logger.info("偶像 %s 按图没找到：回顶部，点开读名字再找一遍（%s）", skin_id, " / ".join(names))
         go_top()

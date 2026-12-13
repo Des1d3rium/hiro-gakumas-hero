@@ -663,7 +663,7 @@ def scan_slices(
                 break
             bad = _plan_mismatch(key, inv["entries"], plan_of or _card_plan)
             if inv.get("picker_closed"):
-                # N218（12-04 rc.1 账号 3，偶发）：扫到列表底时选择页被关了。这一片留待补扫（流派核对照做）；
+                # N218（12-04 rc.1，偶发）：扫到列表底时选择页被关了。这一片留待补扫（流派核对照做）；
                 # reopen() 能确认编成没被改并重新点开选择页就接着扫下一片。确认不了（或出异常）就按「编成可能被改」停下、
                 # 保留现场给人核对（退出码 5，补扫外层不会接着开局）。标记先打上再写进度 / 试重开（#380 CodeRabbit）
                 picker.formation_may_have_changed = True

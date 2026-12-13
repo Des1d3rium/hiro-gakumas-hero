@@ -116,7 +116,7 @@ HEADER_ON_ORANGE_H = 65  # 整片橙黄背景上的弹窗：从白色框体上�
 
 
 def _header_on_orange(img: MatLike, frac: np.ndarray) -> list[tuple[int, int]]:
-    """资源下载的加载画面整片橙黄，弹窗标题条和背景连成一片、超高被丢（11-19 账号 2：E209 通信エラー 认不出，中断层没点リトライ，
+    """资源下载的加载画面整片橙黄，弹窗标题条和背景连成一片、超高被丢（11-19：E209 通信エラー 认不出，中断层没点リトライ，
     180 s 停机）。改从白色框体的上沿找：上一行还是橙黄、这一行起连续 40 行近白，往上取 HEADER_ON_ORANGE_H 行，要有白色标题字。"""
     hsv = cv2.cvtColor(img[:, HEADER_X[0] : HEADER_X[1]], cv2.COLOR_BGR2HSV)
     wh = ((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 225)).mean(axis=1)

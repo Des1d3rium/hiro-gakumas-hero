@@ -1,4 +1,4 @@
-"""N272（12-07 Windows 账号 1 一键全收集 c48）：#386 的批量列表扫描（HIRO_SCAN_PIPELINE=1，_list_batched）调
+"""N272（12-07 Windows 一键全收集 c48）：#386 的批量列表扫描（HIRO_SCAN_PIPELINE=1，_list_batched）调
 support_list_cards(img) 不传 OCR 文字，卡右上「編成中」标记看不到，带标记的 2-0007 又认不出（N258 修过的情况回来了），
 同账号单独扫描 158 张、一键全收集 157 张。用 N258 的实机帧走一遍批量扫描，带标记的卡要认得出。"""
 

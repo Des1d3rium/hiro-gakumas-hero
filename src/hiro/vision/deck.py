@@ -846,7 +846,7 @@ def _item_from_name(text: str) -> dict | None:
         for t in (text, text[1:]):
             if (near := _near_name(t)) is not None:
                 return _item_from_name(near)
-    # Vision 也会少读一个字（11-25 账号 3 实机：获得演出名称栏「楽観的」读成「楽観」，获得页认不出 → 判成选卡停机）：
+    # Vision 也会少读一个字（11-25 实机：获得演出名称栏「楽観的」读成「楽観」，获得页认不出 → 判成选卡停机）：
     # 主数据里补一个字能对上、且只有一个时认作那一项
     for t in (text, text[1:]):
         if (fuller := _one_char_missing(t)) is not None:

@@ -795,7 +795,7 @@ def test_switch_dialog_never_opens_saves_frame_and_stops(game, monkeypatch):
 
 
 def test_read_switch_dialog_on_locked_hif_frame():
-    """12-03 账号 3（PLv 38）实机：H.I.F 横幅带锁「いずれかのアイドルの親愛度Lv27で解放」，初 / N.I.A 开放。"""
+    """12-03 低等级账号实机：H.I.F 横幅带锁「いずれかのアイドルの親愛度Lv27で解放」，初 / N.I.A 开放。"""
     img = _frame("switch-hif-locked")
     got = fm.read_switch_dialog(fm._texts(img, _ocr))
     assert got["hif"]["state"] == "locked" and "親愛度" in got["hif"]["hint"]
@@ -902,9 +902,9 @@ def test_open_picker_closes_leftover_switch_dialog_before_falling_back(game, mon
 
 
 @pytest.mark.parametrize("name, want", [
-    ("hajime-support7-acct3", 7),  # N217（12-05 Mac 账号 3）：RapidOCR 稳定把「7/20」读成「1/20」
-    ("hajime-support8-acct3", 8),
-    ("hajime-support13-acct3", 13),
+    ("hajime-support7", 7),  # N217（12-05 Mac）：RapidOCR 稳定把「7/20」读成「1/20」
+    ("hajime-support8", 8),
+    ("hajime-support13", 13),
     ("hajime-support1", 1),
     ("hif-support20", 20),
     ("hif-memory20", 20),
@@ -1062,9 +1062,9 @@ def test_cached_set_needs_the_same_menu_page_not_just_the_dots():
     import cv2
 
     fix = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
-    menu_p, other_p = fix / "formation_menu" / "hajime-support7-acct3.jpg", fix / "pages" / "acquire-gold-bar.jpg"
+    menu_p, other_p = fix / "formation_menu" / "hajime-support7.jpg", fix / "pages" / "acquire-gold-bar.jpg"
     if not (menu_p.exists() and other_p.exists()):
-        pytest.skip("需要实机截图 formation_menu/hajime-support7-acct3.jpg、pages/acquire-gold-bar.jpg")
+        pytest.skip("需要实机截图 formation_menu/hajime-support7.jpg、pages/acquire-gold-bar.jpg")
     menu_img = cv2.resize(cv2.imread(str(menu_p)), (720, 1280))
     other = cv2.resize(cv2.imread(str(other_p)), (720, 1280))
     assert fm._same_menu_page(menu_img, menu_img.copy())
@@ -1176,7 +1176,7 @@ def test_dot_fast_step_rejects_other_page_with_matching_dots(monkeypatch):
     import cv2
 
     fix = Path(os.environ.get("HIRO_FIXTURES", Path(__file__).parent / "fixtures"))
-    a, b = fix / "formation_menu" / "hajime-support7-acct3.jpg", fix / "pages" / "acquire-gold-bar.jpg"
+    a, b = fix / "formation_menu" / "hajime-support7.jpg", fix / "pages" / "acquire-gold-bar.jpg"
     if not (a.exists() and b.exists()):
         pytest.skip("需要实机截图")
     menu_img, other = (cv2.resize(cv2.imread(str(p)), (720, 1280)) for p in (a, b))

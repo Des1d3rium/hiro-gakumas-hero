@@ -1,6 +1,6 @@
 """N205：换账号后续跑不能接上一个账号的 trace。
 
-12-03 23:36 Mac：账号从 2 切到 3（一键全收集读到新的プロデューサーID），续跑「初」却接了账号 2 在 17:37 开的 LEGEND trace
+12-03 23:36 Mac：换到另一个账号（一键全收集读到新的プロデューサーID），续跑「初」却接了上一个账号在 17:37 开的 LEGEND trace
 （「续跑：从之前的 trace 记账恢复现有卡 15 种」），只是被「プロデュースデータの破棄」框挡住才没跑歪。
 修：trace 的 run.json 记开局时的账号；续跑找上一段时只认同账号的；没记账号的旧 trace 早于最近一次换账号就不认。
 """
@@ -38,7 +38,7 @@ def test_trace_name_skips_other_account(tmp_path, acct):
     _trace(tmp_path, "hajime-20261203-173738", 1000.0, account="QWER5678")
     acct.update(account="ZXCV9012", since=2000.0)
     name = segments.trace_name("hajime", "resume", root=tmp_path)
-    assert not name.startswith("hajime-20261203-173738"), name  # 新起一个，不接账号 2 的
+    assert not name.startswith("hajime-20261203-173738"), name  # 新起一个，不接上一个账号的
 
 
 def test_trace_name_keeps_same_account(tmp_path, acct):
@@ -48,7 +48,7 @@ def test_trace_name_keeps_same_account(tmp_path, acct):
 
 
 def test_trace_name_legacy_trace_before_switch_skipped(tmp_path, acct):
-    """N205 原样：账号 2 的 trace 是旧代码开的（run.json 没 account），早于换到账号 3。"""
+    """N205 原样：上一个账号的 trace 是旧代码开的（run.json 没 account），早于换账号。"""
     _trace(tmp_path, "hajime-20261203-173738", 1000.0)
     acct.update(account="ZXCV9012", since=2000.0)
     assert not segments.trace_name("hajime", "resume", root=tmp_path).startswith("hajime-20261203-173738")

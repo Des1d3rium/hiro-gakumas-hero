@@ -424,7 +424,7 @@ def read_audition_select(texts, img=None) -> dict | None:
             ),
             None,
         )
-    # N239（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：点了某一档、「オーディション開始」还没滑出来的那几帧，提示语换成了这一档的组合名，
+    # N239（12-06 Mac N.I.A PRO 花海咲季）：点了某一档、「オーディション開始」还没滑出来的那几帧，提示语换成了这一档的组合名，
     # 两样都没有 → 认不出、判成 commu，主循环点 (12,12) 把选中点掉，选档页来回转了 2 分钟。这页两种状态都有「推奨投票数ランク」，
     # 加上两个以上档位标签也认成选档页（没展开：处理器在 ACT_WAIT_S 内不再点，等按钮出来）
     ranked = any("推奨投票数ランク" in s for s, _, _ in tx) and len(labels) >= 2
@@ -526,7 +526,7 @@ BRIEFING_TAP = (360, 1200)  # 「タップして次へ」那一行（读不到�
 
 
 def read_briefing_loose(texts, img=None) -> dict | None:
-    """N236（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：考前说明页底部「タップして次へ」压在深色衣装上读成「为」「F」，read_briefing
+    """N236（12-06 Mac N.I.A PRO 花海咲季）：考前说明页底部「タップして次へ」压在深色衣装上读成「为」「F」，read_briefing
     不认，主循环 15 s 停。这里不要那行字：有「審査基準」+「合格条件」、三属性倍率都读到（complete 且 Vo/Da/Vi 都有值）就给出说明页，点 BRIEFING_TAP。
     倍率还在跳时也可能读全（数字在变），所以调用方（Sampler）要连着两帧倍率一样才认。"""
     tx = _t(texts)

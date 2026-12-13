@@ -363,7 +363,7 @@ def test_reward_icon_tie_does_not_raise(monkeypatch):
 
 
 def test_audition_selected_before_start_button_is_still_select_page():
-    """N239（12-06 Mac 账号 3 N.I.A PRO 花海咲季 2 次试镜）：点了 GALAXY、「オーディション開始」还没滑出来那一帧（提示语换成组合名），
+    """N239（12-06 Mac N.I.A PRO 花海咲季 2 次试镜）：点了 GALAXY、「オーディション開始」还没滑出来那一帧（提示语换成组合名），
     原来认不出、判 commu，主循环点 (12,12) 把选中点掉，来回转 2 分钟。认成选档页（没展开），处理器等按钮出来。"""
     name, f = _read("nia-audition-selected-no-start-hski-20261206.jpg")
     assert name == "NIA_AUDITION_SELECT" and f["expanded"] is False and f.get("start") is None

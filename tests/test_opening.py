@@ -283,7 +283,7 @@ def _step2(monkeypatch, *, enabled_after_pick=True, picked=True, mismatch=False)
     monkeypatch.setattr(prep_steps, "select_set", lambda n, **kw: calls["set"].append(n) or True)
     monkeypatch.setattr(formation_steps, "autofix_support", lambda dev, plan: None)
 
-    def check(img, plan, set_no, **kw):  # shoot / sleep：等翻页动画停（账号 2 11-16）
+    def check(img, plan, set_no, **kw):  # shoot / sleep：等翻页动画停（11-16）
         if mismatch:
             raise opening.ResumeBlocked("支援卡编成和方案对不上")  # FormationMismatch 也是停机类
 
@@ -532,7 +532,7 @@ def _memory_unset_rig(monkeypatch, chosen):
 
 
 def test_step3_memory_unset_confirm_when_plan_has_fewer(monkeypatch):
-    """「メモリー編成確認」（有空的回忆格，账号 2 11-16 原来没处理）：方案本来就不到 4 份 → 点「完了する」进第 4 步。"""
+    """「メモリー編成確認」（有空的回忆格，11-16 原来没处理）：方案本来就不到 4 份 → 点「完了する」进第 4 步。"""
     rt, plan = _memory_unset_rig(monkeypatch, 1)
     opening.step3(rt, set_no=20, plan=plan)
     assert rt.raw_device.taps == [(500, 1160), (485, 1160)]
@@ -554,7 +554,7 @@ def _texts(*items):
 
 def test_prepare_main_on_finals_start_checks_memory_then_presses_honsen(monkeypatch):
     """选拔后保留的本战：点「本戦」直接到「開始確認」（没有编成页）。核对选拔回忆 → 点「H.I.F本戦へ」→ 不再点 step4 / プロデュース開始
-    （Mac 账号 2 11-17：原来等「本战第 1 步」20 秒超时；Windows 11-14 同一处）。"""
+    （Mac 11-17：原来等「本战第 1 步」20 秒超时；Windows 11-14 同一处）。"""
     called = []
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append(("memory", expect)))
     monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append("step4"))
@@ -1004,13 +1004,13 @@ def test_step2_rent_tip_real_frame_n207():
 @pytest.mark.parametrize(
     ("name", "skin", "want"),
     [
-        ("step1-wrong-idol-hski-want-kllj-acct3-20261206.jpg", "i_card-kllj-1-001", False),
-        ("step1-right-idol-jsna-acct3-20261206.jpg", "i_card-jsna-3-011", True),
-        ("step1-right-idol-ttmr-acct3-20261206.jpg", "i_card-ttmr-1-000", True),
+        ("step1-wrong-idol-hski-want-kllj-20261206.jpg", "i_card-kllj-1-001", False),
+        ("step1-right-idol-jsna-20261206.jpg", "i_card-jsna-3-011", True),
+        ("step1-right-idol-ttmr-20261206.jpg", "i_card-ttmr-1-000", True),
     ],
 )
 def test_idol_selected_vetoed_by_readable_name(name, skin, want):
-    """N233（12-06 Mac 账号 3 N.I.A PRO）：轮播入场时「已选偶像」框按图误认成【初心】葛城リーリヤ，右上读得到
+    """N233（12-06 Mac N.I.A PRO）：轮播入场时「已选偶像」框按图误认成【初心】葛城リーリヤ，右上读得到
     「[雨上がりのアイリス] 花海咲季」——名字明确是别的卡时不认；选对的两帧照旧认。"""
     import os
     from pathlib import Path

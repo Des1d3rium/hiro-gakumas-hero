@@ -1,4 +1,4 @@
-"""支援卡详情页 / Lv強化 面板识别（N278 PR 5，hiro.vision.support_upgrade_screens）：12-10 Windows DMM 账号 1 实机帧，
+"""支援卡详情页 / Lv強化 面板识别（N278 PR 5，hiro.vision.support_upgrade_screens）：12-10 Windows DMM 实机帧，
 真跑 rapidocr（先 source test-env.sh，HIRO_OCR=rapidocr），不抄 OCR 文字。
 
 帧（tests/fixtures/support_upgrade/）：

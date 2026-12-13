@@ -46,7 +46,7 @@ CAMPUS_HIRO = IdolProfile(
     item_needs_high_hp=True,
     known_max_hp={
         "hif": 33
-    },  # Windows 账号 1 的 H.I.F（PR #5 合并前写死的值；Mac 账号 2 初是 30，所以初 / N.I.A 不填）
+    },  # Windows 的 H.I.F（PR #5 合并前写死的值；Mac 初是 30，所以初 / N.I.A 不填）
 )
 
 IDOLS = {p.idol_id: p for p in [CAMPUS_HIRO]}

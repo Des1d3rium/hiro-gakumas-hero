@@ -1,4 +1,4 @@
-"""N286（12-08 Windows DMM 账号 1）：一键全收集第 2 步「扫偶像卡」刚进偶像卡一览页就被停（job c6d1），游戏留在一览页
+"""N286（12-08 Windows DMM）：一键全收集第 2 步「扫偶像卡」刚进偶像卡一览页就被停（job c6d1），游戏留在一览页
 （顶部选中卡的 SSR 详情、「現在状態」、卡片网格、底部「決定」，左下只有「≪」没有 ⌂）。下一个任务（f3e9）第 1 步回首页：
 goto_home 只认 ⌂ / ✕ / 偶像之路的「一覧に戻る」，一下没点，60 秒「回首页没完成」停。
 现在认出这一页就点左下「≪」（同 idol_scan 自己退出时点的 BACK），不点「決定」。退到 Pアイドル 详情页后有 ⌂，照常回首页。"""
@@ -75,7 +75,7 @@ def test_detail_page_without_current_state_is_not_idol_list():
 @pytest.mark.parametrize(
     "name",
     [
-        "pages/idol-list-pidol-dmm-20261208.jpg",  # 12-08 f3e9 停下时那一帧（DMM 账号 1）
+        "pages/idol-list-pidol-dmm-20261208.jpg",  # 12-08 f3e9 停下时那一帧（DMM）
         "pages/idol-overview-jsna-3-006-row2.jpg",
     ],
 )

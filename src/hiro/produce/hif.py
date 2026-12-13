@@ -656,7 +656,7 @@ class HifCore:
 
     def _reroll_confirm(self, d: Decision, timeout: float = 4.0) -> bool:
         """点了「再抽選」之后可能弹的确认框（第一次刷新弹「スキルカード再抽選確認」，「次回以降表示しない」默认勾着，不动它）：
-        点「再抽選する」。按钮左边的「→」会和字连在一起读成「→ 再抽選する」，比对前去掉符号和空格（Mac 账号 2 原来认不出，协调 11-14）。
+        点「再抽選する」。按钮左边的「→」会和字连在一起读成「→ 再抽選する」，比对前去掉符号和空格（Mac 原来认不出，协调 11-14）。
         框上有ジュエル等消耗字样就点キャンセル，返回 False（不算刷新）。没弹框返回 True。
         判断和中断层 hiro.runtime.interrupts.reroll_confirm 共用 ops.reroll_confirm_action。"""
         end = time.monotonic() + timeout
@@ -734,7 +734,7 @@ class HifCore:
         acquired = _acquire_overlay(img)
         if acquired is not None:
             # 拿完卡的获得演出（放大的卡 + 名称栏）盖住三张候选、底下「受け取る」还在，被判成又一次选卡：候选认不出，
-            # 决策只能 Wait → 停机（11-25 账号 3 初レギュラー 楽観的）。点空白等演出过去，交回主循环
+            # 决策只能 Wait → 停机（11-25 初レギュラー 楽観的）。点空白等演出过去，交回主循环
             if self.s is not None:
                 self.s.recover(
                     "page_misjudged", f"选卡页上叠着获得演出（{acquired.get('name')}），点空白等它过去，不再选"
@@ -1804,7 +1804,7 @@ class HifCore:
             return None
         labels = [c.get("text") or "" for c in choices]
         sel = next((c["index"] for c in live if c.get("selected")), None)
-        # N222（12-04 Mac 账号 3「初」开局二选一，rc.1 没填 Key）：一项都没选中时原来当成「认不出选中项」不看，两项效果都未知 →
+        # N222（12-04 Mac「初」开局二选一，rc.1 没填 Key）：一项都没选中时原来当成「认不出选中项」不看，两项效果都未知 →
         # 决策交 LLM，没 Key 就停。识别层确认都没选中（none_selected）时单击只是选中：按顺序点开看
         none_sel = sel is None and bool(pf.get("none_selected"))
         if sel is None and not none_sel:

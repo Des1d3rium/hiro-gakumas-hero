@@ -169,7 +169,7 @@ class ScrollList:
                         (i * 53 + c * 40) % 255,
                     )
         self.slop, self.stuck = slop, set(stuck)
-        self.dead_after_row = dead_after_row  # 滚到这一行之后，从原起点 (360, SWIPE_FROM) 起滑列表不动（起点落在锁格上，11-16 账号 2 假到底）
+        self.dead_after_row = dead_after_row  # 滚到这一行之后，从原起点 (360, SWIPE_FROM) 起滑列表不动（起点落在锁格上，11-16 假到底）
         gap = self.base[575:580, 40:680].reshape(-1, 3).mean(0)
         self.base[mp.GRID_Y[0] : mp.GRID_Y[1] + 60, :] = gap.astype(np.uint8)
         self.offset, self.fling, self.swipes, self.read = 0.0, dict(fling or {}), 0, []
@@ -297,7 +297,7 @@ def test_occluded_row_is_not_counted():
 
 @pytest.mark.fixtures
 def test_scan_stops_at_gap_instead_of_rereading_old_rows(tmp_path, monkeypatch):
-    """账号 2 11-15：对不上后往回滑了几行接着记，旧行被当成新行记了一遍又一遍（仕切り直し 记了 7 份），后面行号全偏。
+    """11-15：对不上后往回滑了几行接着记，旧行被当成新行记了一遍又一遍（仕切り直し 记了 7 份），后面行号全偏。
     现在：找不到上一页最后一行就停，complete=False，记 aborted；已记的行号不重复。"""
     lst = ScrollList(fling={4: 5}, copies=3)  # 第 4 次滑动（前两次是回顶部的下滑）多滚 5 行：往回滑能找回来，照常扫完
     inv = run_scan(tmp_path, lst, monkeypatch)
@@ -358,7 +358,7 @@ def test_detail_not_refreshed_only_when_content_also_repeats():
 
 @pytest.mark.fixtures
 def test_dead_swipe_start_is_not_the_end(tmp_path, monkeypatch):
-    """账号 2 11-16：第 15 行之后原起点滑不动，扫描判成到底（48 份、complete=True，实际 100 多份）。换起点再滑，扫完整个列表。"""
+    """11-16：第 15 行之后原起点滑不动，扫描判成到底（48 份、complete=True，实际 100 多份）。换起点再滑，扫完整个列表。"""
     lst = ScrollList(copies=3, dead_after_row=5)
     inv = run_scan(tmp_path, lst, monkeypatch)
     assert sorted(set(lst.read)) == all_cells(lst) and inv["complete"] and not inv.get("aborted")
@@ -391,7 +391,7 @@ def test_content_key_ignores_stats():
 
 
 def test_purple_locked_rows_are_detected():
-    """紫色锁格（只有卡种徽记、「SS 開」、锁图标，没有偶像照片，账号 2 第 16 行起）：照样是完整行、每格一个指纹。"""
+    """紫色锁格（只有卡种徽记、「SS 開」、锁图标，没有偶像照片，实机第 16 行起）：照样是完整行、每格一个指纹。"""
     import os
 
     path = (
@@ -428,7 +428,7 @@ class ClosingPicker(ListPicker):
 
 @pytest.mark.fixtures
 def test_picker_closed_mid_scan_stops_and_flags_formation(tmp_path, monkeypatch):
-    """11-16 账号 2：扫描中选择页关了、编成第 1 格被换掉，扫描还接着点了下一格、最后又点了キャンセル。
+    """11-16：扫描中选择页关了、编成第 1 格被换掉，扫描还接着点了下一格、最后又点了キャンセル。
     现在：立即停，记 aborted + formation_may_have_changed，不再点格子、不点キャンセル。"""
     monkeypatch.setattr(mp, "picker_open", lambda boxes: True)
     lst = ScrollList()
@@ -476,7 +476,7 @@ def test_cell_selected_reads_outer_corner_brackets():
 
 
 def test_select_checked_does_not_tap_preselected_cell():
-    """11-19 账号 2：从空格子打开选择页，第一格默认选中；扫描先点它，被当成「決定」关了选择页。已选中的格子只读不点。"""
+    """11-19：从空格子打开选择页，第一格默认选中；扫描先点它，被当成「決定」关了选择页。已选中的格子只读不点。"""
     rect = [35, 585, 210, 120]
     img = _bracketed(rect)
     taps = []
@@ -490,7 +490,7 @@ def test_select_checked_does_not_tap_preselected_cell():
 
 @pytest.mark.master
 def test_fuzzy_card_recovers_dropped_or_wrong_kanji():
-    """11-19 账号 2：「アイドル言」（漏「宣」）写编成时认不出；「嬌しい誤算＋」（嬉→嬌）扫描时认不出。分不开的不猜。"""
+    """11-19：「アイドル言」（漏「宣」）写编成时认不出；「嬌しい誤算＋」（嬉→嬌）扫描时认不出。分不开的不猜。"""
     assert mp.fuzzy_card("アイドル言")["card_id"].endswith("men-2_012")
     got = mp.fuzzy_card("嬌しい誤算＋")
     assert got["name"] == "嬉しい誤算" and got["upgrade"] == 1
@@ -666,7 +666,7 @@ def test_detail_page_when_slash_is_dropped():
 
 @pytest.mark.fixtures
 def test_scan_logs_progress_every_few_pages(tmp_path, monkeypatch, caplog):
-    """初星助手的驾驶舱靠日志看进度：扫描过程中每 PROGRESS_EVERY 页打一行（11-23 账号 2 扫了半小时只看到「开始」）。"""
+    """初星助手的驾驶舱靠日志看进度：扫描过程中每 PROGRESS_EVERY 页打一行（11-23 扫了半小时只看到「开始」）。"""
     monkeypatch.setattr(mp, "PROGRESS_EVERY", 1)
     caplog.set_level("INFO", logger=mp.logger.name)
     run_scan(tmp_path, ScrollList(), monkeypatch)
@@ -691,7 +691,7 @@ def test_scan_progress_says_elapsed_and_first_scan_note(tmp_path, monkeypatch, c
 
 def _pale_row_grid(dip_rows: tuple[int, ...]) -> "np.ndarray":
     """合成回忆格区：3 行（y 586–704 / 723–842 / 861–979，行距同实机），行内饱和度 55；dip_rows 里的 y 行饱和度压到 30
-    （浅色卡面：白衣服 / 浅色照片的一条横线，账号 3 11-25 实机里一行被切成好几段）。"""
+    （浅色卡面：白衣服 / 浅色照片的一条横线，11-25 实机里一行被切成好几段）。"""
     import numpy as np
 
     hsv = np.zeros((1280, 720, 3), np.uint8)
@@ -707,7 +707,7 @@ def _pale_row_grid(dip_rows: tuple[int, ...]) -> "np.ndarray":
 
 
 def test_pale_rows_with_thin_low_saturation_lines_are_whole_rows():
-    """浅色卡面行里有 1–5 像素的低饱和横线：不能当成行间空隙把一行切碎（真空隙约 19 像素）。11-25 账号 3 回忆扫描只认出 1 行、
+    """浅色卡面行里有 1–5 像素的低饱和横线：不能当成行间空隙把一行切碎（真空隙约 19 像素）。11-25 回忆扫描只认出 1 行、
     翻 20 页后「对不上」中止。"""
     img = _pale_row_grid((587, 588, 615, 616, 617, 618, 619, 767))
     assert mp.grid_rows(img) == [(586, 704), (723, 842), (861, 979)]
@@ -730,7 +730,7 @@ def test_pale_cells_are_not_taken_as_empty():
 
 
 def test_pale_rows_real_frame():
-    """11-25 账号 3 实机第一页：B+ / B 两行卡面偏淡，以前只认出最下面的 D 行。"""
+    """11-25 实机第一页：B+ / B 两行卡面偏淡，以前只认出最下面的 D 行。"""
     import os
 
     path = (
@@ -1102,7 +1102,7 @@ def test_read_selected_catches_picker_closed_even_when_reusing_frame():
 
 @pytest.mark.fixtures
 def test_to_top_reaches_top_of_a_long_list(monkeypatch):
-    """#454：980 份回忆约 327 行。原来滑回顶部最多 80 次 × 3 行 = 240 行，从列表底部往回滑到不了顶，
+    """#454：约一千份回忆就要三百多行。原来滑回顶部最多 80 次 × 3 行 = 240 行，从列表底部往回滑到不了顶，
     扫描却从中间开始读、照样记 complete。现在滑到顶（画面不动）为止。"""
     monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")  # 测同步读：流水线缺省开以后也走同步路径
     lst = ScrollList(copies=30)  # 360 行 ≈ 1080 份

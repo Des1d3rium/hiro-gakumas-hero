@@ -94,7 +94,7 @@ def test_formation_recalls_unread_and_empty_sets(monkeypatch):
 
 
 def test_formation_recall_recovers_menu_after_wait_failure(monkeypatch):
-    """#479（12-08 rc.3 Mac 账号 3，job 2ee9）：补读一格「等不到プロデュース編成页」后，后面每格都再等 10 秒失败，
+    """#479（12-08 rc.3 Mac，job 2ee9）：补读一格「等不到プロデュース編成页」后，后面每格都再等 10 秒失败，
     初 / N.I.A 回忆 9–17 号全成 filled=None；下一个模式开头的 Menu.open()（点閉じる / キャンセル / 戻る 退回编成页）一下就好了。
     补读失败后先 Menu.open() 回编成页、重新切页签，再读下一格。"""
     from hiro.produce.formation_writer import FormationWriteError
@@ -816,11 +816,11 @@ def _patch_menu(monkeypatch, moves, cur):
 
 @pytest.mark.fixtures
 def test_empty_support_sets_confirmed_by_pixels_without_going_back(monkeypatch):
-    """B2（12-08 Mac 账号 3）：空支援卡编成约 17.5 s / 号——识别队列读出 0 格后要翻回去、连读 4 次整屏 OCR 才信。
+    """B2（12-08 Mac）：空支援卡编成约 17.5 s / 号——识别队列读出 0 格后要翻回去、连读 4 次整屏 OCR 才信。
     实机连拍（formation-burst，12-09）：翻号后约 0.6 s 内格子滑完，之后不再变；没有「先显示＋、过一会儿冒出卡」。
     现在翻到号后隔一下再截一帧，两帧 5 格都是「＋」、格区不动就当空编成，不再翻回去补读。"""
     monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
-    empty, full = _formation_frame("hajime-support13-acct3.jpg"), _formation_frame("hajime-support1.jpg")
+    empty, full = _formation_frame("hajime-support13.jpg"), _formation_frame("hajime-support1.jpg")
     moves, cur = [], {"n": 0}
     _patch_menu(monkeypatch, moves, cur)
     settled = []
@@ -844,7 +844,7 @@ def test_empty_support_sets_confirmed_by_pixels_without_going_back(monkeypatch):
 def test_empty_looking_frame_that_turns_into_cards_is_not_confirmed(monkeypatch):
     """第一帧 5 格都是「＋」，隔一下再截已经有卡（还在过场）：不当空编成，照旧送识别、读出几格算几格。"""
     monkeypatch.setenv("HIRO_SCAN_PIPELINE", "1")
-    empty, full = _formation_frame("hajime-support13-acct3.jpg"), _formation_frame("hajime-support1.jpg")
+    empty, full = _formation_frame("hajime-support13.jpg"), _formation_frame("hajime-support1.jpg")
     moves, cur = [], {"n": 0}
     _patch_menu(monkeypatch, moves, cur)
     on2 = {"n": 0}  # 翻到 2 号以后截了几张（不用全局截图计数：#509 每趟开头多截一帧读圆点，全局计数会错开）
@@ -894,7 +894,7 @@ def test_empty_memory_sets_confirmed_by_pixels_without_going_back(monkeypatch):
 
 @pytest.mark.fixtures
 @pytest.mark.parametrize(
-    ("kind", "name"), [("support", "hajime-support13-acct3.jpg"), ("memory", "nia-memory17-empty-dmm-20261208.jpg")]
+    ("kind", "name"), [("support", "hajime-support13.jpg"), ("memory", "nia-memory17-empty-dmm-20261208.jpg")]
 )
 def test_empty_looking_frames_that_differ_are_not_confirmed(kind, name):
     """复核（12-09）：两帧都像空编成、但格区在变（过场 / 贴图晚到）：不确认。回忆原来核对的 y 范围写成了图标的 x（222–352），看不到图标。"""

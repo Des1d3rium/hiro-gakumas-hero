@@ -103,7 +103,7 @@ def advance(rt, frame, hit) -> bool:
     if hit.name in ADVANCE_PAGES and scenes.tap_next(rt, frame):
         return True
     if hit.name in ("unknown", "commu") and scenes.next_goal_talk(rt, frame):
-        # N230（12-06 Mac 账号 3 手毬 初 PRO）：台词框样式像剧情，KAA 模板判成 commu（不是 unknown），原来不走这里；
+        # N230（12-06 Mac 手毬 初 PRO）：台词框样式像剧情，KAA 模板判成 commu（不是 unknown），原来不走这里；
         # 提示条「スキルカードを選択して強化」的「選択」「強化」又挡住连点 → 180 s 停机
         return True
     if hit.name == "unknown" and _result_bubble(rt, frame):
@@ -300,7 +300,7 @@ def recover_date_change(rt, session) -> None:
 def segment_with_date_changes(rt, session, *, new, resume, play_until) -> None:
     """一段培育的外壳（初 / N.I.A 用；H.I.F 的 run 同样的规则）：new 开局（None = 续跑段）、resume 续跑、play_until 打到结束。
     日切换（日本时间 5 点「日付変更」，只有「タイトルへ」）：回首页后，还没开成就重新开局，已经在培育里就续跑；最多 MAX_DATE_CHANGES 次。
-    11-25 账号 3：开「初」正赶上日切换，开局前的结算收尾抛 DateChanged，hajime.run 没接住，整段 traceback 退出。"""
+    11-25：开「初」正赶上日切换，开局前的结算收尾抛 DateChanged，hajime.run 没接住，整段 traceback 退出。"""
     from hiro.loop.date_change import DateChanged
 
     started = new is None

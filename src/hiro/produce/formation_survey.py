@@ -72,7 +72,7 @@ def _looks_empty(kind: str, img, read_icons) -> list | None:
 
 def _confirmed_empty(dev, kind: str, img, read_icons) -> tuple[int, list] | None:
     """翻到号后那一帧看着是空编成：隔 EMPTY_CONFIRM_GAP 再截一帧，还是空、格区也没动，就确认是空编成（不做 OCR、不翻回去补读）。
-    12-09 实机连拍（Mac 账号 3，formation-burst）：编号读稳时格子已在过场或停稳，过场中的帧不像空格；没有「先空、过一会儿冒出卡」。
+    12-09 实机连拍（Mac，formation-burst）：编号读稳时格子已在过场或停稳，过场中的帧不像空格；没有「先空、过一会儿冒出卡」。
     B2（12-08）空支援卡编成原来约 17.5 s / 号（翻回去连读 4 次整屏 OCR）。"""
     import numpy as np
 
@@ -115,7 +115,7 @@ def _by_set(rows: list[dict], kinds) -> list[dict]:
 
 
 def _back_to_menu(menu) -> bool:
-    """#479（12-08 Mac 账号 3，job 2ee9）：读一格「等不到プロデュース編成页」后画面一直不是编成页，后面每格各等 10 秒再失败，
+    """#479（12-08 Mac，job 2ee9）：读一格「等不到プロデュース編成页」后画面一直不是编成页，后面每格各等 10 秒再失败，
     回忆 9–17 号全成 filled=None；下一步开头的 Menu.open() 一调就回来了。失败后先 Menu.open()（只点閉じる / キャンセル / 戻る，
     不在编成页就从首页重进）再读下一格。回不去返回 False（照旧往下读，读不到的记 None）。"""
     from hiro.produce.formation_writer import FormationWriteError

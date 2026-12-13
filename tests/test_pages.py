@@ -383,10 +383,10 @@ def test_consult_hud(rel, hud):
     assert obs.problems(strict=True) == [] and obs.field_meta["produce_point"].method == "ocr"
 
 
-@pytest.mark.parametrize(("rel", "capacity", "full"), [("pages/consult-acct2-3slots-p15m3.jpg", None, None),
+@pytest.mark.parametrize(("rel", "capacity", "full"), [("pages/consult-3slots-p15m3.jpg", None, None),
                                                       ("pages/consult-drinks-full-p15m3.jpg", 3, True)])  # fmt: skip
 def test_consult_drinks_full_and_three_slot_bar(rel, capacity, full):
-    """Mac p15-main3 11-17：账号 2 饮料栏只有 3 格、持有 3 瓶，底栏第 4 个位置原来读成「空槽」、容量写成 4，相談连点货架饮料
+    """Mac p15-main3 11-17：饮料栏只有 3 格、持有 3 瓶，底栏第 4 个位置原来读成「空槽」、容量写成 4，相談连点货架饮料
     「交換する」都没亮。现在底栏第 4 格确定存在（有饮料 / 空槽杯子）才给 4，否则不给；选中饮料后「交換する」上方的
     「Pドリンク所持上限」红标 → drinks_full，容量按持有瓶数（3）。"""
     from hiro.vision.extract import extract

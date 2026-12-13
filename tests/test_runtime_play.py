@@ -260,7 +260,7 @@ def _segment(monkeypatch, new_effects, run_effects, *, resume_only=False):
 
 
 def test_segment_date_change_before_opening_reopens(monkeypatch):
-    """11-25 账号 3：开「初」时正赶上日本时间 5 点日切换，开局前的结算收尾就抛 DateChanged，hajime.run 没接、整个 traceback 退出。"""
+    """11-25：开「初」时正赶上日本时间 5 点日切换，开局前的结算收尾就抛 DateChanged，hajime.run 没接、整个 traceback 退出。"""
     assert _segment(monkeypatch, ["date", "ok"], ["ok"]) == ["new", "recover", "new", "run"]
 
 

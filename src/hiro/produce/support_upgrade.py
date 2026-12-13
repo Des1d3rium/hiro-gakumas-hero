@@ -2,7 +2,7 @@
 （hiro.runtime.prepare_start --upgrade）调这里。用户 12-10 定：目标 = 当前突破上限，只花 Pt；Pt 不够一张都不升、停下说明；
 不自动降级、不换卡。
 
-画面（12-10 Windows DMM 账号 1 实机帧，见 hiro.vision.support_upgrade_screens）：
+画面（12-10 Windows DMM 实机帧，见 hiro.vision.support_upgrade_screens）：
 1. 编成菜单的支援卡页点第 1 格进「選択」列表（formation_menu.open_picker，只点格子）。
 2. 列表里找到目标卡（formation_writer.locate_support）→ 长按打开详情页（读不到详情页就再按，有上限；再按前重截一张：
    已经是详情页（晚到了）或列表里找不到这张卡就停，不按旧坐标）。长按会把这张卡设成列表的选中项：全部做完一律点列表「キャンセル」离开，绝不点「決定」，编成不变。

@@ -119,9 +119,9 @@ def choose_difficulty(
         )
         if btn is not None:
             if state["taps"] >= LOCKED_AFTER_TAPS:
-                # 11-25 账号 3 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
+                # 11-25 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
-                # N235（12-06 Mac 账号 3 N.I.A MASTER）：见到「解放」字样才记进账号开放档案，下次开局前（写编成之前）就停，
+                # N235（12-06 Mac N.I.A MASTER）：见到「解放」字样才记进账号开放档案，下次开局前（写编成之前）就停，
                 # 不再白写 5 分钟编成。没见到字样多半只是点偏了，只停不记（记了也没有出口）
                 if hint:
                     unlocks.record(feature, unlocks.LOCKED, hint)
@@ -164,7 +164,7 @@ def new_produce(rt, difficulty: str, **prep) -> None:
 
 # ---------------------------------------------------------------- 续跑：接上选档记录
 def inherit_next_exam(out: Path, trace: str | None) -> Path | None:
-    """N237（12-06 Mac 账号 3 N.I.A PRO 花海咲季）：选档时把这一场的场次 / 档位写进存帧目录的 next-exam.json；桌面端「接着打」
+    """N237（12-06 Mac N.I.A PRO 花海咲季）：选档时把这一场的场次 / 档位写进存帧目录的 next-exam.json；桌面端「接着打」
     开的是新任务（新目录、trace 名带 -rN），读不到它，试镜开考时档位成了 None（「查不到试镜行」，审查基准 / 倍率只靠画面）。
     新目录里没有时，从同一局（trace 基名相同）最近一个任务的存帧目录移过来。存帧目录不是 <资料库>/jobs/<任务>/frames 时什么都不做。"""
     import re

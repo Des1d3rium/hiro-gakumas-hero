@@ -23,7 +23,7 @@ def test_fix_plan_keeps_present_cards_and_prefers_wrong_slots():
 
 
 def test_fix_plan_counts_duplicate_cards():
-    """N229（12-06 Mac 账号 3 回忆编成 19：叶えたい夢 / トークタイム / トークタイム / 大声援）：方案只要一份トークタイム，
+    """N229（12-06 Mac 回忆编成 19：叶えたい夢 / トークタイム / トークタイム / 大声援）：方案只要一份トークタイム，
     多出来的那份算可换的格子，不再报「格子不够」。"""
     cur = ["men-1_009", "act-1_021", "act-1_021", "act-1_030"]
     want = ["men-1_024", "act-1_001", "act-1_021", "men-1_007"]
@@ -487,7 +487,7 @@ def _core_rig(monkeypatch, target_cell, ability_of, timing="start"):
 
 
 def test_fix_memory_ignores_stats_and_searches_rows_around(monkeypatch):
-    """11-16 账号 2：属性随当前编成变、库存行号偏了几行。卡 / 强化 / 时机一致 + 能力文字相似就选，在目标行上下 SEARCH_ROWS 行里找。"""
+    """11-16：属性随当前编成变、库存行号偏了几行。卡 / 强化 / 时机一致 + 能力文字相似就选，在目标行上下 SEARCH_ROWS 行里找。"""
     mem, card_of, plan, dev = _core_rig(
         monkeypatch, (13, 1), lambda r, c: "初期ダンス上昇+2O" if (r, c) == (13, 1) else f"x{r}{c}"
     )
@@ -767,7 +767,7 @@ def test_restore_filter_on_empty_formation_menu_still_restores(monkeypatch):
 
 
 def test_pick_memory_says_list_drift_not_stale_inventory(monkeypatch):
-    """G3（11-26 Windows，账号 1 回忆 814 份）：回忆选择列表在第 5 行就数乱了（iter_rows 提前结束），目标在第 110 行，
+    """G3（11-26 Windows，回忆多的库存）：回忆选择列表在第 5 行就数乱了（iter_rows 提前结束），目标在第 110 行，
     原来报「库存可能过期，请重扫」（刚扫完，误导）。没翻到目标行时照实说。"""
     from types import SimpleNamespace as NS
 

@@ -1,4 +1,4 @@
-"""N274（12-07 Windows 账号 1 capture_scan）：最上一行卡片顶在分页栏下缘往下 10 px 内（y=558）也被白色底带盖住一截，
+"""N274（12-07 Windows capture_scan）：最上一行卡片顶在分页栏下缘往下 10 px 内（y=558）也被白色底带盖住一截，
 插画顶有人物头部的 3-0033 只有 0.56，记成 unknown；它在上一屏（中间那行）已经认出——每次扫描都多一条假 unknown。
 帧：tests/fixtures/support/list-win-n274-f01{0,1}.png（Windows DMM 720x1280，私有 fixtures）。"""
 
