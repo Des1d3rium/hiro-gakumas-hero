@@ -111,6 +111,26 @@ def idol_lookup_keys(idol: str | None) -> list[str]:
     return out
 
 
+# 随包育成插件默认接管的页面（插件 id → 页面）。插件本机用不了（没装 GKMS、HIRO_GKMS=0）时不生效
+DEFAULT_PRODUCE: dict[str, tuple[str, ...]] = {
+    "gkms": ("ACTION_SELECT", "SELECT_CARD", "SKILL_CARD_CHANGE_1", "SKILL_CARD_CHANGE_2", "SKILL_CARD_REMOVAL",
+             "SKILL_CARD_ENHANCE", "CONSULT", "HIF_ROUND_INTERVAL"),
+}  # fmt: skip
+
+
+def default_produce(page: str) -> str | None:
+    """没在 strategy.json 里写的育成页面默认用哪个随包插件；没有 / 用不了为 None（2026-11-26 GKMS 插件 spec 4.4：
+    装了 GKMS 就默认启用；12-07 用户定插件市场里它是「内置」卡、随初星助手发布）。"""
+    from hiro import plugins
+
+    for pid, pages in DEFAULT_PRODUCE.items():
+        if pid == "gkms" and os.environ.get("HIRO_GKMS") == "0":
+            continue
+        if page in pages and plugins.get_by_id("produce_advisor", pid) is not None:
+            return pid
+    return None
+
+
 def _id(v: Any) -> str | None:
     if not isinstance(v, str) or not v.strip() or v.strip() == BUILTIN:
         return None
@@ -162,7 +182,8 @@ class Strategy:
         return scopes
 
     def produce_for(self, page: str, mode: str | None = None, idol: str | None = None) -> str | None:
-        """这一页在指定模式 / 偶像下生效的育成插件 id；没配或显式 builtin 返回 None。"""
+        """这一页在指定模式 / 偶像下生效的育成插件 id；显式 builtin 返回 None。哪一层都没写时，随包插件把这一页列为默认页面、
+        且本机能用时用它（default_produce）。"""
         m = _norm_mode(mode)
         for scope in self._scopes(idol):
             if m and page in scope.produce_modes.get(m, {}):
@@ -171,7 +192,7 @@ class Strategy:
             if page in scope.produce:
                 pid = scope.produce[page]
                 return None if pid == BUILTIN else pid
-        return None
+        return default_produce(page)
 
     def exam_for(self, mode: str | None, idol: str | None = None) -> str | None:
         """这个模式 / 偶像下生效的考试出招插件 id；没配或显式 builtin 返回 None。"""
@@ -238,6 +259,17 @@ class Strategy:
         _emit_scope_mapping(out, "", self)
         for ik, sub in self.idols.items():
             _emit_scope_mapping(out, f"idols.{ik}.", sub)
+        defaults = []
+        for page in PRODUCE_PAGES:
+            if (
+                page not in self.produce and (pid := default_produce(page)) is not None
+            ):  # 写了 builtin 的也在 produce 里
+                out[f"produce.{page}"] = pid
+                defaults.append(f"produce.{page}")
+        if defaults:
+            out["defaults"] = (
+                defaults  # 没在 strategy.json 全局层写、由随包插件默认接管的决策点（按模式 / 偶像写的照样优先）
+            )
         return out
 
 
@@ -373,7 +405,8 @@ def from_dict(d: Any) -> Strategy:
         s.warnings.append(f"strategy.json 的 sources 应该是 id 列表，收到 {src!r}，不用数据来源")
         src = []
     s.sources = [x for x in (_id(v) for v in src) if x]
-    _parse_scope(d, s, s.warnings, prefix="", keep_base_builtin=False)
+    # 全局层也留着显式的 builtin：随包插件（GKMS）默认接管的页面，要靠它关掉（default_produce）
+    _parse_scope(d, s, s.warnings, prefix="", keep_base_builtin=True)
 
     idols_raw = d.get("idols")
     if idols_raw is not None:

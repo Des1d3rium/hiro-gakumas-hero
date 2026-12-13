@@ -88,7 +88,10 @@ var (
 )
 
 // builtinIDs 是内置插件的 ID，外部插件不能用。
-var builtinIDs = map[string]bool{"start": true, "plan": true, "library": true, "cockpit": true, "settings": true}
+// usage 是内置的用量页；builtin 是 strategy.json 里「用内置」的写法（插件叫这个名字，关接管时会把用户写的 builtin 一起删掉）；
+// gkms 是随包的 GKMS 育成插件（hiro 里随包优先，外部插件同名会被盖掉）。
+var builtinIDs = map[string]bool{"start": true, "plan": true, "library": true, "cockpit": true, "settings": true,
+	"usage": true, "builtin": true, GkmsID: true}
 
 // LoadManifest 读并校验 dir/plugin.json。
 func LoadManifest(dir string) (*Manifest, error) {

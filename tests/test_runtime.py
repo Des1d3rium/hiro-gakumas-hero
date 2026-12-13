@@ -353,23 +353,58 @@ def test_comm_error_retry_cap_stops_and_saves_frame():
     assert interrupts.comm(rt.screen.shot(), rt) == "通信エラー：retry"
 
 
-def _kicked_frame():
+def _kicked_frame(button=(380, 1160)):
     return frame(
         [
             T("通信エラー", 360, 940),
             T("別の端末でログインされたか、アクセストークンの有効", 360, 1020),
             T("期限が切れたため、タイトルへ戻ります。", 300, 1060),
-            T("タイトルへ", 380, 1160),
+            T("タイトルへ", *button),
         ],
         {**COMM, "y": 940},
     )
 
 
-def test_comm_error_kicked_stops_without_tapping():
+def test_comm_error_kicked_taps_title_once_then_stops():
     """12-05 rc013：别的设备登录 / 令牌过期，框里只有「タイトルへ」。原来 comm 返回 unknown 当成处理过，stop_notice 轮不到，空转
-    十多分钟；现在直接停机写清原因，不点タイトルへ、不重新登录。"""
+    十多分钟；12-13 维护者批准：两帧核对过「タイトルへ」位置，点一次回标题再停机写清原因，不重新登录。"""
     rt, _ = runtime([_kicked_frame()])
-    with pytest.raises(ResumeBlocked, match="别的设备登录"):
+    with pytest.raises(ResumeBlocked, match="别的设备登录.*没有自动重新登录"):  # noqa: RUF043
+        interrupts.check(rt.screen.shot(), rt)
+    assert rt.raw_device.taps == [(380, 1160)]
+
+
+def test_comm_error_kicked_button_moved_does_not_tap():
+    """登录失效款，但重截一帧「タイトルへ」挪了位置（弹窗还在动画里 / 读歪了）：这一拍不点。"""
+    rt, _ = runtime([_kicked_frame(), _kicked_frame((340, 1100))])
+    assert "这一拍不点" in interrupts.comm(rt.screen.shot(), rt)
+    assert rt.raw_device.taps == []
+
+
+def test_comm_error_kicked_without_button_stops_without_tapping():
+    """登录失效的正文读到了、按钮没读到（认不全）：不点タイトルへ，直接停机。"""
+    f = frame(
+        [
+            T("通信エラー", 360, 940),
+            T("別の端末でログインされたか、アクセストークンの有効", 360, 1020),
+            T("期限が切れたため、タイトルへ戻ります。", 300, 1060),
+        ],
+        {**COMM, "y": 940},
+    )
+    rt, _ = runtime([f])
+    with pytest.raises(ResumeBlocked, match="别的设备登录.*没点「タイトルへ」"):  # noqa: RUF043
+        interrupts.check(rt.screen.shot(), rt)
+    assert rt.raw_device.taps == []
+
+
+def test_comm_error_unknown_title_only_stops_without_tapping():
+    """只有居中一个「タイトルへ」、正文不是登录失效那句（认不出款式）：不点，停机交给人。"""
+    f = frame(
+        [T("通信エラー", 360, 940), T("サーバーとの通信に失敗しました。", 360, 1030), T("タイトルへ", 360, 1160)],
+        {**COMM, "y": 940},
+    )
+    rt, _ = runtime([f])
+    with pytest.raises(ResumeBlocked, match="认不出是哪一种，没有点"):
         interrupts.check(rt.screen.shot(), rt)
     assert rt.raw_device.taps == []
 

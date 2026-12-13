@@ -57,6 +57,7 @@ type Manager struct {
 	official      []Official
 	market        marketCache       // 插件市场目录（HIRO_HOME/plugins/market.json，market.go）
 	marketErr     string            // 最近一次拉目录失败的原因（成功清空）
+	findGkms      func() string     // 测试换掉找本机 GKMS 的办法（nil = gkmsHome）
 	marketFetchMu sync.Mutex        // 串行化 RefreshMarket 的整个拉取和发布（不和 mu 嵌套在网络请求外面）
 	busy          map[string]string // 插件 id（或 "github"、"check"）→ 正在做的事（界面上禁用按钮）
 	stop          chan struct{}
