@@ -11,6 +11,7 @@
 | `font/` | HUD 数字字体（`Campus-Alphanumeric-SemiBold.ttf` 等 4 个） |
 | `sprites/` | 界面 Sprite（页面签名 `hiro/vision/signatures.json` 引用） |
 | `ui/` | 界面模板（按钮、标题、类别字母等 36 张，`templates.json` 记位置 / 阈值 / 固定区域，`hiro/vision/ui_templates.py` 读）；从 KAA（kotones-auto-assistant，GPL-3.0）的界面截图切片搬来，`source` 字段是 KAA 里的原文件名 |
+| `ui/idol_filter/` | 开局第 1 步偶像头像筛选下拉里的 14 个角色头像（36×38，`hiro/produce/card_search_filter.py` 读，`HIRO_CARD_SEARCH_FILTER` 含 `idol` 时才用）。不是从客户端提取的：来自社区作者「侠客」的初星助手定制版（0.1.3-rc.4，插件「编成时提前筛选」），从一张打开着头像下拉的游戏截图（514×914）用 OpenCV `INTER_LINEAR` 缩放到 720×1280 后裁出 36×38；`index.json` 记每张的角色名和裁剪位置。原截图不随仓库，下拉换版式或加了新角色时要重新裁 |
 | `support/` | 支援卡图（编成页识别，210 张） |
 | `layout.json` | 界面布局（各控件的位置） |
 | `manifest.json` | 生成时的客户端版本、主数据提交和各类数量 |
