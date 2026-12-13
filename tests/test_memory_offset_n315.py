@@ -211,3 +211,112 @@ def test_incremental_on_a_slice_holding_two_offsets_appends_nothing(tmp_path):
         assert r == {"read": 7, "added": 0}, (complete, r)
         assert _ident(st.slice_entries("common:hif")) == _ident(before)
         assert st.slice_coverage()["common:hif"]["complete"] is False
+
+
+def _mem(card, vo, da=50, vi=40, nums=("10", "3")):
+    return {"card": {"card_id": card, "upgrade": 0}, "card_text": card, "stats": {"Vo": vo, "Da": da, "Vi": vi, "hp": 0},
+            "abilities": [{"text": f"ボーカル上昇+{nums[0]}"}, {"text": f"{nums[1]}回"}]}  # fmt: skip
+
+
+def _twin_case():
+    """d23553b #579 审查：库里有一份 c（Vo100）和一份 d；这次读数整体 Vo+10。最上面是两份一模一样的新回忆 c（Vo130，只是 Vo 不同），
+    下面一份已知的 d。两份新的都经由库里那一份 c 投「Vo+30」，压过 d 投的真偏移「Vo+10」。"""
+    old = [_mem("c", 100), _mem("d", 60, da=70)]
+    reads = [_mem("c", 130), _mem("c", 130), _mem("d", 70, da=70)]
+    return old, reads
+
+
+def test_votes_count_distinct_old_memories():
+    """一份已有回忆对同一个偏移只算一票（能同时认领的份数）：两份新回忆经由同一份旧回忆投的向量只有 1 票，和真偏移打平，不估。"""
+    old, reads = _twin_case()
+    assert KnownSet(old).fit(reads).offset is None
+    ks = KnownSet(old)
+    assert [ks.take(e) for e in reads] == [False, False, False] and ks.offset is None
+
+
+def test_twin_new_memories_never_written_with_a_wrong_offset(tmp_path):
+    """同上的读数入库（预算停下 / 连续已知停下）：估不出偏移就不追加、记没读完（下次全读），不会按错的偏移扣值写库。"""
+    old, reads = _twin_case()
+    for complete in (False, True):
+        st = Store(tmp_path / f"t{complete}.db")
+        st.save_slice(
+            "logic:hif", old, mode="full", complete=True, context={"empty": True}, scanned_at="2026-12-13 10:00:00"
+        )
+        r = st.save_slice("logic:hif", reads, mode="incremental", complete=complete, context={"empty": True})
+        assert r["added"] == 0, (complete, r)
+        assert [e["stats"]["Vo"] for e in st.slice_entries("logic:hif")] == [100, 60]
+        assert st.slice_coverage()["logic:hif"]["complete"] is False
+
+
+def test_two_distinct_old_memories_still_lock_the_true_offset():
+    """真偏移照样两份就锁：两份不同的已知回忆都差 Vo+10。"""
+    old = [_mem("c", 100), _mem("d", 60, da=70), _mem("e", 20, vi=90)]
+    reads = [_mem("n", 1), _mem("d", 70, da=70), _mem("e", 30, vi=90)]
+    ks = KnownSet(old).fit(reads)
+    assert ks.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
+    assert [ks.take(e) for e in reads] == [False, True, True]
+
+
+def test_identical_old_twins_count_as_one_memory():
+    """库里本来就有两份一模一样的 c（真实数据里有：c993 logic-nia 的 p_card-02-men-2_054），两份一模一样的新 c 经由这两份投的
+    错向量也只算 1 票（按内容算，不按下标）：和真偏移打平，不估、不按错偏移写库（#579 加固的对抗审查）。"""
+    old = [_mem("c", 100), _mem("c", 100), _mem("d", 60, da=70), _mem("e", 20, vi=90)]
+    reads = [_mem("x", 200), _mem("c", 130), _mem("c", 130), _mem("d", 70, da=70)]
+    assert KnownSet(old).fit(reads).offset is None
+
+
+def test_near_twins_vote_through_the_closest_match_first():
+    """库里同卡同属性的两份只差一个能力数字（o1: 10,3；o2: 10,3,5）。先读到 o2 的精确读数、再读到 o1 少读一个数字的读数：
+    前者要先经由 o2（数字一样），不能占掉 o1，后者才能经由 o1，真偏移两票照样锁定（和读到的顺序无关）。"""
+    o1, o2 = _mem("c", 100), _mem("c", 100)
+    o2["abilities"] = [*o2["abilities"], {"text": "5"}]
+    old = [o1, o2, _mem("d", 60, da=70)]
+    a2 = dict(_mem("c", 110), abilities=o2["abilities"])
+    b1 = dict(_mem("c", 110), abilities=[{"text": "ボーカル上昇+10"}])
+    for reads in ([_mem("n", 1), a2, b1], [_mem("n", 1), b1, a2]):
+        assert KnownSet(old).fit(reads).offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}, reads
+
+
+def _crossed_case():
+    """d23553b #582 审查（CodeRabbit memory_sig.py:134）：库里 A=c[10,3]、B=c[10,3,5]（同属性）和一份 d；读数整体 Vo+10。
+    X=c[10,3,5] 经由 A、B 都能投，Y=c[10,5] 只能经由 B（和 A 差 2 个数字）。贪心「先认最接近的」时 X 先占掉 B，Y 就没得投；
+    要像二分图匹配那样把 X 挪到 A，两种读序都是两票。"""
+    a, b = _mem("c", 100), _mem("c", 100)
+    b["abilities"] = [*b["abilities"], {"text": "5"}]
+    x = dict(_mem("c", 110), abilities=b["abilities"])
+    y = dict(_mem("c", 110), abilities=[{"text": "ボーカル上昇+10"}, {"text": "5"}])
+    return [a, b, _mem("d", 60, da=70)], x, y
+
+
+def test_fit_matches_cells_to_old_memories_regardless_of_read_order():
+    old, x, y = _crossed_case()
+    for reads in ([x, y], [y, x]):
+        assert KnownSet(old).fit(reads).offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}, reads
+
+
+def test_take_reassigns_an_earlier_cell_to_lock_the_true_offset():
+    old, x, y = _crossed_case()
+    for first, second in ((x, y), (y, x)):
+        known = KnownSet(old)
+        assert not known.take(first)
+        assert known.take(second)
+        assert known.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
+
+
+def test_long_augmenting_chain_does_not_exhaust_the_stack():
+    """#582 对抗审查：同卡同属性的旧回忆能力数字连成一条链（C_k = {k, k+1}），最后一格只能经由 C_0，增广路要走完整条链。
+    格 {k} 先认 C_{k-1}，前面每格都占着下一格要的那份。递归写法每格一层栈，链长过递归上限就 RecursionError；
+    这里把上限压低到 200、链长 300。"""
+    import sys
+
+    n = 300
+    old = [dict(_mem("c", 100), abilities=[{"text": f"{k}回"}, {"text": f"{k + 1}回"}]) for k in range(n + 1)]
+    reads = [dict(_mem("c", 110), abilities=[{"text": f"{k}回"}]) for k in range(1, n + 1)]
+    reads.append(dict(_mem("c", 110), abilities=[{"text": "0回"}]))
+    known, limit = KnownSet(old), sys.getrecursionlimit()
+    sys.setrecursionlimit(200)
+    try:
+        offset = known.fit(reads).offset
+    finally:
+        sys.setrecursionlimit(limit)
+    assert offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}

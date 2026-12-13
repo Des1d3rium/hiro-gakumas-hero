@@ -35,6 +35,8 @@ BREAK_X0, BREAK_X0_ONE_DIGIT, BREAK_DX, BREAK_Y, BREAK_R = (
 BREAK_BRIGHT_MIN = 0.4  # 标记内「亮且低饱和」像素占比：已突破 0.69–0.83，未突破 ≤ 0.07
 # 低于这个算暗（未突破实测 ≤ 0.12）；落在 0.2–0.4 之间算没对准标记（N313：采样点偏到标记边缘约 0.3）
 BREAK_DARK_MAX = 0.2
+BREAK_LIT_STRONG = 0.75  # 对准时亮标记 0.81–0.94，偏了半个标记只有 0.43–0.68（N313 v2 全量帧）
+BREAK_LIT_IDEAL = 0.85  # 对准时亮标记的典型占比（Air / MuMu 实测 0.81–0.94）：两种位数都分得清时按离它多远挑
 ATTR_BOX = (183, 80, 201, 98)  # 右下属性圆标（下方紧挨着彩虹条，不能取大）
 ATTR_HUE = (
     ("Vi", 5, 35),
@@ -131,14 +133,31 @@ def _clean_count(fracs: list[float]) -> int | None:
     return n if lit == [True] * n + [False] * (4 - n) else None
 
 
+def _mark_error(fracs: list[float]) -> float:
+    """4 个位置离「理想标记」多远：亮的按离 BREAK_LIT_IDEAL 的差、暗的按本身的占比，取平均。采样点对准时亮标记 0.81–0.94，
+    偏了半个标记时只有 0.53–0.68（N313 v2），误差明显更大。"""
+    return sum(abs(f - BREAK_LIT_IDEAL) if f >= BREAK_BRIGHT_MIN else f for f in fracs) / len(fracs)
+
+
 def _breaks(img: MatLike, x: int, y: int, one_digit: bool = False) -> int | None:
     """突破数：4 个标记里亮的个数（亮的一定在左边连续）。
     N313（12-10 Air 账号 2，1-0004 真值 4 读成 3）：等级一位数没认出时整排采样点右移 19 px，最后一个只采到标记边缘（占比 0.3），
-    两位数位置就数出 3。按认出的位数先读；4 个位置里有分不清亮暗的，再按另一种位数读一次，那边分得清就用那边。"""
-    first = _clean_count(_mark_fractions(img, x, y, one_digit))
-    if first is not None:
-        return first
-    return _clean_count(_mark_fractions(img, x, y, not one_digit))
+    两位数位置就数出 3。按两种位数各读一次：只有一种分得清亮暗就用它；
+    N313 v2（12-13 MuMu，2-0003 真值 4 偶发读成 3）：偏了的那种也会「干净地」少一个——前三格采到标记边缘 0.53–0.68 仍过亮的门槛、
+    第 4 格落在卡面上算暗。两种都分得清又不一致时，取离理想标记更近的那种（_mark_error 小的）。"""
+    reads = []
+    for digits in (one_digit, not one_digit):  # 认出的位数排前面：误差相同时用它
+        fracs = _mark_fractions(img, x, y, digits)
+        n = _clean_count(fracs)
+        if n is not None:
+            reads.append((_mark_error(fracs), n, [f for f in fracs if f >= BREAK_BRIGHT_MIN]))
+    if not reads:
+        return None
+    # 亮的全都「亮得像对准了」（≥ BREAK_LIT_STRONG）的读法优先、取个数多的：全暗的读法误差天然最小，会压过对准的 1 个亮标记
+    strong = [r for r in reads if r[2] and min(r[2]) >= BREAK_LIT_STRONG]
+    if strong:
+        return max(r[1] for r in strong)
+    return min(reads, key=lambda r: r[0])[1]
 
 
 def _attr_icon(img: MatLike, x: int, y: int) -> str | None:
