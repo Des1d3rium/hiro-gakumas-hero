@@ -71,6 +71,10 @@ type Settings struct {
 	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
+	// CardSearchFilterIdol / CardSearchFilterSupport：编成找卡前先用游戏内筛选（选偶像按头像、找自有支援卡按类型；缺省都关，还没实机验证；
+	// hiro.cli.play_prefs 变成 HIRO_CARD_SEARCH_FILTER）
+	CardSearchFilterIdol    bool `json:"card_search_filter_idol,omitempty"`
+	CardSearchFilterSupport bool `json:"card_search_filter_support,omitempty"`
 	// 存储空间（11-28 设置「存储空间」页；hiro.cli.storage 读）：Shots / DailyShots：""（= off，缺省不保存）/ 7d / all；
 	// ErrorShotsOff：截图不保存时出错也不留画面；LogDays：""（= 30）/ 7 / 0（不删）；StorageCap（自动清理上限）：""（= 2 GB）/ 1 / 5 / 10 / 20 / 0（不自动清理）
 	Shots         string `json:"shots,omitempty"`
@@ -1646,6 +1650,19 @@ func (s *S) produceSection(c *ui.Context) {
 	kit.Note(c, "18–20 号留给初星助手。关闭后改为挑选空位，编成都满时暂停并询问。")
 	if reserved == st.FormationAnySlot {
 		st.FormationAnySlot, changed = !reserved, true
+	}
+
+	kit.Section(c, "编成时找卡")
+	filterIdol, filterSupport := st.CardSearchFilterIdol, st.CardSearchFilterSupport
+	ui.Row(c).Key("card-search-filter-idol").Children(func() {
+		ui.Checkbox(c, &filterIdol, "选偶像前先按头像筛选")
+	})
+	ui.Row(c).Key("card-search-filter-support").Children(func() {
+		ui.Checkbox(c, &filterSupport, "找支援卡前先按类型筛选（仅自有卡）")
+	})
+	kit.Note(c, "实验功能，尚未实机验证。认不出筛选界面时照常逐页查找；游戏可能会记住筛选，关闭后如找不到卡请在游戏里清除筛选。")
+	if filterIdol != st.CardSearchFilterIdol || filterSupport != st.CardSearchFilterSupport {
+		st.CardSearchFilterIdol, st.CardSearchFilterSupport, changed = filterIdol, filterSupport, true
 	}
 	if changed {
 		_ = s.d.Save(st, "")
