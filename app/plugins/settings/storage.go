@@ -192,7 +192,7 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	}
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "存储空间").FontSize(kit.FHead).FontWeight(650).TextColor(kit.Ink).Grow(1)
-		if kit.Ghost(c, "刷新").Key("storage-reload").Disabled(st.loading).Clicked() {
+		if kit.Ghost(c.Key("storage-reload"), "刷新").Disabled(st.loading).Clicked() {
 			st.data = nil
 		}
 	})
@@ -291,7 +291,7 @@ func (s *S) storageHome(c *ui.Context, h plugin.Host, d *storageData) {
 						}
 					})
 				}
-				if kit.Ghost(c, "取消").Key("storage-move-cancel").Disabled(st.moveBusy).Clicked() {
+				if kit.Ghost(c.Key("storage-move-cancel"), "取消").Disabled(st.moveBusy).Clicked() {
 					st.movePick = ""
 				}
 			})
@@ -468,7 +468,7 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 			// 换了分类：清掉之前勾的，不然看不见的那一类也会被「整局删掉」一起删（确认框只显示数量；CodeRabbit #215）
 			st.sel = map[string]bool{}
 		}
-		if kit.Ghost(c, "只选 7 天前的").Key("storage-old").Clicked() { // 主按钮在上面的总量卡里，这里降成小按钮
+		if kit.Ghost(c.Key("storage-old"), "只选 7 天前的").Clicked() { // 主按钮在上面的总量卡里，这里降成小按钮
 			st.sel, _ = oldJobs(h, d, st.kind)
 		}
 	})

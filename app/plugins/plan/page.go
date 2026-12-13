@@ -173,7 +173,7 @@ func (s *state) planCard(c *ui.Context, h plugin.Host, p *Summary, pn planNames,
 				if kit.Secondary(c, label).Key("plan-regen").Clicked() {
 					s.genOpen = !s.genOpen
 				}
-				if kit.Ghost(c, "刷新").Key("plan-reload").Clicked() {
+				if kit.Ghost(c.Key("plan-reload"), "刷新").Clicked() {
 					s.err = ""
 					s.load(h)
 				}
@@ -594,7 +594,7 @@ func (s *state) attention(c *ui.Context, h plugin.Host, p *Summary, pn planNames
 			ui.Text(c, "要你看一下").FontSize(kit.FSmall).FontWeight(650).TextColor(kit.Ink)
 			pill(c, fmt.Sprintf("%d 条", len(items)), kit.BrandT, kit.WarnInk)
 			ui.Spacer(c)
-			if kit.Ghost(c, map[bool]string{true: "展开", false: "收起"}[s.attnClosed]).Key("attn-toggle").Clicked() {
+			if kit.Ghost(c.Key("attn-toggle"), map[bool]string{true: "展开", false: "收起"}[s.attnClosed]).Clicked() {
 				s.attnClosed = !s.attnClosed
 			}
 		})
@@ -609,7 +609,7 @@ func (s *state) attention(c *ui.Context, h plugin.Host, p *Summary, pn planNames
 				}
 				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0).Margin(kit.S2, 0, 0, 0)
 				ui.Text(c, it.text).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Grow(1).Shrink(1)
-				if it.act != nil && kit.Ghost(c, it.act.Label).Key(fmt.Sprintf("attn-act-%d", i)).Clicked() {
+				if it.act != nil && kit.Ghost(c.Key(fmt.Sprintf("attn-act-%d", i)), it.act.Label).Clicked() {
 					it.act.Do()
 				}
 			})
@@ -898,7 +898,7 @@ func (s *state) memoryList(c *ui.Context, h plugin.Host, p *Summary, pn planName
 	if len(lack) > 0 {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S2, kit.S2, 0, kit.S2).Children(func() {
 			ui.Text(c, "排行里更常用的 "+strings.Join(lack, "、")+" 库存里没扫到。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Grow(1).Shrink(1)
-			if kit.Ghost(c, "看缺的卡").Key("mem-go-missing").Clicked() {
+			if kit.Ghost(c.Key("mem-go-missing"), "看缺的卡").Clicked() {
 				s.tab = tabMissing
 			}
 		})
@@ -994,7 +994,7 @@ func (s *state) emptyCard(c *ui.Context, h plugin.Host, sc, modeName string) {
 			kit.Note(c, "当前方案是 "+common.Shared.Name(h, s.plan.Idol.ID, s.plan.Idol.Name)+" 的 "+modeLabel(s.plan.Mode)+" 方案，切到 "+modeLabel(s.plan.Mode)+" 能看到。")
 		}
 		s.genForm(c, h, sc, false)
-		if kit.Ghost(c, "刷新").Key("plan-reload-empty").Clicked() { // 在对话里生成过：点一下读回来
+		if kit.Ghost(c.Key("plan-reload-empty"), "刷新").Clicked() { // 在对话里生成过：点一下读回来
 			s.noPlan = false
 			s.load(h)
 		}

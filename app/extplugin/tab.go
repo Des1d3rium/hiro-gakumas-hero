@@ -118,7 +118,7 @@ func (m *Manager) Tab(c *ui.Context, h plugin.Host, route string) {
 		case !st.FetchedAt.IsZero():
 			ui.Text(c, clock(st.FetchedAt)+" 查过").FontSize(kit.FNote).TextColor(kit.Ink3)
 		}
-		if kit.Ghost(c, "刷新").Key("market-refresh").Disabled(m.tab.refreshing).Clicked() {
+		if kit.Ghost(c.Key("market-refresh"), "刷新").Disabled(m.tab.refreshing).Clicked() {
 			m.refresh(h)
 		}
 	})

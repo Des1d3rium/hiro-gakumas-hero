@@ -354,7 +354,7 @@ func jobCard(c *ui.Context, h plugin.Host, card plugin.Card) {
 		if st := sourceText(u.BySource); st != "" && u.Calls > 0 {
 			ui.Text(c, st).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		}
-		if id != "" && u.Calls > 0 && kit.Ghost(c, "看明细").Key("usage-open-"+id).Clicked() {
+		if id != "" && u.Calls > 0 && kit.Ghost(c.Key("usage-open-"+id), "看明细").Clicked() {
 			h.OpenPanel("usage", "job/"+id)
 		}
 	})
@@ -375,7 +375,7 @@ func tableCard(c *ui.Context, h plugin.Host, card plugin.Card) {
 			if st := sourceText(u.BySource); st != "" {
 				ui.Text(c, st).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 			}
-			if u.Job != "" && u.Calls > 0 && kit.Ghost(c, "看明细").Key("usage-tool-open-"+u.Job).Clicked() {
+			if u.Job != "" && u.Calls > 0 && kit.Ghost(c.Key("usage-tool-open-"+u.Job), "看明细").Clicked() {
 				h.OpenPanel("usage", "job/"+u.Job)
 			}
 			pricesNote(c, u.Checked)
@@ -653,7 +653,7 @@ const maxItems = 200
 
 func (s *state) jobPanel(c *ui.Context, h plugin.Host, id string) {
 	s.loadJob(h, id)
-	if kit.Ghost(c, "‹ 用量").Key("usage-back").Clicked() {
+	if kit.Ghost(c.Key("usage-back"), "‹ 用量").Clicked() {
 		h.OpenPanel("usage", "")
 	}
 	title := s.jobTitle(h, id)

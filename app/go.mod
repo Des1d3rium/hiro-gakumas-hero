@@ -3,7 +3,7 @@ module github.com/matto49/hiro-gakumas-hero/app
 go 1.27.4
 
 require (
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.11.1
 	golang.org/x/sys v0.50.0
 )
 

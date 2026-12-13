@@ -1242,7 +1242,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		if len(s.models) > 0 {
 			ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
 				for _, m := range s.models {
-					if kit.Ghost(c, m).Key("m-" + m).Clicked() {
+					if kit.Ghost(c.Key("m-"+m), m).Clicked() {
 						s.model = m
 					}
 				}
@@ -1264,7 +1264,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 				if s.copiedURL == p.KeyURL {
 					label = "已复制"
 				}
-				if kit.Ghost(c, label).Key("copy-key-url").Label("复制获取地址").Clicked() {
+				if kit.Ghost(c.Key("copy-key-url"), label).Label("复制获取地址").Clicked() {
 					c.WriteClipboard(p.KeyURL)
 					s.copiedURL = p.KeyURL
 					c.Announce("已复制获取地址") // 读屏用户也听得到（#271 CodeRabbit）
