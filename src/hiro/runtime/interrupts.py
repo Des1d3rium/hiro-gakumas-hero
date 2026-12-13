@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 # 不能停，所以只认进行中的说法，或者标题就是「メンテナンス」的弹窗。还没有实机样本，碰到新说法再补（配实机帧当用例）。
 STOP_WORDS = ("メンテナンス中", "メンテナンスを実施", "他の端末でログイン", "別の端末でログイン")
 # 「通信エラー / 別の端末でログインされたか、アクセストークンの有効期限が切れたため、タイトルへ戻ります。」只有「タイトルへ」
-# （12-05 rc013 偶像之路：comm 认出框读不到リトライ / 閉じる，返回 unknown 当成已处理，stop_notice 轮不到，空转 10 多分钟）
+# （12-05 rc013 偶像之路：comm 认出框读不到リトライ / 閉じる，返回 unknown 当成已处理，stop_notice 轮不到，空转 10 多分钟）。
+# 认全了是 comm_error 的 session_expired（两帧核对后点一次タイトルへ 再停）；这里只管认不全、按钮也没读到的：不点、直接停
 KICK_WORDS = ("他の端末でログイン", "別の端末でログイン", "アクセストークン")
 # 标题页「確認：機種変更をした場合は、データ連携をしてアプリの再起動をお願いします。アプリを再起動してもゲームを開始できない場合は…
 # お問い合わせ」（閉じる / お問い合わせ）：本机的登录已经失效，点開始就弹，重启游戏也一样（N240，12-06 Mac 重启后）。
@@ -129,7 +130,9 @@ def _comm_title_y(frame) -> int | None:
 
 
 def comm(frame, rt) -> str | None:
-    """通信エラー：只点リトライ；只能回标题时点閉じる并抛 CommErrorToTitle（hiro.loop.comm_error）。
+    """通信エラー（hiro.loop.comm_error）：有リトライ 只点リトライ；只能回标题时点閉じる并抛 CommErrorToTitle；
+    登录失效款（session_expired）两帧核对「タイトルへ」位置一致后点一次、停机（ResumeBlocked），不重新登录；
+    只有「タイトルへ」但认不出款式（manual_title）不点、存帧停机。
     点之前确认弹窗确实在：标题条读出来是通信エラー、リトライ 在标题条下面，重截一帧还在同一个位置（11-17：リトライ 的位置 (299,1019)
     在首页上靠近「プロデュース中」）。连着点 COMM_RETRY_MAX 次 / COMM_RETRY_MAX_S 秒还在：存帧、停机报警。"""
     if not frame.has_dialog:
@@ -153,8 +156,16 @@ def comm(frame, rt) -> str | None:
         e2 is None
         or e2["kind"] != e["kind"]
         or (e["retry"] and (e2["retry"] is None or abs(e2["retry"][1] - e["retry"][1]) > 20))
+        or (e["kind"] == "session_expired" and not comm_error.same_title_button(e, e2))
     ):
         return "通信エラー：重截时弹窗不在了 / 变了，这一拍不点"
+    if e2["kind"] == "session_expired":
+        # 两帧都认成登录失效、「タイトルへ」位置一致：交 comm_error.handle 再核一遍、点一次、抛 ResumeBlocked
+        comm_error.handle(f2.boxes, rt.device.tap, sleep=rt.sleep, recheck=lambda: frame.boxes)
+        return "通信エラー：登录失效，两帧没核对上，这一拍不点"  # handle 没点（核对不上）才会走到这里
+    if e2["kind"] == "manual_title":
+        shot = _comm_frame(rt, f2)
+        raise ResumeBlocked(comm_error.MANUAL_TITLE_STOP + _shot_note(shot))
     if e2["kind"] == "retry":
         now = rt.clock() if callable(getattr(rt, "clock", None)) else 0.0
         st = getattr(rt, "_comm_retry", None)  # (第一次, 最近一次, 次数)
@@ -172,7 +183,8 @@ def comm(frame, rt) -> str | None:
         rt._comm_retry = (first, now, n)
     if e2["kind"] == "unknown":
         kick = next((t.text for t in f2.texts if any(w in t.text.replace(" ", "") for w in KICK_WORDS)), None)
-        # 被别的设备挤下线 / 登录过期：不点「タイトルへ」，也不自己重新登录（会把另一台设备挤下线）
+        # 被别的设备挤下线 / 登录过期，但框没认全（按钮没读到等，认全了是上面的 session_expired）：不点「タイトルへ」，
+        # 也不自己重新登录（会把另一台设备挤下线）
         if kick is not None:
             raise ResumeBlocked(
                 f"账号在别的设备登录了，或登录已过期，游戏要回标题：「{kick}」。已停下，没点「タイトルへ」、"

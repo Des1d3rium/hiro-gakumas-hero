@@ -1,4 +1,4 @@
-"""「通信エラー」（第二十二局本战轮间 12:26 卡死 195s 停机）：有リトライ就点リトライ（绝不点タイトルへ）；
+"""「通信エラー」（第二十二局本战轮间 12:26 卡死 195s 停机）：有リトライ就点リトライ（不点タイトルへ；登录失效款例外，见文件末尾）；
 只有「閉じる」（時間が経っているのでタイトルに戻します）就点閉じる、抛 CommErrorToTitle 走回首页续跑。"""
 
 import importlib.util as _iu
@@ -139,3 +139,83 @@ def test_retry_question_taps_hai():
              ("はい", 0.99, (495, 1140, 550, 1176))]  # fmt: skip
     e = comm_error(boxes)
     assert e["kind"] == "retry" and e["retry"] == (522, 1158)
+
+
+# 登录失效款（12-05 rc013、12-08 Mac 偶像之路实机）：只有居中一个「タイトルへ」。12-13 维护者批准：两帧核对后点一次、停机，不重新登录
+_EXPIRED = (
+    ("通信エラー", (140, 940)),
+    ("別の端末でログインされたか、アクセストークンの有効", (360, 1020)),
+    ("期限が切れたため、タイトルへ戻ります。", (300, 1060)),
+)
+
+
+def _expired(button=(360, 1160), *extra):
+    return _boxes(*_EXPIRED, ("タイトルへ", button), *extra)
+
+
+def test_session_expired_taps_title_once_after_recheck():
+    from hiro.loop.errors import ResumeBlocked
+
+    clicks = []
+    b = _expired()
+    assert ce.comm_error(b)["kind"] == "session_expired"
+    with pytest.raises(ResumeBlocked, match="没有自动重新登录"):
+        ce.handle(b, lambda x, y: clicks.append((x, y)), sleep=lambda s: None, recheck=lambda: _expired((364, 1158)))
+    assert clicks == [(360, 1160)]
+
+
+def test_session_expired_without_recheck_or_moved_does_not_tap():
+    clicks = []
+    tap = lambda x, y: clicks.append((x, y))  # noqa: E731
+    assert ce.handle(_expired(), tap, sleep=lambda s: None) == "session_expired_unverified"
+    assert ce.handle(_expired(), tap, sleep=lambda s: None, recheck=lambda: _expired((360, 1100))) == "session_expired_unverified"
+    assert ce.handle(_expired(), tap, sleep=lambda s: None, recheck=lambda: []) == "session_expired_unverified"
+    assert clicks == []
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        # 按钮不居中（两按钮款里的左边那个）
+        _boxes(*_EXPIRED, ("タイトルへ", (238, 1160))),
+        # 同一行还有别的按钮
+        _boxes(*_EXPIRED, ("タイトルへ", (360, 1160)), ("キャンセル", (560, 1160))),
+        # 正文不是登录失效那句
+        _boxes(("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160))),
+        # 正文多出一大段别的内容
+        _boxes(*_EXPIRED, ("データの引き継ぎを行ってください。アプリを再起動してもゲームを開始できない場合はお問い合わせください", (360, 1100)),
+               ("タイトルへ", (360, 1160))),  # fmt: skip
+    ],
+)
+def test_not_session_expired_never_taps_title(boxes):
+    from hiro.loop.errors import ResumeBlocked
+
+    clicks = []
+    assert ce.comm_error(boxes)["kind"] != "session_expired"
+    try:
+        ce.handle(boxes, lambda x, y: clicks.append((x, y)), sleep=lambda s: None, recheck=lambda: boxes)
+    except ResumeBlocked:
+        pass
+    assert clicks == []
+
+
+def test_manual_title_stops_without_tapping():
+    from hiro.loop.errors import ResumeBlocked
+
+    clicks = []
+    b = _boxes(("通信エラー", (140, 940)), ("サーバーとの通信に失敗しました。", (360, 1030)), ("タイトルへ", (360, 1160)))
+    assert ce.comm_error(b)["kind"] == "manual_title"
+    with pytest.raises(ResumeBlocked, match="认不出是哪一种，没有点"):
+        ce.handle(b, lambda x, y: clicks.append((x, y)), sleep=lambda s: None, recheck=lambda: b)
+    assert clicks == []
+
+
+def test_ocr_variants_of_expired_body_still_match():
+    """OCR 把「タ」读成「夕」、「へ」读成「ヘ」，按钮带上 ✕ 图标：照样认成登录失效款。"""
+    b = _boxes(
+        ("通信工ラー", (140, 940)),
+        ("別の端末でログインされたか、アクセストークンの有効", (360, 1020)),
+        ("期限が切れたため、夕イトルヘ戻ります。", (300, 1060)),
+        ("Xタイトルヘ", (360, 1160)),
+    )
+    assert ce.comm_error(b)["kind"] == "session_expired"
