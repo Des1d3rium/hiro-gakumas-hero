@@ -354,17 +354,20 @@ def leave(
 
 CONFIRM_TAPS = 2  # 「実行する」最多点几次（第一下没落上、框还在就再点）
 CONFIRM_GONE_S = 3.0  # 点完等确认框消失 / 出提示的时间，过了框还在（按钮也还读得到）才再点
+# 点「実行する」后等确认框出现 / 停稳的时间。第 2 级起上一级扣 P 的数字动画还在播，框要 3 s 多才弹出（12-13 Windows 第 88 张
+# job 20261213-210643-af5c：等 STEP_TIMEOUT 3 s 没看到就判没出框退出，框弹出后没人点 → 180 s 停机）
+CONFIRM_APPEAR_S = 8.0
 
 
 def _exec_confirm(r: Run, level: int) -> bool:
     """「カスタマイズ実行確認」：等框停稳（标题 + 底部右侧「実行する」都读到）再点「実行する」；点完框还在就再点（最多 CONFIRM_TAPS 次）。
     N186（12-03 Windows）：框还在滑入时就读到标题，按钮还没进底部区域，原来用兜底坐标点在框体上，框停稳后没人点 → 180s 停机。
-    一直只读到标题（按钮 OCR 漏读）时沿用兜底坐标。没出现确认框返回 False（不点）。"""
+    一直只读到标题（按钮 OCR 漏读）时沿用兜底坐标。CONFIRM_APPEAR_S 内没出现确认框返回 False（不点）。"""
 
     def settled(b, im):
         return find_text(b, ("実行確認",)) is not None and find_text(b, ("実行する",), region=BOTTOM_RIGHT) is not None
 
-    ok, img, b = _wait(r, settled)
+    ok, img, b = _wait(r, settled, CONFIRM_APPEAR_S)
     r.snap(img, f"exec-confirm-{level}")
     if not ok and find_text(b, ("実行確認",)) is None:
         return False
