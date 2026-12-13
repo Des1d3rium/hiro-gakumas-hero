@@ -211,3 +211,47 @@ def test_incremental_on_a_slice_holding_two_offsets_appends_nothing(tmp_path):
         assert r == {"read": 7, "added": 0}, (complete, r)
         assert _ident(st.slice_entries("common:hif")) == _ident(before)
         assert st.slice_coverage()["common:hif"]["complete"] is False
+
+
+def _mem(card, vo, da=50, vi=40, nums=("10", "3")):
+    return {"card": {"card_id": card, "upgrade": 0}, "card_text": card, "stats": {"Vo": vo, "Da": da, "Vi": vi, "hp": 0},
+            "abilities": [{"text": f"ボーカル上昇+{nums[0]}"}, {"text": f"{nums[1]}回"}]}  # fmt: skip
+
+
+def _twin_case():
+    """d23553b #579 审查：库里有一份 c（Vo100）和一份 d；这次读数整体 Vo+10。最上面是两份一模一样的新回忆 c（Vo130，只是 Vo 不同），
+    下面一份已知的 d。两份新的都经由库里那一份 c 投「Vo+30」，压过 d 投的真偏移「Vo+10」。"""
+    old = [_mem("c", 100), _mem("d", 60, da=70)]
+    reads = [_mem("c", 130), _mem("c", 130), _mem("d", 70, da=70)]
+    return old, reads
+
+
+def test_votes_count_distinct_old_memories():
+    """一份已有回忆对同一个偏移只算一票（能同时认领的份数）：两份新回忆经由同一份旧回忆投的向量只有 1 票，和真偏移打平，不估。"""
+    old, reads = _twin_case()
+    assert KnownSet(old).fit(reads).offset is None
+    ks = KnownSet(old)
+    assert [ks.take(e) for e in reads] == [False, False, False] and ks.offset is None
+
+
+def test_twin_new_memories_never_written_with_a_wrong_offset(tmp_path):
+    """同上的读数入库（预算停下 / 连续已知停下）：估不出偏移就不追加、记没读完（下次全读），不会按错的偏移扣值写库。"""
+    old, reads = _twin_case()
+    for complete in (False, True):
+        st = Store(tmp_path / f"t{complete}.db")
+        st.save_slice(
+            "logic:hif", old, mode="full", complete=True, context={"empty": True}, scanned_at="2026-12-13 10:00:00"
+        )
+        r = st.save_slice("logic:hif", reads, mode="incremental", complete=complete, context={"empty": True})
+        assert r["added"] == 0, (complete, r)
+        assert [e["stats"]["Vo"] for e in st.slice_entries("logic:hif")] == [100, 60]
+        assert st.slice_coverage()["logic:hif"]["complete"] is False
+
+
+def test_two_distinct_old_memories_still_lock_the_true_offset():
+    """真偏移照样两份就锁：两份不同的已知回忆都差 Vo+10。"""
+    old = [_mem("c", 100), _mem("d", 60, da=70), _mem("e", 20, vi=90)]
+    reads = [_mem("n", 1), _mem("d", 70, da=70), _mem("e", 30, vi=90)]
+    ks = KnownSet(old).fit(reads)
+    assert ks.offset == {"Vo": 10, "Da": 0, "Vi": 0, "hp": 0}
+    assert [ks.take(e) for e in reads] == [False, True, True]

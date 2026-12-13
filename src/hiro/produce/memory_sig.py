@@ -76,6 +76,7 @@ class KnownSet:
         else:
             self._off = None
         self._votes: Counter = Counter()
+        self._used: dict = {}  # 逐格投票时每个偏移已经用过的已有回忆
         self._fitted = False
 
     @property
@@ -87,9 +88,10 @@ class KnownSet:
         """用一整批读数估偏移（不认领）。已经有偏移的不变。"""
         if self._off is None:
             votes: Counter = Counter()
+            used: dict = {}
             for e in entries:
                 key, stats = _key_stats(_head(e))
-                votes.update(self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
+                self._vote(votes, used, self._candidates(key, stats, Counter(ability_numbers(e.get("abilities")))))
             top = votes.most_common(2)
             mixed = len(top) == 2 and top[1][1] >= LOCK_VOTES and top[1][1] * MIXED_RATIO > top[0][1]
             self._off = None if mixed else _pick(votes)
@@ -109,22 +111,34 @@ class KnownSet:
             return False
         return self._take(key, stats, Counter(nums))
 
-    def _candidates(self, key: str, stats: tuple, nums: Counter) -> set[tuple]:
-        out = set()
-        for s, n in self._left.get(key) or []:
+    def _candidates(self, key: str, stats: tuple, nums: Counter) -> dict[tuple, list[tuple[str, int]]]:
+        """这格能投的偏移 → 经由哪几份已有回忆（(key, 下标)）。"""
+        out: dict[tuple, list[tuple[str, int]]] = {}
+        for i, (s, n) in enumerate(self._left.get(key) or []):
             if _diff(n, nums) > 1:
                 continue
             if s == stats:
-                out.add(_ZERO)
+                out.setdefault(_ZERO, []).append((key, i))
             elif None not in s and None not in stats:
-                out.add(tuple(a - b for a, b in zip(stats, s)))
+                out.setdefault(tuple(a - b for a, b in zip(stats, s)), []).append((key, i))
         return out
+
+    @staticmethod
+    def _vote(votes: Counter, used: dict, cands: dict) -> None:
+        """一份已有回忆对同一个偏移只算一票（d23553b #579 审查）：两份一模一样的新回忆经由库里同一份旧回忆投的向量只算 1 票，
+        不然会压过真偏移。票数 = 这个偏移下能同时认领的已有回忆份数（按读到的顺序贪心）。"""
+        for d, via in cands.items():
+            seen = used.setdefault(d, set())
+            free = next((v for v in via if v not in seen), None)
+            if free is not None:
+                seen.add(free)
+                votes[d] += 1
 
     def _take(self, key: str, stats: tuple, nums: Counter) -> bool:
         if self._off is None:
             if self._fitted:
                 return False
-            self._votes.update(self._candidates(key, stats, nums))
+            self._vote(self._votes, self._used, self._candidates(key, stats, nums))
             self._off = _pick(self._votes)
             if self._off is None:
                 return False
