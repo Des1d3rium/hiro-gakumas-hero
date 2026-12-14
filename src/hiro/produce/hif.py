@@ -2231,6 +2231,21 @@ class HifCore:
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     def _card_event(self, page: str, ctx, executor_name: str):
+        """强化 / 删卡事件（_card_event_step）；开始和结束时（含停机）都清删卡失败（_forget_remove_failures，N328）：
+        不继承之前相談离开失败时留下的记录，也不把这次的带出去。"""
+        self._forget_remove_failures()
+        try:
+            return self._card_event_step(page, ctx, executor_name)
+        finally:
+            self._forget_remove_failures()
+
+    def _forget_remove_failures(self) -> None:
+        """删卡失败（op_failed["remove"]）只在当次事件 / 当次相談内有效：同一次里重新决策时跳过那张，结束就清。
+        N328（12-14 Windows 第 89 张）：チェンジ页判成删卡页（N330），眠気换不了记成「删不成」，6 分钟后相談删卡把它滤掉、125P 删了輝くキミへ。
+        强化失败照旧记整局（q10：满级卡识别没读出「+」，每次都会失败）。"""
+        type(self).op_failed.pop("remove", None)
+
+    def _card_event_step(self, page: str, ctx, executor_name: str):
         """强化 / 删卡事件：观测卡格 → 决策 → 按 card_id 执行（游戏执行-06）→ 记录。决策器或执行器还没有、读不出、决策取消执行失败 → 停下。"""
         from hiro.brain import deciders as deciders_mod
         from hiro.produce import card_ops
@@ -2299,8 +2314,10 @@ class HifCore:
         if not done:
             failed.add(card_id)
             if len(failed) <= 2:
-                self.s.recover("tap_no_effect", f"{executor_name}({card_id}) 没完成，本局不再选它，重新决策")
-                return self._card_event(page, ctx, executor_name)
+                scope = "本局" if kind == "enhance" else "这次"
+                self.s.recover("tap_no_effect", f"{executor_name}({card_id}) 没完成，{scope}不再选它，重新决策")
+                # 同一事件里重新决策：这次删 / 强化不成的卡仍跳过
+                return self._card_event_step(page, ctx, executor_name)
             # 连续做不成（相談的強化 / 削除对话框，识别读不出「+」时会把满级卡逐张试一遍）：有「キャンセル」就退回，不停机
             cancel = next(
                 (t for t in screen_texts(device.screenshot()) if "キャンセル" in t.text and t.rect.center.y > 1050),
@@ -2613,6 +2630,17 @@ class HifCore:
     CONSULT_P_REREADS = 2  # 相談页 P 点没进状态时重读几次
 
     def on_consult(self, ctx: Any):
+        """相談（_consult_visit）；相談确实结束了（离开成功 / 已经是别的页）或出异常时清掉这次记下的删卡失败（N328）。
+        离开失败（还在同一次相談里，主循环会再判到 CONSULT 进来）时保留：不然决策器又选刚删不成的那张，每轮重点同一张（CodeRabbit #587）。"""
+        try:
+            ended = self._consult_visit(ctx)
+        except BaseException:
+            self._forget_remove_failures()
+            raise
+        if ended:
+            self._forget_remove_failures()
+
+    def _consult_visit(self, ctx: Any) -> bool:
         """相談：每步 observe → 决策器（github-d9）→ execute_shop（github-8f）→ 重新 observe，直到 ShopEnd。
         同一天的相談里（重新进入也算）记住：买失败的格子（确认框商品不符算 2 次，其他失败每次 1 次，满 2 次标成已购、不再选）、
         用过 / 打不开的强化 / 删除服务。某一步失败不离开，重新观测后继续；连续失败 3 次才离开（q12 第 12 天：
@@ -2629,7 +2657,7 @@ class HifCore:
             obs = self.s.observe_complete("CONSULT", ("shelf",), tries=4, interval=0.8)
             if (gone := self.s.left_page("CONSULT", obs, ("shelf",))) is not None:
                 logger.warning("相談：画面已经是 %s，退出相談循环（不按沿用的旧货架继续点）", gone)
-                return
+                return True
             if not obs.fields.get("shelf"):  # 还在相談、货架没读出来（演出 / 弹窗盖着）：不拿旧货架决策，重新观测
                 streak += 1
                 logger.warning("相談 第 %d 步：货架没读出来，重新观测", step + 1)
@@ -2667,7 +2695,7 @@ class HifCore:
             self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
             if action.kind is ActionKind.SHOP_END:
                 if result.ok:
-                    return
+                    return True
                 break
             if result.ok:
                 streak = 0
@@ -2691,7 +2719,8 @@ class HifCore:
                 if isinstance(visit, dict) and isinstance(visit.get("last"), dict):
                     visit["last"]["card_failed"] = True
                 self.s.recover(
-                    "tap_no_effect", f"相談 {action} 选的 {cid} 做不成（{result.error}），本局不再选它，换下一张"
+                    "tap_no_effect",
+                    f"相談 {action} 选的 {cid} 做不成（{result.error}），{'本局' if kind == 'enhance' else '这次相談'}不再选它，换下一张",
                 )
             elif service:  # 打不开 / 已用过 / 取消选卡页：本次相談不再开这个服务
                 done_services.add(service)
@@ -2711,6 +2740,7 @@ class HifCore:
         if not end.ok:  # 不退回 KAA 的 ConsultContext.commit：它会先买第一格再离开
             self.s.recover("tap_no_effect", f"相談离开失败：{end.error}，交回主循环重新判断")
             logger.warning("相談离开失败（%s），交回主循环", end.error)
+        return end.ok
 
     def _consult_actual_card(self, d: Decision, service: str) -> Decision:
         """強化 / 削除做成后，把对话框里实际选的卡写进记录的动作（args.card_id / upgrade）：删卡事件、trace 和记账都按实际那张。
@@ -2766,7 +2796,9 @@ class HifCore:
                            warnings=[*d.warnings, f"总控兜底：打开 {name} 对话框选卡"])  # fmt: skip
         return d
 
-    op_failed: dict = {}  # {"enhance"|"remove": {card_id}}：点了却做不成的卡（q10：届いて！+ 已满级，识别没读出「+」），本局不再选  # noqa: RUF012
+    # {"enhance"|"remove": {card_id}}：点了却做不成的卡。强化本局不再选（q10：届いて！+ 已满级，识别没读出「+」）；
+    # 删卡只在当次事件 / 相談内跳过（_forget_remove_failures，N328）
+    op_failed: dict = {}  # noqa: RUF012
     last_dialog_pick: tuple | None = None
 
     def _choose_dialog_card(self, kind: str, cards: list) -> str | None:
@@ -2795,6 +2827,7 @@ class HifCore:
         某一步失败不退出（重新观测后继续）；买过 / 买不了的格子标成已购；离开前先按画面回满体力（R2 不自动回血）。"""
         from hiro.produce.interval import interval_loop
 
+        self._forget_remove_failures()  # 轮间是另一个场景：不继承相談离开失败时留下的删卡失败（N328）
         self.rec.log("round_interval", image=device.screenshot())
         cur = {}
 
