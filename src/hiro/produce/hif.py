@@ -303,15 +303,18 @@ class HifCore:
         # 续跑：从同一局之前的 trace 段（<基名>、<基名>-rN）恢复本局已拿到的卡，决策器据此判断必拿卡是否已齐（牌组识别接入前的兜底）
         from hiro.formation_env import MEMORY_CARDS
 
-        self.deciders.picked_musts |= set(MEMORY_CARDS) | self._picked_cards_from_trace()  # 回忆带的卡算已有
+        restored_cards = self._picked_cards_from_trace()
+        self.deciders.picked_musts |= set(MEMORY_CARDS) | restored_cards  # 回忆带的卡算已有
         self.deciders.farm_picked = self._farm_picked_from_trace()  # 刷回忆删卡正向名单：之前各段里选卡确认领到的
         self._load_finals_context()
         self._seed_produce_from_trace()
         self._seed_idol_item()
         # 同一进程内崩溃重启（run_hif 的 _supervised_resume）时沿用已完成的场次；跨进程续跑用 run_hif --exams-done，
         # 没给时从之前的 trace 段数（dmmt2：续跑后第 2 场记成 qualify-1）
+        seeded_exams = 0
         if not type(self).exams_done and self.scenario == "qualify":
-            type(self).exams_done = self._exams_done_from_trace()
+            type(self).exams_done = seeded_exams = self._exams_done_from_trace()
+        self._arm_resume_check(restored_cards, seeded_exams)
         self.exam_count = type(self).exams_done
         self.lesson_count = type(self).lessons_done
         self.advisor = self._exam_advisor(llm)
@@ -1315,11 +1318,116 @@ class HifCore:
         return False
 
     def _prior_trace_dirs(self) -> list[Path]:
-        """同一局之前的 trace 段，再加上当前目录里已有的步骤（hiro.runtime.segments.prior_trace_dirs）。"""
+        """同一局之前的 trace 段，再加上当前目录里已有的步骤（hiro.runtime.segments.prior_trace_dirs）。
+        续跑核对出不是同一局（_resume_watch）之后只剩当前目录。这个判定记在 Session 上（resume_broken）：同一进程崩溃重启重建 Core
+        时沿用同一个 Session，新 Core 初始化的各项读回也就不再接旧段（d23553b 审 #583）。"""
         from hiro.runtime.segments import prior_trace_dirs
 
         assert self.s is not None  # 续跑打底在 Core 建好、session 设好之后才调
-        return prior_trace_dirs(Path(self.s.trace.dir))
+        cur = Path(self.s.trace.dir)
+        dirs = prior_trace_dirs(cur)
+        return [d for d in dirs if d == cur] if getattr(self.s, "resume_broken", False) else dirs
+
+    # N324（d23553b 审 #581 时提）：续打接链放宽到 14 天后，「上一段在别处打完、同一偶像又开了新局再点续打」会把旧局的牌组账本 /
+    # 拿过的卡 / 考完场数 / 本战上下文接到新局上。读回照旧先生效（续跑进相談 / 课程中途，选行动页之前就要用，D43 等），
+    # 从画面读到 produce.step 时和上一段最后记下的比：明显更早（留余量、连续两次）就不是同一局，读回的东西整体撤掉、记日志（只撤一次）。
+    # 只比 step：它单调不减，初 / N.I.A 由页头「第几场考试 + 剩几周」换算、H.I.F 由「選抜試験N + 剩几天」换算，已考场数已经含在里面。
+    # 一直读不到 step 照旧生效。核对之前按旧账本做过的决策撤不回来（这个场景本来少见）。
+    def _resume_reference_step(self) -> int | None:
+        """之前 trace 段（不含当前目录）最后记下的 produce.step；没有 None。"""
+        import json
+
+        assert self.s is not None
+        cur = Path(self.s.trace.dir)
+        last = None
+        for d in self._prior_trace_dirs():
+            if d == cur:
+                continue
+            try:
+                with (d / "steps.jsonl").open(encoding="utf-8") as f:
+                    for line in f:
+                        if '"step"' not in line:
+                            continue
+                        try:
+                            step = json.loads(line)
+                        except ValueError:
+                            continue
+                        v = ((step.get("state_after") or step.get("state") or {}).get("produce") or {}).get("step")
+                        if isinstance(v, int):
+                            last = v
+            except OSError:
+                continue
+        return last
+
+    def _arm_resume_check(self, restored_cards: set[str], seeded_exams: int) -> None:
+        """记下这次从上一段读回了什么，挂上核对回调；上一段没有记下 step（新开局 / 没有上一段）就不用核对。
+        同一进程崩溃重启会重建 Core、沿用同一个 Session：先摘掉旧 Core 还没触发的回调，免得它撤这一个 Core 的状态；
+        之前已经判定不是同一局（Session.resume_broken）就不再核对，这次初始化本来也只读了当前目录。"""
+        assert self.s is not None
+        self.s.listeners[:] = [f for f in self.s.listeners if getattr(f, "__name__", None) != "_resume_watch"]
+        self._resume_ref_step = None if self.s.resume_broken else self._resume_reference_step()
+        if self._resume_ref_step is None:
+            return
+        self._resume_restored = {"cards": set(restored_cards), "exams": seeded_exams}
+        self._resume_seen_seq, self._resume_low_reads = None, 0
+        self.s.listeners.append(self._resume_watch)
+
+    # 误撤（同一局的账本被撤掉 → 又是 N323 的空账本）比漏撤代价大（d23553b 审 #583）：读数只低一周不算对不上（OCR 把剩几周 /
+    # 剩几天读低一格、或上一段末尾那条读高一格）；对不上要连续这么多次画面读数（不同的观测）都低才撤，一次接得上就算同一局
+    RESUME_STEP_SLACK = 1
+    RESUME_LOW_READS = 2
+
+    def _resume_watch(self, state) -> None:
+        """Session 回调：从画面读到 produce.step（来源不是 infer 打底、每次观测只算一次）时核对。
+        接得上（不早于上一段 − RESUME_STEP_SLACK）就结束；连续 RESUME_LOW_READS 次都早于才撤回。判定后摘掉自己。"""
+        assert self.s is not None
+        src = state.sources.get("produce.step")
+        step = (state.produce or {}).get("step")
+        if not isinstance(step, int) or src is None or src.origin == "infer" or src.seq == self._resume_seen_seq:
+            return
+        self._resume_seen_seq = src.seq
+        ref = self._resume_ref_step
+        assert ref is not None  # 只有 ref 不是 None 才挂这个回调（_arm_resume_check）
+        if step >= ref - self.RESUME_STEP_SLACK:
+            self.s.listeners.remove(self._resume_watch)
+            logger.info("续跑：局面接得上上一段（现在第 %d 周，上一段停在第 %d 周）", step, ref)
+            return
+        self._resume_low_reads += 1
+        if self._resume_low_reads < self.RESUME_LOW_READS:
+            logger.info("续跑：画面读到第 %d 周，比上一段的第 %d 周早，再读一次确认", step, ref)
+            return
+        self.s.listeners.remove(self._resume_watch)
+        self._drop_resume_restore(step, ref)
+
+    def _drop_resume_restore(self, step: int, ref: int) -> None:
+        """不是同一局：撤掉初始化时从上一段读回的东西；之后 _prior_trace_dirs 只给当前目录（课程读数 / exam_next 等懒读的也跟着不接）。"""
+        from hiro.formation_env import MEMORY_CARDS
+        from hiro.state.finals_context import CONTEXT
+
+        assert self.s is not None
+        self.s.resume_broken = True
+        got = getattr(self, "_resume_restored", {})
+        self.deciders.picked_musts -= got.get("cards", set()) - set(MEMORY_CARDS)
+        self.deciders.picked_musts |= self._picked_cards_from_trace()  # 这一段自己拿到的（当前目录）
+        self.deciders.farm_picked = self._farm_picked_from_trace()
+        CONTEXT.clear()
+        self._load_finals_context()
+        if n := got.get("exams"):
+            self.exam_count = max(0, self.exam_count - n)
+            type(self).exams_done = self.exam_count
+        st = self.s.state
+        # mode 不撤：初 / N.I.A 由 set_mode 按本次参数写（只改值不改来源，来源可能还是打底的 infer），页头换算 step 要用
+        seeded = [k for k, src in st.sources.items()
+                  if k.startswith("produce.") and k != "produce.mode" and src.origin == "infer" and src.seq == -1]  # fmt: skip
+        if seeded:
+            produce = {k: v for k, v in (st.produce or {}).items() if f"produce.{k}" not in seeded}
+            sources = {k: v for k, v in st.sources.items() if k not in seeded}
+            self.s.state = replace(st, produce=produce, sources=sources)
+        self._seed_idol_item()  # 打底的 P 道具撤掉后账本空了：补放偶像固有道具（初始化时账本非空，没放）
+        msg = (f"续打接上的是上一局的记录（上一段停在第 {ref} 周），和当前局面（第 {step} 周）对不上，已撤回："
+               "牌组账本、拿过的卡、考完场数、本战上下文、课程读数不再沿用上一段")  # fmt: skip
+        logger.warning(msg)
+        self.s.note(msg)
 
     def _exams_done_from_trace(self) -> int:
         """之前 trace 段里已经考完的选拔场数：出现过的最大 qualify-N；停机时还在那场考试里（最后一步是 HIF_EXAM 且标签是它）就算没考完。"""

@@ -88,6 +88,10 @@ class Session:
         from hiro.plugin_record import RECORD
 
         RECORD.bind(trace.dir)  # 2026-11-25 插件架构：插件使用记录写到这一段 trace 的 plugins.json
+        # 每次 observe 并入状态后调一次 f(state)（N324：续跑核对局面是否接得上上一段）；回调出错只记说明，不拖垮主循环
+        self.listeners: list[Callable] = []
+        # 续打核对判定「接上的不是同一局」（HifCore._drop_resume_restore）：同一进程崩溃重启重建 Core 时沿用，不再读回旧 trace 段
+        self.resume_broken = False
 
     # ---------------------------------------------------------------- 观测
     def observe(self, *, scene: str | None = None, area: str = "produce", img=None, fields: bool | dict = True,
@@ -138,6 +142,11 @@ class Session:
         )
         if img is not None:
             self.img = img
+        for f in list(self.listeners):
+            try:
+                f(self.state)
+            except Exception as e:  # noqa: BLE001  回调不能拖垮主循环
+                self.notes.append(f"状态回调出错：{type(e).__name__}: {e}")
         return obs
 
     def _plugin_sources(self, screen_obs: Observation, frame_t: float) -> None:
