@@ -113,3 +113,36 @@ func TestWelcomeFitsChatColumnWithPanelOpen(t *testing.T) {
 		}
 	}
 }
+
+// #600 审（CodeRabbit）：最后一行落单的引导卡要和成对的卡一样宽（只占半行）。
+// 原来落单时补一个空 Box 平分，可卡片的基础宽度会先抬到内边距 + 边框，空 Box 没有，两边分不均，落单卡宽 12px 左右。
+func TestWelcomeLoneStarterSameWidthAsPair(t *testing.T) {
+	reg := func(n int) *plugin.Registry {
+		r := viewReg()
+		all := []plugin.Starter{{Label: "AAAA一", Say: "a"}, {Label: "BBBB二", Sub: "x", Say: "b"}, {Label: "CCCC三", Sub: "y", Say: "c"}, {Label: "DDDD四", Say: "d"}}
+		r.Add(&plugin.Plugin{ID: "w", Name: "w", Starters: func(plugin.Host) []plugin.Starter { return all[:n] }})
+		return r
+	}
+	for _, w := range []int{1280, 960} {
+		a, _ := newTestApp(newMem(), &fakeCall{}, nil, reg(4)) // 第一张整行，剩下三张：一行两张 + 一张落单
+		a.NewThread()
+		if w == 960 {
+			a.OpenPanel("start", "")
+		}
+		tt := ui.NewTester(a.View, w, 900)
+		width := func(s string) float32 {
+			r, ok := tt.Find(s)
+			if !ok {
+				t.Fatalf("w=%d 没有 %q：%q", w, s, tt.Texts())
+			}
+			return r.W
+		}
+		b, c, d := width("BBBB二"), width("CCCC三"), width("DDDD四")
+		if diff := b - c; diff > 1 || diff < -1 {
+			t.Errorf("w=%d 成对两张不一样宽：%.1f / %.1f", w, b, c)
+		}
+		if diff := d - b; diff > 1 || diff < -1 {
+			t.Errorf("w=%d 落单卡 %.1f 和成对卡 %.1f 不一样宽", w, d, b)
+		}
+	}
+}
