@@ -334,22 +334,31 @@ def segment_with_date_changes(rt, session, *, new, resume, play_until) -> None:
     11-25：开「初」正赶上日切换，开局前的结算收尾抛 DateChanged，hajime.run 没接住，整段 traceback 退出。"""
     from hiro.loop.date_change import DateChanged
 
-    started = new is None
-    for attempt in range(MAX_DATE_CHANGES + 1):
+    try:
+        started = new is None
+        for attempt in range(MAX_DATE_CHANGES + 1):
+            try:
+                if not started and new is not None:
+                    new()
+                    started = True
+                elif attempt or new is None:
+                    resume()
+                play_until()
+                return
+            except DateChanged:
+                if attempt >= MAX_DATE_CHANGES:
+                    raise ResumeBlocked(f"一段里日切换超过 {MAX_DATE_CHANGES} 次，停机") from None
+                logger.warning("日切换（第 %d 次，%s）：回首页后%s", attempt + 1, "已开局" if started else "还没开局",
+                               "续跑" if started else "重新开局")  # fmt: skip
+                recover_date_change(rt, session)
+    finally:
+        # N332：最終結算页等还在缓冲里的观察补写进 trace（报告取结算分）。N266 只在 run_hif 的 finally 里补了，
+        # 初 / N.I.A 的这个外壳没有，最終分退回考试最后一帧的画面分（12-14 N.I.A 194,050 报成 155,214）。
+        # 正常结束、停机、异常退出都要补；flush 把缓冲清空，重复调用不会重复写
         try:
-            if not started and new is not None:
-                new()
-                started = True
-            elif attempt or new is None:
-                resume()
-            play_until()
-            return
-        except DateChanged:
-            if attempt >= MAX_DATE_CHANGES:
-                raise ResumeBlocked(f"一段里日切换超过 {MAX_DATE_CHANGES} 次，停机") from None
-            logger.warning("日切换（第 %d 次，%s）：回首页后%s", attempt + 1, "已开局" if started else "还没开局",
-                           "续跑" if started else "重新开局")  # fmt: skip
-            recover_date_change(rt, session)
+            session.flush()
+        except Exception as e:  # noqa: BLE001 补写失败不能挡住停机原因往上抛、写报告
+            logger.warning("结束前补写观察失败：%s", e)
 
 
 def run(args, session) -> int:
