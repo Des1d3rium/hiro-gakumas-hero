@@ -45,3 +45,31 @@ def test_study_grey_choices_read_and_decided():
     st = NS(stamina=3, difficulty="legend", params={}, main=lambda: "vocal", family=None)
     i, reason, _ = choose_study(st, chs)
     assert i == 0 and "トラブル" in reason
+
+
+def test_grey_choice_with_unread_cost_not_picked():
+    """灰项的 cost_hp 漏读成 None 时原来按 0 算、被选中；执行层点灰项推进不了（CodeRabbit 在 #586 提、d23553b 核对）。灰项一律不选。"""
+    from types import SimpleNamespace as NS
+
+    from hiro.brain.hajime_nia import choose_study
+
+    chs = [
+        {"index": 0, "trouble": True, "cost_hp": None, "disabled": False},
+        {"index": 1, "trouble": False, "cost_hp": None, "disabled": True},
+        {"index": 2, "trouble": False, "cost_hp": 8, "disabled": True},
+    ]
+    st = NS(stamina=3, difficulty="legend", params={}, main=lambda: "vocal", family=None)
+    i, reason, _ = choose_study(st, chs)
+    assert i == 0 and "トラブル" in reason
+
+
+def test_all_grey_without_trouble_still_picks_something():
+    """没有トラブル项、其它项又全灰（读数有误）：照旧兜底选一个，不报错。"""
+    from types import SimpleNamespace as NS
+
+    from hiro.brain.hajime_nia import choose_study
+
+    chs = [{"index": 0, "cost_hp": None, "disabled": True}, {"index": 1, "cost_hp": 8, "disabled": True}]
+    st = NS(stamina=3, difficulty="legend", params={}, main=lambda: "vocal", family=None)
+    i, _, _ = choose_study(st, chs)
+    assert i in (0, 1)

@@ -409,10 +409,12 @@ def choose_study(st: Status, choices: list[dict]) -> tuple[int, str, list[str]]:
     plain = [c for c in chs if not c.get("trouble")]
     if trouble:
         p.use("hajime.study_avoid_trouble")
-    can = [c for c in plain if int(c.get("cost_hp") or 0) <= st.stamina]
+    # 灰项（体力不够、选不了）不选：cost_hp 漏读成 None 时按 0 算会选中灰项，执行层点它推进不了（#586 CodeRabbit / d23553b）
+    live = [c for c in plain if not c.get("disabled")]
+    can = [c for c in live if int(c.get("cost_hp") or 0) <= st.stamina]
     if not can and trouble:
         return p.done(trouble[0]["index"], f"体力 {st.stamina} 不够其它项的消耗，只能选トラブル追加")
-    pool = can or plain or chs
+    pool = can or live or chs
     if st.difficulty == "legend" and st.params:
         p.use("hajime.legend_study_lowest")
         known = [c for c in pool if _attr_of(c) in st.params]
