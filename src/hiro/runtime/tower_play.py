@@ -169,7 +169,26 @@ def find_idol(idols: list[dict], want: str) -> dict | None:
     scored = sorted(
         ((SequenceMatcher(None, _name_key(i["name"]), key).ratio(), n) for n, i in enumerate(named)), reverse=True
     )
-    return named[scored[0][1]] if scored and scored[0][0] >= 0.75 else None
+    if scored and scored[0][0] >= 0.75:
+        return named[scored[0][1]]
+    if len(key) >= 3:
+        # N337（12-15 MuMu job 03a1）：列表滑到底，最下面一排的名字最后一个字被右下角浮动菜单按钮挡住，SIMD 读成「篠澤店」
+        # （三个字错一个，相似度 0.67）。只差一个字（替换 / 少 / 多一个）、这一屏只有这一张时认；两张都只差一个字不猜
+        near = [i for i in named if _edit_distance(_name_key(i["name"]), key) <= 1]
+        if len(near) == 1:
+            return near[0]
+    return None
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """编辑距离（替换 / 插入 / 删除各算 1）。"""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
 
 
 def contest_page(texts) -> bool:
@@ -181,11 +200,30 @@ def contest_page(texts) -> bool:
     )
 
 
+def _next_button(img) -> bool:
+    """画面上有「次へ」按钮（Common.ButtonNext 模板，不做 OCR）。"""
+    from hiro.vision.ui_templates import tpl
+
+    try:
+        return bool(tpl("Common.ButtonNext").exists(img))
+    except Exception:  # noqa: BLE001  测试替身 / 坏帧：当没有
+        return False
+
+
 def tower_classify(img):
     """偶像之路用的判页：コンテスト页先认出来（共用判页会把它当 commu、去点 SKIP），其余交 hiro.vision.classify。"""
     from hiro.vision.classify import PageHit, classify
 
     hit = classify(img)
+    if hit.name == "unknown" and _next_button(img):
+        from hiro.vision.pages import _texts
+        from hiro.vision.tower import tower_page
+
+        # N336（12-15 MuMu job 33c8）：过关名次页「2位」徽章 SIMD 读不到「位」，共用判页认不出，60 s 停机；
+        # 偶像之路里按左栏名次标签认（共用判页不放宽：初 / N.I.A 的考试结果页长得一样）。
+        # 先用「次へ」按钮模板挡一下（偶像之路夹具 48 张只在过关名次页命中），别的 unknown 帧不多做一次整帧 OCR
+        if (t := tower_page(img, _texts(img), in_tower=True)) is not None and t[0] == "TOWER_RANKING":
+            return PageHit("TOWER_RANKING", "page_ocr", fields=t[1])
     if hit.name in ("commu", "unknown"):
         from hiro.vision.ocr import screen_texts
 
@@ -222,7 +260,7 @@ def exam_over(img) -> bool:
 
     if hif._match(img, "hif_exam_remaining_turns", (0, 0, 160, 45))[0] >= TURNS_MIN:
         return False  # 还在考试（先用模板，便宜）
-    page = tower_page(img, _texts(img))
+    page = tower_page(img, _texts(img), in_tower=True)  # N336：过关名次页「位」徽章没读到也认
     return page is not None and page[0] in ("TOWER_RANKING", "TOWER_RESULT")
 
 
@@ -733,9 +771,12 @@ class TowerPlay:
         if self._just_acted(rt, "TOWER_RANKING"):
             return STAY  # 刚记过、点过次へ：同一张名次页不再记一次
         layer = self.layer
-        self.run.rankings.setdefault(layer, []).append({"my_rank": fields.get("my_rank"), "rows": fields.get("rows")})
-        logger.info("偶像之路第 %s 层名次：第 %s 名（%s）", layer, fields.get("my_rank"), fields.get("rows"))
-        self._observe_result(f, fields, fields.get("my_rank"), passed=True)
+        my_rank = fields.get("my_rank")
+        if my_rank is None and (mine := my_row(fields, self.idol_name)) is not None:
+            my_rank = mine.get("rank")  # N336：徽章没读到，用按名字认出的那行的名次标签
+        self.run.rankings.setdefault(layer, []).append({"my_rank": my_rank, "rows": fields.get("rows")})
+        logger.info("偶像之路第 %s 层名次：第 %s 名（%s）", layer, my_rank, fields.get("rows"))
+        self._observe_result(f, fields, my_rank, passed=True)
         if self.exam_draws is not None:
             self._save_draws(rivals(fields, self.idol_name))
             self.exam_draws = None

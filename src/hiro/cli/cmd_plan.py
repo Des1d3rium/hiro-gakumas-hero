@@ -26,6 +26,37 @@ def _plain_note(note: str) -> str:
     return reason_text.plain(note)
 
 
+def with_current_levels(plan: dict) -> dict:
+    """N339（12-15 第 93 张）：方案按偶像卡存、不分账号；开局前升级（prepare_start._record_upgrades）只改当时那张偶像卡的方案，
+    手动升级后重扫支援卡也只改信息库。别的偶像卡早先存下的方案里还是旧等级，开局检查和编成方案页会照着再列一遍已经升好的卡。
+    这里按信息库里当前账号最新的支援卡快照，把自有卡的现在等级（level_now / level）往上换，返回新的方案（原方案不改、不存盘：
+    方案不分账号，存进去会把一个账号的等级带到另一个账号）。信息库更低的不往下改；旧方案没有 level_reach（那时 level 是能升到的
+    等级）、租借卡不动；读不到信息库原样返回。开局检查问不问、plan show、确认卡摘要、开局前升级出的 Item（现在等级和 Pt）都按它算，
+    几处的等级和 Pt 合计一致。"""
+    from hiro.cli.store import open_store
+
+    sup = plan.get("support") or {}
+    if not sup.get("own"):
+        return plan
+    try:
+        raw = open_store().latest_raw("supports")
+    except Exception:  # noqa: BLE001  信息库打不开：照方案原来的等级
+        return plan
+    cards = raw.get("cards") if isinstance(raw, dict) else None
+    if not isinstance(cards, dict):
+        return plan
+    own, raised = [], False
+    for o in sup["own"]:
+        c = cards.get(str(o.get("support_card_id")))
+        lv = c.get("level") if isinstance(c, dict) else None
+        now = o.get("level_now") if o.get("level_now") is not None else o.get("level")
+        if (not o.get("rental") and o.get("level_reach") is not None and isinstance(lv, int) and isinstance(now, int)
+                and lv > now):  # fmt: skip
+            o, raised = dict(o, level_now=lv, level=lv), True
+        own.append(o)
+    return dict(plan, support=dict(sup, own=own)) if raised else plan
+
+
 def summarize(plan: dict) -> dict:
     """方案 → 界面编成卡和 agent 用的摘要。"""
     from hiro.brain import formation_plan as fp
@@ -271,7 +302,7 @@ def _show(a: dict) -> dict:
                 "请在「编成方案」页生成，或直接发起开局自动生成",
             )
         plan, path = found
-        return {**summarize(plan), "path": str(path)}
+        return {**summarize(with_current_levels(plan)), "path": str(path)}
     path = paths.plan_path(home)
     if not path.exists():
         raise CliError("no_plan", "尚未生成编成方案", "请前往「编成方案」页生成方案")
@@ -280,7 +311,7 @@ def _show(a: dict) -> dict:
     except (OSError, ValueError):
         # 文件在、但读不出来：不算「没方案」（编成方案页会画成「还没有方案」引导重新生成，覆盖掉它，#270 CodeRabbit）
         raise CliError("plan_unreadable", "编成方案文件读不出来", f"重新生成会覆盖它；要留着先备份 {path}") from None
-    return {**summarize(plan), "path": str(path)}
+    return {**summarize(with_current_levels(plan)), "path": str(path)}
 
 
 SET_MAX = 20  # 游戏里每种编成 20 个号
