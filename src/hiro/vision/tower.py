@@ -447,6 +447,7 @@ PT_RE = r"(\d{1,3}(?:,\d{3})+|\d+)[Pp][tTlI1]?"  # 「105,438Pt」「54,009pt」
 RANK_RE = (
     r"([1-6IlS])(st|nd|rd|th)[lI1|]?"  # 名次标签：「1st」常读成「Ist」、「5th」读成「Sth」、「2nd」后面多读一个「l」
 )
+RANK_LABELS_MIN = 3  # N336：偶像之路里「位」没读到时，名次标签至少读到这么多个才算名次页（实机 SIMD 帧 5 个）
 _SUFFIX_RANK = {"st": 1, "nd": 2, "rd": 3}  # 后缀能定名次：Vision 把「3rd」读成「Srd」（A16 11-26），S 不能一律当 5
 
 
@@ -511,8 +512,17 @@ def tower_dialog(dialog: dict, boxes) -> tuple[str, dict] | None:
     return None
 
 
-def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
-    """偶像之路的非弹窗页面（考试页由 is_tower_exam 判）。"""
+def _rank_labels(boxes) -> int:
+    """左栏名次标签（「1st」…「6th」，x<150）的个数。"""
+    import re
+
+    return sum(1 for t, b in boxes if _center(b)[0] < 150 and re.fullmatch(RANK_RE, t))
+
+
+def tower_page(img: np.ndarray, boxes, *, in_tower: bool = False) -> tuple[str, dict] | None:
+    """偶像之路的非弹窗页面（考试页由 is_tower_exam 判）。
+    in_tower：调用方确定在偶像之路里（tower_play 的判页 / 考试结束判断）。过关名次页的「位」徽章没读到时，左栏名次标签读到
+    RANK_LABELS_MIN 个也算（N336）；共用判页不放宽——初 / N.I.A 的考试结果页同样是 1st–6th + Pt +「次へ」。"""
     # N170（12-03 Mac）：SIMD 把「へ」读成片假名「ヘ」（「アイドルヘの道」），两种都认
     if (_find(boxes, "アイドルへの道", (0, 120)) or _find(boxes, "アイドルヘの道", (0, 120))) and _find(
         boxes, "STAGE", (600, 1100)
@@ -545,12 +555,14 @@ def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
     if _find(boxes, "編成中") and _find(boxes, "審査基準"):
         dec = next((b for t, b in boxes if "決定" in t and _center(b)[1] > 1050), None)
         return "TOWER_MEMORY_SELECT", {"decide": _center(dec) if dec else None}
-    if (
-        _find(boxes, "次へ", (1080, 1260))
-        and _find(boxes, "位", (130, 260))
-        and sum(1 for t, _ in boxes if t.lower().endswith("pt")) >= 3
-    ):
-        return "TOWER_RANKING", _ranking_fields(boxes)
+    if _find(boxes, "次へ", (1080, 1260)) and sum(1 for t, _ in boxes if t.lower().endswith("pt")) >= 3:
+        if _find(boxes, "位", (130, 260)):
+            return "TOWER_RANKING", _ranking_fields(boxes)
+        if in_tower and _rank_labels(boxes) >= RANK_LABELS_MIN:
+            # N336（12-15 MuMu job 33c8）：「2位」徽章白字压在浅青色光晕上，Windows SIMD 读成「R」「8」，读不到「位」→ 判 unknown，
+            # exam_over 一直 False，考试循环空转 180 s、主循环 60 s 停机，结算分没记。偶像之路里改看左栏名次标签。
+            # 徽章没读到时附近的单字（「8」）不是名次：留空，自己那行由 my_row 按名字认
+            return "TOWER_RANKING", {**_ranking_fields(boxes), "my_rank": None}
     if _find(boxes, "再挑戦確認") or _find(boxes, "ステージを再挑戦"):
         return (
             None  # 再挑戦确认框正在弹出（标题条还没认出来）：结果页在框后面还看得见，不能当结果页再处理一次（实机 r2）
