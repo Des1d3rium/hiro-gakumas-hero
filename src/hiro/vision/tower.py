@@ -443,7 +443,10 @@ def _layers_fields(img: np.ndarray, boxes) -> dict:
     return {"idol": name, "stage": layer, "stars": stars, "locked": orange < LOCK_ORANGE_MIN, "challenge": [cx, cy]}
 
 
-PT_RE = r"(\d{1,3}(?:,\d{3})+|\d+)[Pp][tTlI1]?"  # 「105,438Pt」「54,009pt」；高亮那行（自己）的 Pt 常读成「P1」（Mac 不合格页 11-14）
+# 「105,438Pt」「54,009pt」；高亮那行（自己）的 Pt 常读成「P1」（Mac 不合格页 11-14）。
+# N333（12-14 Windows SIMD）：Pt 后面还会多读出一个竖线 / I / 1（「322,883Pt|」「140,316PtI」「350,749Pt1」），最多容两个字，
+# 否则整行分数丢掉（自己那行丢了就记不上结算分）
+PT_RE = r"(\d{1,3}(?:,\d{3})+|\d+)[Pp][tTlI1|]{0,2}"
 RANK_RE = (
     r"([1-6IlS])(st|nd|rd|th)[lI1|]?"  # 名次标签：「1st」常读成「Ist」、「5th」读成「Sth」、「2nd」后面多读一个「l」
 )
