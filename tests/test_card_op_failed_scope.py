@@ -89,3 +89,74 @@ def test_enhance_failure_still_kept_for_the_whole_run(monkeypatch):
     h._card_event("SKILL_CARD_ENHANCE", None, "enhance_card")
     h._choose_dialog_card("enhance", [{"card_id": "x"}, {"card_id": "y"}])
     assert seen == [["x", "y"], ["y"], ["y"], ["y"]]
+
+
+def _consult_core(monkeypatch, plan, end_ok):
+    """相談循环（同 test_consult_actual_card 的搭法）：删卡选的 x 做不成；SHOP_END 成功与否由 end_ok 给。"""
+    pytest.importorskip("kaa")
+    from hiro.produce import hif
+
+    obs = NS(fields={"shelf": [{"index": 0}]}, page=NS(name="CONSULT"))
+    sess = NS(state=GameState(page_fields={"shelf": [{"index": 0}]}, produce={"produce_point": 405}), observe_complete=lambda *a, **k: obs,
+              observe=lambda **k: obs, left_page=lambda *a: None, record=lambda *a, **k: None, recover=lambda *a, **k: None,
+              note=lambda *a: None)  # fmt: skip
+    h = hif.HifCore.__new__(hif.HifCore)
+    h.s = sess
+    h.deciders = NS(decide=lambda page, st: next(plan), _consult_state={"last": {}})
+    h._consult_open_dialog = lambda d, done: d
+    h._choose_dialog_card, h._deck_size = None, lambda: None
+
+    def execute(action, *a, **k):
+        if action.kind is ActionKind.SHOP_BUY:
+            hif.HifCore.last_dialog_pick = ("remove", "x", 0, "x")
+            return NS(ok=False, error="选中不符")
+        return NS(ok=end_ok, error=None if end_ok else "没回到上一页")
+
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr("hiro.produce.shop.execute_shop", execute)
+    monkeypatch.setattr(hif.HifCore, "op_failed", {})
+    return h, hif
+
+
+def _buy_then_end():
+    return iter([
+        Decision(Action(ActionKind.SHOP_BUY, {"service": "delete", "card_index": 0}), "删 x", "rule", 0.9),
+        *[Decision(Action(ActionKind.SHOP_END), "结束", "rule", 0.9)] * 3,
+    ])  # fmt: skip
+
+
+def test_consult_exit_failed_keeps_remove_failure(monkeypatch):
+    """CodeRabbit #587：删卡失败后离开相談也失败（还在同一次相談里），主循环再进 on_consult 时那张仍跳过；真正离开后才清。"""
+    h, hif = _consult_core(monkeypatch, _buy_then_end(), end_ok=False)
+    h.on_consult(None)
+    assert hif.HifCore.op_failed.get("remove") == {"x"}  # 改前：离开就清，再进来又选 x
+    h.deciders.decide = lambda page, st: Decision(Action(ActionKind.SHOP_END), "结束", "rule", 0.9)
+    monkeypatch.setattr("hiro.produce.shop.execute_shop", lambda *a, **k: NS(ok=True, error=None))
+    h.on_consult(None)
+    assert not hif.HifCore.op_failed.get("remove")
+
+
+def test_consult_exception_clears_remove_failure(monkeypatch):
+    h, hif = _consult_core(monkeypatch, _buy_then_end(), end_ok=True)
+    hif.HifCore.op_failed["remove"] = {"x"}
+
+    def boom(page, st):
+        raise RuntimeError("停机")
+
+    h.deciders.decide = boom
+    with pytest.raises(RuntimeError):
+        h.on_consult(None)
+    assert not hif.HifCore.op_failed.get("remove")
+
+
+def test_card_event_does_not_inherit_consult_failure(monkeypatch):
+    """相談离开失败留下的删卡失败，不带进之后的删卡事件（事件开头就清）。"""
+    seen = []
+    k = ActionKind.REMOVE_CARD
+    h = _core(monkeypatch, [_pick(k, "x")], seen)
+    from hiro.produce import hif
+
+    hif.HifCore.op_failed["remove"] = {"x"}
+    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: True)
+    h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")
+    assert seen == [["x", "y"]]
