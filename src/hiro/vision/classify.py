@@ -368,6 +368,10 @@ def _not_card_move(hit: PageHit, img) -> PageHit:
     判成删卡页 / 认不出时再看标题（像素预检过了才 OCR），读到「移動」改判 EXAM_CARD_MOVE（交考试处理）。"""
     if hit.name not in ("SKILL_CARD_REMOVAL", UNKNOWN.name):
         return hit
+    if hit.name == "SKILL_CARD_REMOVAL" and _any(img, "InProduce.DialogCardChange2.Title"):
+        # N330（12-14 Windows 第 89 张）：授業トラブル项之后的「チェンジ」选卡页和换卡第 2 步同一个对话框，签名判页排在模板前面判成删卡页，
+        # 按删卡规则选了眠気（换不了）；标题是「チェンジ」就交给换卡第 2 步（换卡规则排除トラブル）
+        return PageHit("SKILL_CARD_CHANGE_2", "template")
     from hiro.vision.card_move import is_card_move
 
     return PageHit("EXAM_CARD_MOVE", "page_ocr") if is_card_move(img) else hit
