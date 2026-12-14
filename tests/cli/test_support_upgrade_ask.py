@@ -580,14 +580,14 @@ def _inventory(run_cli, tmp_path, levels: dict, source="support_upgrade"):
 
 def test_cards_upgraded_for_another_idol_are_not_asked_again(run_cli, hiro_home, on, tmp_path):
     """第 93 张（12-15）：第 89 张给别的偶像卡开局前把甲、乙升好了（信息库快照已是新等级），
-    这张偶像卡 12-02 存下的方案里还是旧等级，开局检查照着旧方案又问了一遍。现在按信息库的等级刷新方案再判断，不问，并存盘。"""
-    _plan(hiro_home)
+    这张偶像卡 12-02 存下的方案里还是旧等级，开局检查照着旧方案又问了一遍。现在按信息库的等级判断，不问。
+    只在内存里按信息库算，方案文件不改（方案不分账号，存进去会把一个账号的等级带到另一个账号，#N339 对抗审查）。"""
+    path = _plan(hiro_home)
+    before = path.read_bytes()
     _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 40})
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
     assert code == 3, env
-    own = {o["support_card_id"]: o for o in _saved(hiro_home)["support"]["own"]}
-    assert (own["s_card-3-0001"]["level_now"], own["s_card-3-0001"]["level"]) == (60, 60)
-    assert (own["s_card-2-0002"]["level_now"], own["s_card-2-0002"]["level"]) == (40, 40)
+    assert path.read_bytes() == before
 
 
 def test_only_cards_still_below_reach_are_asked(run_cli, hiro_home, on, tmp_path):
@@ -634,4 +634,51 @@ def test_levels_not_refreshed_when_not_asking(run_cli, hiro_home, monkeypatch, t
         extra = ("--support-set", "3")
     code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, *extra)
     assert code == 3, env
+    assert path.read_bytes() == before
+
+
+def test_levels_follow_the_current_account(run_cli, hiro_home, on):
+    """方案不分账号：账号 B 的卡已经升好、不问；切回账号 A（这张卡还是 Lv20）照样要问，不能被 B 的等级带走。"""
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    _plan(hiro_home, own=_own(((60, 60), (20, 40), (60, 60))))
+
+    def snap(account, lv):
+        open_store().switch_account(account)
+        import_inventory("supports", {"source": "list", "cards": {"s_card-2-0002": {"support_card_id": "s_card-2-0002",
+                                                                                     "level": lv}}}, source="t")  # fmt: skip
+
+    def asked():
+        _c, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+        return (env.get("error") or {}).get("code") == "support_upgrade_ask"
+
+    snap("A", 20)
+    assert asked()
+    snap("B", 40)
+    assert not asked()
+    open_store().switch_account("A")
+    assert asked()
+
+
+def test_plan_show_lists_only_cards_still_below_reach(run_cli, hiro_home, tmp_path):
+    """编成方案页（plan show）和开局检查一样按信息库的等级算要升级的卡，不再列已经升好的。"""
+    _plan(hiro_home)
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 30})
+    for args in ((), ("--idol", KOTONE, "--mode", "hajime")):
+        code, env = run_cli("plan", "show", *args)
+        assert code == 0, env
+        up = env["data"]["support"]["upgrade"]
+        assert [(u["support_card_id"], u["level_now"]) for u in up] == [("s_card-2-0002", 30)], up
+
+
+def test_confirm_card_lists_only_cards_still_below_reach(run_cli, hiro_home, on, tmp_path):
+    """开局确认卡上的方案摘要也按信息库的等级算要升级的卡；方案文件照旧不改（卡的哈希按磁盘上的算，确认时对得上）。"""
+    path = _plan(hiro_home, own=_own(((60, 60), (20, 40), (60, 60))))
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-2-0002": 40})
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code == 3, env
+    summary = env["data"]["pending"]["plan"]
+    assert summary["support"]["upgrade"] == [], summary["support"]
     assert path.read_bytes() == before
