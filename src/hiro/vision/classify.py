@@ -102,8 +102,9 @@ def option_regions(img) -> list:
     return [r[3] for r in regions if r[1]]
 
 
-def _outing_options(img) -> int:
-    """外出页的选项数：亮按钮（option_regions）+ 灰色选不了的（P 不够；初 Mac 11-17 外出三档两档是灰的，原来只数到 1 个判 IDLE，180 秒停）。"""
+def _event_options(img) -> int:
+    """授業 / 外出页的选项数：亮按钮（option_regions）+ 灰色选不了的。外出 P 不够（初 Mac 11-17 外出三档两档是灰的）、授業体力不够
+    （12-13 Windows 第 88 张：体力 3，两项要 8 体力变灰，只剩トラブル那项亮）时，只数亮按钮会数到 1 个判 IDLE，180 秒停。"""
     from hiro.vision.event import grey_rows
 
     return option_buttons(img) + len(grey_rows(img))
@@ -208,9 +209,9 @@ def template_scene(img) -> str | None:
         if _any(img, "InProduce.TextPDiary", "InProduce.ButtonFinalPracticeVisual"):
             return "ACTION_SELECT"
         if _any(img, "InProduce.IconTitleStudy"):
-            return "STUDY" if option_buttons(img) > 1 else "IDLE"
+            return "STUDY" if _event_options(img) > 1 else "IDLE"
         if _any(img, "InProduce.TitleIconOuting"):
-            return "OUTING" if _outing_options(img) > 1 else "IDLE"
+            return "OUTING" if _event_options(img) > 1 else "IDLE"
         if _any(img, "InProduce.IconTitleConsult"):
             return "CONSULT"
         if _any(img, "InProduce.IconTitleAllowance"):
@@ -224,7 +225,7 @@ def template_scene(img) -> str | None:
         # 支援能力横幅盖住时签名也认不出。相談标题图标只在培育的相談页出现，单独认
         return "CONSULT"
     elif _any(img, "InProduce.TitleIconOuting"):
-        return "OUTING" if _outing_options(img) > 1 else "IDLE"
+        return "OUTING" if _event_options(img) > 1 else "IDLE"
     if _any(img, "InProduce.TextClearUntil", "InProduce.TextPerfectUntil"):
         return "PRACTICE"
     if _any(img, "InProduce.TextExamRankSmallFirst", "InProduce.TextExamRankLargeFirst"):
