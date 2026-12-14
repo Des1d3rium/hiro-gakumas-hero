@@ -169,7 +169,26 @@ def find_idol(idols: list[dict], want: str) -> dict | None:
     scored = sorted(
         ((SequenceMatcher(None, _name_key(i["name"]), key).ratio(), n) for n, i in enumerate(named)), reverse=True
     )
-    return named[scored[0][1]] if scored and scored[0][0] >= 0.75 else None
+    if scored and scored[0][0] >= 0.75:
+        return named[scored[0][1]]
+    if len(key) >= 3:
+        # N337（12-15 MuMu job 03a1）：列表滑到底，最下面一排的名字最后一个字被右下角浮动菜单按钮挡住，SIMD 读成「篠澤店」
+        # （三个字错一个，相似度 0.67）。只差一个字（替换 / 少 / 多一个）、这一屏只有这一张时认；两张都只差一个字不猜
+        near = [i for i in named if _edit_distance(_name_key(i["name"]), key) <= 1]
+        if len(near) == 1:
+            return near[0]
+    return None
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """编辑距离（替换 / 插入 / 删除各算 1）。"""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
 
 
 def contest_page(texts) -> bool:
