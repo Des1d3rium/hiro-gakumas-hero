@@ -551,7 +551,8 @@ def tower_page(img: np.ndarray, boxes) -> tuple[str, dict] | None:
     if (
         _find(boxes, "次へ", (1080, 1260))
         and _find(boxes, "位", (130, 260))
-        and sum(1 for t, _ in boxes if t.lower().endswith("pt")) >= 3
+        and sum(1 for t, _ in boxes if __import__("re").fullmatch(PT_RE, t))
+        >= 3  # 和行解析同一个规则：Pt 后带杂字也算（#598 审）
     ):
         return "TOWER_RANKING", _ranking_fields(boxes)
     if _find(boxes, "再挑戦確認") or _find(boxes, "ステージを再挑戦"):

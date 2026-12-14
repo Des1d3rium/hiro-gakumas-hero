@@ -106,3 +106,16 @@ def test_tower_ranking_own_row_with_noise_still_read():
     f = _ranking_fields(_boxes(items))
     mine = my_row(f, "藤田ことね")
     assert mine is not None and mine["score"] == 1022382 and mine["rank"] == 1
+
+
+def test_tower_ranking_page_detected_when_most_pt_have_noise():
+    """d23553b 审 #598：判名次页原来数「以 pt 结尾」的框 ≥ 3。杂字多到只剩 ≤ 2 行干净时整页判不出，改成和行解析一样按 PT_RE 数。"""
+    from hiro.vision.tower import tower_page
+
+    items = [("1", 104, 179), ("位", 142, 200), ("藤田ことね", 286, 347), ("1st", 83, 373), ("849,966Pt|", 297, 394),
+             ("白草四音", 273, 491), ("2nd", 88, 517), ("322,883PtI", 299, 538), ("天城さくら", 285, 635), ("3rd", 85, 659),
+             ("231,730Pt1", 284, 682), ("鳴海ひかり", 284, 779), ("4th", 82, 806), ("140,316Pt", 308, 826),
+             ("次へ", 380, 1160)]  # fmt: skip
+    page = tower_page(np.zeros((1280, 720, 3), np.uint8), _boxes(items))
+    assert page is not None and page[0] == "TOWER_RANKING"
+    assert [r["score"] for r in page[1]["rows"]] == [849966, 322883, 231730, 140316]
