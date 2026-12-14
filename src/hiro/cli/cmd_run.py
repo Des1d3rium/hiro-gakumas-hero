@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -14,6 +15,8 @@ from hiro.cli import client
 from hiro.cli.jobs import KINDS, LIVE, LLM_VARS
 from hiro.cli.registry import Arg, CliError, Risk, command
 from hiro.state.modes import DEFAULT_FAMILY
+
+logger = logging.getLogger(__name__)
 
 _TERMINAL_WAIT = 0.5
 
@@ -358,6 +361,8 @@ def _check_formation_plan(a: dict) -> None:
     plan, path = found
     if path != paths.plan_path(home):
         fp.activate(home, plan)  # 开局核对、写编成都读当前方案
+    if _upgrade_ask_on() and not given["support"]:  # 只在会问升级时刷新：开关关着、给了编成号时方案原样不动
+        plan = _refresh_support_levels(plan, path, kind)
     plan, upgrade = _ask_support_upgrade(a, home, plan, kind, idol, given)
     base, (plan, _) = plan, fp.apply_consent(plan, kind, consent)
     name = (plan.get("idol") or {}).get("name") or idol
@@ -372,7 +377,7 @@ def _check_formation_plan(a: dict) -> None:
 
 UPGRADE_ASK = "发现了更好的支援卡，是否将支援卡升级？"  # 用户原话（N278）
 NO_UPGRADE_NOTE = "没有升级支援卡：按现在的等级重排了方案"
-# 重扫支援卡不改已有方案里的 level_now（upgrade_items 只看方案）：手动升级后要重新生成方案，不然下次开局照样问（PR 6 review）
+# 重扫支援卡 / 别的偶像卡开局前升了卡，都只改信息库：已有方案里的 level_now 由开局检查按信息库刷新（_refresh_support_levels，N339）
 UPGRADE_UNSUPPORTED = (
     "这台设备还不能自动升级支援卡，请到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」"
 )
@@ -448,6 +453,44 @@ def _upgrade_text(items: list[dict], total: int | None) -> str:
     cards = "、".join(f"{i.get('name') or i['support_card_id']} Lv{i['level_now']}→{i['level_target']}" for i in items)
     pt = f"约 {total:,} Pt" if total is not None else "要多少 Pt 查不到"
     return f"把 {cards} 升级（{pt}）"
+
+
+def _refresh_support_levels(plan: dict, path: Path, kind: str) -> dict:
+    """N339（12-15 第 93 张）：方案按偶像卡存，开局前升级（prepare_start._record_upgrades）只改当时那张偶像卡的方案和信息库，
+    玩家手动升级后重扫支援卡也只改信息库；别的偶像卡早先存下的方案里还是旧等级，开局检查会照着又问一遍已经升好的卡。
+    这里按信息库最新的支援卡快照把方案里自有卡的现在等级（level_now / level）往上改、存盘（等级只会涨，信息库更低的不往下改）；
+    旧方案没有 level_reach（那时 level 是能升到的等级）不动。读不到信息库、存不了盘都照原样往下走。"""
+    from hiro.brain import formation_plan as fp
+    from hiro.cli.store import open_store
+
+    sup = plan.get("support") or {}
+    try:
+        raw = open_store().latest_raw("supports")
+    except Exception as e:  # noqa: BLE001  信息库打不开不挡开局（照方案原来的等级）
+        logger.warning("开局检查：读不到信息库的支援卡等级（%s），按方案里记的等级判断要不要升级", e)
+        return plan
+    cards = raw.get("cards") if isinstance(raw, dict) else None
+    if not isinstance(cards, dict):
+        return plan
+    own, raised = [], []
+    for o in sup.get("own") or []:
+        c = cards.get(str(o.get("support_card_id")))
+        lv = c.get("level") if isinstance(c, dict) else None
+        now = o.get("level_now") if o.get("level_now") is not None else o.get("level")
+        if (not o.get("rental") and o.get("level_reach") is not None and isinstance(lv, int) and isinstance(now, int)
+                and lv > now):  # fmt: skip
+            o = dict(o, level_now=lv, level=lv)
+            raised.append(f"{o.get('name') or o.get('support_card_id')} Lv{now}→{lv}")
+        own.append(o)
+    if not raised:
+        return plan
+    new = dict(plan, support=dict(sup, own=own))
+    logger.info("开局检查：方案里的支援卡等级按信息库更新（%s）", "、".join(raised))
+    try:
+        fp.update_plan(path, new, kind)
+    except OSError as e:
+        logger.warning("开局检查：方案里的支援卡等级没存成（%s），这次按信息库的等级判断", e)
+    return new
 
 
 def _ask_support_upgrade(a: dict, home: Path, plan: dict, kind: str, idol: str, given: dict) -> tuple[dict, dict]:
