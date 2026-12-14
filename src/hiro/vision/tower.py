@@ -443,7 +443,10 @@ def _layers_fields(img: np.ndarray, boxes) -> dict:
     return {"idol": name, "stage": layer, "stars": stars, "locked": orange < LOCK_ORANGE_MIN, "challenge": [cx, cy]}
 
 
-PT_RE = r"(\d{1,3}(?:,\d{3})+|\d+)[Pp][tTlI1]?"  # 「105,438Pt」「54,009pt」；高亮那行（自己）的 Pt 常读成「P1」（Mac 不合格页 11-14）
+# 「105,438Pt」「54,009pt」；高亮那行（自己）的 Pt 常读成「P1」（Mac 不合格页 11-14）。
+# N333（12-14 Windows SIMD）：Pt 后面还会多读出一个竖线 / I / 1（「322,883Pt|」「140,316PtI」「350,749Pt1」），最多容两个字，
+# 否则整行分数丢掉（自己那行丢了就记不上结算分）
+PT_RE = r"(\d{1,3}(?:,\d{3})+|\d+)[Pp][tTlI1|]{0,2}"
 RANK_RE = (
     r"([1-6IlS])(st|nd|rd|th)[lI1|]?"  # 名次标签：「1st」常读成「Ist」、「5th」读成「Sth」、「2nd」后面多读一个「l」
 )
@@ -555,7 +558,8 @@ def tower_page(img: np.ndarray, boxes, *, in_tower: bool = False) -> tuple[str, 
     if _find(boxes, "編成中") and _find(boxes, "審査基準"):
         dec = next((b for t, b in boxes if "決定" in t and _center(b)[1] > 1050), None)
         return "TOWER_MEMORY_SELECT", {"decide": _center(dec) if dec else None}
-    if _find(boxes, "次へ", (1080, 1260)) and sum(1 for t, _ in boxes if t.lower().endswith("pt")) >= 3:
+    # Pt 行数和行解析同一个规则：Pt 后带杂字（「Pt|」「PtI」「Pt1」）也算（N333，#598 审）
+    if _find(boxes, "次へ", (1080, 1260)) and sum(1 for t, _ in boxes if __import__("re").fullmatch(PT_RE, t)) >= 3:
         if _find(boxes, "位", (130, 260)):
             return "TOWER_RANKING", _ranking_fields(boxes)
         if in_tower and _rank_labels(boxes) >= RANK_LABELS_MIN:
