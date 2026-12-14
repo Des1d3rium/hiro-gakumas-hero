@@ -747,44 +747,68 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
 # ---------------------------------------------------------------- 第 4 步：加成 / 本战开局前的选拔回忆
 CHECKBOX_WAIT_S = 3.0  # 点完等勾变过来；12-04 实机帧：点完约 1.2 秒还没变、还带点击波纹
 CHECKBOX_POLL_S = 0.3
+CHECKBOX_TAPS = 2  # 等满没变就在原位再点一次；还不变就停机（N331：加成道具是消耗品，不能带着勾开局）
+BOOST_PANEL_TIMEOUT = 8.0  # 第 4 步指示器出来后，等下方「衣装 / 獲得量上昇アイテム」栏淡入完（实机约 1 秒）
 
 
-def _set_checkbox(rt, name: str, want: bool | None) -> bool:
-    """按设置勾 / 不勾，只点一次。点完在原位置等它变过来（不再按模板重找：勾上后模板分只有 0.62–0.69，
-    叠上点击波纹会掉到 0.6 以下；也不重点：晚一步生效时第二下会把它点回去）。
+def _boost_panel_ready(f) -> bool:
+    """第 4 步下方「衣装 / 獲得量上昇アイテム」栏画完了：整帧 OCR 读得到「衣装」和「アイテム」（选拔 / 本战开始确认页都有）。
+    N331（12-14 实机 49dc）：第 4 步指示器先出来，这栏约 1 秒后才淡入；淡入帧上 OCR 一个字都读不到，
+    勾的模板却会以 0.6–0.68 命中到别处、读成「勾着」，点了也不生效。"""
+    words = [t.text for t in f.texts]
+    return any("衣装" in w for w in words) and any("アイテム" in w for w in words)
+
+
+def _on_use_row(f, m) -> bool:
+    """模板命中的右边紧挨着「使う」（同一行、x 差 0–70；实机勾中心在「使う」左边约 36 px）= 真是那个勾。
+    道具没库存时那格没有勾，模板会命中到上方别处（49dc 实机 0.76，比「使う」那行高 31 px）。"""
+    c = m.rect.center
+    return any("使" in t.text and abs(t.rect.center.y - c.y) <= 15 and 0 < t.rect.center.x - c.x < 70 for t in f.texts)
+
+
+def _set_checkbox(rt, name: str, want: bool | None) -> None:
+    """按设置勾 / 不勾。点完在原位置等它变过来（不再按模板重找：勾上后模板分只有 0.62–0.69，
+    叠上点击波纹会掉到 0.6 以下；等满 3 秒才重点：晚一步生效时马上补第二下会把它点回去）。
     等满还没变：第 4 步指示器不见了 = 弹了框（道具详情 / 道具不够等）→ 停机，不往下点开始（框上可能有「確認」）；
-    还在第 4 步 = 点击丢了 → 返回 False，调用方别再在这个画面上点别的。"""
+    还在第 4 步 = 点击丢了 → 原位再点一次，还不变就停机（N331：原来只记 warning、带着勾开局，用掉了加成道具）。"""
     from hiro.vision.ui_templates import checkbox_checked
 
     if want is None:
-        return True  # 没指定：画面上勾成什么样就是什么样
+        return  # 没指定：画面上勾成什么样就是什么样
     label = name.rsplit(".", 1)[-1]
     word = "勾上" if want else "不勾"
     f = rt.screen.shot()
-    if (m := nav.find(f, name, threshold=0.6)) is None:
-        logger.warning("开局加成 %s：画面上没找到这个勾，没法设成%s", label, word)
-        return True
+    if (m := nav.find(f, name, threshold=0.6)) is None or not _on_use_row(f, m):
+        # 加成栏已经画完：没有勾 = 这项道具没库存（49dc 实机：ノート数用完后那格变灰、没有勾），没东西可用掉
+        logger.warning("开局加成 %s：画面上没找到这个勾（多半是没库存），没法设成%s", label, word)
+        return
     if (state := checkbox_checked(f.img, m)) is None:
         logger.warning("开局加成 %s：读不出勾没勾，不点", label)
-        return True
+        return
     if state == want:
         logger.info("开局加成 %s：已经是%s", label, word)
-        return True
-    nav.tap_match(rt, m)
+        return
     after = state
-    for _ in range(round(CHECKBOX_WAIT_S / CHECKBOX_POLL_S)):
-        rt.sleep(CHECKBOX_POLL_S)
-        f = rt.screen.shot()
-        # 只在还在第 4 步时才算变过来：弹的框盖住勾时那块颜色也会变（不勾 → 误读成功）
-        if (after := checkbox_checked(f.img, m)) == want and nav.find(f, "Produce.TextStepIndicator4Or2") is not None:
-            logger.info("开局加成 %s：%s → %s", label, "勾上" if state else "不勾", word)
-            return True
-    if nav.find(f, "Produce.TextStepIndicator4Or2") is None:
-        raise ResumeBlocked(
-            f"开局加成 {label}：点了以后离开了开始确认页（可能弹了道具详情 / 道具不够的框），停下，没点开始"
-        )
-    logger.warning("开局加成 %s：点了 %.0f 秒没变成%s（现在：%s），另一项不再点", label, CHECKBOX_WAIT_S, word, after)
-    return False
+    for n in range(CHECKBOX_TAPS):
+        if n:
+            logger.warning("开局加成 %s：点了 %.0f 秒没变成%s，原位再点一次", label, CHECKBOX_WAIT_S, word)
+        nav.tap_match(rt, m)
+        for _ in range(round(CHECKBOX_WAIT_S / CHECKBOX_POLL_S)):
+            rt.sleep(CHECKBOX_POLL_S)
+            f = rt.screen.shot()
+            # 只在还在第 4 步时才算变过来：弹的框盖住勾时那块颜色也会变（不勾 → 误读成功）
+            on_step4 = nav.find(f, "Produce.TextStepIndicator4Or2") is not None
+            if (after := checkbox_checked(f.img, m)) == want and on_step4:
+                logger.info("开局加成 %s：%s → %s", label, "勾上" if state else "不勾", word)
+                return
+        if nav.find(f, "Produce.TextStepIndicator4Or2") is None:
+            raise ResumeBlocked(
+                f"开局加成 {label}：点了以后离开了开始确认页（可能弹了道具详情 / 道具不够的框），停下，没点开始"
+            )
+    raise ResumeBlocked(
+        f"开局加成 {label}：点了 {CHECKBOX_TAPS} 次都没变成{word}（现在：{after}），停下，没点开始"
+        "（加成道具是消耗品，请手动设好勾再继续）"
+    )
 
 
 def boost_kw(boost: str | None) -> dict:
@@ -802,8 +826,10 @@ def step4(rt, *, note_boost: bool = False, pt_boost: bool = False) -> None:
     rt.drive(
         lambda f: True if nav.find(f, "Produce.TextStepIndicator4Or2") is not None else None, STEP_TIMEOUT, "等第 4 步"
     )
-    if _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost):
-        _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
+    # 加成栏没画完前不读勾、不点（N331）；一直没画出来 = 不知道勾着没有，超时停机，不点开始
+    rt.drive(lambda f: True if _boost_panel_ready(f) else None, BOOST_PANEL_TIMEOUT, "等第 4 步加成栏画完")
+    _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost)
+    _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
 
 
 def check_main_memory(rt, expect: tuple[str, ...]) -> None:

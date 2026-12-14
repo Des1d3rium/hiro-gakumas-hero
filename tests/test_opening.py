@@ -354,10 +354,21 @@ def test_step3_confirms_rent_tip_then_next(monkeypatch):
     assert checked == [5] and rt.raw_device.taps == [(500, 1160), (360, 900)]
 
 
-def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0):
-    """第 4 步画面上两个加成勾。点击后：flip = 勾翻过来（late = 前几次读数还是原样，晚一步才变），
-    none = 没变（点击丢了），popup = 离开第 4 步（弹了框）。点完勾的模板一律找不到（12-04 实机：点击波纹把分数拉到 0.6 以下）。"""
-    pending = {}
+BOOST_PANEL = [
+    ("衣装", 74, 906),
+    ("獲得量上昇", 449, 903),
+    ("アイテム", 437, 927),
+    ("使う", 137, 800),
+    ("使う", 137, 900),
+]
+
+
+def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0, fade=(), seen=None):
+    """第 4 步画面上两个加成勾（右边各一个「使う」，上面是「衣装 / 獲得量上昇アイテム」栏）。点击后：flip = 勾翻过来
+    （late = 前几次读数还是原样，晚一步才变），none = 没变（点击丢了），lose_first = 第一下丢了、第二下才翻，
+    popup = 离开第 4 步（弹了框）。点完勾的模板一律找不到（12-04 实机：点击波纹把分数拉到 0.6 以下）。
+    fade：先给的几帧（N331 实机：第 4 步指示器先出来，下方那栏约 1 秒后才淡入，淡入帧上 OCR 读不到字）。"""
+    pending, lost = {}, set()
 
     def checked(img, m):
         if m.name in pending:
@@ -370,13 +381,15 @@ def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0):
 
     monkeypatch.setattr("hiro.vision.ui_templates.checkbox_checked", checked)
     s4 = frame(
-        {
+        seen
+        or {
             "Produce.TextStepIndicator4Or2": (1, 1),
             "Produce.Step4.CheckboxNoteBoost": (100, 800),
             "Produce.Step4.CheckboxPtBoost": (100, 900),
-        }
+        },
+        _texts(*BOOST_PANEL),
     )
-    rt, _ = rig(monkeypatch, [s4])
+    rt, _ = rig(monkeypatch, [*fade, s4])
     gone = set()
     real_find, real_tap = nav.find, nav.tap_match
 
@@ -388,8 +401,10 @@ def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0):
     def tap(rt, m):
         real_tap(rt, m)
         gone.add(m.name)
-        if on_tap == "flip":
+        if on_tap == "flip" or (on_tap == "lose_first" and m.name in lost):
             pending[m.name] = late
+        elif on_tap == "lose_first":
+            lost.add(m.name)
         elif on_tap == "popup":
             gone.add("Produce.TextStepIndicator4Or2")
 
@@ -448,12 +463,59 @@ def test_step4_waits_for_late_toggle_without_retapping(monkeypatch):
     assert states == {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True}
 
 
-def test_step4_stops_after_tap_did_not_take(monkeypatch):
-    """点了第一个勾等满也没变、还在第 4 步（点击丢了）：不重点，也不再在这个画面上点第二个勾。"""
-    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False}
+def test_step4_stops_after_tap_did_not_take_twice(monkeypatch):
+    """N331：点了勾等满也没变、还在第 4 步（点击丢了）：原位再点一次；还不变就停机，不点开始（加成道具是消耗品，
+    原来带着勾往下开局，实机 12-09 / 12-13 各用掉一张ノート数、12-14 用掉一张支援強化Pt）。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True}
     rt = _boost_rig(monkeypatch, states, on_tap="none")
-    opening.step4(rt, **opening.boost_kw("on"))
-    assert rt.raw_device.taps == [(100, 800)]
+    with pytest.raises(ResumeBlocked, match="没点开始"):
+        opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == [(100, 800), (100, 800)]
+
+
+def test_step4_retaps_once_when_first_tap_lost(monkeypatch):
+    """N331：第一下丢了、第二下生效：这项设好了，接着设另一项。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True}
+    rt = _boost_rig(monkeypatch, states, on_tap="lose_first")
+    opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == [(100, 800), (100, 800), (100, 900), (100, 900)]
+    assert states == {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": False}
+
+
+def test_step4_waits_for_boost_panel_before_touching_checkboxes(monkeypatch):
+    """N331 实机 12-14 49dc：第 4 步指示器先出来，下方加成栏还在淡入；淡入帧上 PtBoost 模板以 0.66 命中到别处、
+    读成「勾着」就点了，点击没生效。等栏画完（OCR 读得到「衣装」「アイテム」）再读勾、再点，淡入帧上不点。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": True}
+    fading = frame({"Produce.TextStepIndicator4Or2": (1, 1), "Produce.Step4.CheckboxPtBoost": (639, 993)})
+    rt = _boost_rig(monkeypatch, states, fade=[fading, fading, fading])
+    opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == [(100, 900)]
+    assert states["Produce.Step4.CheckboxPtBoost"] is False
+
+
+def test_step4_stops_when_boost_panel_never_appears(monkeypatch):
+    """加成栏一直没画出来（读不到「衣装」「アイテム」）：不知道勾着没有，停机，不点开始。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": True}
+    fading = frame({"Produce.TextStepIndicator4Or2": (1, 1), "Produce.Step4.CheckboxPtBoost": (639, 993)})
+    rt, _ = rig(monkeypatch, [fading])
+    monkeypatch.setattr("hiro.vision.ui_templates.checkbox_checked", lambda img, m: states[m.name])
+    with pytest.raises(ResumeBlocked, match="加成栏"):
+        opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == []
+
+
+def test_step4_checkbox_match_off_use_row_is_not_a_checkbox(monkeypatch, caplog):
+    """N331 实机 49dc：ノート数没库存，那格没有勾，模板以 0.76 命中到上方别处。勾右边没紧挨着「使う」= 不是勾，不点。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": False}
+    seen = {
+        "Produce.TextStepIndicator4Or2": (1, 1),
+        "Produce.Step4.CheckboxNoteBoost": (104, 769),  # 比「使う」那行高 31 px
+        "Produce.Step4.CheckboxPtBoost": (100, 900),
+    }
+    rt = _boost_rig(monkeypatch, states, seen=seen)
+    opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == []
+    assert "CheckboxNoteBoost：画面上没找到这个勾" in caplog.text
 
 
 def test_step4_stops_run_when_tap_opens_dialog(monkeypatch):
