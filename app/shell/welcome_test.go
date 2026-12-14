@@ -86,3 +86,30 @@ func TestLogoInSidebarAndWelcome(t *testing.T) {
 		}
 	}
 }
+
+// N340：右边面板开着时点「新对话」，欢迎页的引导卡和输入框还按 680 宽居中，左右溢出被裁、输入框被面板挡住。
+// 窄窗口开着面板时（对话栏只剩约 400 宽），欢迎页内容要缩进对话栏、留出两边的内边距。
+// Find 给的是被裁过的框：溢出时框正好贴着对话栏两边，所以按内边距判。
+func TestWelcomeFitsChatColumnWithPanelOpen(t *testing.T) {
+	for _, w := range []int{960, 1280} {
+		a, _ := newTestApp(newMem(), &fakeCall{}, nil, welcomeReg())
+		a.NewThread()
+		a.OpenPanel("start", "")
+		tt := ui.NewTester(a.View, w, 800)
+		main := float32(w) - SidebarWidth
+		pad := a.chatPad()
+		left, right := SidebarWidth+pad, SidebarWidth+main*a.ui.chatPct/100-pad
+		for _, s := range []string{"用月村手毬再打一把初", "领日常奖励", "输入框"} {
+			r, ok := tt.Find(s)
+			if !ok {
+				t.Fatalf("w=%d 新对话页没有 %q：%q", w, s, tt.Texts())
+			}
+			if r.X < left-1 || r.X+r.W > right+1 {
+				t.Errorf("w=%d %q 超出对话栏内边距 [%.0f, %.0f]：%+v", w, s, left, right, r)
+			}
+		}
+		if w == 960 {
+			snap(t, tt, "welcome-panel-open")
+		}
+	}
+}
