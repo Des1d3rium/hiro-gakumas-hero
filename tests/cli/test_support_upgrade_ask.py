@@ -565,3 +565,143 @@ def test_stale_no_upgrade_note_dropped(run_cli, hiro_home, monkeypatch):
                         "--prepare-note", f"{NO_NOTE}；写入支援卡编成 18 号，写后自动核对")  # fmt: skip
     assert code == 3, env
     assert env["data"]["pending"]["args"]["prepare_note"] == "写入支援卡编成 18 号，写后自动核对"
+
+
+# ---------------------------------------------------------------- N339：别的偶像卡开局前升过的卡，这份方案里的等级跟着信息库走
+def _inventory(run_cli, tmp_path, levels: dict, source="support_upgrade"):
+    """信息库导入一份支援卡快照（只含 levels 里这几张，和 prepare_start._record_upgrades 写的同一种）。"""
+    cards = {cid: {"support_card_id": cid, "name": cid, "attr": "Da", "rarity": "SupportCardRarity_Ssr", "level": lv}
+             for cid, lv in levels.items()}  # fmt: skip
+    f = tmp_path / "supports.json"
+    f.write_text(json.dumps({"source": source, "cards": cards}), encoding="utf-8")
+    code, env = run_cli("info", "import", "--kind", "supports", str(f))
+    assert code == 0, env
+
+
+def test_cards_upgraded_for_another_idol_are_not_asked_again(run_cli, hiro_home, on, tmp_path):
+    """第 93 张（12-15）：第 89 张给别的偶像卡开局前把甲、乙升好了（信息库快照已是新等级），
+    这张偶像卡 12-02 存下的方案里还是旧等级，开局检查照着旧方案又问了一遍。现在按信息库的等级判断，不问。
+    只在内存里按信息库算，方案文件不改（方案不分账号，存进去会把一个账号的等级带到另一个账号，#N339 对抗审查）。"""
+    path = _plan(hiro_home)
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 40})
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code == 3, env
+    assert path.read_bytes() == before
+
+
+def test_only_cards_still_below_reach_are_asked(run_cli, hiro_home, on, tmp_path):
+    _plan(hiro_home)
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 30})
+    _c, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    items = env["error"]["data"]["items"]
+    assert [(i["support_card_id"], i["level_now"], i["level_target"]) for i in items] == [("s_card-2-0002", 30, 40)]
+
+
+def test_lower_inventory_level_never_lowers_the_plan(run_cli, hiro_home, on, tmp_path):
+    """信息库里的等级比方案里低（旧扫描）：不往下改，照方案的等级问。"""
+    path = _plan(hiro_home)
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-2-0002": 10})
+    _c, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    items = env["error"]["data"]["items"]
+    assert [(i["support_card_id"], i["level_now"]) for i in items] == [("s_card-3-0001", 1), ("s_card-2-0002", 20)]
+    assert path.read_bytes() == before
+
+
+def test_plan_without_level_reach_is_left_alone(run_cli, hiro_home, on, tmp_path):
+    """旧方案没有 level_reach（level 是能升到的等级）：不按信息库改 level。"""
+    own = [{"support_card_id": "s_card-3-0001", "name": "甲", "attr": "Da", "level": 60}]
+    path = _plan(hiro_home, own=own)
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 30})
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 70})
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code == 3, env
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["switch_off", "support_set_given"])
+def test_levels_not_refreshed_when_not_asking(run_cli, hiro_home, monkeypatch, tmp_path, case):
+    """开关关着 / 给了支援卡编成号（不问升级）：方案文件原样不动，开局和以前一模一样。"""
+    path = _plan(hiro_home)
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 40})
+    if case == "switch_off":
+        monkeypatch.setenv("HIRO_SUPPORT_UPGRADE_ASK", "0")
+        extra = ()
+    else:
+        extra = ("--support-set", "3")
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN, *extra)
+    assert code == 3, env
+    assert path.read_bytes() == before
+
+
+def test_levels_follow_the_current_account(run_cli, hiro_home, on):
+    """方案不分账号：账号 B 的卡已经升好、不问；切回账号 A（这张卡还是 Lv20）照样要问，不能被 B 的等级带走。"""
+    from hiro.cli.cmd_info import import_inventory
+    from hiro.cli.store import open_store
+
+    _plan(hiro_home, own=_own(((60, 60), (20, 40), (60, 60))))
+
+    def snap(account, lv):
+        open_store().switch_account(account)
+        import_inventory("supports", {"source": "list", "cards": {"s_card-2-0002": {"support_card_id": "s_card-2-0002",
+                                                                                     "level": lv}}}, source="t")  # fmt: skip
+
+    def asked():
+        _c, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+        return (env.get("error") or {}).get("code") == "support_upgrade_ask"
+
+    snap("A", 20)
+    assert asked()
+    snap("B", 40)
+    assert not asked()
+    open_store().switch_account("A")
+    assert asked()
+
+
+def test_plan_show_lists_only_cards_still_below_reach(run_cli, hiro_home, tmp_path):
+    """编成方案页（plan show）和开局检查一样按信息库的等级算要升级的卡，不再列已经升好的。"""
+    _plan(hiro_home)
+    _inventory(run_cli, tmp_path, {"s_card-3-0001": 60, "s_card-2-0002": 30})
+    for args in ((), ("--idol", KOTONE, "--mode", "hajime")):
+        code, env = run_cli("plan", "show", *args)
+        assert code == 0, env
+        up = env["data"]["support"]["upgrade"]
+        assert [(u["support_card_id"], u["level_now"]) for u in up] == [("s_card-2-0002", 30)], up
+
+
+def test_confirm_card_lists_only_cards_still_below_reach(run_cli, hiro_home, on, tmp_path):
+    """开局确认卡上的方案摘要也按信息库的等级算要升级的卡；方案文件照旧不改（卡的哈希按磁盘上的算，确认时对得上）。"""
+    path = _plan(hiro_home, own=_own(((60, 60), (20, 40), (60, 60))))
+    before = path.read_bytes()
+    _inventory(run_cli, tmp_path, {"s_card-2-0002": 40})
+    code, env = run_cli("run", "start", "hajime", "--idol", KOTONE_SKIN)
+    assert code == 3, env
+    summary = env["data"]["pending"]["plan"]
+    assert summary["support"]["upgrade"] == [], summary["support"]
+    assert path.read_bytes() == before
+
+
+def test_prepare_start_upgrade_uses_current_levels(hiro_home, monkeypatch, run_cli, tmp_path):
+    """N339 复审：开局检查按信息库的等级问、卡上的 Pt 合计也按它算；开局前准备要按同一套等级出 Item（现在等级、消耗），
+    不然剩下几张按方案里的旧等级算出的 Pt 偏高，持有 Pt 在两个合计之间时会误报「Pt 不够」、一张都不升。"""
+    from hiro.brain import support_upgrade
+    from hiro.runtime import prepare_start as ps
+
+    monkeypatch.setattr(support_upgrade, "cost", lambda cid, now, target: (target - now) * 100)
+    path = _plan(hiro_home)
+    _inventory(run_cli, tmp_path, {"s_card-2-0002": 30})
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    for name in ("roster_reason", "locked_reason", "difficulty_locked"):
+        monkeypatch.setattr(ps, name, lambda mode, inner: None)
+    ups = []
+    monkeypatch.setattr(ps, "_exec", lambda argv: 0)
+    monkeypatch.setattr(ps, "_ensure_home", lambda: None)
+    monkeypatch.setattr(ps, "_run_upgrade", lambda items: ups.append([(i.card_id, i.level_now, i.target, i.pt) for i in items])
+                        or [{"support_card_id": i.card_id, "from": i.level_now, "to": i.target, "pt": i.pt} for i in items])  # fmt: skip
+    opts = ps.argparse.Namespace(mode="hajime", what="support,memory", overwrite="", out=None,
+                                 upgrade="s_card-3-0001:60,s_card-2-0002:40")  # fmt: skip
+    assert ps._main_with_opts(opts, ["x"]) == 0
+    assert ups == [[("s_card-3-0001", 1, 60, 5900), ("s_card-2-0002", 30, 40, 1000)]]

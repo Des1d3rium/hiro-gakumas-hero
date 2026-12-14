@@ -512,10 +512,12 @@ def _main_with_opts(opts, inner: list[str]) -> int:
     if opts.upgrade:
         # N278 PR 5：玩家在开局检查里选了「升级」（开关 HIRO_SUPPORT_UPGRADE_ASK，PR 3；PR 6 起缺省开）。读 / 写编成之前做，
         # 不挂在下面「有没写的编成」里：编成早就写好了也要升级
+        from hiro.cli.cmd_plan import with_current_levels
         from hiro.produce.support_upgrade import UpgradeStop
 
         try:
-            items = _upgrade_items(opts.upgrade, plan)
+            # 现在等级和开局检查问的时候一样按信息库算（N339）：方案不分账号、可能是别的偶像卡开局前升过的旧等级；不存盘
+            items = _upgrade_items(opts.upgrade, with_current_levels(plan))
         except ValueError as e:
             return _stop(f"开局前升级支援卡：{e}", 2)
         except UpgradeStop as e:

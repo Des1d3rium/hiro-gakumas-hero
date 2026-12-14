@@ -358,7 +358,14 @@ def _check_formation_plan(a: dict) -> None:
     plan, path = found
     if path != paths.plan_path(home):
         fp.activate(home, plan)  # 开局核对、写编成都读当前方案
-    plan, upgrade = _ask_support_upgrade(a, home, plan, kind, idol, given)
+    # 问不问升级按信息库的等级判断（N339）；只给 _ask_support_upgrade 看，往下写编成、存方案的还是原来那份（方案不分账号，不存别的账号的等级）
+    view = plan
+    if _upgrade_ask_on() and not given["support"]:  # 开关关着、给了编成号时不问，和以前一样
+        from hiro.cli.cmd_plan import with_current_levels
+
+        view = with_current_levels(plan)
+    new, upgrade = _ask_support_upgrade(a, home, view, kind, idol, given)
+    plan = plan if new is view else new  # 选了「不升级」时是按现在的等级重排的新方案
     base, (plan, _) = plan, fp.apply_consent(plan, kind, consent)
     name = (plan.get("idol") or {}).get("name") or idol
     if _auto_formation() and _prepare_in_job(a, home, plan, kind, todo, base=base):
@@ -372,7 +379,7 @@ def _check_formation_plan(a: dict) -> None:
 
 UPGRADE_ASK = "发现了更好的支援卡，是否将支援卡升级？"  # 用户原话（N278）
 NO_UPGRADE_NOTE = "没有升级支援卡：按现在的等级重排了方案"
-# 重扫支援卡不改已有方案里的 level_now（upgrade_items 只看方案）：手动升级后要重新生成方案，不然下次开局照样问（PR 6 review）
+# 重扫支援卡 / 别的偶像卡开局前升了卡，都只改信息库：开局检查按信息库的等级判断要不要问（cmd_plan.with_current_levels，N339）
 UPGRADE_UNSUPPORTED = (
     "这台设备还不能自动升级支援卡，请到游戏里手动升级后重扫支援卡，并在「编成方案」页重新生成方案，或选「不升级」"
 )
@@ -842,7 +849,7 @@ def plan_snapshot(a: dict) -> dict | None:
     方案文件不存在时也算一份快照（哈希为空）：确认时它出现了或没了都能察觉。"""
     import hashlib
 
-    from hiro.cli.cmd_plan import summarize
+    from hiro.cli.cmd_plan import summarize, with_current_levels
 
     path = _plan_file_used(a)
     if path is None:
@@ -863,7 +870,8 @@ def plan_snapshot(a: dict) -> dict | None:
     return {
         "digest": hashlib.sha256(raw).hexdigest(),
         "label": "编成方案",
-        "plan": summarize(plan) if isinstance(plan, dict) else None,
+        # 卡上要升级的支援卡按信息库的等级算（N339，和开局检查一致；只影响卡上画的，哈希照旧按磁盘上的算）
+        "plan": summarize(with_current_levels(plan)) if isinstance(plan, dict) else None,
     }
 
 
