@@ -1337,6 +1337,7 @@ class HifCore:
         """之前 trace 段（不含当前目录）最后记下的 produce.step；没有 None。"""
         import json
 
+        assert self.s is not None
         cur = Path(self.s.trace.dir)
         last = None
         for d in self._prior_trace_dirs():
@@ -1362,6 +1363,7 @@ class HifCore:
         """记下这次从上一段读回了什么，挂上核对回调；上一段没有记下 step（新开局 / 没有上一段）就不用核对。
         同一进程崩溃重启会重建 Core、沿用同一个 Session：先摘掉旧 Core 还没触发的回调，免得它撤这一个 Core 的状态；
         之前已经判定不是同一局（Session.resume_broken）就不再核对，这次初始化本来也只读了当前目录。"""
+        assert self.s is not None
         self.s.listeners[:] = [f for f in self.s.listeners if getattr(f, "__name__", None) != "_resume_watch"]
         self._resume_ref_step = None if self.s.resume_broken else self._resume_reference_step()
         if self._resume_ref_step is None:
@@ -1378,12 +1380,14 @@ class HifCore:
     def _resume_watch(self, state) -> None:
         """Session 回调：从画面读到 produce.step（来源不是 infer 打底、每次观测只算一次）时核对。
         接得上（不早于上一段 − RESUME_STEP_SLACK）就结束；连续 RESUME_LOW_READS 次都早于才撤回。判定后摘掉自己。"""
+        assert self.s is not None
         src = state.sources.get("produce.step")
         step = (state.produce or {}).get("step")
         if not isinstance(step, int) or src is None or src.origin == "infer" or src.seq == self._resume_seen_seq:
             return
         self._resume_seen_seq = src.seq
         ref = self._resume_ref_step
+        assert ref is not None  # 只有 ref 不是 None 才挂这个回调（_arm_resume_check）
         if step >= ref - self.RESUME_STEP_SLACK:
             self.s.listeners.remove(self._resume_watch)
             logger.info("续跑：局面接得上上一段（现在第 %d 周，上一段停在第 %d 周）", step, ref)
@@ -1400,6 +1404,7 @@ class HifCore:
         from hiro.formation_env import MEMORY_CARDS
         from hiro.state.finals_context import CONTEXT
 
+        assert self.s is not None
         self.s.resume_broken = True
         got = getattr(self, "_resume_restored", {})
         self.deciders.picked_musts -= got.get("cards", set()) - set(MEMORY_CARDS)
