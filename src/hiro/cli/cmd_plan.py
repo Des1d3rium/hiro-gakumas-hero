@@ -31,7 +31,8 @@ def with_current_levels(plan: dict) -> dict:
     手动升级后重扫支援卡也只改信息库。别的偶像卡早先存下的方案里还是旧等级，开局检查和编成方案页会照着再列一遍已经升好的卡。
     这里按信息库里当前账号最新的支援卡快照，把自有卡的现在等级（level_now / level）往上换，返回新的方案（原方案不改、不存盘：
     方案不分账号，存进去会把一个账号的等级带到另一个账号）。信息库更低的不往下改；旧方案没有 level_reach（那时 level 是能升到的
-    等级）、租借卡不动；读不到信息库原样返回。选了升级时，升级流程按游戏里的实际等级重算（produce.support_upgrade），不受方案里旧等级影响。"""
+    等级）、租借卡不动；读不到信息库原样返回。开局检查问不问、plan show、确认卡摘要、开局前升级出的 Item（现在等级和 Pt）都按它算，
+    几处的等级和 Pt 合计一致。"""
     from hiro.cli.store import open_store
 
     sup = plan.get("support") or {}

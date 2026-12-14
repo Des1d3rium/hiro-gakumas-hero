@@ -682,3 +682,26 @@ def test_confirm_card_lists_only_cards_still_below_reach(run_cli, hiro_home, on,
     summary = env["data"]["pending"]["plan"]
     assert summary["support"]["upgrade"] == [], summary["support"]
     assert path.read_bytes() == before
+
+
+def test_prepare_start_upgrade_uses_current_levels(hiro_home, monkeypatch, run_cli, tmp_path):
+    """N339 复审：开局检查按信息库的等级问、卡上的 Pt 合计也按它算；开局前准备要按同一套等级出 Item（现在等级、消耗），
+    不然剩下几张按方案里的旧等级算出的 Pt 偏高，持有 Pt 在两个合计之间时会误报「Pt 不够」、一张都不升。"""
+    from hiro.brain import support_upgrade
+    from hiro.runtime import prepare_start as ps
+
+    monkeypatch.setattr(support_upgrade, "cost", lambda cid, now, target: (target - now) * 100)
+    path = _plan(hiro_home)
+    _inventory(run_cli, tmp_path, {"s_card-2-0002": 30})
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    for name in ("roster_reason", "locked_reason", "difficulty_locked"):
+        monkeypatch.setattr(ps, name, lambda mode, inner: None)
+    ups = []
+    monkeypatch.setattr(ps, "_exec", lambda argv: 0)
+    monkeypatch.setattr(ps, "_ensure_home", lambda: None)
+    monkeypatch.setattr(ps, "_run_upgrade", lambda items: ups.append([(i.card_id, i.level_now, i.target, i.pt) for i in items])
+                        or [{"support_card_id": i.card_id, "from": i.level_now, "to": i.target, "pt": i.pt} for i in items])  # fmt: skip
+    opts = ps.argparse.Namespace(mode="hajime", what="support,memory", overwrite="", out=None,
+                                 upgrade="s_card-3-0001:60,s_card-2-0002:40")  # fmt: skip
+    assert ps._main_with_opts(opts, ["x"]) == 0
+    assert ups == [[("s_card-3-0001", 1, 60, 5900), ("s_card-2-0002", 30, 40, 1000)]]
