@@ -620,6 +620,35 @@ def kenshu_guide(frame, rt) -> str | None:
 TURN_END_NO = (240, 1160)  # 「ターン終了」框的「いいえ」读不到时点的位置（实机帧 turn-end-dialog-resume-dmm-20261209）
 
 
+FEATURE_NOTICE_WORDS = ("登場",)  # 「「アイドルへの道」に香名江が登場」这类新内容介绍
+FEATURE_NOTICE_CLOSE_Y = 1120  # 底部白色圆形 ×（OCR 读成「×」）在 y≈1185、x≈360，同 REWARD_CLOSE
+
+
+def feature_notice(frame, rt) -> str | None:
+    """新内容介绍卡（整屏插图 +「…が登場」，只有底部一个白色圆形 ×，没有「閉じる」）：点 ×。
+    N335（12-15 MuMu 账号 2 偶像之路 c51d）：进「アイドルへの道」弹「香名江が登場」，判页 unknown，没开 LLM 兜底时 180 秒停机；
+    N283 当时靠 LLM 兜底 tap_close 关掉。× 只关介绍、不买东西；画面上有购买类字样不点。"""
+    if not _close_button(frame.img, REWARD_CLOSE):  # 先看底部有没有白色圆形 ×（像素，不 OCR）：没弹窗时不碰 texts
+        return None
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if not any(w in t for t in texts for w in FEATURE_NOTICE_WORDS):
+        return None
+    close = next((t for t in frame.texts if t.text.strip() in ("×", "x", "X", "✕")
+                  and t.rect.center.y > FEATURE_NOTICE_CLOSE_Y and 260 < t.rect.center.x < 460), None)  # fmt: skip
+    if close is None:
+        return None
+    from hiro.vision.quick import has_purchase_words
+
+    if has_purchase_words(texts):
+        return None
+    if _recently(rt, "feature_notice"):
+        return "新内容介绍：刚点过 ×，等它关"
+    rt.device.tap(*close.rect.center)
+    _tapped(rt, "feature_notice")
+    title = next((t for t in texts if any(w in t for w in FEATURE_NOTICE_WORDS)), "")
+    return f"新内容介绍卡（{title}）：点底部 × 关掉"
+
+
 def turn_end_confirm(frame, rt) -> str | None:
     """考试里「ターン終了」确认框（还有牌可打时跳过回合：「本当にターン終了しますか？」いいえ / はい）出现在主循环里：点「いいえ」。
     N290（12-09 DMM H.I.F 本战 2d0e → 续跑 7c14）：停下时框还开着，续跑一进来判成 DIALOG（kind=turn_end），考试循环里的
@@ -873,6 +902,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     reroll_confirm,
     achievement_toast,
     affection_unlock,
+    feature_notice,
     reward_popup,
     use_limit,
     live_setting,
