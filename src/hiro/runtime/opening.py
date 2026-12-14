@@ -748,6 +748,7 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
 CHECKBOX_WAIT_S = 3.0  # 点完等勾变过来；12-04 实机帧：点完约 1.2 秒还没变、还带点击波纹
 CHECKBOX_POLL_S = 0.3
 CHECKBOX_TAPS = 2  # 等满没变就在原位再点一次；还不变就停机（N331：加成道具是消耗品，不能带着勾开局）
+USE_READ_SHOTS = 3  # 加成栏上一个「使」字都没读到（OCR 漏读）时最多截几帧重读
 BOOST_PANEL_TIMEOUT = 8.0  # 第 4 步指示器出来后，等下方「衣装 / 獲得量上昇アイテム」栏淡入完（实机约 1 秒）
 
 
@@ -778,8 +779,19 @@ def _set_checkbox(rt, name: str, want: bool | None) -> None:
     label = name.rsplit(".", 1)[-1]
     word = "勾上" if want else "不勾"
     f = rt.screen.shot()
+    # 两格道具下面都有「使う」（没库存变灰的那格也有）：一个「使」字都读不到 = 这帧 OCR 漏读，判断不了勾在不在那行。
+    # 不能当没库存放过（勾着、要不勾时会带着勾开局），重截几帧还读不到就停机（d23553b 审 #592）
+    for _ in range(USE_READ_SHOTS - 1):
+        if any("使" in t.text for t in f.texts):
+            break
+        rt.sleep(CHECKBOX_POLL_S)
+        f = rt.screen.shot()
+    else:
+        if not any("使" in t.text for t in f.texts):
+            raise ResumeBlocked(f"开局加成 {label}：加成栏上读不到「使う」，判断不了勾着没有，停下，没点开始")
     if (m := nav.find(f, name, threshold=0.6)) is None or not _on_use_row(f, m):
-        # 加成栏已经画完：没有勾 = 这项道具没库存（49dc 实机：ノート数用完后那格变灰、没有勾），没东西可用掉
+        # 加成栏已经画完、读得到「使う」：没有勾 / 命中不在「使う」那行 = 这项道具没库存
+        # （49dc 实机：ノート数用完后那格变灰、没有勾），没东西可用掉
         logger.warning("开局加成 %s：画面上没找到这个勾（多半是没库存），没法设成%s", label, word)
         return
     if (state := checkbox_checked(f.img, m)) is None:

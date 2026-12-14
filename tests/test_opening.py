@@ -363,7 +363,7 @@ BOOST_PANEL = [
 ]
 
 
-def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0, fade=(), seen=None):
+def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0, fade=(), seen=None, panel=BOOST_PANEL):
     """第 4 步画面上两个加成勾（右边各一个「使う」，上面是「衣装 / 獲得量上昇アイテム」栏）。点击后：flip = 勾翻过来
     （late = 前几次读数还是原样，晚一步才变），none = 没变（点击丢了），lose_first = 第一下丢了、第二下才翻，
     popup = 离开第 4 步（弹了框）。点完勾的模板一律找不到（12-04 实机：点击波纹把分数拉到 0.6 以下）。
@@ -387,7 +387,7 @@ def _boost_rig(monkeypatch, states, *, on_tap="flip", late=0, fade=(), seen=None
             "Produce.Step4.CheckboxNoteBoost": (100, 800),
             "Produce.Step4.CheckboxPtBoost": (100, 900),
         },
-        _texts(*BOOST_PANEL),
+        _texts(*panel),
     )
     rt, _ = rig(monkeypatch, [*fade, s4])
     gone = set()
@@ -500,6 +500,17 @@ def test_step4_stops_when_boost_panel_never_appears(monkeypatch):
     rt, _ = rig(monkeypatch, [fading])
     monkeypatch.setattr("hiro.vision.ui_templates.checkbox_checked", lambda img, m: states[m.name])
     with pytest.raises(ResumeBlocked, match="加成栏"):
+        opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == []
+
+
+def test_step4_stops_when_use_label_unreadable(monkeypatch):
+    """d23553b 审 #592：加成栏画完了，但整帧一个「使」字都没读到（OCR 漏读）= 判断不了勾在不在那行。
+    不能当没库存放过（勾着、要不勾时会带着勾开局用掉道具），重截几帧还读不到就停机，不点开始。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": False}
+    no_use = [t for t in BOOST_PANEL if t[0] != "使う"]
+    rt = _boost_rig(monkeypatch, states, panel=no_use)
+    with pytest.raises(ResumeBlocked, match="使う"):
         opening.step4(rt, **opening.boost_kw(None))
     assert rt.raw_device.taps == []
 
