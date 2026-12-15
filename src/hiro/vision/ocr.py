@@ -11,9 +11,9 @@
   Mac / Windows 结果一致。中日混合模型会把部分汉字认成简体（强化、交换済），按 _SIMPLIFIED 换回日文写法。
 
 - simd：本机 SIMD PaddleOCR PP-OCRv6 medium（.NET 10 辅助进程，GPU 走 Vulkan / Metal），供 Hiro 使用（安装见 docs/assets.md）。
-  Windows 上装好了就是缺省：识别测试集（11-24）上准确率和 Apple Vision 差不到 1 个点，比 RapidOCR CPU 快 5–6 倍。
+  Mac / Windows 上装好了就是缺省：识别测试集（11-24）上准确率和 Apple Vision 差不到 1 个点，比 RapidOCR CPU 快 5–6 倍。
 
-HIRO_OCR=auto（缺省：macOS 且能导入 Vision → vision；Windows 装好了 SIMD → simd；否则 rapidocr）/ vision / rapidocr / winocr / ppocr5 / simd。
+HIRO_OCR=auto（缺省：macOS / Windows 装好了 SIMD → simd；否则 macOS 能导入 Vision → vision，都不行 rapidocr；见 engine）/ vision / rapidocr / winocr / ppocr5 / simd。
 rapidocr 的推理设备：HIRO_OCR_DEVICE=auto（缺省 CUDA → DirectML → CPU）/ cuda / dml / cpu；CPU 线程数 HIRO_OCR_THREADS（见 ocr_device_order）；
 DirectML 用哪块显卡 HIRO_OCR_DML_DEVICE（缺省按 rapidocr 用 0 号，见 dml_device_id）。
 """
