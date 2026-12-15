@@ -649,6 +649,25 @@ def feature_notice(frame, rt) -> str | None:
     return f"新内容介绍卡（{title}）：点底部 × 关掉"
 
 
+def home_banner(frame, rt) -> str | None:
+    """首页公告横幅（活动 / 卡池 / 公告：底部橙色「イベントへ / ガシャへ / お知らせへ」+ 下方白色圆形 ×，没有「閉じる」）：点 ×。
+    N347（12-15 MuMu 账号 2，学マス 3.7.1）：登录后连弹几张，「千王邦矢のアイドル強化月間」关不掉，一键全收集第 1 步
+    「进プロフィール读プロデューサーID」30 s 停。认法同 date_change.banner_close_button（原来只在日切换恢复里用）：
+    导航钮那一行 + ✕ 圆钮面 + ✕ 附近没有危险词；点 × 只关横幅，不点导航钮、不进购买。"""
+    from hiro.loop.rescue import close_face
+
+    if not close_face(frame.img, date_change._banner_x()):  # 先看像素：没有 ✕ 圆钮不 OCR
+        return None
+    if date_change.banner_close_button(frame.img, frame.boxes) is None:
+        return None
+    if _recently(rt, "home_banner"):
+        return "首页公告横幅：刚点过 ×，等它关"
+    rt.device.tap(*date_change._banner_x())
+    _tapped(rt, "home_banner")
+    nav = next((t for t, _, _ in frame.boxes if t.strip().endswith(("へ", "ヘ"))), "")
+    return f"首页公告横幅（{nav.strip()}）：点下方 × 关掉"
+
+
 def turn_end_confirm(frame, rt) -> str | None:
     """考试里「ターン終了」确认框（还有牌可打时跳过回合：「本当にターン終了しますか？」いいえ / はい）出现在主循环里：点「いいえ」。
     N290（12-09 DMM H.I.F 本战 2d0e → 续跑 7c14）：停下时框还开着，续跑一进来判成 DIALOG（kind=turn_end），考试循环里的
@@ -903,6 +922,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     achievement_toast,
     affection_unlock,
     feature_notice,
+    home_banner,
     reward_popup,
     use_limit,
     live_setting,
