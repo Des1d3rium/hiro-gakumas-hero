@@ -25,6 +25,7 @@ from collections.abc import Callable
 from hiro.produce import download_wait as dw
 from hiro.produce.formation_writer import Device, FormationWriteError, fix_memory, fix_plan, fix_support
 from hiro.runtime.loop import TakeoverInterrupted
+from hiro.runtime.nav import TOWER_BACK
 from hiro.state.unlocks import LOCKED, OPEN, UNKNOWN, FeatureLocked
 from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
 
@@ -392,6 +393,8 @@ BACK_TRIES = 4  # 从别的画面退回首页 / 编成页最多点几次
 BACK_WORDS = ("閉じる", "キャンセル", "戻る")  # 只点这些不改东西的按钮（按这个顺序找）
 HOME_ICON = (85, 1211)  # 本战「開始確認」页左下角 ⌂（Common.ButtonHome 在实机帧上的中心）
 START_CONFIRM_TRIES = 4  # 从本战开始确认页回首页（⌂ / ホーム移動確認 OK）最多点几次，另计、不占 BACK_TRIES
+TOWER_TRIES = 4  # 从偶像之路结果页 / 名次页回首页（一覧に戻る → 层选择页左下 ⌂）最多点几次，另计
+TOWER_LAYERS_WORD = "ステージ別ランキング"  # 偶像之路层选择页左下的按钮（底栏 ⌂ 是图标、OCR 读不到「ホーム」）
 
 
 def _home_move_ok(texts) -> tuple[int, int] | None:
@@ -403,6 +406,18 @@ def _home_move_ok(texts) -> tuple[int, int] | None:
         return None
     ok = next((b for t, b in texts if "OK" in t.upper() and _center(b)[1] > 1000), None)
     return _center(ok) if ok is not None else HOME_MOVE_OK
+
+
+def _tower_step(texts) -> tuple[int, int] | None:
+    """N245（12-06 Windows 第 29 张 scan:formations）：上一局偶像之路停在「不合格」名次页（再挑戦 / 一覧に戻る），进编成菜单时
+    只认 閉じる / キャンセル / 戻る / 底栏「ホーム」，退不回来。同 runtime.nav.goto_home：结果页 / 名次页点底部「一覧に戻る」回层选择页，
+    层选择页点左下 ⌂（HOME_ICON，模板 Common.ButtonToolbarHome 在实机帧上也是这里）。绝不点「再挑戦」「挑戦する」。"""
+    back = _find(texts, TOWER_BACK, y_min=1000)
+    if back is not None:
+        return _center(back)
+    if _find(texts, TOWER_LAYERS_WORD, y_min=1000) is not None:
+        return HOME_ICON
+    return None
 
 
 def _is_finals_start(texts) -> bool:
@@ -520,7 +535,7 @@ class Menu:
 
         # 上一个任务刚点了回主页、画面还在过场时只看一眼就停（11-25 DMM：扫完偶像卡紧接着写编成）：先等几秒
         img, texts, m = self.look()
-        backs = start_taps = 0
+        backs = start_taps = tower_taps = 0
         while backs < BACK_TRIES and start_taps < START_CONFIRM_TRIES:
             # N311：日付変更 / データ更新 框，回标题再进首页后接着开菜单。排在认编成页前面：
             # 框盖在编成页上时底下的字还读得到（#551 review）
@@ -558,6 +573,13 @@ class Menu:
                 self.dev.sleep(WAIT_GAP * 2)
                 img, texts, m = self.look()
                 continue
+            if tower_taps < TOWER_TRIES and (xy := _tower_step(texts)) is not None:
+                logger.info("编成菜单：游戏停在偶像之路的页面，点 %s 回首页（不点「再挑戦」）", xy)
+                self.dev.click(*xy)
+                tower_taps += 1
+                self.dev.sleep(WAIT_GAP * 2)
+                img, texts, m = self.look()
+                continue
             break
         if m is not None:
             return m
@@ -575,6 +597,11 @@ class Menu:
                 logger.info("编成菜单：ホーム移動確認（过场后才弹出），点 OK %s 回首页", ok)
                 self.dev.click(*ok)
                 start_taps += 1
+            # 点了「一覧に戻る」后截到过场空帧、层选择页晚一拍才出来：在这里点它左下的 ⌂
+            elif tower_taps < TOWER_TRIES and (xy := _tower_step(texts)) is not None:
+                logger.info("编成菜单：偶像之路的页面（过场后才出来），点 %s 回首页", xy)
+                self.dev.click(*xy)
+                tower_taps += 1
             if i < HOME_TRIES - 1:
                 self.dev.sleep(WAIT_GAP * 2)
         if not at_home(texts) and _find(texts, "プロデュース編成") is None:
