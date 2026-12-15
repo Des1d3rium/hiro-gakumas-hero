@@ -504,6 +504,42 @@ def test_step4_stops_when_boost_panel_never_appears(monkeypatch):
     assert rt.raw_device.taps == []
 
 
+def test_step4_boost_panel_ready_without_costume_label(monkeypatch):
+    """卡 100 实机 12-15 aaa0（Windows simd OCR）：加成栏早画完了，左下「衣装」半透明标签叠在偶像白裙子上读不出来，
+    只读到「獲得量上昇」「アイテム」「使う」。原来要「衣装」「アイテム」都读到才算画完，等满 8 秒停机。
+    三个标签读到两个就算画完，照常设勾。"""
+    states = {"Produce.Step4.CheckboxNoteBoost": False, "Produce.Step4.CheckboxPtBoost": True}
+    no_costume = [t for t in BOOST_PANEL if t[0] != "衣装"]
+    rt = _boost_rig(monkeypatch, states, panel=no_costume)
+    opening.step4(rt, **opening.boost_kw(None))
+    assert rt.raw_device.taps == [(100, 900)]
+    assert states["Produce.Step4.CheckboxPtBoost"] is False
+
+
+def test_boost_panel_ready_needs_two_labels():
+    """淡入中只读到一个标签不算画完（N331：淡入帧上勾的模板会命中到别处），读到两个才算。"""
+    mk = lambda *ws: frame({}, _texts(*[(w, 400, 900) for w in ws]))  # noqa: E731
+    assert not opening._boost_panel_ready(mk())
+    assert not opening._boost_panel_ready(mk("アイテム"))
+    assert not opening._boost_panel_ready(mk("使う", "アイテム"))
+    assert opening._boost_panel_ready(mk("獲得量上昇", "アイテム"))
+    assert opening._boost_panel_ready(mk("衣装", "アイテム"))
+    assert opening._boost_panel_ready(mk("衣装", "獲得量上昇"))
+
+
+def test_step4_boost_panel_needs_two_frames_in_a_row(monkeypatch):
+    """90c9da8 审 N341：淡入到一半也可能读出两个标签。要连续两帧都读得到才算画完：
+    读到一帧、下一帧又读不到（还在淡入）就重新数，在那一帧上不读勾。"""
+    ind = {"Produce.TextStepIndicator4Or2": (1, 1)}
+    labels = _texts(("獲得量上昇", 449, 903), ("アイテム", 437, 927))
+    half, fading, done = frame(ind, labels), frame(ind), frame(ind, labels)
+    rt, _ = rig(monkeypatch, [fading, fading, half, done])
+    at = []
+    monkeypatch.setattr(opening, "_set_checkbox", lambda rt, name, want: at.append(rt.screen.frame))
+    opening.step4(rt, **opening.boost_kw(None))
+    assert at and at[0] is done  # 单帧判断会在 half 上就开始读勾
+
+
 def test_step4_stops_when_use_label_unreadable(monkeypatch):
     """d23553b 审 #592：加成栏画完了，但整帧一个「使」字都没读到（OCR 漏读）= 判断不了勾在不在那行。
     不能当没库存放过（勾着、要不勾时会带着勾开局用掉道具），重截几帧还读不到就停机，不点开始。"""

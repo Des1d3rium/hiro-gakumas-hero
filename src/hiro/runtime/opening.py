@@ -750,14 +750,18 @@ CHECKBOX_POLL_S = 0.3
 CHECKBOX_TAPS = 2  # 等满没变就在原位再点一次；还不变就停机（N331：加成道具是消耗品，不能带着勾开局）
 USE_READ_SHOTS = 3  # 加成栏上一个「使」字都没读到（OCR 漏读）时最多截几帧重读
 BOOST_PANEL_TIMEOUT = 8.0  # 第 4 步指示器出来后，等下方「衣装 / 獲得量上昇アイテム」栏淡入完（实机约 1 秒）
+BOOST_PANEL_LABELS = ("衣装", "獲得量", "アイテム")  # 加成栏上的三个标签，OCR 读到其中两个算这栏画出来了（N341）
+BOOST_PANEL_FRAMES = 2  # 连续这么多帧都读得到才算画完：淡入到一半也可能读出两个标签（90c9da8 审 N341）
 
 
 def _boost_panel_ready(f) -> bool:
-    """第 4 步下方「衣装 / 獲得量上昇アイテム」栏画完了：整帧 OCR 读得到「衣装」和「アイテム」（选拔 / 本战开始确认页都有）。
-    N331（12-14 实机 49dc）：第 4 步指示器先出来，这栏约 1 秒后才淡入；淡入帧上 OCR 一个字都读不到，
-    勾的模板却会以 0.6–0.68 命中到别处、读成「勾着」，点了也不生效。"""
+    """第 4 步下方「衣装 / 獲得量上昇アイテム」栏这一帧画出来了：整帧 OCR 读得到 BOOST_PANEL_LABELS 里至少两个
+    （选拔 / 本战开始确认页都有）。N331（12-14 实机 49dc）：第 4 步指示器先出来，这栏约 1 秒后才淡入；淡入帧上 OCR
+    一个字都读不到，勾的模板却会以 0.6–0.68 命中到别处、读成「勾着」，点了也不生效。
+    N341（12-15 实机 aaa0，Windows simd OCR）：栏早画完了，左下「衣装」半透明标签叠在偶像白裙子上读不出来，
+    原来要「衣装」「アイテム」都读到，等满 8 秒停机；改成三个里读到两个。"""
     words = [t.text for t in f.texts]
-    return any("衣装" in w for w in words) and any("アイテム" in w for w in words)
+    return sum(any(k in w for w in words) for k in BOOST_PANEL_LABELS) >= 2
 
 
 def _on_use_row(f, m) -> bool:
@@ -839,7 +843,14 @@ def step4(rt, *, note_boost: bool = False, pt_boost: bool = False) -> None:
         lambda f: True if nav.find(f, "Produce.TextStepIndicator4Or2") is not None else None, STEP_TIMEOUT, "等第 4 步"
     )
     # 加成栏没画完前不读勾、不点（N331）；一直没画出来 = 不知道勾着没有，超时停机，不点开始
-    rt.drive(lambda f: True if _boost_panel_ready(f) else None, BOOST_PANEL_TIMEOUT, "等第 4 步加成栏画完")
+    streak = 0
+
+    def panel_drawn(f):
+        nonlocal streak
+        streak = streak + 1 if _boost_panel_ready(f) else 0
+        return True if streak >= BOOST_PANEL_FRAMES else None
+
+    rt.drive(panel_drawn, BOOST_PANEL_TIMEOUT, "等第 4 步加成栏画完")
     _set_checkbox(rt, "Produce.Step4.CheckboxNoteBoost", note_boost)
     _set_checkbox(rt, "Produce.Step4.CheckboxPtBoost", pt_boost)
 
