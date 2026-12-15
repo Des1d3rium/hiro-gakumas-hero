@@ -29,3 +29,9 @@ def test_trouble_badge_with_icon_glyph_flags_row(monkeypatch):
     )
     r = event.read_event_choices(np.zeros((1280, 720, 3), np.uint8))
     assert [c["trouble"] for c in r["choices"]] == [False, True, False]
+
+
+def test_strip_badge_icon_leaves_long_sentences():
+    # 正文长句里的「トラブル」不是角标（drink-effect-detail「…カードやトラブルによる…」）：图标字只有一个，前面超过 2 个字不动
+    t, b = "スキルカードやトラブルによる効果", (120, 700, 600, 730)
+    assert event._strip_badge_icon(t, b) == (t, b)
