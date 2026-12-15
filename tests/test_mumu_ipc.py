@@ -108,16 +108,50 @@ def test_connect_failure_falls_back():
     assert cap.frame(expect=img.shape) is None
 
 
-def test_gives_up_for_the_session_after_repeated_failures():
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_pauses_after_repeated_failures_then_tries_again():
+    """连续 MAX_FAILS 次失败（游戏重启时取不到显示等）先停 COOLDOWN_S 秒只用 adb，过后再试（N346 审查：原来整场不再试）。"""
     img = _img()
-    lib = FakeLib(None)
-    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg")
+    lib, clock = FakeLib(None), Clock()
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg", clock=clock)
     for _ in range(mumu_ipc.MAX_FAILS):
         assert cap.frame(expect=img.shape) is None
     n = len(lib.calls)
     lib.frame = img
-    assert cap.frame(expect=img.shape) is None and len(lib.calls) == n  # 这次会话不再试
-    assert cap.disabled
+    assert cap.frame(expect=img.shape) is None and len(lib.calls) == n  # 停着：不调 dll
+    clock.t += mumu_ipc.COOLDOWN_S + 1
+    assert cap.frame(expect=img.shape) is not None
+
+
+def test_capture_failure_reconnects_next_time():
+    """截图出错后断开、下次重新连（MuMu 重启后旧句柄不能用）。"""
+    img = _img()
+    lib = FakeLib(None)
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg")
+    assert cap.frame(expect=img.shape) is None
+    lib.frame = img
+    assert cap.frame(expect=img.shape) is not None
+    assert [c[0] for c in lib.calls].count("connect") == 2 and ("disconnect", 1) in lib.calls
+
+
+def test_rechecks_with_adb_periodically():
+    """N346 审查：一直拿得到帧时也每 RECHECK_S 秒让 adb 截一张（核宽高、横竖屏），并重新按包名取显示。"""
+    img = _img()
+    lib, clock = FakeLib(img), Clock()
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg", clock=clock)
+    assert cap.frame(expect=img.shape) is not None
+    clock.t += mumu_ipc.RECHECK_S + 1
+    assert cap.frame(expect=img.shape) is None  # 这张让 adb 截，不算失败
+    assert cap.fails == 0
+    assert cap.frame(expect=img.shape) is not None
+    assert [c[0] for c in lib.calls].count("display") == 2
 
 
 def test_failure_rechecks_display_id_next_time():
@@ -164,3 +198,55 @@ def test_adb_device_uses_capture_and_falls_back_to_screencap():
     cap.out = None
     d.screenshot()
     assert sum("screencap" in a for a in cmds) == 2  # 拿不到帧：退回 adb
+
+
+@pytest.mark.parametrize(
+    ("serial", "env", "want"),
+    [("127.0.0.1:16448", {}, 2), ("127.0.0.1:16384", {"HIRO_EMULATOR_INSTANCE": "0"}, 0),
+     ("127.0.0.1:16416", {"HIRO_ADB": "127.0.0.1:16416"}, 1),
+     ("127.0.0.1:16416", {"HIRO_ADB": "127.0.0.1:16416", "HIRO_EMULATOR_INSTANCE": "0"}, None),
+     ("127.0.0.1:5555", {"HIRO_ADB": "127.0.0.1:5555", "HIRO_EMULATOR_INSTANCE": "1"}, None),
+     ("127.0.0.1:5555", {"HIRO_EMULATOR_INSTANCE": "1"}, 1)],
+)  # fmt: skip
+def test_instance_matches_the_adb_serial(serial, env, want):
+    """N346 审查：截图连的实例要和点击走的 adb 是同一个。能从端口推出实例号就用它；和 HIRO_EMULATOR_INSTANCE 对不上、
+    或者自己指定了不认识的 adb 地址，就不开（截一个实例、点另一个实例最危险）。"""
+    assert mumu_ipc.instance_for(serial, env) == want
+
+
+def test_capture_for_off_or_missing_dll_gives_none(monkeypatch):
+    assert mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {}) is None  # 开关关着
+    monkeypatch.setattr(mumu_ipc, "enabled", lambda env=None, platform=None: True)
+    monkeypatch.setattr(mumu_ipc, "find_dll", lambda cands, exists=None: None)
+    assert mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {"HIRO_MUMU_ROOT": r"D:\MuMu"}) is None
+
+
+def test_capture_for_uses_root_override_and_serial_instance(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(mumu_ipc, "enabled", lambda env=None, platform=None: True)
+    monkeypatch.setattr(
+        mumu_ipc, "find_dll", lambda cands, exists=None: seen.setdefault("c", cands) and (cands[0], "x.dll")
+    )
+    monkeypatch.setattr(mumu_ipc, "CtypesLib", lambda dll: FakeLib(_img()))
+    cap = mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {"HIRO_MUMU_ROOT": r"D:\MuMu"})
+    assert seen["c"] == [r"D:\MuMu"] and cap is not None and cap.index == 2 and cap.root == r"D:\MuMu"
+
+
+def test_open_device_mumu_without_switch_has_no_capture(monkeypatch):
+    from hiro.devices import mumu, open_device
+
+    monkeypatch.delenv("HIRO_MUMU_IPC", raising=False)
+    monkeypatch.setattr(mumu, "serial", lambda *a, **kw: "127.0.0.1:16448")
+    monkeypatch.setattr(mumu, "adb_path", lambda *a, **kw: "adb")
+    assert open_device("mumu").capture is None
+
+
+def test_adb_device_close_disconnects_capture():
+    from hiro.devices.adb import AdbDevice
+
+    img = _img(1600, 900)
+    lib = FakeLib(img)
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg")
+    cap.frame(expect=img.shape)
+    AdbDevice("127.0.0.1:16448", adb="adb", run=lambda argv, timeout: (0, b"", b""), capture=cap).close()
+    assert ("disconnect", 1) in lib.calls and cap.handle == 0

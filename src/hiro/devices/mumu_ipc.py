@@ -14,7 +14,8 @@ adb exec-out screencap 一帧约 166 ms；MuMu 自带的截图接口（nemu_capt
   （MuMu 后台运行时游戏在单独的显示上：实测是 2；显示 0 是模拟器桌面，不能拿来顶）
 - int nemu_capture_display(int handle, unsigned display, int size, int* w, int* h, unsigned char* pixels)：
   size=0 先问宽高，再给 w*h*4 的缓冲区取帧，返回 0 = 成功；像素是 RGBA、上下颠倒
-任何一步失败（连不上、取不到显示、截图出错、宽高和 adb 截的不一样）这一张就退回 adb；连续 MAX_FAILS 次失败，这次会话不再试。
+任何一步失败（连不上、取不到显示、截图出错、宽高和 adb 截的不一样）这一张就退回 adb、下次重连；连续 MAX_FAILS 次失败
+先停 COOLDOWN_S 秒；拿得到帧时也每 RECHECK_S 秒让 adb 截一张核对。实例号和 adb 地址对不上时不开（截一个实例、点另一个最危险）。
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import PureWindowsPath
 
@@ -34,6 +37,8 @@ SWITCH = "HIRO_MUMU_IPC"
 DLL = "external_renderer_ipc.dll"
 DLL_DIRS = (r"nx_device\15.0\shell\sdk", r"nx_device\12.0\shell\sdk", r"shell\sdk", r"nx_main\sdk")  # 新到旧
 MAX_FAILS = 3
+COOLDOWN_S = 60  # 连续出错后这么久只用 adb，过后再试
+RECHECK_S = 10  # 一直拿得到帧时，每这么久让 adb 截一张核对宽高、重新取显示
 
 
 def enabled(env: Mapping[str, str] | None = None, *, platform: str | None = None) -> bool:
@@ -108,27 +113,42 @@ class CtypesLib:
 
 
 class NemuCapture:
-    """一个 MuMu 实例的截图：frame(expect) 给 BGR 图，拿不到（或宽高不是 expect）给 None，调用方退回 adb。"""
+    """一个 MuMu 实例的截图：frame(expect) 给 BGR 图，拿不到（或宽高不是 expect）给 None，调用方退回 adb。
+    出错时断开、下次重连并重新按包名取显示；连续 MAX_FAILS 次出错先停 COOLDOWN_S 秒（这段时间全走 adb）再试；
+    一直拿得到帧时也每 RECHECK_S 秒让 adb 截一张（核宽高 / 横竖屏），并重新取显示（游戏重启后可能换了显示）。"""
 
-    def __init__(self, lib, *, root: str, index: int, package: str):
+    def __init__(self, lib, *, root: str, index: int, package: str, clock: Callable[[], float] = time.monotonic):
         self.lib, self.root, self.index, self.package = lib, root, index, package
+        self.clock = clock
         self.handle = 0
         self.display: int | None = None
         self.fails = 0
-        self.disabled = False
+        self.retry_at = 0.0
+        self.checked_at: float | None = None
+
+    @property
+    def disabled(self) -> bool:
+        return self.clock() < self.retry_at
 
     def _fail(self, why: str) -> None:
         self.fails += 1
-        self.display = None  # 下次重新按包名取（游戏重启后可能换了显示）
+        self.display = None
+        self.close()  # 下次重新连（MuMu 重启后旧句柄不能用）
         if self.fails >= MAX_FAILS:
-            self.disabled = True
-            logger.warning("MuMu 截图接口连续 %d 次拿不到帧（%s）：这次改用 adb 截图", self.fails, why)
+            self.fails = 0
+            self.retry_at = self.clock() + COOLDOWN_S
+            logger.warning("MuMu 截图接口连续 %d 次拿不到帧（%s）：%d 秒内改用 adb 截图", MAX_FAILS, why, COOLDOWN_S)
         else:
             logger.info("MuMu 截图接口这张没拿到（%s）：退回 adb", why)
 
     def frame(self, expect: tuple[int, ...] | None) -> np.ndarray | None:
-        if self.disabled or expect is None:
+        if expect is None or self.disabled:
             return None
+        now = self.clock()
+        if self.checked_at is not None and now - self.checked_at >= RECHECK_S:
+            self.checked_at = None
+            self.display = None
+            return None  # 定期让 adb 截一张（不算失败）
         try:
             if not self.handle:
                 self.handle = self.lib.connect(self.root, self.index)
@@ -153,6 +173,8 @@ class NemuCapture:
             self._fail(f"宽高 {w}×{h} 和 adb 的 {expect[1]}×{expect[0]} 不一样")
             return None
         self.fails = 0
+        if self.checked_at is None:
+            self.checked_at = now
         rgba = np.frombuffer(pixels, np.uint8).reshape(h, w, 4)[::-1]
         return np.ascontiguousarray(rgba[..., 2::-1])
 
@@ -163,10 +185,32 @@ class NemuCapture:
             self.handle = 0
 
 
-def capture_for(index: int, package: str, env: Mapping[str, str] | None = None) -> NemuCapture | None:
-    """开关开着、在 Windows 上、找得到 dll 时给一个 NemuCapture；否则 None（照旧只用 adb）。"""
+def instance_for(serial: str | None, env: Mapping[str, str]) -> int | None:
+    """截图要连的 MuMu 实例号：必须和点击走的 adb 是同一个实例（N346 审查）。adb 地址是 MuMu 的
+    127.0.0.1:(16384 + 32·N) 就用 N，和 HIRO_EMULATOR_INSTANCE 对不上返回 None（不开）；地址认不出实例时，
+    自己指定了 HIRO_ADB 也返回 None，否则用 HIRO_EMULATOR_INSTANCE。"""
+    from hiro.devices import mumu
+
+    explicit = (env.get("HIRO_EMULATOR_INSTANCE") or "").strip()
+    m = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d+)", (serial or "").strip())
+    port_idx = None
+    if m and (port := int(m.group(1))) >= mumu.BASE_PORT and (port - mumu.BASE_PORT) % mumu.PORT_STEP == 0:
+        port_idx = (port - mumu.BASE_PORT) // mumu.PORT_STEP
+    if port_idx is not None:
+        return None if explicit and explicit != str(port_idx) else port_idx
+    if env.get("HIRO_ADB"):
+        return None
+    return mumu.instance(env)
+
+
+def capture_for(serial: str | None, package: str, env: Mapping[str, str] | None = None) -> NemuCapture | None:
+    """开关开着、在 Windows 上、实例对得上、找得到 dll 时给一个 NemuCapture；否则 None（照旧只用 adb）。"""
     env = env if env is not None else os.environ
     if not enabled(env):
+        return None
+    index = instance_for(serial, env)
+    if index is None:
+        logger.warning("MuMu 截图接口：adb 地址 %s 和 HIRO_EMULATOR_INSTANCE 对不上实例，改用 adb 截图", serial)
         return None
     from hiro.devices import mumu
 

@@ -63,5 +63,6 @@ def open_device(name: str | None = None) -> Device:
         from .mumu_ipc import capture_for
 
         # N346：HIRO_MUMU_IPC=1 时截图走 MuMu 自带的 external_renderer_ipc（缺省关；拿不到帧退回 adb）
-        return AdbDevice(mumu.serial(), adb=mumu.adb_path(), capture=capture_for(mumu.instance(), PACKAGE))
+        serial = mumu.serial()
+        return AdbDevice(serial, adb=mumu.adb_path(), capture=capture_for(serial, PACKAGE))
     return AdbDevice()

@@ -160,7 +160,9 @@ class AdbDevice:
         self.screenshot()
 
     def close(self) -> None:
-        pass  # 不 adb disconnect：别的程序可能也在用这台设备
+        # 不 adb disconnect：别的程序可能也在用这台设备；MuMu 截图接口的连接断开（N346 审查：原来一直不断，重开设备时句柄越积越多）
+        if self.capture is not None and hasattr(self.capture, "close"):
+            self.capture.close()
 
     def shell(self, cmd: str, *, timeout: float = 15.0) -> str:
         """可选方法（不在统一接口里）：跑一条 adb shell 命令，返回输出文本。
