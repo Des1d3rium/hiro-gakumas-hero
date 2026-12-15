@@ -227,6 +227,64 @@ func TestWizardModelStepHasNoSeparateTestButton(t *testing.T) {
 	}
 }
 
+// #649 审查：向导里不放「测试连接」后，Codex / Claude CLI（不要 Key）原来点「下一步」只存不测，就没处测命令行能不能用了。
+// 现在这两种「下一步」也先测：测通进下一步，测不通留在这一步写原因；「不使用模型」没什么可测，照旧直接走。
+func TestWizardCLIProviderNextTests(t *testing.T) {
+	for _, prov := range []string{"codex", "claude"} {
+		f := &fake{secrets: map[string]string{}, ready: true}
+		h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+		d := f.deps()
+		tests, ok := 0, false
+		d.Test = func(context.Context) (bool, string) {
+			tests++
+			if ok {
+				return true, "模型回答：好"
+			}
+			return false, "没找到 " + prov + " 命令"
+		}
+		s := New(d)
+		tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+		tt.Frame()
+		s.step = 3
+		tt.Frame() // 进这一步时表单按已存的设置填一次，之后再选服务商
+		s.provider = prov
+		tt.Frame()
+		if !tt.HasText("点「下一步」会先测") {
+			t.Errorf("%s：要告诉玩家「下一步」会先测：%q", prov, tt.Texts())
+		}
+		_ = plugintest.ClickButton(tt, "下一步")
+		tt.Frame()
+		tt.Frame()
+		if tests != 1 || s.step != 3 || !tt.HasText("没找到 "+prov+" 命令") {
+			t.Errorf("%s：测不通要留在这一步写原因：测了 %d 次 第 %d 步 %q", prov, tests, s.step, tt.Texts())
+		}
+		ok = true
+		_ = plugintest.ClickButton(tt, "下一步")
+		tt.Frame()
+		tt.Frame()
+		if tests != 2 || s.step != 4 {
+			t.Errorf("%s：测通了应进下一步：测了 %d 次 第 %d 步", prov, tests, s.step)
+		}
+	}
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	d := f.deps()
+	tested := false
+	d.Test = func(context.Context) (bool, string) { tested = true; return true, "" }
+	s := New(d)
+	tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
+	tt.Frame()
+	s.step = 3
+	tt.Frame() // 进这一步时表单按已存的设置填一次，之后再选服务商
+	s.provider = "none"
+	tt.Frame()
+	_ = plugintest.ClickButton(tt, "下一步")
+	tt.Frame()
+	if tested || s.step != 4 || tt.HasText("点「下一步」会先测") {
+		t.Errorf("不使用模型：不测、直接下一步：tested=%v 第 %d 步", tested, s.step)
+	}
+}
+
 func TestWizardModelNextStaysWhenTestFails(t *testing.T) {
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})

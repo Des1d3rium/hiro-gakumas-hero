@@ -17,13 +17,14 @@ import (
 // #267 审查：设置与向导美化之后补的测试（原来改回去也全绿的几处）。
 
 // 不要 Key 的三种（Codex / Claude 命令行、不使用模型）：「下一步」能点，点了把选择存下来再往下走（去掉「保存」后这三种原来存不下来）。
+// Codex / Claude 存下后还要测通才往下走（#649 审查，测不通留在这一步见 TestWizardCLIProviderNextTests）；不使用模型不测。
 func TestWizardModelNoKeyProvidersSaveAndAdvance(t *testing.T) {
 	for _, prov := range []string{"none", "codex", "claude"} {
 		f := &fake{secrets: map[string]string{}, ready: true}
 		f.s = Settings{Provider: "deepseek", Model: "deepseek-chat"} // 先前选过 DeepSeek
 		h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
 		d := f.deps()
-		d.Test = func(context.Context) (bool, string) { return false, "测不通" } // 不要 Key 的不靠测试往下走
+		d.Test = func(context.Context) (bool, string) { return true, "模型回答：好" }
 		s := New(d)
 		tt := ui.NewTester(func(c *ui.Context) { s.Gate(c, h) }, 1280, 900)
 		tt.Frame()
@@ -37,6 +38,7 @@ func TestWizardModelNoKeyProvidersSaveAndAdvance(t *testing.T) {
 		if err := plugintest.ClickButton(tt, "下一步"); err != nil {
 			t.Fatalf("%s：%v", prov, err)
 		}
+		tt.Frame()
 		tt.Frame()
 		if f.s.Provider != prov || f.s.Model != "" || s.step != 4 {
 			t.Errorf("%s：要存下选择（不带上一家的模型名）并进下一步：存的 %q %q，第 %d 步", prov, f.s.Provider, f.s.Model, s.step)

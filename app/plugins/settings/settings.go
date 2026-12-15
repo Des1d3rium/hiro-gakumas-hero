@@ -836,7 +836,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 							next = kit.PrimaryOff(c, "下一步", !canNext).Key("wizard-next")
 						}
 						if next.Clicked() && canNext {
-							if s.step == 3 && !needsKey(s.provider) { // 不要 Key：存下选择就往下走（不使用模型没什么可测）
+							if s.step == 3 && !wizardTests(s.provider) { // 不使用模型：存下选择就往下走（没什么可测）
 								s.saveModel()
 								if !s.noteBad {
 									s.step++
@@ -1318,7 +1318,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 	if !s.d.Settings().WizardDone {
 		// 向导里「下一步」本身会先存再测、测通了自己往下走：「保存」「测试连接」都不放（11-30 critique；N92 G3r3：
 		// 摆着「测试连接」小白会先点它再点「下一步」，多一下，测完多出的「模型回答」一行还把「下一步」挤下去）
-		if needsKey(s.provider) {
+		if wizardTests(s.provider) {
 			kit.Note(c, "点「下一步」会先测这个模型能不能用，能用就自动进下一步。")
 		}
 		s.noteLine(c)
@@ -1560,6 +1560,12 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 }
 
 // needsKey：这个服务商要不要 Key（命令行类的 codex / claude 和「不使用模型」不要）。
+// wizardTests：向导模型这一步点「下一步」要不要先测。向导里没有「测试连接」（N92），Codex / Claude CLI 不要 Key 也得在这里测
+// 命令行能不能用（#649 审查）；只有不使用模型没什么可测。
+func wizardTests(provider string) bool {
+	return provider != "" && provider != "none"
+}
+
 func needsKey(provider string) bool {
 	switch provider {
 	case "", "none", "codex", "claude":
