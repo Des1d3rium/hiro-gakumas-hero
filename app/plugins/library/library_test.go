@@ -660,3 +660,66 @@ func TestFormationRowMarksCarriedReading(t *testing.T) {
 		t.Errorf("这次读到的不写日期：%q", tt.Texts())
 	}
 }
+
+// N70（g1r7 23:40）：第一次扫描失败后，「再试一次」只在几秒的提示条上，首页没有「库存还没扫完 / 去扫描」。
+// 资料库给首页报一项「库存」：有没扫过的就写哪几类、给「去扫描」（进扫描页），可以先跳过、排在最后；都扫过就不报。
+func TestHomeCheckWhenInventoryMissing(t *testing.T) {
+	h, p := host(), New() // host()：支援卡、回忆扫过，偶像卡没扫过
+	if p.Checks == nil {
+		t.Fatal("资料库没给首页报库存")
+	}
+	got := p.Checks(h)
+	if len(got) != 1 {
+		t.Fatalf("库存提示：%+v", got)
+	}
+	ch := got[0]
+	if ch.Name != "库存" || ch.OK || !ch.Option || !ch.Last || ch.Fix != "去扫描" || ch.Value != "偶像卡还没扫过" {
+		t.Errorf("库存提示：%+v", ch)
+	}
+	ch.Run(h)
+	if h.Panel != [2]string{"library", "scan"} {
+		t.Errorf("「去扫描」去扫描页：%v", h.Panel)
+	}
+}
+
+func TestHomeCheckAllMissing(t *testing.T) {
+	h, p := host(), New()
+	h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"account":null,"kinds":{}}`)}
+	got := p.Checks(h)
+	if len(got) != 1 || got[0].Value != "还没扫过，助手还不知道你有哪些卡" {
+		t.Errorf("库存全空：%+v", got)
+	}
+}
+
+func TestHomeCheckSilentWhenScannedOrUnknown(t *testing.T) {
+	h, p := host(), New()
+	h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"kinds":{"supports":{"count":1,"scanned_at":"2026-11-20 21:10:00"},` +
+		`"memories":{"count":1,"scanned_at":"2026-11-20 21:10:00"},"idols":{"count":1,"scanned_at":"2026-11-20 21:10:00"}}}`)}
+	if got := p.Checks(h); len(got) != 0 {
+		t.Errorf("三类都扫过不该提示：%+v", got)
+	}
+	h2, p2 := host(), New()
+	h2.Hold = true // 概况还没读回来：不知道扫没扫，不提示
+	if got := p2.Checks(h2); len(got) != 0 {
+		t.Errorf("还没读到概况不该提示：%+v", got)
+	}
+	h3, p3 := host(), New()
+	h3.Resp["info summary"] = hiroapi.Result{Error: &hiroapi.CliError{Code: "db", Message: "信息库打不开"}}
+	if got := p3.Checks(h3); len(got) != 0 {
+		t.Errorf("概况读不到不该提示：%+v", got)
+	}
+}
+
+// 扫完（任务结束作废概况）后重读：偶像卡扫过了，提示就没了。
+func TestHomeCheckClearsAfterScan(t *testing.T) {
+	h, p := host(), New()
+	if len(p.Checks(h)) != 1 {
+		t.Fatal("扫之前要提示")
+	}
+	h.Resp["info summary"] = hiroapi.Result{OK: true, Data: []byte(`{"kinds":{"supports":{"count":1,"scanned_at":"2026-11-20 21:10:00"},` +
+		`"memories":{"count":1,"scanned_at":"2026-11-20 21:10:00"},"idols":{"count":30,"scanned_at":"2026-11-28 10:00:00"}}}`)}
+	p.OnJobEnd(h, "j1", &plugin.JobView{Job: &plugin.Job{ID: "j1", Kind: "scan-idols"}, State: "done"})
+	if got := p.Checks(h); len(got) != 0 {
+		t.Errorf("扫完偶像卡还在提示：%+v", got)
+	}
+}
