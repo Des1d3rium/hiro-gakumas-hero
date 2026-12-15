@@ -542,11 +542,7 @@ def read_finals_ranking(img: MatLike) -> dict:
             out["npc_scores"].append(None)
             continue
         if ocr_engine() == "simd":
-            from hiro.vision.ocr import ocr_line
-
-            # 已知只有一行的框：不走文字检测，免得检测把六位数的 NPC 分数截短
-            t = ocr_line(img[y1:y2, x : x + FINALS_NPC_W + 5]).replace(",", "").replace(" ", "")
-            v = int(t) if re.fullmatch(r"[0-9]{6}", t) else None
+            v = _simd_npc(img, x)
         elif ocr_engine() == "vision":
             v = _ocr_int(img, (x, y1, x + FINALS_NPC_W + 1, y2))
         else:
@@ -554,6 +550,8 @@ def read_finals_ranking(img: MatLike) -> dict:
             # ddddocr 框向右放宽 4 像素读 6 位数：本战 11 帧要么全对、要么读出一两位被下限作废，没给过错值
             v = read_dddd(img, (x, y1, x + FINALS_NPC_W + 5, y2))
         out["npc_scores"].append(v if v is not None and FINALS_NPC_MIN <= v <= 999_999 else None)
+    if ocr_engine() == "simd" and _npc_conflict(out["npc_scores"]):
+        out["npc_scores"] = _simd_npc_revote(img, xs, out["npc_scores"])
     rnd = out["finals_round"] = finals_round_from_npc(out["npc_scores"])
     # 不在本轮区间的读数是读错的（两位互相矛盾时两位都不可信）：作废，别让决策拿 R2 的目标分打 R1
     out["npc_scores"] = [
@@ -561,6 +559,53 @@ def read_finals_ranking(img: MatLike) -> dict:
         for i, v in enumerate(out["npc_scores"])
     ]
     return out
+
+
+# SIMD 读 NPC 分数的几种裁法 (左缘偏移, 右缘放宽)：第一种是原来的单读裁法。白字黑边压在杂色背景上，
+# SIMD 读首位「3」会随左右几个像素在 3 / 5 之间翻（本战 R1 399645 → 599645，正好落进 R2 区间）
+FINALS_NPC_SIMD_CROPS = ((0, 5), (3, 0), (6, 0), (-4, 10))
+
+
+def _simd_npc(img: MatLike, x: int, dl: int = 0, dr: int = 5) -> int | None:
+    """已知只有一行的框：不走文字检测（检测会把六位数的 NPC 分数截短），只认六位数。"""
+    from hiro.vision.ocr import ocr_line
+
+    y1, y2 = FINALS_SCORE_Y
+    t = ocr_line(img[y1:y2, max(0, x + dl) : x + FINALS_NPC_W + dr]).replace(",", "").replace(" ", "")
+    v = int(t) if re.fullmatch(r"[0-9]{6}", t) else None
+    return v if v is not None and v >= FINALS_NPC_MIN else None
+
+
+def _npc_conflict(npc: list[int | None]) -> bool:
+    """两位 NPC 各自落进了区间、却分属两轮：至少一位读错了。"""
+    return len({npc_round(i, v) for i, v in enumerate(npc[:2]) if v is not None} - {None}) == 2
+
+
+def _simd_npc_revote(img: MatLike, xs: list[int], npc: list[int | None]) -> list[int | None]:
+    """两位 NPC 读数矛盾（SIMD 把 399645 读成 599645，第二位 304890 仍是 R1）：每格换几种裁法各读一次，
+    两位同属一轮的读数合计最多的那一轮胜出，每格取该轮区间内出现最多的读数。以下情况不判，原样交回
+    （finals_round_from_npc 照旧给 None、读数作废，交给剩余回合等其他信号）：
+    - 两轮票数相同；
+    - 胜出那一轮里，有一格（在画面内、能读）一次也没读到该轮区间内的值：只凭另一格定轮会被 3↔5 误读带偏
+      （真实 R2 [598000, 450000]，第一位四种裁法都读成 398000、第二位三次读对：R1 4 票胜 R2 3 票，R2 被当成 R1 打）。
+    只在矛盾时重读：能定轮的帧不多花 OCR、读数不变。"""
+    from collections import Counter
+
+    reads = [
+        [_simd_npc(img, x, dl, dr) for dl, dr in FINALS_NPC_SIMD_CROPS] if x + FINALS_NPC_W <= img.shape[1] else []
+        for x in xs[:2]
+    ]
+    score = {r: sum(npc_round(i, v) == r for i, vs in enumerate(reads) for v in vs if v is not None) for r in (1, 2)}
+    if score[1] == score[2]:
+        return npc
+    rnd = max(score, key=lambda r: score[r])
+    out = []
+    for i, vs in enumerate(reads):
+        hits = Counter(v for v in vs if v is not None and npc_round(i, v) == rnd)
+        if vs and not hits:
+            return npc
+        out.append(hits.most_common(1)[0][0] if hits else None)
+    return out + npc[2:]
 
 
 # 本战 NPC 的分数是这一轮的目标分，整场考试不变：R1 约 29–40 万、R2 约 42–60 万。读成五位数一定是掉了首位
