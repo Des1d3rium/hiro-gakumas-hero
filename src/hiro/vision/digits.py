@@ -131,8 +131,12 @@ def _read_glyphs_at(
     if not comps:
         return "", False, None
     boxes = [(i, *stats[i][:4]) for i in sorted(comps, key=lambda i: stats[i][cv2.CC_STAT_LEFT])]
+    dropped = []
     if align:  # 只用于 HUD 回合 / 体力 / 元气：排名分数的数字会和玩家卡白边连成一块，按对齐过滤会把它静默丢掉
-        boxes = _aligned(boxes, labels, (by2 - by1) * scale) or boxes
+        kept = _aligned(boxes, labels, (by2 - by1) * scale)
+        if kept:
+            dropped = [b for b in boxes if b not in kept]
+            boxes = kept
     tallest = max(b[4] for b in boxes)
     boxes = [b for b in boxes if b[4] >= tallest * MIN_HEIGHT_RATIO]
     # 最左一个整高白块的左缘（无字体时裁 OCR 框的左边用）：不分组，描边被闪光盖住 / 压在角标上的白字（rejected）也算
@@ -175,7 +179,7 @@ def _read_glyphs_at(
             out.append(ch)
         else:
             uncertain = True  # 字符被特效（闪光等）遮挡变形，整串不可信
-    info["occluded"] = _occluded_neighbor(stats, rejected, group)
+    info["occluded"] = _occluded_neighbor(stats, rejected, group) or _dropped_neighbor(dropped, group)
     if out and not uncertain:
         uncertain = info["occluded"]
     return "".join(out), uncertain, info
@@ -223,6 +227,30 @@ def _occluded_neighbor(stats, rejected: list[int], group) -> bool:
         if 0.75 * h <= ch <= 1.35 * h and cw <= 2 * w and x < right and x + cw > left:
             return True
     return False
+
+
+DROPPED_H = (0.75, 1.6)  # 被 align 丢掉、却可能是字的块：高度是这串字的这个倍数之内
+DROPPED_BOTTOM = 0.25  # 底边和这串字对齐（差不超过字高的这个比例）
+
+
+def _dropped_neighbor(dropped: list[tuple], group) -> bool:
+    """N350（12-15 DMM N.I.A 1d2f）：出牌特效的浅色楔形粘在剩余回合「10」的「0」顶上，「0」那块变高（1.26 倍），
+    _aligned 按行对齐把它当背景丢掉，只剩「1」且字体比对有把握，剩余回合读成 1。背景块（浅色地面、元气角标底边）
+    和数字不在同一行；粘了特效的字底边仍和数字对齐、紧挨着这串：这样的块被丢掉时整串不可信（交 ddddocr）。"""
+    if not dropped:
+        return False
+    heights = sorted(b[4] for b in group)
+    widths = sorted(b[3] for b in group)
+    h, w = heights[len(heights) // 2], widths[len(widths) // 2]
+    left, right = group[0][1] - w, group[-1][1] + group[-1][3] + w
+    bottom = max(b[2] + b[4] for b in group)
+    return any(
+        DROPPED_H[0] * h <= bh <= DROPPED_H[1] * h
+        and abs(by + bh - bottom) <= DROPPED_BOTTOM * h
+        and bx < right
+        and bx + bw > left
+        for _, bx, by, bw, bh in dropped
+    )
 
 
 GLYPH_H_RANGE = (12, 20)  # 状态栏数字的原始高度约 16 像素
