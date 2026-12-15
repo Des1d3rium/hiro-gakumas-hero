@@ -89,8 +89,9 @@ _PHRASES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
         (r"^[A-Za-z]\w*(?:Page|Blocked): (.*)", r"\1"),  # UnhandledPage / ResumeBlocked 的说明本来就是白话
         # 夹在句中括号里的也去掉（日常「礼物出错（ResumeBlocked: 回首页：60s 没完成）」，11-30 首页出错卡露出原话）
         (r"（[A-Za-z]\w*(?:Page|Blocked): ", "（"),
-        # N122：看门狗停机句尾的 LLM 兜底情况（runtime.loop._rescue_state）是排查用的，不给人看（看明细里的日志还有）
-        (r"，停机（LLM 兜底[^）]*）", "，停机"),
+        # N122：看门狗停机句尾的 LLM 兜底情况（runtime.loop._rescue_state）是排查用的，不给人看（看明细里的日志还有）。
+        # 它在 ResumeBlocked 原话的行尾，里面常有自己的括号（「LLM 说停（…）」），所以吃到行尾最后一个「）」，不数括号
+        (r"(?m)，停机（LLM 兜底.*）$", "，停机"),
         (r"LIVE 页面和画面 (\d+)s 没变化，停机", r"LIVE 画面 \1 秒没变化，任务已停下"),
         # N122：别的页（DIALOG / ACTION_SELECT …，内部页名）同一个看门狗、画面认不出看门狗（runtime.loop._watch_progress）
         (
