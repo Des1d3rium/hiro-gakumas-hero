@@ -910,10 +910,9 @@ def _comm_error_dialog(img) -> bool:
 
 def _forced_title_dialog(img) -> bool:
     """画面上开着日期切换 / 数据更新框（标题「日付変更」「データ更新」，只有「タイトルへ」）：游戏要求回标题（N342）。"""
-    from hiro.loop.date_change import FORCED_TITLES
+    from hiro.loop.date_change import is_forced_title
 
-    title = (_top_dialog(img) or {}).get("title") or ""
-    return any(k in title for k in FORCED_TITLES)
+    return is_forced_title(_top_dialog(img))
 
 
 DECK_LIST_CLOSE_BAND = Box(

@@ -76,6 +76,13 @@ def forced_title_dialog(texts) -> bool:
     return any(any(k in t for k in FORCED_TITLES) for t in ts) and any(contains_any(t, TO_TITLE) for t in ts)
 
 
+def is_forced_title(dialog: dict | None) -> bool:
+    """pages.read_dialog 读到的弹窗是日期切换 / 数据更新这类强制回标题的框（标题含 FORCED_TITLES）。
+    考试循环（N342）和轮间结束兜底（N343）这类内循环用它认框、立刻交回主循环。"""
+    title = _norm((dialog or {}).get("title") or "")
+    return any(k in title for k in FORCED_TITLES)
+
+
 def date_change_button(boxes) -> tuple[int, int] | None:
     """OCR 结果里有日期切换 / 数据更新弹窗就返回「タイトルへ」的位置，否则 None（要标题和按钮都在）。"""
     texts = [(_norm(t), b) for t, _, b in boxes]
