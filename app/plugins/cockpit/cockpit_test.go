@@ -529,3 +529,14 @@ func TestPinnedStopNeedsSecondClick(t *testing.T) {
 		t.Errorf("第二下才停：%d", stops())
 	}
 }
+
+// N69：复盘（review:<任务>）是整页网页，占满高度；任务详情照旧可以滚动。
+func TestReviewRouteIsFullHeight(t *testing.T) {
+	p := New()
+	if p.FullHeight == nil || !p.FullHeight("review:j1") {
+		t.Error("复盘页要占满高度")
+	}
+	if p.FullHeight("job:j1") || p.FullHeight("") {
+		t.Error("任务详情不占满")
+	}
+}

@@ -126,6 +126,9 @@ type Plugin struct {
 	// SidePanel 是对话右侧窄面板的专用画法，可选；没有就用 Panel。页面模式不用它（照旧 Page / Panel），
 	// 资料库靠它在窄面板里保持列表、页面里才按设置画网格。
 	SidePanel func(c *ui.Context, h Host, route string)
+	// FullHeight 说明哪些子页自己占满可用高度（整页网页：复盘、插件网页面板）。页面模式和对话右侧面板对这种子页不套滚动容器，
+	// 里面的 Grow(1) 才撑得开（N69：滚动容器里高度没有上限，网页一直只有 MinHeight 480）。nil 或返回 false：照旧可以滚动。
+	FullHeight func(route string) bool
 	// Page 是页面模式（整页、更宽）下的画法，可选；没有就用 Panel。
 	Page func(c *ui.Context, h Host, route string)
 	// ActionBar 是钉在这一页底部、不随内容滚动的一行（开局、日常的「开始」），可选：

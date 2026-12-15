@@ -61,6 +61,7 @@ func New() *plugin.Plugin {
 		},
 		Panel:        func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
 		Page:         func(c *ui.Context, h plugin.Host, route string) { s.page(c, h, route) },
+		FullHeight:   func(route string) bool { return strings.HasPrefix(route, "review:") }, // 复盘是整页网页，占满高度（N69）
 		ContextTitle: "运行状态",
 		Context:      func(ctx context.Context, h plugin.Host) string { return s.context(ctx, h) },
 	}

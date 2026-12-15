@@ -82,13 +82,18 @@ func (a *App) panel(c *ui.Context) {
 			}
 		})
 		a.panelLiveStrip(c)
-		ui.Scroll(c).Grow(1).Padding(kit.S4, kit.S5).Gap(kit.S4).Children(func() {
-			draw := p.Panel
-			if p.SidePanel != nil { // 窄面板有专用画法（资料库：网格设置下仍是列表）
-				draw = p.SidePanel
-			}
-			draw(c, a, a.ui.panelRoute)
-		})
+		draw := p.Panel
+		if p.SidePanel != nil { // 窄面板有专用画法（资料库：网格设置下仍是列表）
+			draw = p.SidePanel
+		}
+		// N69：整页网页不套滚动，Grow(1) 才撑得开。先判断再建：ui.Scroll(c) 一调用就挂到父节点上，建了再换会多一个空滚动框（#639 审查）
+		var box ui.Element
+		if p.FullHeight != nil && p.FullHeight(a.ui.panelRoute) {
+			box = ui.Column(c)
+		} else {
+			box = ui.Scroll(c)
+		}
+		box.Grow(1).Padding(kit.S4, kit.S5).Gap(kit.S4).Children(func() { draw(c, a, a.ui.panelRoute) })
 		if p.ActionBar != nil { // 钉在面板底部
 			ui.Column(c).Shrink(0).Padding(kit.S3, kit.S5).BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
 				p.ActionBar(c, a, a.ui.panelRoute)

@@ -262,9 +262,17 @@ func (a *App) pageBody(c *ui.Context) {
 			width = PageWideMaxWidth
 		}
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(kit.S6, kit.S7, kit.S8, kit.S7).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(width).Gap(kit.S4).Children(func() {
+	// N69：整页网页（复盘、插件网页面板）自己占满高度：不套滚动容器，外面两层跟着撑开（滚动容器里 Grow(1) 撑不开，网页只有 480 高）
+	fill := p != nil && p.FullHeight != nil && p.FullHeight(a.ui.pageRoute)
+	grow := func(e ui.Element) ui.Element {
+		if fill {
+			return e.Grow(1)
+		}
+		return e
+	}
+	body := func() {
+		grow(ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(kit.S6, kit.S7, kit.S8, kit.S7)).Children(func() {
+			grow(ui.Column(c).FillWidth().MaxWidth(width).Gap(kit.S4)).Children(func() {
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(0, 0, kit.S2, 0).Children(func() {
 					if icon != nil {
 						ui.Icon(c, icon).FontSize(kit.IconM).TextColor(kit.Ink2)
@@ -281,7 +289,12 @@ func (a *App) pageBody(c *ui.Context) {
 				}
 			})
 		})
-	})
+	}
+	if fill {
+		ui.Column(c).Grow(1).Children(body)
+	} else {
+		ui.Scroll(c).Grow(1).Children(body)
+	}
 	if p != nil && p.ActionBar != nil {
 		ui.Column(c).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(kit.S3, kit.S7).Background(kit.Bg).
 			BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
