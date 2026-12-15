@@ -503,3 +503,30 @@ def test_job_reason_lists_why_each_step_failed(tmp_path, monkeypatch):
     msg = o.stop["message"]
     assert msg.startswith("一键全收集没做完：") and "偶像卡：没进到偶像详情页" in msg and "支援卡：退出码 2" in msg
     assert o.result and "失败 2 步" in o.result
+
+
+def test_formation_step_refreshes_by_tier(tmp_path):
+    """N345（12-15 用户定）：一键全收集读编成位时 18–20 号每次读，1–17 号 7 天读一次。"""
+    calls, _imported, runner, importer = _fake()
+    assert collect_all.run(tmp_path, ["formations"], runner=runner, importer=importer) == 0
+    fm = calls[0]
+    assert "hiro.produce.formation_survey" in fm and fm[fm.index("--mode") + 1] == "open"
+    assert fm[fm.index("--refresh-days") + 1] == "7"
+    # 单独读编成位（编成方案页「读取编成位」）照旧全读
+    assert "--refresh-days" not in KINDS["scan-formations"].argv({"scenario": "open"}, tmp_path)
+
+
+def test_summary_names_formation_sets_not_refreshed(tmp_path, capsys):
+    def runner(argv, env=None):
+        out = argv[argv.index("--out") + 1]
+        inv = {"sets": [], "skipped": [], "not_refreshed": [
+            {"mode": "hajime", "kind": "support", "sets": list(range(1, 18)), "read_at": "2026-12-10 10:00:00"}]}  # fmt: skip
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(inv, f)
+        return R(0)
+
+    assert collect_all.run(tmp_path, ["formations"], runner=runner,
+                           importer=lambda kind, inv, source: {"count": 1}) == 0  # fmt: skip
+    out = capsys.readouterr().out
+    assert "完成 1 步" in out and "跳过" not in out
+    assert "编成这次没刷新：初 支援卡 1–17 号（7 天内读过，上次 12-10）" in out

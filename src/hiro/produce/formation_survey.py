@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from hiro import outcome
@@ -108,6 +109,53 @@ def _set_order(dev, sets) -> list:
     return order
 
 
+ALWAYS_SETS = (18, 19, 20)  # 初星助手的固定编成位（开局写编成用）：分级刷新时每次都读（N345）
+
+
+def _sets_of(sets, kind: str) -> list[int]:
+    """sets 可以是所有页签共用的一串号，也可以按页签给（{"support": [...], "memory": [...]}，N345 分级刷新）。"""
+    return list(sets.get(kind) or []) if isinstance(sets, dict) else list(sets)
+
+
+def _parse_at(at) -> datetime | None:
+    try:
+        return datetime.strptime(str(at), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def refresh_plan(meta: dict | None, prev: list[dict], *, days: float, now: datetime | None = None, wrote_since=None):
+    """N345（12-15 用户定）：一键全收集读编成位时这次要读哪些号。返回 mode → {页签: [编成号]}。
+    18–20 号每次读；1–17 号上次读到的时间（行上的 read_at，旧快照没有时用快照时间）超过 days 天、上次没读出来、
+    快照里没有，或者读完之后写过这个模式的编成（wrote_since(读的时间, 模式)），才读。"""
+    now = now or datetime.now()
+    snap_at = (meta or {}).get("scanned_at")
+    by = {(r.get("mode"), r.get("kind"), r.get("set")): r for r in prev or []}
+    wrote: dict[tuple, bool] = {}
+
+    def due(mode: str, kind: str, n: int) -> bool:
+        if n in ALWAYS_SETS:
+            return True
+        r = by.get((mode, kind, n))
+        if r is None or r.get("filled") is None:
+            return True
+        at = r.get("read_at") or snap_at
+        t = _parse_at(at)
+        if t is None or not timedelta(0) <= now - t <= timedelta(days=days):
+            return True
+        if wrote_since is not None:
+            if (at, mode) not in wrote:
+                wrote[(at, mode)] = bool(wrote_since(at, mode))
+            if wrote[(at, mode)]:
+                return True
+        return False
+
+    def plan(mode: str) -> dict[str, list[int]]:
+        return {kind: [n for n in SETS if due(mode, kind, n)] for kind in ("support", "memory")}
+
+    return plan
+
+
 def _by_set(rows: list[dict], kinds) -> list[dict]:
     """输出照旧按（页签顺序，编成号）排：倒着读的趟也和原来一样。"""
     rank = {k: i for i, k in enumerate(kinds)}
@@ -150,7 +198,8 @@ def survey(
     for kind in kinds:
         menu.ensure_tab(kind)
         # 开局前找空编成（stop_at_blank）要从小号找起，不倒着读
-        for n in list(sets) if stop_at_blank else _set_order(dev, sets):
+        tab_sets = _sets_of(sets, kind)
+        for n in tab_sets if stop_at_blank else _set_order(dev, tab_sets):
             name = None
             try:
                 menu.ensure_set(n)
@@ -181,7 +230,7 @@ def survey(
                 "读不到" if filled is None else f"{filled} 格有东西",
             )
             if stop_at_blank and filled == 0:
-                if n != list(sets)[-1]:
+                if n != tab_sets[-1]:
                     complete, stopped = False, True
                 break
     out = {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, "complete": complete,
@@ -219,7 +268,7 @@ def _survey_batched(dev, mode, kinds, read_formation, read_icons, sets):
                     return None
                 return memory_row(icons)
 
-            for number in _set_order(dev, sets):
+            for number in _set_order(dev, _sets_of(sets, kind)):
                 name, future = None, None
                 try:
                     menu.ensure_set(number)
@@ -282,23 +331,27 @@ def _locked_recently(arch: dict, feature: str) -> bool:
     return at is not None and -idol_locks.FUTURE_SLACK_S <= time.time() - at < idol_locks.TTL_DAYS * 86400
 
 
-def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
+def survey_modes(dev, modes, arch: dict, *, survey_fn=None, sets_for=None, read_at=None, **kw) -> dict:
     """读几个模式的编成位（低等级账号设计 5.1）：档案里锁着的不去切；切的时候撞到锁（ModeLocked）回写档案、跳过；
     切不过去（原因认不出）截帧后跳过，接着读下一个模式。每行带 mode；skipped 写明哪个模式、为什么（locked / failed）。
-    complete：读了的模式都读全、且没有因为「切不过去」漏掉开放的模式（锁住的不算漏）。"""
+    complete：读了的模式都读全、且没有因为「切不过去」漏掉开放的模式（锁住的不算漏）。
+    sets_for（N345 分级刷新）：mode → {页签: 这次读的号}；给了时输出带 not_refreshed（每个模式、页签这次没读的号和
+    read_at(mode, kind) 给的上次读的时间），入库时这些号沿用上次的读数。"""
     from hiro.produce import formation_menu as fm
     from hiro.produce.formation_writer import FormationWriteError
     from hiro.state import unlocks
 
     survey_fn = survey_fn or survey
     rows, read, skipped, complete = [], [], [], True
+    stale: list[dict] = []
     for mode in modes:
         if _locked_recently(arch, f"modes.{mode}"):
             skipped.append({"mode": mode, "reason": "locked", "hint": unlocks.hint_of(arch, f"modes.{mode}")})
             logger.info("编成位：%s 没解锁，跳过", fm.MODE_NAMES[mode])
             continue
+        sets = sets_for(mode) if sets_for is not None else None
         try:
-            out = survey_fn(dev, mode, **kw)
+            out = survey_fn(dev, mode, **kw) if sets is None else survey_fn(dev, mode, sets=sets, **kw)
         except fm.ModeLocked as e:
             unlocks.record(e.feature, unlocks.LOCKED, e.hint)
             skipped.append({"mode": mode, "reason": "locked", "hint": e.hint})
@@ -313,6 +366,10 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
             unlocks.record(f"modes.{mode}", unlocks.OPEN)  # 读成功 = 开放的（档案里 unknown 的记下来）
         rows += [{**r, "mode": mode} for r in out["sets"]]
         complete = complete and bool(out.get("complete"))
+        for kind in ("support", "memory"):
+            if sets is not None and (left := [n for n in SETS if n not in sets.get(kind, ())]):
+                stale.append({"mode": mode, "kind": kind, "sets": left,
+                              "read_at": read_at(mode, kind) if read_at else None})  # fmt: skip
     failed = [s for s in skipped if s["reason"] == "failed"]
     if not read and failed:
         # 一个开放的模式都没读成 = 编成菜单整个进不去（设计 8.1-6，低等级账号可能还没开放编成）：合成一条，不算失败
@@ -320,8 +377,11 @@ def survey_modes(dev, modes, arch: dict, *, survey_fn=None, **kw) -> dict:
             {"mode": "all", "reason": "menu", "hint": failed[0]["hint"]}
         ]
         complete = False
-    return {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "open", "modes": read, "complete": complete,
-            "sets": rows, "skipped": skipped}  # fmt: skip
+    out = {"scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "open", "modes": read, "complete": complete,
+           "sets": rows, "skipped": skipped}  # fmt: skip
+    if sets_for is not None:
+        out["not_refreshed"] = stale
+    return out
 
 
 KEEP_SCENE_EXIT = 5  # 同 hiro.memory_scan / hiro.collect_all：要保留现场
@@ -331,6 +391,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="编成位现状（只读：翻编成号、读图，不点格子）")
     ap.add_argument("--mode", required=True, choices=["hajime", "nia", "hif", "open"])  # open：所有已开放的模式
     ap.add_argument("--out", default="reports/live/formation-survey.json")
+    ap.add_argument(
+        "--refresh-days",
+        type=float,
+        default=None,
+        help="只和 --mode open 一起用（一键全收集传 7，N345）：18–20 号每次读，1–17 号上次读到超过这么多天才读；不给就全读",
+    )
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
 
@@ -344,7 +410,8 @@ def main() -> int:
         if args.mode == "open":
             from hiro.state import unlocks
 
-            out = survey_modes(dev, formation_menu.MODES, unlocks.load(), read_formation=read_support_formation)
+            out = survey_modes(dev, formation_menu.MODES, unlocks.load(), read_formation=read_support_formation,
+                               **_refresh_kw(args.refresh_days))  # fmt: skip
         else:
             out = survey(dev, args.mode, read_formation=read_support_formation)
     except DangerBlocked as e:
@@ -374,7 +441,52 @@ def main() -> int:
     print(
         f"读了 {len(out['sets'])} 个编成位，空的 {len(empty)} 个 → {args.out}（complete={out['complete']}）", flush=True
     )
+    if note := not_refreshed_text(out.get("not_refreshed"), args.refresh_days):
+        print(note, flush=True)
     return 0
+
+
+def _refresh_kw(days: float | None) -> dict:
+    """--refresh-days：按资料库里最近一次的编成位读数算这次要读的号（refresh_plan）。"""
+    if not days:
+        return {}
+    from hiro.cli.cmd_run import _wrote_formation_since
+    from hiro.cli.store import open_store
+
+    meta, prev = open_store().latest("formations")
+    at = {}
+    for r in prev:
+        k = (r.get("mode"), r.get("kind"))
+        t = r.get("read_at") or (meta or {}).get("scanned_at")
+        if t and (k not in at or t < at[k]):
+            at[k] = t  # 没刷新的号里最早的读数时间
+    plan = refresh_plan(meta, prev, days=days, wrote_since=_wrote_formation_since)
+    return {"sets_for": plan, "read_at": lambda mode, kind: at.get((mode, kind))}
+
+
+def _ranges(nums: list[int]) -> str:
+    out, i = [], 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(f"{nums[i]}–{nums[j]}" if j > i else str(nums[i]))
+        i = j + 1
+    return "、".join(out)
+
+
+def not_refreshed_text(items, days) -> str | None:
+    """「这次没刷新：初 支援卡 1–17 号（7 天内读过，上次 12-13）；…」。没有返回 None。"""
+    if not items:
+        return None
+    from hiro.produce.formation_menu import MODE_NAMES
+
+    parts = []
+    for x in items:
+        when = f"，上次 {x['read_at'][5:10]}" if x.get("read_at") else ""
+        parts.append(f"{MODE_NAMES.get(x['mode'], x['mode'])} {_KIND_NAME.get(x['kind'], x['kind'])}"
+                     f" {_ranges(sorted(x['sets']))} 号（{days:g} 天内读过{when}）")  # fmt: skip
+    return "这次没刷新：" + "；".join(parts)
 
 
 if __name__ == "__main__":

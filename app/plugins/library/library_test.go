@@ -644,3 +644,19 @@ func TestFormationRowShowsMode(t *testing.T) {
 		}
 	}
 }
+
+// N345：一键全收集 1–17 号 7 天读一次，这次没刷新、沿用上次读数的行写上哪天读的
+func TestFormationRowMarksCarriedReading(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		formationRow(c, map[string]any{"mode": "hajime", "kind": "memory", "set": 4.0, "filled": 0.0,
+			"carried": true, "read_at": "2026-12-10 10:00:00"})
+		formationRow(c, map[string]any{"mode": "hajime", "kind": "memory", "set": 18.0, "filled": 0.0,
+			"read_at": "2026-12-15 10:00:00"})
+	}, 400, 200)
+	if !tt.HasText("空（12-10 读）") {
+		t.Errorf("沿用的读数要写哪天读的：%q", tt.Texts())
+	}
+	if tt.HasText("空（12-15 读）") {
+		t.Errorf("这次读到的不写日期：%q", tt.Texts())
+	}
+}

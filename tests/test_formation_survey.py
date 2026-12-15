@@ -354,3 +354,129 @@ def test_stop_at_blank_keeps_reading_from_set_1(monkeypatch):
     dev = SimpleNamespace(shoot=lambda: np.zeros((1280, 720, 3), np.uint8), sleep=lambda _: None)
     m.survey(dev, "nia", kinds=("support",), sets=range(1, 21), stop_at_blank=True)
     assert moves == [1]
+
+
+# ---- N345（12-15 用户定）：一键全收集读编成位分级刷新：18–20 号每次读，1–17 号按上次读到的时间超过 7 天才读
+
+
+def _prev(mode, kind, sets, filled=0, read_at="2026-12-13 10:00:00"):
+    return [{"mode": mode, "kind": kind, "set": n, "filled": filled, "cards": [], "read_at": read_at} for n in sets]
+
+
+def test_refresh_plan_reads_reserved_and_stale_sets_only():
+    from datetime import datetime
+
+    now = datetime(2026, 12, 15, 10, 0)
+    prev = (
+        _prev("hajime", "support", range(1, 21))
+        + _prev("hajime", "memory", range(1, 21))
+        + [{"mode": "hajime", "kind": "memory", "set": 5, "filled": 2, "cards": [], "read_at": "2026-12-07 09:00:00"}]
+    )
+    prev = [r for r in prev if not (r["kind"] == "memory" and r["set"] == 5 and r["read_at"] != "2026-12-07 09:00:00")]
+    prev += [
+        {"mode": "hajime", "kind": "support", "set": 3, "filled": None, "cards": [], "read_at": "2026-12-14 10:00:00"}
+    ]
+    prev = [r for r in prev if not (r["kind"] == "support" and r["set"] == 3 and r["filled"] == 0)]
+    plan = m.refresh_plan(
+        {"scanned_at": "2026-12-14 10:00:00"}, prev, days=7, now=now, wrote_since=lambda at, mode: False
+    )
+    got = plan("hajime")
+    assert got["support"] == [3, 18, 19, 20]  # 3 号上次没读出来（filled None）：再读
+    assert got["memory"] == [5, 18, 19, 20]  # 5 号距上次读已超过 7 天
+    assert plan("nia") == {"support": list(range(1, 21)), "memory": list(range(1, 21))}  # 没读过的模式全读
+
+
+def test_refresh_plan_rows_without_read_at_use_snapshot_time_and_writes_force_full():
+    from datetime import datetime
+
+    prev = [{k: v for k, v in r.items() if k != "read_at"} for r in _prev("nia", "support", range(1, 21))]
+    meta = {"scanned_at": "2026-12-01 10:00:00"}
+    plan = m.refresh_plan(meta, prev, days=7, now=datetime(2026, 12, 3), wrote_since=lambda at, mode: False)
+    assert plan("nia")["support"] == [18, 19, 20]
+    plan = m.refresh_plan(meta, prev, days=7, now=datetime(2026, 12, 9), wrote_since=lambda at, mode: False)
+    assert plan("nia")["support"] == list(range(1, 21))
+    # 读完之后写过这个模式的编成：旧读数不准，全读
+    plan = m.refresh_plan(meta, prev, days=7, now=datetime(2026, 12, 3), wrote_since=lambda at, mode: mode == "nia")
+    assert plan("nia")["support"] == list(range(1, 21))
+
+
+def test_survey_takes_sets_per_tab(monkeypatch):
+    monkeypatch.setenv("HIRO_SCAN_PIPELINE", "0")
+    visited = []
+    tab = {"t": None}
+    monkeypatch.setattr(fm.Menu, "__init__", lambda self, dev: None)
+    monkeypatch.setattr(fm.Menu, "open", lambda self: None)
+    monkeypatch.setattr(fm.Menu, "ensure_mode", lambda self, mode: None)
+    monkeypatch.setattr(fm.Menu, "ensure_tab", lambda self, t: tab.__setitem__("t", t))
+    monkeypatch.setattr(fm.Menu, "ensure_set", lambda self, n: visited.append((tab["t"], n)))
+    icons = lambda img: [{"empty": True}] * 4  # noqa: E731
+
+    class Dev:
+        def shoot(self):
+            return None
+
+    out = m.survey(Dev(), "nia", kinds=("memory",), sets={"memory": [7, 18]}, read_icons=icons)
+    assert sorted(n for _, n in visited) == [7, 18]
+    assert [r["set"] for r in out["sets"]] == [7, 18]
+
+
+def test_survey_modes_reports_sets_not_refreshed():
+    seen = {}
+
+    def fake(dev, mode, sets=None, **kw):
+        seen[mode] = sets
+        return {
+            "complete": True,
+            "sets": [{"kind": k, "set": n, "filled": 0, "cards": []} for k in sets for n in sets[k]],
+        }
+
+    plan = lambda mode: {"support": [18, 19, 20], "memory": [2, 18, 19, 20]}  # noqa: E731
+    prev_at = {("hajime", "support"): "2026-12-10 10:00:00", ("hajime", "memory"): "2026-12-11 10:00:00"}
+    out = m.survey_modes(
+        None, ("hajime",), {}, survey_fn=fake, sets_for=plan, read_at=lambda mode, kind: prev_at[(mode, kind)]
+    )
+    assert seen["hajime"] == {"support": [18, 19, 20], "memory": [2, 18, 19, 20]}
+    assert out["not_refreshed"] == [
+        {"mode": "hajime", "kind": "support", "sets": list(range(1, 18)), "read_at": "2026-12-10 10:00:00"},
+        {"mode": "hajime", "kind": "memory", "sets": [1, *range(3, 18)], "read_at": "2026-12-11 10:00:00"},
+    ]
+    # 不分级（编成方案页「读取编成位」等）：照旧全读，没有 not_refreshed
+    assert "not_refreshed" not in m.survey_modes(
+        None, ("hajime",), {}, survey_fn=lambda dev, mode, **kw: {"complete": True, "sets": []}
+    )
+
+
+def test_main_refresh_days_reads_only_due_sets(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from hiro.cli.store import Store
+    from hiro.state import unlocks
+
+    st = Store(tmp_path / "hiro.db")
+    st.save_snapshot("formations", _prev("hajime", "support", range(1, 21)), "t", scanned_at="2026-12-13 10:00:00")
+    monkeypatch.setattr("hiro.cli.store.open_store", lambda: st)
+    monkeypatch.setattr("hiro.cli.cmd_run._wrote_formation_since", lambda at, mode: False)
+    monkeypatch.setattr(sys, "argv", ["x", "--mode", "open", "--refresh-days", "7", "--out", str(tmp_path / "o.json")])
+    monkeypatch.setattr("hiro.tool_device.open_tool_device", lambda: object())
+    monkeypatch.setattr(fm, "tool_device", lambda d: d)
+    monkeypatch.setattr(fm, "MODES", ("hajime",))
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setattr(unlocks, "load", dict)
+    monkeypatch.setattr(unlocks, "record", lambda *a, **kw: None)
+    got = {}
+
+    def fake_survey(dev, mode, sets=None, **kw):
+        got[mode] = sets
+        return {
+            "complete": True,
+            "sets": [{"kind": k, "set": n, "filled": 0, "cards": []} for k in sets for n in sets[k]],
+        }
+
+    monkeypatch.setattr(m, "survey", fake_survey)
+    assert m.main() == 0
+    assert got["hajime"]["support"] == [18, 19, 20] and got["hajime"]["memory"] == list(range(1, 21))
+    out = json.loads((tmp_path / "o.json").read_text(encoding="utf-8"))
+    assert out["not_refreshed"] == [
+        {"mode": "hajime", "kind": "support", "sets": list(range(1, 18)), "read_at": "2026-12-13 10:00:00"}
+    ]
+    assert "这次没刷新：初 支援卡 1–17 号（7 天内读过，上次 12-13）" in capsys.readouterr().out
