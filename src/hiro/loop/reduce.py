@@ -6,12 +6,14 @@
 3. 页面转移按 transitions.allowed 校验：合法转移立即接受；不合法的、或目标是弱证据页面（IDLE）的，要连续 DEBOUNCE 帧同一页面才接受（pending_page）。
 4. mode 由 page 推出。
 5. 进入考试（从非考试页面到 HIF_EXAM）清空 exam 与 exam_session；remaining_turns 变小视为新回合。
+   剩余回合先过一致性检查（N352，plausible_remaining）：一下少了 2 以上的读数这一拍不写、不算换回合，下一拍对得上才采信。
 6. 隐藏信息（GameState.hidden，数据来源插件给的）换页清空，和 page_fields 一样只管当前页。
 """
 
 import copy
 from typing import Any
 
+from hiro.brain.state import plausible_remaining
 from hiro.contracts import GameState, Observation, PageState, Source
 from hiro.contracts.game_state import PRIORITY
 from hiro.loop.transitions import EXAM_PAGES, WEAK, allowed, is_transient, mode_of
@@ -97,6 +99,7 @@ def _enter(s: GameState, page: str, area: str, seq: int, *, frames: int = 1) -> 
         s.exam = {}
         s.exam_session.turn = 0
         s.exam_session.last_remaining = None
+        s.exam_session.pending_remaining, s.exam_session.unread_remaining = None, 0
         for k in [k for k in s.sources if k.startswith("exam.")]:
             del s.sources[k]
     if page in ("HIF_EXAM_RESULT", "TOWER_EXAM_RESULT"):
@@ -194,8 +197,9 @@ def _reduce_fields(s: GameState, obs: Observation) -> None:
         by = obs.by
     if obs.hidden:
         s.hidden.update(copy.deepcopy(obs.hidden))
+    held = section == "exam" and _hold_remaining(s, obs, origin)
     for key, value in obs.fields.items():
-        if value is None:
+        if value is None or (held and key == "remaining_turns"):
             continue
         if key == "exam_label":
             s.exam_session.label = str(value)
@@ -230,7 +234,8 @@ def _reduce_fields(s: GameState, obs: Observation) -> None:
     if obs.page.name == "CONSULT":
         _consult_price(s, obs, origin)
     if section == "exam":
-        _observe_turn(s, obs)
+        if not held:
+            _observe_turn(s, obs)
         _attr_permil(s, obs)
     if obs.page.name == "HIF_EXAM_BRIEFING":
         pct = obs.fields.get("multiplier_pct")
@@ -253,6 +258,23 @@ def _attr_permil(s: GameState, obs: Observation) -> None:
     cur = ex.get("attr")
     ex["multiplier_permil"] = table.get(cur) if cur else None
     s.exam = ex
+
+
+def _hold_remaining(s: GameState, obs: Observation, origin: str) -> bool:
+    """剩余回合读数和上一次采信的对不上（N352）：返回 True = 这一拍不写 exam.remaining_turns、不算换回合，读数记进
+    exam_session.pending_remaining 等下一拍确认。存档等比画面高档的来源直接采信。"""
+    es, new = s.exam_session, obs.fields.get("remaining_turns")
+    got, es.pending_remaining, why = plausible_remaining(
+        es.last_remaining, new, es.pending_remaining,
+        resync=PRIORITY.get(origin, 0) > PRIORITY["screen"], unread=es.unread_remaining,
+    )  # fmt: skip
+    if why:
+        _note(s, f"seq {obs.seq}: {why}")
+    if new is None:
+        es.unread_remaining += 1
+    elif got is not None:
+        es.unread_remaining = 0
+    return got is None and new is not None
 
 
 def _observe_turn(s: GameState, obs: Observation) -> None:

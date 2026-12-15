@@ -73,7 +73,7 @@ GameState 只在外面包一层：当前做什么、在哪个页面、字段来�
 3. 来源优先级：存档 > 截图识别 > 推断。低优先级不覆盖高优先级的新值；冲突记入日志，不静默吞掉。
 4. 页面切换按允许的转移图校验（例：HIF_EXAM 之后只能是 HIF_EXAM / HIF_EXAM_RESULT / 弹窗）；不合法的跳变要连续 3 帧才接受，防抖。
    IDLE（在培育里但没认出具体页面；弹窗选中项时 KAA 也判 IDLE）是弱证据，同样要连续 3 帧才离开当前页面。
-6. 只属于当前页面的字段（选项、候选、推荐、complete、老师建议、牌组页 cards / problems）进 `page_fields`，换页清空；进考试清空 `exam`，按 `remaining_turns` 变小计回合。
+6. 只属于当前页面的字段（选项、候选、推荐、complete、老师建议、牌组页 cards / problems）进 `page_fields`，换页清空；进考试清空 `exam`，按 `remaining_turns` 变小计回合；剩余回合比上一次少了 2 以上（中间每有一拍没读到多允许少 1）的单拍读数先挂起（`exam_session.pending_remaining`），下一拍和它对得上才采信；上跳照旧当新的一场（N352）。
 5. mode 由 page 推出（培育内页面 → produce，首页 → home …），不单独猜。
 
 ## 4. preview()：每类页面的预演

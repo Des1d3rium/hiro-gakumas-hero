@@ -60,6 +60,36 @@ class Installed:
     note: str = ""
 
 
+def plausible_remaining(
+    last: int | None, new: int | None, pending: int | None, *, resync: bool = False, unread: int = 0
+) -> tuple[int | None, int | None, str | None]:
+    """剩余回合单拍读数的一致性检查（N352）。返回 (采信的值或 None, 新的待确认读数, 说明或 None)。
+
+    同一场考试里剩余回合只会不变、少 1，或加回合（ターン追加）多 1。12-15 job 1d2f 最終試験有一拍把 10 读成 1，决策当成最后一回合
+    打了收尾牌、换回合把整手牌记进弃牌，下一拍读回 10 又让复盘多切出一场 final_score 10 的假考试。所以少得太多的读数这一拍按未识别
+    处理（调用方沿用上一次的值），记成待确认；下一拍读到的数和待确认的对得上（相同或差 1）才采信，真的连跳几回合只晚一拍。
+    - 本拍没读到（new 为 None）：不改待确认读数；
+    - 还没有上一次（开考第一拍）或 resync（手动接管后按画面校准、存档来源）：直接采信；
+    - unread = 上一次采信之后有几拍没读到剩余回合：每拍都可能过了一回合，允许多少 unread 回合。重放 12-04～12-08 的 trace，
+      读数稀疏时真实的连跳（11、空 ×3、9）都隔着没读到的拍；错读（10 → 1、12 → 1、10 → 0、12 → 2）都紧挨着上一次读数；
+    - 一下多了 2 以上：直接采信，按新的一场算。再挑戦 / 下一场常常不经过非考试页面（结算页算考试页、中间是过场），exam_session
+      不清空（重放里 1 → 12、1 → 18 这样的上跳都是新开考；复盘 build_exam_view 也按上跳切场）。"""
+    if new is None:
+        return None, pending, None
+    if last is None or resync or -1 - max(0, unread) <= new - last <= 1:
+        return new, None, None
+    if new > last:
+        return new, None, f"剩余回合从 {last} 跳到 {new}（多了 2 以上），按新的一场采信"
+    if pending is not None and abs(new - pending) <= 1:
+        return new, None, f"剩余回合连续两拍对得上（{pending} → {new}，上一次采信 {last}），采信"
+    return (
+        None,
+        new,
+        f"剩余回合读数 {new} 比上一次采信的 {last} 少了 {last - new}（同一场考试里每拍最多少 1，加回合多 1），本拍按未识别处理，"
+        f"下一拍对得上再采信",
+    )
+
+
 @dataclass
 class ExamMemory:
     exam: str  # qualify-1/2/3、r1、r2、lesson
@@ -85,6 +115,8 @@ class ExamMemory:
     max_hp_source: str | None = None
     hp_over: int | None = None  # 上一帧看到的、超过最大体力的当前体力（连续两帧一致才抬上限）
     resync_turn: bool = False  # 手动接管后，用第一帧可靠的剩余回合数校准效果持续时间
+    pending_remaining: int | None = None  # 和 last_remaining 对不上、等下一拍确认的剩余回合读数（N352）
+    unread_remaining: int = 0  # 上一次采信剩余回合之后，连着几拍没读到（N352：每拍可能过了一回合）
 
     def set_max_hp(self, value: int | None, source: str) -> bool:
         """记下最大体力（> 0 才算）。返回是否采用。"""
@@ -139,6 +171,9 @@ class ExamMemory:
         data = asdict(self)
         if not self.resync_turn:
             del data["resync_turn"]
+        for k in ("pending_remaining", "unread_remaining"):
+            if not data[k]:
+                del data[k]  # 默认值不写：旧记忆文件格式不变
         return data
 
     @classmethod

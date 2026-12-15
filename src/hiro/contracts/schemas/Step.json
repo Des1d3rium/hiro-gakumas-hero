@@ -226,6 +226,15 @@
         "object",
         "null"
        ]
+      },
+      "pending_remaining": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "unread_remaining": {
+       "type": "integer"
       }
      },
      "required": [
@@ -1364,6 +1373,15 @@
         "object",
         "null"
        ]
+      },
+      "pending_remaining": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "unread_remaining": {
+       "type": "integer"
       }
      },
      "required": [
