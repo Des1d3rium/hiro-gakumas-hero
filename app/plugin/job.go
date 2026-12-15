@@ -22,6 +22,11 @@ type Job struct {
 	Pausable   *bool          `json:"pausable,omitempty"`
 	// Degraded 是这个任务里没用上、换了做法的功能（CLI 结束时从结果文件 hiro.outcome 汇总，12-09 日志重构）
 	Degraded []Degraded `json:"degraded,omitempty"`
+	// Game / Segments / Segment（N126）：一局培育停了再续打会拆成几个任务。Game 是这一局的 trace 基名，Segments 是这一局按顺序的
+	// 任务编号，Segment 是这个任务是第几段（从 1 数）。只有能续打的培育任务有；旧 CLI 没给时为空。
+	Game     string   `json:"game,omitempty"`
+	Segments []string `json:"segments,omitempty"`
+	Segment  int      `json:"segment,omitempty"`
 }
 
 // Degraded 是一项没用上的功能：按「功能 + 换成的做法」合并，Why 是各种原因的次数，Where 是出处（第几层、哪一场）。
