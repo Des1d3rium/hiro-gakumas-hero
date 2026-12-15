@@ -170,7 +170,8 @@ def _platform(probe: bool) -> dict:
             # 原来向导不提，第一次 LIVE 黑屏 3 分钟后停机，原因只写 LOADING。连接这一步就要求开好，界面据 need_accessibility 给按钮
             it = _item("platform", "游戏平台", False,
                        f"{label}{suffix}：已连接，但初星助手还没有「辅助功能」权限（横屏 LIVE 要用它让游戏窗口进全屏）",
-                       f"点「打开系统设置」，在{mac_access.HINT.split('，', 1)[0]}里打开「初星助手」；开好后会自动继续")  # fmt: skip
+                       f"点「打开系统设置」，在{mac_access.HINT.split('，', 1)[0]}里打开「初星助手」；开好后会自动继续。"
+                       f"{mac_access.STALE}，再点一次「打开系统设置」把它加回来并打开")  # fmt: skip
             it["need_accessibility"] = True
             return it
     return _item("platform", "游戏平台", True, f"{label}{suffix}：已连接，画面 {w}×{h}")
