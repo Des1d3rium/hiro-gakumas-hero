@@ -419,3 +419,22 @@ def test_settling_frame_does_not_redecide_or_renumber():
     assert p2.on_audition_select(rt2, None, NS(fields=settle)) is STAY
     now2[0] += SETTLE_MAX_S
     assert p2.on_audition_select(rt2, None, NS(fields=settle)) is DONE and len(rec2) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "ok"),
+    [
+        ("+2,400", True),
+        ("☆+2,400", True),  # SIMD 把卡左边的星形图标读成「☆」
+        ("&+2,400", True),  # RapidOCR 同一处读成「&」
+        ("+ 4,000", True),
+        ("B+", False),  # 右上角评级
+        ("A+2", False),  # 前面是字母：不是图标
+        ("☆+", False),
+        ("-5", False),
+    ],
+)
+def test_is_gain_allows_one_icon_glyph(text, ok):
+    from hiro.vision.nia import _is_gain
+
+    assert _is_gain(text) is ok
