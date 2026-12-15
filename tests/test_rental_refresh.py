@@ -197,3 +197,22 @@ def test_mismatch_exhausted_has_its_own_reason(monkeypatch):
     assert rental.last_failure() == {"reason": "mismatch", "tries": 3}
     why = opening._rental_blocked_reason(7, None, None, "Da")
     assert "プラン不一致" in why and "好友" not in why
+
+
+def test_rental_blocked_reason_uses_chinese_card_name(monkeypatch):
+    """N104：目标卡按卡号查中文名（界面其余地方都用中文卡名），查不到中文才用方案里记的日文名。"""
+    from hiro.cli import catalog
+
+    cards = {"s_card-3-0065": {"name": {"ja": "どんな関係なんですか？", "zh": "你们到底是什么关系？"}}}
+    monkeypatch.setattr(catalog, "load_supports", lambda: {"cards": cards})
+    monkeypatch.setattr(rental, "last_failure", lambda: {"reason": "no_card", "refreshes": 10, "max_refreshes": 10})
+    plan = {"support": {"rental": {"support_card_id": "s_card-3-0065", "name": "どんな関係なんですか？", "attr": "Vi"}}}
+    msg = opening._rental_blocked_reason(18, plan, "Vi", "Vi")
+    assert "（目标：「你们到底是什么关系？」）" in msg
+    assert "どんな関係" not in msg
+
+    cards["s_card-3-0065"]["name"]["zh"] = ""
+    assert "（目标：「どんな関係なんですか？」）" in opening._rental_blocked_reason(18, plan, "Vi", "Vi")
+
+    monkeypatch.setattr(catalog, "load_supports", lambda: (_ for _ in ()).throw(OSError("没下载")))
+    assert "（目标：「どんな関係なんですか？」）" in opening._rental_blocked_reason(18, plan, "Vi", "Vi")

@@ -621,7 +621,8 @@ def _rental_blocked_reason(set_no: int, plan: dict | None, rental_attr: str | No
             "未消耗体力已停下，可重试"
         )
     target = ((plan or {}).get("support") or {}).get("rental") or {}
-    want = target.get("name") or target.get("attr") or rental_attr or main_attr or "合适属性"
+    name = _rental_target_name(target)
+    want = f"「{name}」" if name else target.get("attr") or rental_attr or main_attr or "合适属性"
     tried = int(info.get("refreshes") or 0)
     if tried > 0:
         return (
@@ -631,6 +632,14 @@ def _rental_blocked_reason(set_no: int, plan: dict | None, rental_attr: str | No
     return (
         f"租借列表中未找到可用支援卡（目标：{want}），未消耗体力已停下。是否先去游戏里关注带目标支援卡的好友后再重试？"
     )
+
+
+def _rental_target_name(target: dict) -> str | None:
+    """方案里的租借目标卡名：按卡号查中文名（N104：方案里记的是日文原名，界面其余地方都用中文卡名），查不到用方案里的名字。"""
+    from hiro.cli import reason_text
+
+    cid = target.get("support_card_id")
+    return (reason_text.card_name(str(cid)) if cid else None) or target.get("name") or None
 
 
 def step2(
