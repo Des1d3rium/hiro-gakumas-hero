@@ -25,14 +25,10 @@ def test_default_rental_refreshes_is_ten(monkeypatch):
     assert rental._env_int("HIRO_RENTAL_REFRESHES", 10, minimum=0) == 0
 
 
-def _exhaust(monkeypatch, *, fallback, env=None):
+def _exhaust(monkeypatch, *, fallback):
     """两页一直只有 Vi 卡、打分一张都打不上：数一共点了几次刷新。"""
-    # 模块值按进程启动时的环境算好：这里照 env 设，不依赖跑测试时的 HIRO_RENTAL_REFRESHES
-    monkeypatch.setattr(rental, "RENTAL_REFRESHES", 10 if env is None else int(env))
-    if env is None:
-        monkeypatch.delenv("HIRO_RENTAL_REFRESHES", raising=False)
-    else:
-        monkeypatch.setenv("HIRO_RENTAL_REFRESHES", env)
+    # 模块值按进程启动时的环境算好：这里固定成缺省的 10，不依赖跑测试时的 HIRO_RENTAL_REFRESHES
+    monkeypatch.setattr(rental, "RENTAL_REFRESHES", 10)
     ctrl = {"decide": [497, 1157], "cancel": [220, 1157], "refresh": [400, 1071]}
     state = {"batch": 0, "refreshes": 0}
     shown: list[str] = []
@@ -75,21 +71,14 @@ def test_pick_once_refreshes_up_to_ten_times_and_records_exhausted(monkeypatch):
     assert rental.last_failure() == {"reason": "no_card", "refreshes": 10, "max_refreshes": 10}
 
 
-def test_pick_once_with_fallback_refreshes_only_a_few_times(monkeypatch):
-    # N102（G3r3 19:38–19:47）：有退路（对应类型等级最高）时原来也刷满 10 次、干等约 10 分钟才退。少刷几次就退
+def test_pick_once_with_fallback_refreshes_ten_times_in_plain_words(monkeypatch):
+    # N102：有退路（对应类型等级最高）时也刷满 10 次再退（用户 12-15 定「最好还是十次」）；进度说白话，不写「4-2」
     picked, refreshes, shown = _exhaust(monkeypatch, fallback=lambda attr: attr == "Da")
     assert picked is None  # 列表里只有 Vi，退路（Da 等级最高）也选不到
-    assert refreshes == rental.RENTAL_REFRESHES_BEFORE_FALLBACK
-    assert rental.last_failure() == {"reason": "no_card", "refreshes": 3, "max_refreshes": 3}
-    # 进度说白话，不写「4-2」
+    assert refreshes == 10
+    assert rental.last_failure() == {"reason": "no_card", "refreshes": 10, "max_refreshes": 10}
     assert shown and not any("4-2" in t for t in shown)
-    assert any("没找到推荐的卡" in t for t in shown)
-
-
-def test_pick_once_explicit_env_refreshes_still_honoured(monkeypatch):
-    # 显式设了 HIRO_RENTAL_REFRESHES：照设的刷（不被退路的少刷覆盖）
-    _picked, refreshes, _shown = _exhaust(monkeypatch, fallback=lambda attr: attr == "Da", env="7")
-    assert refreshes == 7
+    assert "租借：没找到推荐的卡，换一批再找（第 1/10 次）" in shown
 
 
 def test_pick_once_finds_card_after_multiple_refreshes_and_cooldown(monkeypatch):

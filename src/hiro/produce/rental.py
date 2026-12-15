@@ -224,9 +224,6 @@ SEEK_MAX_SWIPES = 48  # 回去找那一行：往上 + 往下一共最多滑这�
 RENTAL_REFRESHES = _env_int(
     "HIRO_RENTAL_REFRESHES", 10, minimum=0
 )  # 两页都没有合适的卡时最多刷新租借列表几次（刷新免费）
-# 有退路（社区推荐一张都打不上时退回「对应类型等级最高」，FALLBACK_ON）时最多刷新这么多次就退（N102：G3r3 刷满 10 次、
-# 干等约 10 分钟才退回）。显式设了 HIRO_RENTAL_REFRESHES 时照设的刷
-RENTAL_REFRESHES_BEFORE_FALLBACK = 3
 REFRESH_COOLDOWN_WAITS = (3.0, 5.0)  # 刷新按钮冷却时短暂等待后再试，避免首次列表未变就立刻放弃
 
 _LAST_FAILURE: dict | None = None
@@ -330,9 +327,6 @@ def _pick_once(
     fallback(attr) → bool：社区推荐打分一张都打不上时（刷新也用完），退回租这种类型里等级最高的一张（用户 11-23 定）；None = 不退，取消。"""
     global _LAST_FAILURE
     max_refreshes = RENTAL_REFRESHES if refreshes is None else max(0, refreshes)
-    has_fallback = scorer is not None and fallback is not None and FALLBACK_ON
-    if refreshes is None and has_fallback and not os.environ.get("HIRO_RENTAL_REFRESHES"):
-        max_refreshes = min(max_refreshes, RENTAL_REFRESHES_BEFORE_FALLBACK)
     refreshes_done = 0
     best = None  # (value, level, breaks, page, screen, player, sig)
     ctrl: dict = {}
