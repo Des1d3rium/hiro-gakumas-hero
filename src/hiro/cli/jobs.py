@@ -893,6 +893,16 @@ def resume_chain(
     return out
 
 
+def game_of(rec: dict) -> tuple[str, int] | None:
+    """任务记录属于哪一局、是第几次续打：(trace 基名, N)，第一段 N = 0（N126）。续打任务的 trace 是 <基名>-rN（resume_chain），
+    第一段的 trace 就是它自己的任务编号。不是能续打的培育（RESUME_CHAIN 以外）返回 None。"""
+    if rec.get("kind") not in RESUME_CHAIN or not rec.get("id"):
+        return None
+    trace = str((rec.get("params") or {}).get("trace") or rec["id"])
+    m = re.fullmatch(r"(.+)-r(\d+)", trace)
+    return (m.group(1), int(m.group(2))) if m else (trace, 0)
+
+
 def jobs_dir(home: Path) -> Path:
     d = home / "jobs"
     d.mkdir(parents=True, exist_ok=True)
