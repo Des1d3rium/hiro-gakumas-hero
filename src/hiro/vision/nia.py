@@ -44,6 +44,11 @@ def _num(s: str) -> int | None:
     return int(m.group(0).replace(",", "")) if m else None
 
 
+def _is_gain(s: str) -> bool:
+    """营业地点卡上的收益「+2,400」。左边的星形图标会被读成一个符号粘在前面：SIMD「☆+2,400」、RapidOCR「&+2,400」。"""
+    return re.match(r"[^\w\s+]?\s*\+\s*\d", s) is not None
+
+
 # ---------------------------------------------------------------- 営業场所：图形为主（用户 11-17：名字读不出不要紧，认准图标 / 颜色和收益）
 CARD_X = 60  # 卡片左边缘那一列：按颜色切出每张卡
 CARD_Y = (380, 1180)
@@ -214,7 +219,7 @@ def read_sales_place(texts, img=None) -> dict | None:
         name = next(
             (s for s, x, y in tx if x < 360 and a <= y <= a + 60 and ("会場" in s or "施" in s or "ゾート" in s)), None
         )
-        gain = next((_num(s) for s, x, y in tx if s.startswith("+") and x < 360 and a + 30 <= y <= a + 110), None)
+        gain = next((_num(s) for s, x, y in tx if _is_gain(s) and x < 360 and a + 30 <= y <= a + 110), None)
         places.append({"index": i, "kind": kind, "name": name, "gain": gain, "hp_cost": cost, "p_cost": p_cost, "cost_type": cost_type,
                        "cost": cost_num, "center": [360, a + 70]})  # fmt: skip
     out = {"places": places, "expanded": bool(starts)}
@@ -270,7 +275,7 @@ def _read_sales_place_text(tx) -> dict | None:
     titles.sort()
     places = []
     for i, (y, kind, name) in enumerate(titles):
-        gain = next((_num(s) for s, x, yy in tx if s.startswith("+") and 20 <= yy - y <= 80 and x < 360), None)
+        gain = next((_num(s) for s, x, yy in tx if _is_gain(s) and 20 <= yy - y <= 80 and x < 360), None)
         cost_txt = next(
             (
                 s
