@@ -40,6 +40,44 @@ def tower_back(f):
     return next((t for t in f.texts if TOWER_BACK in t.text.replace(" ", "") and t.rect.center.y > 1000), None)
 
 
+def _tower_ranking_next(f):
+    """偶像之路过关名次页（1st–6th + Pt + 底部「次へ」，左上「N位」徽章）的「次へ」；不是这一页返回 None。名次和分数考完就结算了，
+    点「次へ」只是到 CLEAR 结果页（那里有「一覧に戻る」）。徽章没读到时（N336：Windows SIMD 把「2位」读成「R」「8」）按左栏名次标签认。
+    初 / N.I.A 的考试结果页长得一样（连「1位」徽章都有，共用判页也会认成 TOWER_RANKING），培育里点「次へ」会往下走，这种页不认：
+    画面上有「合格 / 不合格」、右上建议气泡、「再挑戦」（过关名次页只有「次へ」），或右下有培育的「≡」菜单键。"""
+    from hiro.vision.tower import tower_page
+
+    if not any("次へ" in t.text for t in f.texts):
+        return None  # 先便宜地挡掉别的页
+    boxes = [(t.text, tuple(t.rect)) for t in f.texts]
+    if (
+        any("合格" in t or "再挑戦" in t for t, _ in boxes)
+        or any(b[0] > 250 and b[3] < 230 for _, b in boxes)
+        or _produce_menu_key(f.img)
+    ):
+        return None
+    hit = tower_page(f.img, boxes) or tower_page(f.img, boxes, in_tower=True)
+    if hit is None or hit[0] != "TOWER_RANKING" or hit[1].get("failed") or not hit[1].get("next"):
+        return None
+    return tuple(hit[1]["next"])
+
+
+def _produce_menu_key(img) -> bool:
+    """右下有培育的「≡」菜单键（深色圆底上三道白横条，720x1280 下约 x 640–670、y 1180–1230）。按像素认，不做模板：
+    竖着取一条，亮（> 200）的横条至少 3 段、底色暗。偶像之路的过关名次页那里是背景，亮度平滑变化。"""
+    if img is None or getattr(img, "ndim", 0) != 3:
+        return False
+    import cv2
+    import numpy as np
+
+    h, w = img.shape[:2]
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    strip = g[int(h * 1160 / 1280) : int(h * 1250 / 1280), int(w * 640 / 720) : int(w * 670 / 720)].mean(axis=1)
+    bright = strip > 200
+    bars = int(bright[0]) + int(np.count_nonzero(bright[1:] & ~bright[:-1]))
+    return bars >= 3 and float(np.median(strip)) < 100
+
+
 DARK_TOOLBAR_HOME = ("Common.ButtonToolbarHome", 0.75, (0, 1140, 200, 140))
 # 竞赛「ユニット編成」这类深色工具栏（深底白图标）：同一模板只有 0.79（默认线 0.8），只在左下角放宽到 0.75
 # （11-25：goto_home 60 秒回不去；51 张培育中帧在这个区域 0.75 下没有误命中）
@@ -69,7 +107,7 @@ def at_title_screen(f) -> bool:
 
 
 def goto_home(rt, timeout: float = HOME_TIMEOUT):
-    """回首页：点首页 / 工具栏首页 / ✕，直到认出首页（同 KAA goto_home）；偶像之路结果页先点「一覧に戻る」。返回首页那一帧。
+    """回首页：点首页 / 工具栏首页 / ✕，直到认出首页（同 KAA goto_home）；偶像之路结果页先点「一覧に戻る」，过关名次页先点「次へ」。返回首页那一帧。
     游戏停在标题页（刚打开游戏就发起日常、扫描等）：走续跑同一条「标题页 → 首页」的路（finish.leave_title：点 TAP TO START，
     闪到暗处读不到就点上方空白；数据下载确认、登录奖励 / 公告点掉；要「データ連携」就停下交给人）。"""
 
@@ -97,6 +135,10 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
             return None
         if (b := tower_back(f)) is not None:
             rt.device.tap(*b.rect.center)
+            return None
+        if (xy := _tower_ranking_next(f)) is not None:
+            # N338（12-15 MuMu）：上个任务停在偶像之路过关名次页（只有「次へ」），回首页 60 秒停。点「次へ」到结果页，再「一覧に戻る」
+            rt.device.tap(*xy)
             return None
         if (xy := _idol_list_back(f)) is not None:
             # N286（12-08 DMM）：扫偶像卡中途被停，游戏留在偶像卡一览页（左下只有「≪」没有 ⌂），原来一下不点、60 秒停
