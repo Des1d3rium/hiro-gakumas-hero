@@ -188,9 +188,10 @@ class ExamMemory:
         data = asdict(self)
         if not self.resync_turn:
             del data["resync_turn"]
-        for k in ("pending_remaining", "unread_remaining"):
-            if not data[k]:
-                del data[k]  # 默认值不写：旧记忆文件格式不变
+        if data["pending_remaining"] is None:
+            del data["pending_remaining"]  # 默认值不写：旧记忆文件格式不变；挂起的 0 要写（10 → 0 的错读）
+        if data["unread_remaining"] == 0:
+            del data["unread_remaining"]
         return data
 
     @classmethod

@@ -274,7 +274,8 @@ def _attr_permil(s: GameState, obs: Observation) -> None:
 
 def _hold_remaining(s: GameState, obs: Observation, origin: str) -> bool:
     """剩余回合读数和上一次采信的对不上（N352）：返回 True = 这一拍不写 exam.remaining_turns、不算换回合，读数记进
-    exam_session.pending_remaining 等下一拍确认。存档等比画面高档的来源直接采信。超过 REMAINING_MAX 的读数同样不写，按没读到计数。
+    exam_session.pending_remaining 等下一拍确认。存档等比画面高档的来源直接采信。超过 REMAINING_MAX 的读数同样不写，按没读到计数；
+    数据来源插件的观测（同一张截图的补充）不计没读到。
     采信后清掉 left_exam（上跳的依据只用一次）。"""
     es, new = s.exam_session, obs.fields.get("remaining_turns")
     got, es.pending_remaining, why = plausible_remaining(
@@ -283,8 +284,8 @@ def _hold_remaining(s: GameState, obs: Observation, origin: str) -> bool:
     )  # fmt: skip
     if why:
         _note(s, f"seq {obs.seq}: {why}")
-    if new is None or new > REMAINING_MAX:
-        es.unread_remaining += 1
+    if (new is None or new > REMAINING_MAX) and obs.source != "plugin":
+        es.unread_remaining += 1  # 插件补充观测和画面那份是同一张截图：没带剩余回合不算这一拍没读到
     elif got is not None:
         es.unread_remaining, es.left_exam = 0, False
     return got is None and new is not None
