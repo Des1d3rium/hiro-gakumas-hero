@@ -725,7 +725,7 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
     if _comm_error_dialog(img):
         # 12-08 Mac 偶像之路：考试最后一回合弹「通信エラー / 別の端末でログイン…」，考试循环不认识，原来等 EXAM_STALL_S（180 s）
         # 才交回主循环；现在立刻交回，由中断层（hiro.runtime.interrupts.comm）重试 / 停机写明原因
-        raise HandBack("考试里弹了「通信エラー」：交回主循环处理", kind="comm_error", category="comm_error")
+        raise HandBack("考试里弹了「通信エラー」：交回主循环处理", kind="comm_error", category="dialog")
     if _forced_title_dialog(img):
         # N342（12-15 Windows N.I.A MASTER）：最后一回合游戏推送数据更新，弹「データ更新 / タイトルへ」，考试循环原来也要等 180 s
         # 才交回；日期切换 / 数据更新只能回标题，立刻交回，由中断层（hiro.runtime.interrupts）点タイトルへ 回首页续跑。
