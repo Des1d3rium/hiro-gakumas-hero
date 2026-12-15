@@ -572,6 +572,17 @@ def read_exam_briefing(img: MatLike, boxes) -> dict:
         row = [(t, b) for t, b in boxes if abs((b[1] + b[3]) // 2 - cy) <= 30]
         # macOS 27.2.1 的 Vision 会把属性图标读成一个字粘在数字前（「县879」，A16 11-26 briefing-2）
         p = next((int(mm.group(1)) for t, b in row if (mm := re.fullmatch(r"\D?(\d{2,4})", t)) and b[0] < 230), None)
+        if p is None:
+            # SIMD 把属性值、「>>」和倍率连成一个框（「568>>1413%」从 x=107 起，briefing-1；dmm qualifydmm1 00252 / 00468 同样）：
+            # 取「>>」前面那串数字（倍率由下面的 _brief_pct_merged 另读）
+            p = next(
+                (
+                    int(mm.group(1))
+                    for t, b in row
+                    if (mm := re.match(r"\D?(\d{2,4})\s*[>＞]", t.strip())) and b[0] < 230
+                ),
+                None,
+            )
         # 「%」可能被漏认（RapidOCR：「1413%」→「1413」）；倍率列靠横坐标限定，和左边的属性值（< 230）分得开。
         # Vision 会把右边的评价标记连进同一个框（「1085%0」「1962%◎」），框也往左多框进「>>」（「21247% ◎」从 x=235 起）：
         # 有「%」时只认到「%」为止，框按字数比例截到「%」
