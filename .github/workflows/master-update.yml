@@ -34,6 +34,12 @@ concurrency:
   group: master-update
   cancel-in-progress: false
 
+# 所有 run 显式用 bash：Actions 不写 shell 时 Linux 缺省是 bash -e（没有 pipefail），显式写 bash 才是 bash -eo pipefail。
+# 取提交号的 grep | cut 读不到时要靠 pipefail 让那步失败（不写的话 commit 是空串、静默往下走，#606 CodeRabbit）
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish-prebuilt:
     # 发数据包：没发过就构建并发布；发过整库但没有按表文件（或表格式 / 版本要求变了）就补传；最后在 main 上更新 master-latest 指针。
@@ -52,7 +58,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          commit=$(grep -oP '^DEFAULT_COMMIT = "\K[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py)
+          # 取钉的提交号：只用 grep -E + cut（BSD / GNU 都有），不用 GNU 独有的 grep -P；顶层 defaults 是 shell: bash（-eo pipefail），读不到照样失败
+          commit=$(grep -oE '^DEFAULT_COMMIT = "[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py | cut -d'"' -f2)
           tag="master-${commit:0:12}"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -125,7 +132,7 @@ jobs:
         run: |
           # 只在本次发布的提交就是 main 现在钉的版本时写指针：重跑旧提交的任务（检出的还是旧提交）不能把指针指回旧版本
           git fetch -q --depth=1 origin main
-          main_commit=$(git show FETCH_HEAD:vendor/gakumas-player/scripts/fetch_master.py | grep -oP '^DEFAULT_COMMIT = "\K[0-9a-f]{40}' || true)
+          main_commit=$(git show FETCH_HEAD:vendor/gakumas-player/scripts/fetch_master.py | grep -oE '^DEFAULT_COMMIT = "[0-9a-f]{40}' | cut -d'"' -f2 || true)
           if [ "$main_commit" != "$COMMIT" ]; then
             echo "main 现在钉的是 ${main_commit:-（读不到）}，本次发布的是 $COMMIT，不更新指针（Release $TAG 已发好）"
             exit 0
@@ -167,13 +174,13 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: |
           if [ -n "$COMMIT" ] && ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then echo "commit 要 40 位小写十六进制"; exit 1; fi
-          old=$(grep -oP '^DEFAULT_COMMIT = "\K[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py)
+          old=$(grep -oE '^DEFAULT_COMMIT = "[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py | cut -d'"' -f2)
           set +e
           python vendor/gakumas-player/scripts/bump_master.py $COMMIT --summary "$RUNNER_TEMP/summary.md"
           rc=$?
           set -e
           if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then exit "$rc"; fi
-          new=$(grep -oP '^DEFAULT_COMMIT = "\K[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py)
+          new=$(grep -oE '^DEFAULT_COMMIT = "[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py | cut -d'"' -f2)
           if [ "$new" = "$old" ]; then echo "updated=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           branch="fix_bot_master_${new:0:7}"
           # 按「这个分支开过 PR 没有」判断（开着 / 合了 / 被人关了都算处理过），不按分支在不在：

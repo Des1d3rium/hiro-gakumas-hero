@@ -587,10 +587,14 @@ def test_briefing_loose_needs_all_three_multipliers(monkeypatch):
         assert nia.read_briefing_loose(texts, img) is None
 
 
-def test_briefing_loose_missing_multiplier_on_real_frame(tmp_path):
-    """q17-427 的倍率 Vo 读不到：连喂两帧 Sampler 仍判 unknown。"""
+def test_briefing_loose_missing_multiplier_on_real_frame(tmp_path, monkeypatch):
+    """q17-427 的倍率 Vo 读不到：连喂两帧 Sampler 仍判 unknown。
+    原来靠 OCR 自己读漏（RapidOCR 读不出这帧的倍率），SIMD / Apple Vision 能读全三项（2408 / 3029 / 1616），用例就跟着 OCR 变。
+    现在实机帧照常整屏读，只把读出的 Vo 去掉，测的是「缺一项不放行」这条逻辑，和用哪个 OCR 无关。"""
     import os
     from pathlib import Path
+
+    from hiro.vision import pages
 
     import cv2
 
@@ -598,6 +602,13 @@ def test_briefing_loose_missing_multiplier_on_real_frame(tmp_path):
     if not p.exists():
         pytest.skip("需要实机截图 quick/briefing-tap-q17-427.jpg")
     img = cv2.imread(str(p))
+    real = pages.read_exam_briefing
+
+    def without_vo(*a, **k):
+        b = real(*a, **k)
+        return {**b, "multiplier_pct": {**(b.get("multiplier_pct") or {}), "Vo": None}}
+
+    monkeypatch.setattr(pages, "read_exam_briefing", without_vo)
     for nia in (True, False):
         s = ns.Sampler(lambda img: UNKNOWN, tmp_path / str(nia), nia=nia)
         assert s(img).name != "HIF_EXAM_BRIEFING"
