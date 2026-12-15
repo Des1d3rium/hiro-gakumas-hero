@@ -726,6 +726,13 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
         # 12-08 Mac 偶像之路：考试最后一回合弹「通信エラー / 別の端末でログイン…」，考试循环不认识，原来等 EXAM_STALL_S（180 s）
         # 才交回主循环；现在立刻交回，由中断层（hiro.runtime.interrupts.comm）重试 / 停机写明原因
         raise HandBack("考试里弹了「通信エラー」：交回主循环处理", kind="comm_error", category="comm_error")
+    if _forced_title_dialog(img):
+        # N342（12-15 Windows N.I.A MASTER）：最后一回合游戏推送数据更新，弹「データ更新 / タイトルへ」，考试循环原来也要等 180 s
+        # 才交回；日期切换 / 数据更新只能回标题，立刻交回，由中断层（hiro.runtime.interrupts）点タイトルへ 回首页续跑。
+        # 单独一类（forced_title），不占「考试没有进展」（exam_stall）的停机次数
+        raise HandBack(
+            "考试里弹了日期切换 / 数据更新框：交回主循环回首页续跑", kind="forced_title", category="date_change"
+        )
     if _deck_list_open(img):
         return True
     if _card_move_page(img):
@@ -876,14 +883,37 @@ def _card_move_page(img) -> bool:
     return True
 
 
-def _comm_error_dialog(img) -> bool:
-    """画面上开着「通信エラー」框（网络错误 / 被别的设备挤下线 / 令牌过期）。先用像素判有没有弹窗标题条（约 20 ms，正常出牌画面没有），
-    有才读标题字，不给每一步多加 OCR。"""
+_TOP_DIALOG: list = [
+    None,
+    None,
+]  # [上一次判过的那帧, 读到的弹窗 dict 或 None]：通信エラー / 日期切换两项检查共用一次读字
+
+
+def _top_dialog(img) -> dict | None:
+    """画面上最上层的弹窗（pages.read_dialog）。先用像素判有没有弹窗标题条（约 20 ms，正常出牌画面没有），有才读标题字；
+    同一帧只读一次。不是截图（测试替身等）返回 None。"""
     from hiro.vision import pages
 
-    if getattr(img, "shape", None) is None or pages.dialog_header(img) is None:  # 不是截图（测试替身等）就不判
-        return False
-    return (pages.read_dialog(img) or {}).get("kind") == "comm_error"
+    if getattr(img, "shape", None) is None:
+        return None
+    if _TOP_DIALOG[0] is img:
+        return _TOP_DIALOG[1]
+    d = None if pages.dialog_header(img) is None else pages.read_dialog(img)
+    _TOP_DIALOG[:] = [img, d]
+    return d
+
+
+def _comm_error_dialog(img) -> bool:
+    """画面上开着「通信エラー」框（网络错误 / 被别的设备挤下线 / 令牌过期）。不给每一步多加 OCR（见 _top_dialog）。"""
+    return (_top_dialog(img) or {}).get("kind") == "comm_error"
+
+
+def _forced_title_dialog(img) -> bool:
+    """画面上开着日期切换 / 数据更新框（标题「日付変更」「データ更新」，只有「タイトルへ」）：游戏要求回标题（N342）。"""
+    from hiro.loop.date_change import FORCED_TITLES
+
+    title = (_top_dialog(img) or {}).get("title") or ""
+    return any(k in title for k in FORCED_TITLES)
 
 
 DECK_LIST_CLOSE_BAND = Box(
