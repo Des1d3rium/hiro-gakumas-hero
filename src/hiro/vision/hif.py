@@ -442,17 +442,18 @@ FINALS_ME_LEFTS = tuple(
 FINALS_EDGE_MIN = 0.85  # 玩家卡左侧白框竖边：整列白 0.92–0.97；NPC 卡没有白边
 
 
+def _card_edge(img: MatLike, x: int) -> float:
+    """x 附近（x-4 到 x+6）白色竖边的最强一列在 y 10–160 的白像素比例（玩家卡白框的左右竖边 0.92–0.97）。"""
+    hsv = cv2.cvtColor(img[10:160, x - 4 : x + 7], cv2.COLOR_BGR2HSV)
+    return float((cv2.inRange(hsv, (0, 0, 200), (180, 60, 255)) > 0).mean(axis=0).max())
+
+
 def _finals_me_left(img: MatLike) -> int | None:
     """玩家卡左缘：白框的左侧竖边（y 10–160 整列近乎全白）。背景亮时顶边会和背景白色连成一片，竖边不受影响。"""
-
-    def edge(x: int) -> float:
-        hsv = cv2.cvtColor(img[10:160, x - 4 : x + 7], cv2.COLOR_BGR2HSV)
-        return float((cv2.inRange(hsv, (0, 0, 200), (180, 60, 255)) > 0).mean(axis=0).max())
-
     # 左右两条竖边都要白：背景亮时第 1 张卡左缘外侧也是一整列白（r2 00149），NPC 卡右缘处是下一张卡或深色分数条
     best = None
     for left in FINALS_ME_LEFTS:
-        lw, rw = edge(left), edge(left + FINALS_ME_W)
+        lw, rw = _card_edge(img, left), _card_edge(img, left + FINALS_ME_W)
         if min(lw, rw) >= FINALS_EDGE_MIN and (best is None or lw + rw > best[0]):
             best = (lw + rw, left)
     return best[1] if best else None
@@ -478,6 +479,50 @@ def _finals_me_right(img: MatLike) -> int | None:
                             return near
                 x += 1
     return None
+
+
+# N351（12-15 Windows N.I.A PRO job 1d2f 最終）：N.I.A 最終的名次条只有 2 张卡，第 1 名后面有一道白色分隔竖线（合格线），
+# 也有橙金 1st 徽章、右边没有 4th–6th 卡，is_finals_strip 判成本战条。玩家卡宽和本战一样（白框 122），位置不同：
+# 名次 → (玩家卡左缘, 分隔线所在的 x 范围)。第 2 名：NPC 223–292、分隔线 295–299、玩家卡 307–429（1d2f 22 帧 / 20261203-035229 那局）；
+# 第 1 名：玩家卡 223–345、分隔线 352–356、NPC 在右边（035229 那局）
+NIA_FINAL_LAYOUTS = {2: (307, (293, 302)), 1: (223, (349, 360))}
+NIA_DIVIDER_WHITE = 0.9  # 分隔线那一列在名次条高度上几乎全白（tower.DIVIDER_WHITE 同一判据；实机 0.94–1.0）
+# 玩家卡中间（左缘 +20 到 +100）白列的平均比例上限：实机 0.20–0.33；课程页白底 / 转场整片白 0.6–1.0
+NIA_CARD_INNER_MAX = 0.4
+
+
+def _white_cols(img: MatLike) -> np.ndarray:
+    """名次条高度（y 15–160）上每一列近白像素的比例。"""
+    band = cv2.cvtColor(img[15:160], cv2.COLOR_BGR2HSV)
+    return ((band[..., 1] < 60) & (band[..., 2] > 200)).mean(axis=0)
+
+
+def _nia_final_layout(img: MatLike) -> tuple[int, int] | None:
+    """N.I.A 最終 2 人名次条：(玩家名次, 玩家卡左缘)，不是给 None。玩家卡白框左右两条竖边（判据同 _finals_me_left）
+    + 第 1 名后面的白色分隔竖线都要在，卡中间不能整片白。.temp + tests/fixtures 竖屏帧里 is_finals_strip 为真的 6667 帧：
+    认出的是两局 N.I.A 最終的帧，外加 1 帧（2 份拷贝）N.I.A 6 人条（卡片被压暗、six_strip_right 没认出，左半边和最終第 1 名一样，
+    按第 1 名读，框和本战读法相同）；H.I.F 本战帧一帧都没认成。分隔线被特效盖住时给 None，交回本战读法（再由 _nia_divider_in_box 拦）。"""
+    col = _white_cols(img)
+    for rank, (left, (d0, d1)) in NIA_FINAL_LAYOUTS.items():
+        if (
+            float(col[d0:d1].max()) >= NIA_DIVIDER_WHITE
+            and min(_card_edge(img, left), _card_edge(img, left + FINALS_ME_W)) >= FINALS_EDGE_MIN
+            and float(col[left + 20 : left + 100].mean()) < NIA_CARD_INNER_MAX
+        ):
+            return rank, left
+    return None
+
+
+def _nia_divider_in_box(img: MatLike, px: int) -> bool:
+    """本战读法定出的玩家卡（左缘 px）读数框会包进 N.I.A 最終第 2 名时的分隔线（x 295–298）：px 是 223 / 292、分隔线在、
+    N.I.A 玩家卡的白框竖边（307 / 429）至少露出一条。1d2f 02524：白顶边吸附到 414、px 取 292，框从 297 起包进分隔线，
+    ddddocr 读成「1」+ 真实分数 0 = 10。本战第 2 名自己的左竖边也在 294–295，只看分隔线分不开，所以要 N.I.A 白框竖边佐证。"""
+    left, (d0, d1) = NIA_FINAL_LAYOUTS[2]
+    return (
+        px + 5 <= d1 - 4 < px + FINALS_ME_W
+        and float(_white_cols(img)[d0:d1].max()) >= NIA_DIVIDER_WHITE
+        and max(_card_edge(img, left), _card_edge(img, left + FINALS_ME_W)) >= FINALS_EDGE_MIN
+    )
 
 
 def _ocr_int(img: MatLike, box: tuple[int, int, int, int]) -> int | None:
@@ -508,19 +553,27 @@ def read_finals_ranking(img: MatLike) -> dict:
     - 玩家卡：白框顶边右端 − 122；名次 = 左边 NPC 卡数 + 1（徽章文字 OCR 不可靠：「Lst」「2na」「13ral」）。
     - 玩家分数：整张卡宽的分数行，放大 OCR / 字体比对 / ddddocr 三票取多数（窄框会切掉末位：1085→108）。
     - NPC 分数：单格放大 OCR（5–6 位；ddddocr 会掉末位、字体比对认不出这号小字）。
-    - finals_round：两位 NPC 的目标分按主数据区间归轮（finals_round_from_npc）；区间外 / 互相矛盾的读数作废。"""
+    - finals_round：两位 NPC 的目标分按主数据区间归轮（finals_round_from_npc）；区间外 / 互相矛盾的读数作废。
+    - N.I.A 最終的 2 人条（_nia_final_layout，N351）：玩家卡按 N.I.A 的位置读，同样三票；npc_scores [None]、finals_round None、nia_final True。"""
     from hiro.vision.digits import read_dddd
 
     out = {"my_rank_index": None, "my_score": None, "my_score_read": None, "npc_scores": [], "finals_round": None}
-    px = _finals_me_left(img)
-    if px is None:
-        right = _finals_me_right(img)
-        if right is None:
-            return out
-        px = right - FINALS_ME_W
+    nia = _nia_final_layout(img)
+    if nia is not None:
+        out["my_rank_index"], px = nia
+    else:
+        px = _finals_me_left(img)
+        if px is None:
+            right = _finals_me_right(img)
+            if right is None:
+                return out
+            px = right - FINALS_ME_W
+        if _nia_divider_in_box(img, px):
+            return out  # N351：框里有 N.I.A 最終的分隔线，读出来的是「1」拼上分数，不读
     right = px + FINALS_ME_W
     left_npcs = max(0, round((px - FINALS_CARD_X0) / FINALS_NPC_W))
-    out["my_rank_index"] = left_npcs + 1
+    if nia is None:
+        out["my_rank_index"] = left_npcs + 1
     y1, y2 = FINALS_SCORE_Y
     # 左缘紧挨左边 NPC 分数的末位，收 5 像素（否则读成 902660）；右缘放出 FINALS_SCORE_OVERHANG：
     # 6 位分数的末位会伸出白框 5 像素（GKMS 第四局 123406 → 12340、113066 → 11306），右边 NPC 卡的数字从白框外 8 像素起
@@ -534,6 +587,9 @@ def read_finals_ranking(img: MatLike) -> dict:
         "confidence": round(n / 3, 2),
         "note": None if n == 3 else f"三次读数 {votes}（放大 OCR / 字体 / ddddocr）",
     }
+    if nia is not None:
+        # N.I.A 最終只有 1 位 NPC；它的分数（1–6 位、压在插图上）没有本战那样的主数据区间可核对，先不读；也没有本战轮次
+        return {**out, "npc_scores": [None], "nia_final": True}
     xs = [FINALS_CARD_X0 + FINALS_NPC_W * i for i in range(left_npcs)] + [
         right + 2 + FINALS_NPC_W * j for j in range(2 - left_npcs)
     ]
@@ -1282,6 +1338,7 @@ def _read_hif_exam(img: MatLike, cache: RegionCache | None) -> dict:
         "unrecognized_cards": missing,
     }
     out["multiplier_pct"], out["multiplier_votes"] = _vote_multiplier(img, out["multiplier_pct"], cache, out["attr"])
-    if out["finals"] and out.get("finals_round") is None and (out.get("remaining_turns") or 0) > 9:
+    hif_finals = out["finals"] and not out.get("nia_final")  # N.I.A 最終（12 回合）不是本战，不按剩余回合推轮次（N351）
+    if hif_finals and out.get("finals_round") is None and (out.get("remaining_turns") or 0) > 9:
         out["finals_round"] = 2  # NPC 分数被特效挡住时：剩余回合 > 9 只可能是 R2（R1 9 回合、R2 12 回合）
     return out
