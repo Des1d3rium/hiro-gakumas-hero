@@ -64,7 +64,7 @@ HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底�
 | `page` | `{name, area, since_seq, stable, frames}` |
 | `produce` | `hiro.state.produce.ProduceState` 的字段（协议名），允许部分 `None`；齐全时 `produce_state()` 给出对象 |
 | `exam` | `BattleState.build` 的观测参数（与 HIF_EXAM 的 Observation.fields 同名） |
-| `exam_session` | `{label, turn, last_remaining, brief_permil, brief_exam_no, lesson}`；`lesson` 只在初的练习课里有（见变更记录 2026-11-18） |
+| `exam_session` | `{label, turn, last_remaining, brief_permil, brief_exam_no, lesson, pending_remaining, unread_remaining, left_exam}`；`lesson` 只在初的练习课里有（见变更记录 2026-11-18）；`pending_remaining` / `unread_remaining` / `left_exam` 是可省略字段（见变更记录 2026-12-15） |
 | `page_fields` | 只属于当前页面的字段（`options` `complete` `advice` `candidates` `recommended`），换页即清空 |
 | `sources` | `"produce.stamina"` → `{origin, seq}`，`origin ∈ save > screen > infer` |
 | `pending_page` | 防抖中的候选页面 |
@@ -175,3 +175,4 @@ HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底�
 | 2026-11-18 | 初课程：`ExamSession.lesson`（可空、只增不改）= `{kind, attr, nth, turns_total, clear_target, perfect_target, param_start, level_ids, exam_extra_turn, lesson_limit_up_score}`，`hiro.runtime.hajime.LessonInfo` 从练习课画面读、按主数据 `ProduceStepLessonLevel` 对照；读不到 / 对不上为 None。考试（非课程）进场时清成 None。 |
 | 2026-11-25 | **1.3**（插件架构，`docs/ryugi/specs/2026-11-25-strategy-plugins-design.md`）：`Observation.source` 新增 `plugin`，加 `by`（插件 id@版本）、`trust`（插件声明的档位 save / screen / infer，reduce 当来源用）、`hidden`（画面上看不到的字段）；`GameState.hidden`、`Source.by`；`Decision.SOURCES` 新增 `plugin`，加 `Decision.plugin`。只增字段，旧 trace 照常读。 |
 | 2026-11-26 | 1.3 的 `by` / `trust` / `hidden` / `plugin` 改成可省略字段（默认值时不写，schema 的 required 里去掉）；`GameState.hidden` 换页清空（和 `page_fields` 一样只管当前页）。读旧 trace 不受影响。 |
+| 2026-12-15 | N352：`ExamSession.pending_remaining`、`ExamSession.unread_remaining`、`ExamSession.left_exam`（可省略字段，默认值 None / 0 / false 时不写，版本号不变）。剩余回合比上一次采信的少了 2 以上、且中间没有没读到的拍时，reduce 这一拍不写 `exam.remaining_turns`、不计换回合，读数记进 `pending_remaining`；下一拍和它对得上（相同或差 1）才采信（`hiro.brain.state.plausible_remaining`）。`unread_remaining` 是上一次采信之后连着几拍没读到剩余回合，每拍多允许少 1。上跳 2 以上只在上一次采信的 ≤ 2、或 `left_exam`（上一次采信之后观测到过结算 / 名次 / 再挑戦确认 / 过场 / 加载页，`hiro.loop.reduce.LEFT_EXAM_PAGES`，瞬态页面也记）时直接采信（新的一场），否则同样先挂起；采信后 `left_exam` 清掉。超过 `hiro.brain.state.REMAINING_MAX`（28 = 主数据最长 25 回合 + 3 个追加回合）的读数不采信、不挂起，按没读到计。读旧 trace 不受影响。 |
