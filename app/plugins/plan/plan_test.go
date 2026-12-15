@@ -897,3 +897,27 @@ func TestCollectAllEndReloadsSlotsAndIdols(t *testing.T) {
 		t.Errorf("一键全收集结束没重读偶像列表：%d → %d", idols, n)
 	}
 }
+
+// N345 审查：一键全收集这次没刷新、沿用旧读数的号（carried）不能写成现在空着：写上哪天读的、写入可能换掉原来的卡
+func TestCarriedSlotIsNotShownAsEmpty(t *testing.T) {
+	h := plugintest.New(map[string]string{
+		"plan show":       planJSON,
+		"catalog lookup":  `{"items":{}}`,
+		"catalog sprite":  `{"path":""}`,
+		"info formations": `{"items":[{"mode":"hajime","kind":"support","set":3,"filled":0,"carried":true,"read_at":"2026-12-10 10:00:00"},{"mode":"hajime","kind":"support","set":18,"filled":0,"read_at":"2026-12-15 10:00:00"}]}`,
+	})
+	s := newState()
+	tt := ui.NewTester(panelOf(s, h), 900, 2000)
+	tt.Frame()
+	tt.Frame()
+	if got := s.slotLabel("hajime", "support", 3); got != "3 号 · 空（12-10 读）" {
+		t.Errorf("沿用的读数：%q", got)
+	}
+	if got := s.slotLabel("hajime", "support", 18); got != "18 号 · 空" {
+		t.Errorf("这次读到的：%q", got)
+	}
+	s.supSet = "3"
+	if note := s.overwriteNote("hajime", &Summary{}); !strings.Contains(note, "支援卡 3 号 12-10 读到是空的，现在可能有卡") {
+		t.Errorf("写入说明：%q", note)
+	}
+}

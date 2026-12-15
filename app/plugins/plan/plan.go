@@ -213,10 +213,12 @@ type state struct {
 }
 
 type slotRow struct {
-	Mode   string `json:"mode"`
-	Kind   string `json:"kind"`
-	Set    int    `json:"set"`
-	Filled *int   `json:"filled"`
+	Mode    string `json:"mode"`
+	Kind    string `json:"kind"`
+	Set     int    `json:"set"`
+	Filled  *int   `json:"filled"`
+	Carried bool   `json:"carried"` // N345：一键全收集这次没刷新、沿用旧读数的号
+	ReadAt  string `json:"read_at"`
 }
 
 func newState() *state {

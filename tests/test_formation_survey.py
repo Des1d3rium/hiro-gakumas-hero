@@ -432,14 +432,21 @@ def test_survey_modes_reports_sets_not_refreshed():
 
     plan = lambda mode: {"support": [18, 19, 20], "memory": [2, 18, 19, 20]}  # noqa: E731
     prev_at = {("hajime", "support"): "2026-12-10 10:00:00", ("hajime", "memory"): "2026-12-11 10:00:00"}
+    lefts = []
     out = m.survey_modes(
-        None, ("hajime",), {}, survey_fn=fake, sets_for=plan, read_at=lambda mode, kind: prev_at[(mode, kind)]
+        None,
+        ("hajime",),
+        {},
+        survey_fn=fake,
+        sets_for=plan,
+        read_at=lambda mode, kind, left: lefts.append(left) or prev_at[(mode, kind)],
     )
     assert seen["hajime"] == {"support": [18, 19, 20], "memory": [2, 18, 19, 20]}
     assert out["not_refreshed"] == [
         {"mode": "hajime", "kind": "support", "sets": list(range(1, 18)), "read_at": "2026-12-10 10:00:00"},
         {"mode": "hajime", "kind": "memory", "sets": [1, *range(3, 18)], "read_at": "2026-12-11 10:00:00"},
     ]
+    assert lefts == [list(range(1, 18)), [1, *range(3, 18)]]  # 上次读的时间只看这次真没读的号
     # 不分级（编成方案页「读取编成位」等）：照旧全读，没有 not_refreshed
     assert "not_refreshed" not in m.survey_modes(
         None, ("hajime",), {}, survey_fn=lambda dev, mode, **kw: {"complete": True, "sets": []}
@@ -480,3 +487,27 @@ def test_main_refresh_days_reads_only_due_sets(tmp_path, monkeypatch, capsys):
         {"mode": "hajime", "kind": "support", "sets": list(range(1, 18)), "read_at": "2026-12-13 10:00:00"}
     ]
     assert "这次没刷新：初 支援卡 1–17 号（7 天内读过，上次 12-13）" in capsys.readouterr().out
+
+
+def test_refresh_kw_last_read_is_from_sets_left_unread(tmp_path, monkeypatch):
+    """N345 审查：3 号 12-09 补读过、其余 12-05；12-13 读到期的 1、2、4–17，没刷新的只有 3 号，写「上次 12-09」不是 12-05。"""
+    from datetime import datetime
+
+    from hiro.cli.store import Store
+
+    st = Store(tmp_path / "hiro.db")
+    rows = _prev("hajime", "support", [n for n in range(1, 21) if n != 3], read_at="2026-12-05 10:00:00")
+    rows += _prev("hajime", "support", [3], read_at="2026-12-09 10:00:00")
+    st.save_snapshot("formations", rows, "t", scanned_at="2026-12-09 10:00:00")
+    monkeypatch.setattr("hiro.cli.cmd_run._wrote_formation_since", lambda at, mode: False)
+    kw = m._refresh_kw(7, now=datetime(2026, 12, 13, 10, 0), store=st)
+    assert kw["sets_for"]("hajime")["support"] == [n for n in range(1, 21) if n != 3]
+    assert kw["read_at"]("hajime", "support", [3]) == "2026-12-09 10:00:00"
+
+
+def test_not_refreshed_text_keeps_one_clause():
+    """N345 审查：运行现状页按顶层「；」把结果拆行，这句里不能有顶层「；」。"""
+    items = [{"mode": "hajime", "kind": k, "sets": list(range(1, 18)), "read_at": "2026-12-10 10:00:00"}
+             for k in ("support", "memory")]  # fmt: skip
+    text = m.not_refreshed_text(items, 7)
+    assert "；" not in text and "初 支援卡 1–17 号" in text and "初 回忆 1–17 号" in text

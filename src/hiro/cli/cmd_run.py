@@ -600,6 +600,10 @@ def _prepare_in_job(a: dict, home: Path, plan: dict, kind: str, todo: list[str],
                     unread.append(w)
                     continue
                 blanks = sorted(int(r["set"]) for r in fresh if r.get("kind") == w and r.get("filled") == 0)
+                if not blanks and any(r.get("kind") == w and r.get("carried") for r in fresh):
+                    # N345 审查：一键全收集这次没刷新的号（沿用旧读数，不知道现在空不空）可能还空着：任务里先读再挑，不报都满了
+                    unread.append(w)
+                    continue
                 if not blanks and (ours := own_full_slots(home, kind, w, fresh)):
                     picked[w] = ours[0]  # D26：都满了，覆盖初星助手自己写过的号
                     reused.add(w)
@@ -945,9 +949,16 @@ def _wrote_formation_since(scanned_at: str | None, mode: str) -> bool:
         writes = writes or (bool(p.get("prepare")) and j.get("kind") == mode)
         if not writes:
             continue
-        if (j.get("started_at") or 0) >= t0:
+        started = float(j.get("started_at") or 0)
+        # 开始得比读早、但读的时候还没结束的也算（N345 审查：开局任务先在任务里读编成位、再写进挑中的空位）；
+        # 没记结束时间的（还在跑、或崩了没写）按开始后 WRITE_JOB_MAX_S 内都可能在写
+        ended = j.get("ended_at")
+        if started >= t0 or float(ended if ended is not None else started + WRITE_JOB_MAX_S) >= t0:
             return True
     return False
+
+
+WRITE_JOB_MAX_S = 6 * 3600
 
 
 def _summary(a: dict, *, check_exam: bool = True) -> str:
