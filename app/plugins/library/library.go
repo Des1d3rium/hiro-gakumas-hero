@@ -660,7 +660,7 @@ func (s *state) lastScan(job string) string {
 
 var scans = [][3]string{
 	{"scan-supports", "扫描支援卡", "读取支援卡等级与突破"},
-	{"scan-memories", "扫描回忆", "读取技能卡、属性与能力（开启增量扫描时仅补扫新增）"},
+	{"scan-memories", "扫描回忆", "读取技能卡、属性与能力（开启增量扫描时仅补扫新增；「全读回忆」12 组全部重读）"},
 	{"scan-idols", "扫描偶像卡", "读取已持有偶像卡"},
 	{"scan-account", "读取首页数值", "读取 PLv、AP 与钻石"},
 	{"check-settings", "检查游戏设置", "检查快进与跳过演出等开关"},
@@ -673,11 +673,12 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 	if live { // 点不了要写原因（改后 critique P1）
 		kit.Note(c, "有任务在跑或在等你确认：先处理完（确认或取消），再扫描。")
 	}
-	// 设计 5.7：一键全收集（首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆 12 组全读），放在最上面
+	// 设计 5.7：一键全收集（首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆），放在最上面。
+	// 回忆缺省增量补扫，距上次完整全读超过 7 天的组全读（N344）；要全部重读点下面的「全读回忆」
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0).BorderColor(kit.Line).BorderWidth(0, 0, kit.Hair, 0).Children(func() {
 		ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 			ui.Text(c, "一键全收集").FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
-			kit.Note(c, "按顺序扫描首页数值、偶像卡、支援卡、编成与回忆（约 30 分钟，支持中途停止并保留已扫结果）。")
+			kit.Note(c, "按顺序扫描首页数值、偶像卡、支援卡、编成与回忆（回忆只补扫新增，超过 7 天没全读的组全读；支持中途停止并保留已扫结果）。")
 		})
 		ui.Spacer(c)
 		if kit.PrimaryOff(c, "一键全收集", live).Key("scan-collect-all").Label("一键全收集").Clicked() && !live {
@@ -696,6 +697,11 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 			})
 			ui.Spacer(c)
 			// 按钮写做什么（改后 critique P1：原来五个都叫「开始扫描」）
+			if sc[0] == "scan-memories" { // N344：手动全读，12 组全部重读（不跳过 12 小时内刚读完的组）
+				if kit.Secondary(c, "全读回忆").Key("scan-memories-full").Label("全读回忆").Disabled(live).Clicked() && !live {
+					h.RunArgs("全读回忆", []string{"run", "start", "scan-memories", "--full"})
+				}
+			}
 			if kit.Secondary(c, scanVerb[sc[0]]).Key("scan-"+sc[0]).Label(sc[1]).Disabled(live).Clicked() && !live {
 				h.RunArgs(sc[1], []string{"run", "start", sc[0]})
 			}

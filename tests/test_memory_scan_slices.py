@@ -137,6 +137,70 @@ def test_known_for_full_reads_unfinished_or_offset_slices(tmp_path):
     assert memory_scan.known_for_slice(st, "anomaly:hif") is None
 
 
+def test_known_for_full_reads_slices_not_fully_read_for_too_long(tmp_path):
+    """N344（12-15 用户定）：一键全收集的回忆缺省改增量，每片距上次完整全读超过 7 天自动全读。
+    看的是 full_at（只有完整全读才更新），中间的增量补扫不算；不给 full_after 时照旧（开局前补扫等不受影响）。"""
+    from datetime import datetime, timedelta
+
+    st = Store(tmp_path / "hiro.db")
+    ctx = {"empty": True}
+    rows = [{"card": {"card_id": "a"}}]
+    st.save_slice("sense:hif", rows, mode="full", complete=True, context=ctx, scanned_at="2026-12-01 10:00:00")
+    st.save_slice("sense:hif", rows, mode="incremental", complete=True, context=ctx, scanned_at="2026-12-07 10:00:00")
+    week = timedelta(days=7)
+    assert memory_scan.known_for_slice(st, "sense:hif", full_after=week, now=datetime(2026, 12, 8, 10, 0, 1)) is None
+    assert memory_scan.known_for_slice(st, "sense:hif", full_after=week, now=datetime(2026, 12, 8, 9, 59)) is not None
+    assert memory_scan.known_for_slice(st, "sense:hif", now=datetime(2026, 12, 30)) is not None
+
+
+def test_full_after_also_full_reads_when_whole_table_is_newer(tmp_path):
+    """N344 审查：整表扫描（按片筛选出错后的退路）比这片的完整基线新时，出方案 / 资料库用整表，增量补扫进片里的新回忆看不到；
+    缺省增量以后要等 7 天才自愈。按时间全读（一键全收集）时这种片也全读。"""
+    from datetime import datetime, timedelta
+
+    st = Store(tmp_path / "hiro.db")
+    ctx = {"empty": True}
+    st.save_slice("sense:hif", [{"card": {"card_id": "a"}}], mode="full", complete=True, context=ctx,
+                  scanned_at="2026-12-08 10:00:00")  # fmt: skip
+    st.save_snapshot("memories", [{"card": "whole"}], "whole", scanned_at="2026-12-10 20:00:00")
+    now = datetime(2026, 12, 12, 10, 0)
+    assert memory_scan.known_for_slice(st, "sense:hif", full_after=timedelta(days=7), now=now) is None
+    assert memory_scan.known_for_slice(st, "sense:hif", now=now) is not None  # 开局前补扫等照旧
+
+
+def test_main_wires_full_after_and_fresh_skip(monkeypatch):
+    """N344 审查：--full-after-days 要真的传到每片的判断里；12 小时内读完跳过只在 --skip-fresh（一键全收集 --full 续跑）时。"""
+    from datetime import timedelta
+
+    seen = []
+    monkeypatch.setattr(
+        memory_scan, "_known_for", lambda key, empty, full_after=None: seen.append((key, empty, full_after))
+    )
+    monkeypatch.setattr(memory_scan, "_fresh_for", lambda keys, empty: dict.fromkeys(keys, "1 小时前"))
+    p = memory_scan.build_parser()
+    known_for, fresh = memory_scan.slice_deciders(
+        p.parse_args(["scan", "--slices", "all", "--incremental", "--full-after-days", "7"]), ["sense:hif"], True, True
+    )
+    known_for("sense:hif")
+    assert seen == [("sense:hif", True, timedelta(days=7))] and fresh == {}
+    known_for, fresh = memory_scan.slice_deciders(p.parse_args(["scan", "--slices", "all"]), ["sense:hif"], True, True)
+    assert known_for("sense:hif") is None and fresh == {}  # 手动「全读回忆」：12 片全部重读
+    _k, fresh = memory_scan.slice_deciders(
+        p.parse_args(["scan", "--slices", "all", "--skip-fresh"]), ["sense:hif"], True, True
+    )
+    assert fresh == {"sense:hif": "1 小时前"}
+    _k, fresh = memory_scan.slice_deciders(
+        p.parse_args(["scan", "--slices", "all", "--skip-fresh"]), ["sense:hif"], True, False
+    )
+    assert fresh == {}  # 续扫开关关着：不跳过
+
+
+def test_scan_cli_takes_full_after_days():
+    a = memory_scan.build_parser().parse_args(["scan", "--slices", "all", "--incremental", "--full-after-days", "7"])
+    assert a.full_after_days == 7
+    assert memory_scan.build_parser().parse_args(["scan"]).full_after_days is None
+
+
 def test_finished_slices_handed_out_before_a_later_slice_fails(fakes, tmp_path, monkeypatch):
     """终审 I2：第 2 片出错时，第 1 片已经交出去（main 每片落盘，任务失败也能入库），筛选照样恢复。"""
     from hiro.produce import memory_filter

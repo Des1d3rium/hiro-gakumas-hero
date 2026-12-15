@@ -569,6 +569,8 @@ def _memory_scan_argv(p: dict, d: Path) -> list[str]:
     if not _slices_on():
         return [*base, "--out", str(d / "out.json")]
     return [*base, "--slices", p.get("slices") or "all", *([] if p.get("full") else ["--incremental"]),
+            *(["--full-after-days", str(p["full_after_days"])] if p.get("full_after_days") and not p.get("full") else []),
+            *(["--skip-fresh"] if p.get("skip_fresh") and p.get("full") else []),
             *(["--budget-s", str(p["budget_s"])] if p.get("budget_s") else []), "--out", str(d / "out.json")]  # fmt: skip
 
 
@@ -689,7 +691,8 @@ KINDS: dict[str, Kind] = {
     ),
     "collect-all": Kind(
         "collect-all",
-        "一键全收集（只读）：首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆（12 组全读），每步跑完即入库；--only 只做其中几步",
+        "一键全收集（只读）：首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆（增量补扫，距上次完整全读超过 7 天的组全读），"
+        "每步跑完即入库；--only 只做其中几步；--full 回忆 12 组全读",
         lambda p, d: [
             _PY,
             "-m",
@@ -697,8 +700,9 @@ KINDS: dict[str, Kind] = {
             "--dir",
             str(d),
             *(["--only", p["only"]] if p.get("only") else []),
+            *(["--full-memories"] if p.get("full") else []),
         ],
-        lambda p: _collect_all_summary(p.get("only")),
+        lambda p: _collect_all_summary(p.get("only"), full=bool(p.get("full"))),
         pausable=False,
     ),
     "scan-idols": Kind(
@@ -1457,13 +1461,20 @@ class Job:
         # 「进程已退出」由 _finish 在写「已停止」之前记，跟事件流的客户端一定看得到（CodeRabbit #345）
 
 
-def _collect_all_summary(only: str | None) -> str:
+def _collect_all_summary(only: str | None, *, full: bool = False) -> str:
     """一键全收集的标题：只列要做的几步（中文），不露出 --only 的英文参数（N39，G2 11-26：标题里写着
-    「（只做 account,idols,supports,formations,memories）」）。"""
-    from hiro.collect_all import STEPS
+    「（只做 account,idols,supports,formations,memories）」）。回忆写明全读还是增量（N344）。"""
+    from hiro.collect_all import FULL_AFTER_DAYS, STEPS
 
+    mem = (
+        "回忆（12 片全读）"
+        if full
+        else f"回忆（增量补扫，{FULL_AFTER_DAYS} 天没全读的片全读）"
+        if _slices_on()
+        else "回忆"
+    )
     want = {w.strip() for w in (only or "").split(",") if w.strip()}
-    names = [("回忆（12 片全读）" if k == "memories" else label) for k, _, label in STEPS if not want or k in want]
+    names = [(mem if k == "memories" else label) for k, _, label in STEPS if not want or k in want]
     return "一键全收集：" + " → ".join(names or ["（没有要做的）"]) + "（只读，不改编成）"
 
 

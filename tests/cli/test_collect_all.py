@@ -33,13 +33,44 @@ def _fake(fail_at=None):
 
 
 def test_runs_five_steps_in_order_and_imports_each(tmp_path, monkeypatch):
-    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")  # 开了「回忆按片扫描」：回忆这一步 12 片全读
+    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")  # 开了「回忆按片扫描」
     calls, imported, runner, importer = _fake()
     assert collect_all.run(tmp_path, None, runner=runner, importer=importer) == 0
     # 编成在回忆前面（终审 I4）：第一次全收集时回忆扫描要靠编成快照挑空编成，才读得到回忆本身的属性
     assert imported == ["account", "idols", "supports", "formations", "memories"]
     mem = calls[4]
-    assert "--slices" in mem and "all" in mem and "--incremental" not in mem  # 回忆 12 片全读
+    # N344：回忆缺省增量补扫，超过 7 天没完整全读的片全读
+    assert "--slices" in mem and "all" in mem and "--incremental" in mem
+    assert mem[mem.index("--full-after-days") + 1] == "7"
+
+
+def test_full_memories_reads_all_slices(tmp_path, monkeypatch):
+    """N344：手动「全读回忆」（collect-all --full）照旧 12 片全读。"""
+    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")
+    calls, _imported, runner, importer = _fake()
+    assert collect_all.run(tmp_path, None, full_memories=True, runner=runner, importer=importer) == 0
+    mem = calls[4]
+    assert "--incremental" not in mem and "--full-after-days" not in mem
+    assert "--skip-fresh" in mem  # 中途停了再点：12 小时内刚读完的片不重读
+    # 扫描页「全读回忆」（scan-memories --full）：12 片全部重读，不跳过刚读完的
+    assert "--skip-fresh" not in KINDS["scan-memories"].argv({"full": True}, tmp_path)
+
+
+def test_collect_all_full_flag_reaches_the_step(tmp_path, monkeypatch):
+    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")
+    k = KINDS["collect-all"]
+    assert "--full-memories" in k.argv({"full": True}, tmp_path)
+    assert "--full-memories" not in k.argv({}, tmp_path)
+    assert "回忆（12 片全读）" in k.summary({"full": True})
+    assert "回忆（增量补扫" in k.summary({})
+
+
+def test_run_start_collect_all_full(run_cli, hiro_home, monkeypatch):
+    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")
+    code, env = run_cli("run", "start", "collect-all", "--full")
+    pend = env["data"]["pending"]
+    assert code == 3 and pend["args"]["full"] is True
+    assert "回忆（12 片全读）" in pend["summary"]
 
 
 def test_failed_step_does_not_block_later_steps(tmp_path, capsys):
@@ -107,7 +138,9 @@ def test_run_start_collect_all_passes_only(run_cli, hiro_home):
     code, env = run_cli("run", "start", "collect-all", "--only", "idols,memories")
     pend = env["data"]["pending"]
     assert code == 3 and pend["args"]["only"] == "idols,memories"
-    assert pend["summary"] == "一键全收集：偶像卡 → 回忆（12 片全读）（只读，不改编成）"  # N39：标题只列中文步骤
+    assert (
+        pend["summary"] == "一键全收集：偶像卡 → 回忆（增量补扫，7 天没全读的片全读）（只读，不改编成）"
+    )  # N39：标题只列中文步骤
 
 
 def test_memory_step_is_whole_list_scan_when_slices_off(tmp_path, monkeypatch):
@@ -169,10 +202,14 @@ def test_summary_lists_steps_in_chinese_not_only_param():
     from hiro.cli.jobs import KINDS
 
     full = KINDS["collect-all"].summary({})
-    assert full == "一键全收集：首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆（12 片全读）（只读，不改编成）"
+    assert (
+        full == "一键全收集：首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆（增量补扫，7 天没全读的片全读）（只读，不改编成）"
+    )
     assert KINDS["collect-all"].summary({"only": "account,idols,supports,formations,memories"}) == full
     part = KINDS["collect-all"].summary({"only": "memories,idols"})
-    assert part == "一键全收集：偶像卡 → 回忆（12 片全读）（只读，不改编成）" and "memories" not in part
+    assert (
+        part == "一键全收集：偶像卡 → 回忆（增量补扫，7 天没全读的片全读）（只读，不改编成）" and "memories" not in part
+    )
 
 
 def _fake_slices(first_rc, reset=True, whole_complete=True, whole_rc=0):

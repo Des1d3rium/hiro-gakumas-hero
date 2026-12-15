@@ -201,6 +201,18 @@ func TestMemoryInfoCardShowsSliceCoverage(t *testing.T) {
 	}
 }
 
+// N344：一键全收集的回忆改成增量后，扫描页留一个手动「全读回忆」（12 组全部重读）
+func TestScanPanelFullMemoryButton(t *testing.T) {
+	h, p := host(), New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "scan") }), 520, 800)
+	if err := plugintest.ClickButton(tt, "全读回忆"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.RunArgs_) != 1 || strings.Join(h.RunArgs_[0][1:], " ") != "run start scan-memories --full" {
+		t.Errorf("全读回忆：%v", h.RunArgs_)
+	}
+}
+
 func TestScanPanelMemoryButtonIsIncremental(t *testing.T) {
 	h, p := host(), New()
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "scan") }), 520, 800)
