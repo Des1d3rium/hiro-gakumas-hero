@@ -257,8 +257,9 @@ def _options(img: MatLike, *, hajime: bool = False) -> list[ActionOption]:
                 # 回复量在按钮左上角的爱心徽章里（白字深描边），位于文字左上方
                 option.hp_gain = read_number(img, (cx - 58, ty - 96, cx - 14, ty - 54))
             else:
-                # 消耗在同一张卡的右上角：水平在卡宽内、竖直在文字上方 40–200 像素
-                option.hp_cost = next((c for x, y, c in costs if abs(x - cx) < 80 and ty - 200 < y < ty - 40), None)
+                # 消耗在同一张卡的右上角（爱心右边）：水平在卡中心右侧 80 像素内、竖直在文字上方 40–200 像素。
+                # 只看右侧：左上角的 SP 徽章会被 SIMD 读成「3」（action/00160：x 103，卡中心 173，排在真正的「-8」前面）
+                option.hp_cost = next((c for x, y, c in costs if 0 < x - cx < 80 and ty - 200 < y < ty - 40), None)
                 if ocr_engine() != "vision":
                     option.hp_cost = _cost_by_heart(img, cx, ty, option.hp_cost)
             out.append(option)
