@@ -164,7 +164,6 @@ Step "6/6 自检"
 & $Py tools\assets\opencv_headless.py
 if ($LASTEXITCODE) { Write-Host "  ⚠ 没能清掉 opencv-python（见上面的输出），不影响使用" ; $global:LASTEXITCODE = 0 }
 @'
-import os
 import sys
 
 import hiro.run_hif  # noqa: F401  入口能导入（策略、控制器、执行器）
@@ -175,9 +174,6 @@ print(f"插件：资产 {m.asset_source}；局面 {m.exam_state_source}；出招
 print(f"主数据库：{'有' if m.master_db else '没有'}；随仓库素材包：{m.bundled_assets or '没有'}；自建素材：{m.user_assets or '没有'}")
 for p in m.problems:
     print(f"  ⚠ {p}")
-if not os.environ.get("HIRO_DEVICE"):
-    print("  设备：没设 HIRO_DEVICE 时按 DMM 版连游戏；用 MuMu 等模拟器时开局用 scripts\\play.ps1 -Device mumu（会设好 HIRO_DEVICE），见 AGENTS.md「设备」。"
-          "MuMu 与 DMM 版作者在 Windows 上实机打过；adb / 雷电没有实机验证过")
 from hiro.vision import ocr
 print(f"文字识别后端：{ocr.engine()}")
 from hiro.devices.wgc_capture import opencv_conflict
@@ -192,8 +188,16 @@ print("自检通过：入口能导入")
 '@ | & $Py -
 if ($LASTEXITCODE) { throw "自检失败" }
 
+# 收尾提示：开发者命令只在装了 dev 组时打印（N99：桌面版给玩家装时传 HIRO_SETUP_EXTRAS=play，设置页运行环境日志里不该出现）
 Write-Host ""
-Write-Host "装好了。开一局（先在游戏里编好支援卡 / 回忆编成，缺省用编成 4 / 5；参数见 scripts\play.ps1 开头）："
-Write-Host '  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\play.ps1 -Device mumu -Idol <偶像卡 skin id> -Tag 1'
-Write-Host '  （DMM 版用 -Device dmm，会弹一次 UAC；只打本战加 -MainOnly）'
-if ($Extras -match "dev") { Write-Host "离线测试：.venv\Scripts\python.exe -m pytest -q" }
+if ($Extras -match "dev") {
+  if (-not $env:HIRO_DEVICE) {
+    Write-Host "设备：没设 HIRO_DEVICE 时按 DMM 版连游戏；用 MuMu 等模拟器时开局用 scripts\play.ps1 -Device mumu（会设好 HIRO_DEVICE），见 AGENTS.md「设备」。MuMu 与 DMM 版作者在 Windows 上实机打过；adb / 雷电没有实机验证过"
+  }
+  Write-Host "装好了。开一局（先在游戏里编好支援卡 / 回忆编成，缺省用编成 4 / 5；参数见 scripts\play.ps1 开头）："
+  Write-Host '  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\play.ps1 -Device mumu -Idol <偶像卡 skin id> -Tag 1'
+  Write-Host '  （DMM 版用 -Device dmm，会弹一次 UAC；只打本战加 -MainOnly）'
+  Write-Host "离线测试：.venv\Scripts\python.exe -m pytest -q"
+} else {
+  Write-Host "装好了。"
+}

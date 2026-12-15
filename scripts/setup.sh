@@ -125,9 +125,18 @@ if not (Path("data") / "value_tables" / "drink_scale.json").exists():
 print("自检通过：入口能导入")
 PY
 
-cat <<'MSG'
+# 收尾提示：开发者命令只在装了 dev 组时打印（N99：桌面版给玩家装时传 HIRO_SETUP_EXTRAS=play，设置页运行环境日志里不该出现）
+case ",$EXTRAS," in
+  *,dev,*)
+    cat <<'MSG'
 
 装好了。开一局（先在游戏里编好支援卡 / 回忆编成）：
   HIRO_SUPPORT_SET=<支援卡编成号> HIRO_MEMORY_SET=<回忆编成号> .venv/bin/python tools/play_game.py --idol <偶像卡 skin id> --main-attr <Vo|Da|Vi>
 MSG
-case ",$EXTRAS," in *,dev,*) echo "离线测试：.venv/bin/python -m pytest -q" ;; esac
+    echo "离线测试：.venv/bin/python -m pytest -q"
+    ;;
+  *)
+    echo ""
+    echo "装好了。"
+    ;;
+esac
