@@ -76,8 +76,15 @@ class AdbDevice:
 
     name = "adb"
 
-    def __init__(self, serial: str | None = None, *, adb: str | None = None, package: str = PACKAGE, run=None):
+    def __init__(
+        self, serial: str | None = None, *, adb: str | None = None, package: str = PACKAGE, run=None, capture=None
+    ):
         self.serial = serial or os.environ.get("HIRO_ADB") or DEFAULT_SERIAL
+        # 另一种截图方式（N346：MuMu 的 external_renderer_ipc）：capture.frame(上一张 adb 截图的宽高) 给 BGR 或 None；
+        # None 时照旧 adb screencap。第一张、拿不到帧、宽高对不上都走 adb
+        self.capture = capture
+        self._adb_shape: tuple[int, ...] | None = None
+        self._adb_ref = None  # 最近一张 adb 截图（缩小的）：之后的第一张 IPC 帧和它比内容，比过就清掉
         self.adb = adb or os.environ.get("HIRO_ADB_PATH") or shutil.which("adb") or "adb"
         self.package = package
         self._run = run or self._subprocess  # 测试注入：run(argv, timeout) -> (returncode, stdout, stderr)
@@ -154,7 +161,9 @@ class AdbDevice:
         self.screenshot()
 
     def close(self) -> None:
-        pass  # 不 adb disconnect：别的程序可能也在用这台设备
+        # 不 adb disconnect：别的程序可能也在用这台设备；MuMu 截图接口的连接断开（N346 审查：原来一直不断，重开设备时句柄越积越多）
+        if self.capture is not None and hasattr(self.capture, "close"):
+            self.capture.close()
 
     def shell(self, cmd: str, *, timeout: float = 15.0) -> str:
         """可选方法（不在统一接口里）：跑一条 adb shell 命令，返回输出文本。
@@ -181,12 +190,26 @@ class AdbDevice:
     # -- 截图 / 输入
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""
-        return settled_frame(
-            lambda: parse_screencap(
-                self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
-            ),
-            self.screen,
+        return settled_frame(self._grab, self.screen)
+
+    def _grab(self) -> np.ndarray:
+        if self.capture is not None and (img := self.capture.frame(self._adb_shape)) is not None:
+            ref, self._adb_ref = self._adb_ref, None
+            from .mumu_ipc import looks_same
+
+            if ref is None or looks_same(img, ref):
+                self.capture.accept()
+                return img
+            self.capture.reject("和 adb 截的不是同一个画面")  # 宽高一样但不是游戏（桌面 / 换了显示，d23553b 复核 1）
+        img = parse_screencap(
+            self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
         )
+        self._adb_shape = img.shape
+        if self.capture is not None:
+            from .mumu_ipc import small
+
+            self._adb_ref = small(img)
+        return img
 
     def _native(self, x: float, y: float) -> tuple[int, int]:
         if self.screen.native is None:

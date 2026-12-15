@@ -59,6 +59,10 @@ def open_device(name: str | None = None) -> Device:
     if key == "mumu":
         # N287（12-08 MuMu 实机）：自己找 MuMu 自带的 adb、按 HIRO_EMULATOR_INSTANCE 要端口（原来缺省 5555、只找 PATH 里的 adb）
         from . import mumu
+        from .adb import PACKAGE
+        from .mumu_ipc import capture_for
 
-        return AdbDevice(mumu.serial(), adb=mumu.adb_path())
+        # N346：HIRO_MUMU_IPC=1 时截图走 MuMu 自带的 external_renderer_ipc（缺省关；拿不到帧退回 adb）
+        serial = mumu.serial()
+        return AdbDevice(serial, adb=mumu.adb_path(), capture=capture_for(serial, PACKAGE))
     return AdbDevice()
