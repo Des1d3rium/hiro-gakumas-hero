@@ -125,8 +125,14 @@ def _precheck(a: dict) -> None:
         if not a.get("dry_run") and "memory" in (a.get("what") or "support,memory"):
             _check_memory_freshness(paths.plan_path(hiro_home()), hiro_home())
     if a["kind"] in ("hajime", "nia") and (a.get("command") or "new") == "new" and not a.get("idol"):
+        from hiro.cli.home import hiro_home
+
         raise CliError(
-            "bad_args", "开新的一局要指定偶像卡", "加 --idol <偶像卡编号>，例如 i_card-skin-shro-3-007", exit_code=2
+            "bad_args",
+            "开新的一局要指定偶像卡",
+            "加 --idol <偶像卡编号>，例如 i_card-skin-shro-3-007",
+            exit_code=2,
+            data={"candidates": idol_candidates(hiro_home(), a["kind"])},
         )
     if a["kind"] == "daily" and a.get("items"):
         bad = [i for i in a["items"].split(",") if i and i not in jobs.DAILY_ITEMS]
@@ -160,6 +166,46 @@ FORMATION_KINDS = ("hif", "hajime", "nia")  # 开局要走编成步骤（第 2�
 # 写编成按位置往后找 SHIFT_FWD（30）格（hiro.produce.formation_writer.pick_memory），留余量
 STALE_NEW_OK = 24
 NEW_MEMORIES = {"hif": 2}  # 一局大约多几份回忆：H.I.F 选拔 + 本战各一份；其余一局一份
+
+
+IDOL_CHOICES = 6  # choose_idol 收 2～8 张；最近用过的最多 3 张，其余补库存里的 SSR
+RECENT_IDOLS = 3
+
+
+def idol_candidates(home: Path, kind: str) -> list[str]:
+    """N97：玩家没点名偶像时给助手的候选偶像卡（info_idols 里的编号）：这个模式最近开局用过、库存里还在的在前（新的在前），
+    再按库存顺序补 SSR，一共最多 IDOL_CHOICES 张。没扫描过偶像卡时只给最近用过的；什么都没有给 []。"""
+    from hiro.cli import jobs
+    from hiro.cli.store import open_store
+
+    def key(cid: str) -> str:
+        return cid.replace("i_card-skin-", "i_card-")
+
+    try:
+        _meta, rows = open_store().latest("idols")
+    except Exception:  # noqa: BLE001  库打不开就当没扫描过：候选只是给玩家少打字，不挡报错本身
+        rows = []
+    owned = {key(r["id"]): r for r in rows if r.get("id")}
+    out: list[str] = []
+    for p in sorted(jobs.jobs_dir(home).glob("*/job.json"), reverse=True):
+        if len(out) >= RECENT_IDOLS:
+            break
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        idol = str((rec.get("params") or {}).get("idol") or "") if rec.get("kind") == kind else ""
+        if not idol or (owned and key(idol) not in owned):
+            continue
+        cid = owned[key(idol)]["id"] if owned else idol
+        if cid not in out:
+            out.append(cid)
+    for r in rows:
+        if len(out) >= IDOL_CHOICES:
+            break
+        if r.get("id") and r.get("rarity") == "SSR" and r["id"] not in out:
+            out.append(r["id"])
+    return out
 
 
 def _check_memory_freshness(plan_path: Path, home: Path) -> None:
