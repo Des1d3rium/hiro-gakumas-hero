@@ -224,6 +224,9 @@ SEEK_MAX_SWIPES = 48  # 回去找那一行：往上 + 往下一共最多滑这�
 RENTAL_REFRESHES = _env_int(
     "HIRO_RENTAL_REFRESHES", 10, minimum=0
 )  # 两页都没有合适的卡时最多刷新租借列表几次（刷新免费）
+# 有退路（社区推荐一张都打不上时退回「对应类型等级最高」，FALLBACK_ON）时最多刷新这么多次就退（N102：G3r3 刷满 10 次、
+# 干等约 10 分钟才退回）。显式设了 HIRO_RENTAL_REFRESHES 时照设的刷
+RENTAL_REFRESHES_BEFORE_FALLBACK = 3
 REFRESH_COOLDOWN_WAITS = (3.0, 5.0)  # 刷新按钮冷却时短暂等待后再试，避免首次列表未变就立刻放弃
 
 _LAST_FAILURE: dict | None = None
@@ -327,6 +330,9 @@ def _pick_once(
     fallback(attr) → bool：社区推荐打分一张都打不上时（刷新也用完），退回租这种类型里等级最高的一张（用户 11-23 定）；None = 不退，取消。"""
     global _LAST_FAILURE
     max_refreshes = RENTAL_REFRESHES if refreshes is None else max(0, refreshes)
+    has_fallback = scorer is not None and fallback is not None and FALLBACK_ON
+    if refreshes is None and has_fallback and not os.environ.get("HIRO_RENTAL_REFRESHES"):
+        max_refreshes = min(max_refreshes, RENTAL_REFRESHES_BEFORE_FALLBACK)
     refreshes_done = 0
     best = None  # (value, level, breaks, page, screen, player, sig)
     ctrl: dict = {}
@@ -402,13 +408,11 @@ def _pick_once(
             break
         if refreshes_done < max_refreshes and ctrl.get("refresh"):
             next_num = refreshes_done + 1
-            logger.warning(
-                "租借：两页都没读到%s，第 %d/%d 次刷新租借列表再找",
-                f" {attr} 卡" if scorer is None else "能补成 4-2 的卡",
-                next_num,
-                max_refreshes,
-            )
-            progress(f"租借：刷新列表（第 {next_num}/{max_refreshes} 次）")
+            # 「4-2」= 主属性支援卡 4 张 + 其他 2 张的编成（hiro.brain.support_select），进度里说白话（N102）
+            want = f" {attr} 卡" if scorer is None else "推荐的卡（能凑齐 4 张主属性支援卡的）"
+            logger.warning("租借：两页都没读到%s，第 %d/%d 次刷新租借列表再找", want, next_num, max_refreshes)
+            found = f"没找到 {attr} 卡" if scorer is None else "没找到推荐的卡"
+            progress(f"租借：{found}，换一批再找（第 {next_num}/{max_refreshes} 次）")
             if _try_refresh(ctrl, pager, pages, detail_pager):
                 refreshes_done = next_num
                 device.click(*(ctrl.get("cancel") or (220, 1157)))
@@ -418,7 +422,9 @@ def _pick_once(
         device.click(*(ctrl.get("cancel") or (220, 1157)))
         if scorer is not None and fallback is not None and FALLBACK_ON:
             outcome.degraded(
-                "租借补 4-2", f"刷新 {refreshes_done} 次仍没读到能补成 4-2 的卡", fallback="对应类型里等级最高的一张"
+                "租借推荐卡",
+                f"刷新 {refreshes_done} 次仍没找到推荐的卡（能凑齐 4 张主属性支援卡的）",
+                fallback="对应类型里等级最高的一张",
             )
             _sleep(1.5)
             picked = _pick_once(
@@ -433,7 +439,7 @@ def _pick_once(
         logger.warning(
             "租借：刷新 %d 次后仍未读到%s，取消",
             refreshes_done,
-            f" {attr} 卡" if scorer is None else "能补成 4-2 的卡",
+            f" {attr} 卡" if scorer is None else "推荐的卡（能凑齐 4 张主属性支援卡的）",
         )
         if _record_failure:
             _LAST_FAILURE = {"reason": "no_card", "refreshes": refreshes_done, "max_refreshes": max_refreshes}
