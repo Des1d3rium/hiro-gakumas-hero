@@ -402,13 +402,11 @@ def _pick_once(
             break
         if refreshes_done < max_refreshes and ctrl.get("refresh"):
             next_num = refreshes_done + 1
-            logger.warning(
-                "租借：两页都没读到%s，第 %d/%d 次刷新租借列表再找",
-                f" {attr} 卡" if scorer is None else "能补成 4-2 的卡",
-                next_num,
-                max_refreshes,
-            )
-            progress(f"租借：刷新列表（第 {next_num}/{max_refreshes} 次）")
+            # 「4-2」= 主属性支援卡 4 张 + 其他 2 张的编成（hiro.brain.support_select），进度里说白话（N102）
+            want = f" {attr} 卡" if scorer is None else "推荐的卡（能凑齐 4 张主属性支援卡的）"
+            logger.warning("租借：两页都没读到%s，第 %d/%d 次刷新租借列表再找", want, next_num, max_refreshes)
+            found = f"没找到 {attr} 卡" if scorer is None else "没找到推荐的卡"
+            progress(f"租借：{found}，换一批再找（第 {next_num}/{max_refreshes} 次）")
             if _try_refresh(ctrl, pager, pages, detail_pager):
                 refreshes_done = next_num
                 device.click(*(ctrl.get("cancel") or (220, 1157)))
@@ -418,7 +416,9 @@ def _pick_once(
         device.click(*(ctrl.get("cancel") or (220, 1157)))
         if scorer is not None and fallback is not None and FALLBACK_ON:
             outcome.degraded(
-                "租借补 4-2", f"刷新 {refreshes_done} 次仍没读到能补成 4-2 的卡", fallback="对应类型里等级最高的一张"
+                "租借推荐卡",
+                f"刷新 {refreshes_done} 次仍没找到推荐的卡（能凑齐 4 张主属性支援卡的）",
+                fallback="对应类型里等级最高的一张",
             )
             _sleep(1.5)
             picked = _pick_once(
@@ -433,7 +433,7 @@ def _pick_once(
         logger.warning(
             "租借：刷新 %d 次后仍未读到%s，取消",
             refreshes_done,
-            f" {attr} 卡" if scorer is None else "能补成 4-2 的卡",
+            f" {attr} 卡" if scorer is None else "推荐的卡（能凑齐 4 张主属性支援卡的）",
         )
         if _record_failure:
             _LAST_FAILURE = {"reason": "no_card", "refreshes": refreshes_done, "max_refreshes": max_refreshes}
