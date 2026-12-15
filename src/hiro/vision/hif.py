@@ -598,7 +598,7 @@ def _simd_npc_revote(img: MatLike, xs: list[int], npc: list[int | None]) -> list
     score = {r: sum(npc_round(i, v) == r for i, vs in enumerate(reads) for v in vs if v is not None) for r in (1, 2)}
     if score[1] == score[2]:
         return npc
-    rnd = max(score, key=score.get)
+    rnd = max(score, key=lambda r: score[r])
     out = []
     for i, vs in enumerate(reads):
         hits = Counter(v for v in vs if v is not None and npc_round(i, v) == rnd)
