@@ -162,6 +162,11 @@ class NemuCapture:
         else:
             logger.info("MuMu 截图接口这张没拿到（%s）：退回 adb", why)  # 不算降级：单张，每张都可能走
 
+    def accept(self) -> None:
+        """调用方确认这张能用（没要求比内容，或内容和 adb 截的对得上）：连续失败计数清零。"""
+        with self._lock:
+            self.fails = 0
+
     def reject(self, why: str) -> None:
         """调用方核对后不要这张（内容和 adb 截的对不上）：算一次失败。"""
         with self._lock:
@@ -202,7 +207,7 @@ class NemuCapture:
         if len(pixels) != w * h * 4 or (h, w) != tuple(expect[:2]):
             self._fail(f"宽高 {w}×{h} 和 adb 的 {expect[1]}×{expect[0]} 不一样")
             return None
-        self.fails = 0
+        # fails 不在这里清零：内容还没核（宽高一样但不是游戏时调用方会 reject），等调用方 accept 再清（#609 CodeRabbit）
         if self.checked_at is None:
             self.checked_at = now
         rgba = np.frombuffer(pixels, np.uint8).reshape(h, w, 4)[::-1]

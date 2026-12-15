@@ -181,11 +181,18 @@ def test_adb_device_uses_capture_and_falls_back_to_screencap():
     class Cap:
         def __init__(self):
             self.expects = []
-            self.out = None
+            self.out: np.ndarray | None = None
+            self.verdicts: list[str] = []
 
         def frame(self, expect):
             self.expects.append(expect)
             return self.out
+
+        def accept(self):
+            self.verdicts.append("accept")
+
+        def reject(self, why):
+            self.verdicts.append("reject")
 
     cap = Cap()
     d = AdbDevice("127.0.0.1:16448", adb="adb", run=run, capture=cap)
@@ -195,6 +202,7 @@ def test_adb_device_uses_capture_and_falls_back_to_screencap():
     out = d.screenshot()
     assert sum("screencap" in a for a in cmds) == 1  # 这张走 nemu，没调 adb
     assert cap.expects[-1] == (1600, 900, 3) and out.shape[:2] == (1280, 720)
+    assert cap.verdicts == ["accept"]  # 内容和 adb 那张对得上：告诉截图接口这张能用
     cap.out = None
     d.screenshot()
     assert sum("screencap" in a for a in cmds) == 2  # 拿不到帧：退回 adb
@@ -283,7 +291,7 @@ def test_first_ipc_frame_after_adb_is_checked_against_it():
     assert sum("screencap" in a for a in cmds) == 2 and cap.fails == 1  # 内容对不上：退回 adb、记一次失败
     lib.frame = np.zeros((1600, 900, 3), np.uint8)  # 换回游戏画面
     d.screenshot()
-    assert sum("screencap" in a for a in cmds) == 2  # 对上了：走 IPC
+    assert sum("screencap" in a for a in cmds) == 2 and cap.fails == 0  # 对上了：走 IPC，失败计数清零
     d.screenshot()
     assert sum("screencap" in a for a in cmds) == 2  # 之后不再每张都比
 
@@ -323,3 +331,28 @@ def test_single_miss_is_not_a_degradation_but_cooldown_is(monkeypatch):
     assert got == []
     cap.frame((16, 9, 3))
     assert len(got) == 1 and got[0][0] == "MuMu 截图接口" and got[0][2]["fallback"] == "adb 截图"
+
+
+def test_content_mismatch_every_time_reaches_cooldown(monkeypatch):
+    """IPC 一直给宽高一样、内容不对的画面（桌面 / 换了显示）：连续 MAX_FAILS 次后进冷却、记一次降级，
+    不在 0 和 1 之间来回（#609 CodeRabbit：拿到帧就清零的话永远到不了 MAX_FAILS，每张多一次重连）。"""
+    from hiro.devices.adb import AdbDevice
+
+    got = _record_degraded(monkeypatch)
+    head = np.array([900, 1600, 1, 0], "<u4").tobytes()
+    adb_img = np.zeros((1600, 900, 4), np.uint8)
+    cmds = []
+
+    def run(argv, timeout):
+        cmds.append(argv)
+        return 0, head + adb_img.tobytes(), b""
+
+    lib = FakeLib(np.full((1600, 900, 3), 200, np.uint8))
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg", clock=Clock())
+    d = AdbDevice("127.0.0.1:16448", adb="adb", run=run, capture=cap)
+    for _ in range(1 + mumu_ipc.MAX_FAILS):  # 第一张走 adb，之后每张 IPC 都对不上
+        d.screenshot()
+    assert cap.disabled and len(got) == 1
+    n = len(lib.calls)
+    d.screenshot()
+    assert len(lib.calls) == n  # 冷却中不再调 dll

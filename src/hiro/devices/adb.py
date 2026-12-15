@@ -195,11 +195,10 @@ class AdbDevice:
     def _grab(self) -> np.ndarray:
         if self.capture is not None and (img := self.capture.frame(self._adb_shape)) is not None:
             ref, self._adb_ref = self._adb_ref, None
-            if ref is None:
-                return img
             from .mumu_ipc import looks_same
 
-            if looks_same(img, ref):
+            if ref is None or looks_same(img, ref):
+                self.capture.accept()
                 return img
             self.capture.reject("和 adb 截的不是同一个画面")  # 宽高一样但不是游戏（桌面 / 换了显示，d23553b 复核 1）
         img = parse_screencap(
