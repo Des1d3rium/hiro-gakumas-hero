@@ -22,6 +22,8 @@ from hiro.loop import errors  # noqa: E402
 from hiro.vision import deck  # noqa: E402
 from hiro.vision.ocr import Box, Text  # noqa: E402
 
+_REAL_HANDLE_DIALOGS = ex._handle_dialogs
+
 HandBack = getattr(errors, "HandBack", RuntimeError)
 
 
@@ -511,3 +513,17 @@ def test_exam_freeze_not_counted_as_stall(unusable, monkeypatch):
     with pytest.raises(HandBack):
         _run(unusable.session)
     assert counter["n"] > 300  # 卡住后又过了 30s 才交回（不算卡住的话第 50 拍就交回）
+
+
+def test_forced_title_dialog_hands_back_at_once_not_as_stall(unusable, monkeypatch):
+    """N342（12-15 Windows job 324e）：考试里弹「データ更新 / タイトルへ」：马上交回主循环（日切换处理回首页续跑），
+    不等满 EXAM_STALL_S；不算一次「考试没有进展」（会话上的连续计数不涨、交回类别不是 exam_stall）；记忆不标成打完。"""
+    monkeypatch.setattr(ex, "_handle_dialogs", _REAL_HANDLE_DIALOGS)  # unusable 换掉了弹窗处理：这里要真的那个
+    monkeypatch.setattr(ex, "_comm_error_dialog", lambda img: False)
+    monkeypatch.setattr(ex, "_forced_title_dialog", lambda img: True)
+    with pytest.raises(HandBack) as e:
+        _run(unusable.session)
+    assert e.value.kind == "forced_title"
+    assert unusable.clock.t < ex.EXAM_STALL_S / 10
+    assert unusable.session.exam_stall[1] == 0
+    assert unusable.saved == [False]
