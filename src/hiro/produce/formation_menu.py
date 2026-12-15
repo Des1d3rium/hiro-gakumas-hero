@@ -420,6 +420,18 @@ def _tower_step(texts) -> tuple[int, int] | None:
     return None
 
 
+def forced_title_on(texts) -> bool:
+    """画面上是日付変更 / データ更新 这类强制回标题的框（标题 + 下半屏的「タイトルへ」）。texts 是 _texts 的 [(字, 框)]。
+    「タイトルへ」按钮在弹框下半部（实机 y≈1159）：首页公告里恰好提到「データ更新」不算（#551 review）。
+    编成菜单入口（Menu._forced_title，N311）和回忆扫描中途（memory_scan，N74）共用。"""
+    from hiro.loop.date_change import forced_title_dialog
+
+    return (
+        forced_title_dialog(t for t, _ in texts)
+        and _find(texts, TO_TITLE_WORD, y_min=TO_TITLE_Y_MIN, y_max=100_000) is not None
+    )
+
+
 def _is_finals_start(texts) -> bool:
     """N282（12-08 DMM 3c27）：H.I.F 选拔打完游戏停在本战「開始確認」页，左下 ⌂ 是图标、OCR 读不到「ホーム」，原来退不回来。
     按页头「開始確認」+「選択中の選抜試験メモリー」认（按钮「H.I.F本戦へ」橙底白字常读不出，不靠它）。"""
@@ -502,15 +514,10 @@ class Menu:
         TAP TO START → 登录奖励 → 首页），恢复了返回 True；不是这个框返回 False；恢复不了抛 FormationWriteError 说清原因。
         N311（12-10 MuMu 一键全收集 0462）：扫完偶像卡游戏推「データ更新」，扫支援卡进菜单时不认，6 秒后「游戏不在首页」。
         一次 open() 最多恢复 FORCED_TITLE_MAX 次，免得反复回标题打转。"""
-        from hiro.loop.date_change import forced_title_dialog
         from hiro.produce.formation_writer import FormationWriteError
         from hiro.runtime import nav
 
-        # 「タイトルへ」按钮在弹框下半部（实机 y≈1159）：首页公告里恰好提到「データ更新」不算（#551 review）
-        if (
-            not forced_title_dialog(t for t, _ in texts)
-            or _find(texts, TO_TITLE_WORD, y_min=TO_TITLE_Y_MIN, y_max=100_000) is None
-        ):
+        if not forced_title_on(texts):
             return False
         n = getattr(self, "_forced_titles", 0)
         if n >= FORCED_TITLE_MAX:
