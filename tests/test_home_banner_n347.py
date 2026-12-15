@@ -99,3 +99,35 @@ def test_start_confirm_page_is_not_a_banner(sub, name):
     rt = FakeRt()
     assert interrupts.home_banner(f, rt) is None and rt.device.taps == []
     assert dc.banner_close_button(img, f.boxes) is None
+
+
+ORDINARY = [  # (360,1195) 附近是浅色背景、但不是白色 ✕ 圆钮的普通页面（#612 审查：close_face 预检在 936 张里过了 353 张）
+    ("action_select", "class-no-cost-win6-011.jpg"),
+    ("exam", "tower-exam-last-turn-mac-20261208.jpg"),
+    ("home", "hj-home2.png"),
+]
+
+
+@pytest.mark.parametrize(("sub", "name"), ORDINARY)
+def test_light_background_without_close_ring_skips_ocr(sub, name):
+    """中断层每拍都跑：底部只是亮、没有 ✕ 圆钮（白环 + 深色叉）时不能整屏 OCR（每张 2–3 s）。"""
+    p = FIX.parent / sub / name
+    if not p.exists():
+        pytest.skip(f"私有实机帧 {name} 不在")
+    import cv2
+
+    img = cv2.resize(cv2.imread(str(p)), (720, 1280))
+
+    class NoOcr:
+        def __init__(self):
+            self.img = img
+
+        @property
+        def boxes(self):
+            raise AssertionError("不该 OCR")
+
+        @property
+        def texts(self):
+            raise AssertionError("不该 OCR")
+
+    assert interrupts.home_banner(NoOcr(), FakeRt()) is None

@@ -654,9 +654,9 @@ def home_banner(frame, rt) -> str | None:
     N347（12-15 MuMu 账号 2，学マス 3.7.1）：登录后连弹几张，「千王邦矢のアイドル強化月間」关不掉，一键全收集第 1 步
     「进プロフィール读プロデューサーID」30 s 停。认法同 date_change.banner_close_button（原来只在日切换恢复里用）：
     导航钮那一行 + ✕ 圆钮面 + ✕ 附近没有危险词；点 × 只关横幅，不点导航钮、不进购买。"""
-    from hiro.loop.rescue import close_face
-
-    if not close_face(frame.img, date_change._banner_x()):  # 先看像素：没有 ✕ 圆钮不 OCR
+    # 先看像素：要有白环 + 中间深色叉的 ✕ 圆钮才 OCR。不用 rescue.close_face（只看够不够亮）：
+    # 它在 936 张实机帧里过了 353 张（行动选择、考试、首页…），中断层每拍多一次整屏 OCR（#612 审查）
+    if not _close_button(frame.img, date_change._banner_x()):
         return None
     if date_change.banner_close_button(frame.img, frame.boxes) is None:
         return None
