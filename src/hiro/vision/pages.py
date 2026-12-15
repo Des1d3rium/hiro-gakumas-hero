@@ -981,6 +981,58 @@ def _growth_pct(text: str) -> float | None:
     return None
 
 
+def icon_runs(img: MatLike, box) -> list[tuple[int, int]]:
+    """框里所有属性图标（粉 / 蓝 / 橙的实心圆：高饱和高亮的整列连成 ≥ 8 像素宽的一段）的 (左缘, 右缘) x，从左到右。
+    判据同 tools/play_game.icon_right_edge。"""
+    x1, y1, x2, y2 = (int(v) for v in box)
+    roi = img[max(0, y1) : y2, max(0, x1) : x2]
+    if roi.size == 0:
+        return []
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    colored = ((hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 150)).sum(axis=0) >= max(4, roi.shape[0] // 4)
+    runs, start = [], None
+    for i, on in enumerate([*colored.tolist(), False]):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            if i - start >= 8:
+                runs.append((x1 + start, x1 + i - 1))
+            start = None
+    return runs
+
+
+def _split_param_row(img: MatLike, box) -> list[tuple[int, int]]:
+    """SIMD 把开始确认页相邻几项属性值连成一个框（「18281011」= 1828 + 1011，q16；「21451698731」整行三项，boost-dmm 12-08）：
+    按框里的属性图标切开，每段（图标右缘到下一个图标左缘）单独 OCR。→ [(段中心 x, 值)]，读不出 2–4 位数的段不给。"""
+    from hiro.vision.ocr import ocr
+
+    x2, (y1, y2) = int(box[2]), (int(box[1]), int(box[3]))
+    runs = icon_runs(img, box)
+    ends = [a for a, _ in runs[1:]] + [x2]
+    out = []
+    for (_, b), e in zip(runs, ends):
+        digits = "".join(re.sub(r"\D", "", t) for t, _ in ocr(img[y1:y2, b + 1 : e], scale=2))
+        if 2 <= len(digits) <= 4:
+            out.append(((b + 1 + e) // 2, int(digits)))
+    return out
+
+
+START_STAR_X0 = 484  # 开始确认页星数第一位的左缘（左边橙色圆形图标在 x 448–480，SIMD 的框会从 449 起把图标框进来）
+
+
+def _star_cut_badge(img: MatLike, box: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """星数右边紧挨着红色星形徽章（里面一个白色数字）。框的右半边里有红色整列时，框截到徽章左缘前、左缘不早于星数起点；
+    没有徽章（Vision / RapidOCR 的框只框数字）原样返回。"""
+    x1, y1, x2, y2 = box
+    mid = (x1 + x2) // 2
+    hsv = cv2.cvtColor(img[y1:y2, mid:x2], cv2.COLOR_BGR2HSV)
+    red = ((hsv[:, :, 0] <= 8) | (hsv[:, :, 0] >= 170)) & (hsv[:, :, 1] >= 140) & (hsv[:, :, 2] >= 140)
+    cols = np.flatnonzero(red.mean(axis=0) >= 0.25)
+    if not len(cols):
+        return box
+    return (max(x1, START_STAR_X0), y1, mid + int(cols[0]) - 2, y2)
+
+
 def read_finals_start(boxes, img: MatLike | None = None) -> dict:
     """本战「開始確認」页（H.I.F本戦へ 之前）：当前选中的那份选拔回忆的概要。
     {selected_memory: {idol, star, params{Vo,Da,Vi}, growth_pct{Vo,Da,Vi}, deck: None, pitems: None}, qualify_memories: None}。
@@ -994,12 +1046,19 @@ def read_finals_start(boxes, img: MatLike | None = None) -> dict:
         )
 
     nums = [int(re.sub(r"\D", "", t)) for _, t in row(482, 512, r"^\D?\d{2,4}$")]
+    if len(nums) != 3 and img is not None:
+        cells = [(x, int(re.sub(r"\D", "", t))) for x, t in row(482, 512, r"^\D?\d{2,4}$")]
+        for t, b in boxes:
+            if 482 <= (b[1] + b[3]) // 2 <= 512 and len(re.sub(r"\D", "", t)) > 4:
+                cells += _split_param_row(img, b)
+        nums = [v for _, v in sorted(cells)]
     pcts = [v for _, t in row(514, 540, r"\d") if (v := _growth_pct(t)) is not None]
+    # 星数框允许多一位：SIMD 会把右边红色星形徽章里的「7」连进来（「701」→「7017」，下面按徽章截框重读）
     star_box = next(
         (
             b
             for t, b in boxes
-            if 430 <= (b[1] + b[3]) // 2 <= 465 and re.fullmatch(r"\d{2,4}", t) and 440 <= (b[0] + b[2]) // 2 <= 600
+            if 430 <= (b[1] + b[3]) // 2 <= 465 and re.fullmatch(r"\d{2,5}", t) and 440 <= (b[0] + b[2]) // 2 <= 600
         ),
         None,
     )
@@ -1010,8 +1069,12 @@ def read_finals_start(boxes, img: MatLike | None = None) -> dict:
         # RapidOCR 把「759」读成「159」（start-confirm-540）：同一框 ddddocr 再读，读得出就以它为准
         from hiro.vision.digits import read_dddd
 
-        d = read_dddd(img, tuple(star_box))
-        star = d if d is not None and 10 <= d <= 9999 else star
+        cut = _star_cut_badge(img, tuple(star_box))
+        d = read_dddd(img, cut)
+        if d is not None and 10 <= d <= 9999:
+            star = d
+        elif cut != tuple(star_box):
+            star = None  # 框里连进了徽章、截框后又读不出：OCR 原文带着徽章的字，不能用
     idol = next(
         (t for t, b in boxes if b[0] >= 480 and 150 <= (b[1] + b[3]) // 2 <= 230 and not re.search(r"\d", t)), None
     )

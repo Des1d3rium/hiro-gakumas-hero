@@ -36,7 +36,7 @@ def parse_memory(boxes) -> tuple[int, int, int] | None:
     nums = []
     for t, _, (x1, y1, x2, y2) in boxes:
         cy = (y1 + y2) // 2
-        if PARAM_BAND[0] <= cy <= PARAM_BAND[1] and x1 > 330:
+        if PARAM_BAND[0] <= cy <= PARAM_BAND[1] and x1 > 330 and "%" not in t:  # 「45.5%」是下一行的成长率
             m = re.fullmatch(r"\D*(\d{3,4})\D*", t.replace(",", "").replace(" ", ""))
             if m:
                 nums.append(((x1 + x2) // 2, int(m.group(1))))
@@ -67,18 +67,32 @@ def icon_right_edge(img, box) -> int | None:
 
 def parse_memory_img(img, boxes, ocr) -> tuple[int, int, int] | None:
     """parse_memory 加一步：数字框左端有属性图标就把图标裁掉，只放大 OCR 数字部分。ocr(img) → [(text, conf, box)]。"""
+    from hiro.vision.pages import icon_runs
+
     import cv2
+
+    def read(x1, y1, x2, y2) -> str:
+        crop = cv2.resize(img[int(y1) : int(y2), int(x1) : int(x2)], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        return "".join(re.sub(r"\D", "", tt) for tt, _, _ in ocr(crop))
 
     fixed = []
     for t, c, (x1, y1, x2, y2) in boxes:
         cy = (y1 + y2) // 2
+        if PARAM_BAND[0] <= cy <= PARAM_BAND[1] and x1 > 330 and "%" in t:
+            continue  # 成长率行（「45.5%」中心 y 520，压在 PARAM_BAND 下沿）：裁掉图标会读成「455」
+        runs = icon_runs(img, (x1, y1, x2, y2)) if PARAM_BAND[0] <= cy <= PARAM_BAND[1] and x1 > 330 else []
+        if len(re.sub(r"\D", "", t)) > 4 and len(runs) >= 2:
+            # SIMD 把相邻两项连成一个框（「18281011」= Da 1828 + Vi 1011，q16）：按框里的图标切开，每段单独读
+            ends = [a for a, _ in runs[1:]] + [int(x2)]
+            for (_, b), e in zip(runs, ends):
+                digits = read(b + 1, y1, e, y2)
+                if 3 <= len(digits) <= 4:
+                    fixed.append((digits, c, (b + 1, y1, e, y2)))
+            continue
         if PARAM_BAND[0] <= cy <= PARAM_BAND[1] and x1 > 330:
             edge = icon_right_edge(img, (x1, y1, x2, y2))
             if edge is not None and x2 - edge > 20:
-                crop = cv2.resize(
-                    img[int(y1) : int(y2), edge + 1 : int(x2)], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC
-                )
-                digits = "".join(re.sub(r"\D", "", tt) for tt, _, _ in ocr(crop))
+                digits = read(edge + 1, y1, x2, y2)
                 if 3 <= len(digits) <= 4:
                     t = digits
         fixed.append((t, c, (x1, y1, x2, y2)))
