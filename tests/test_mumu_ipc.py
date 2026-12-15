@@ -286,3 +286,40 @@ def test_first_ipc_frame_after_adb_is_checked_against_it():
     assert sum("screencap" in a for a in cmds) == 2  # 对上了：走 IPC
     d.screenshot()
     assert sum("screencap" in a for a in cmds) == 2  # 之后不再每张都比
+
+
+def _record_degraded(monkeypatch) -> list:
+    from hiro import outcome
+
+    got: list = []
+    monkeypatch.setattr(outcome, "degraded", lambda what, why, **kw: got.append((what, why, kw)))
+    return got
+
+
+def test_switch_on_but_unusable_records_a_degradation(monkeypatch):
+    """开关开着却用不上（实例对不上、找不到 dll、dll 加载不了）：任务结果里要看得到，不只留在日志（CI test_outcome_entries）。"""
+    got = _record_degraded(monkeypatch)
+    monkeypatch.setattr(mumu_ipc, "enabled", lambda env=None, platform=None: True)
+    assert mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {"HIRO_EMULATOR_INSTANCE": "0"}) is None
+    monkeypatch.setattr(mumu_ipc, "find_dll", lambda cands, exists=None: None)
+    assert mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {"HIRO_MUMU_ROOT": r"D:\MuMu"}) is None
+    monkeypatch.setattr(mumu_ipc, "find_dll", lambda cands, exists=None: (r"D:\MuMu", r"D:\MuMu\x.dll"))
+
+    def bad(dll):
+        raise OSError("bad image")
+
+    monkeypatch.setattr(mumu_ipc, "CtypesLib", bad)
+    assert mumu_ipc.capture_for("127.0.0.1:16448", "pkg", {"HIRO_MUMU_ROOT": r"D:\MuMu"}) is None
+    assert [(w, kw["fallback"]) for w, _why, kw in got] == [("MuMu 截图接口", "adb 截图")] * 3
+    assert "bad image" in got[2][1]
+
+
+def test_single_miss_is_not_a_degradation_but_cooldown_is(monkeypatch):
+    """单张退回 adb 不记（每张都可能走，一局会记很多）；连续失败进冷却记一次。"""
+    got = _record_degraded(monkeypatch)
+    cap = mumu_ipc.NemuCapture(FakeLib(None), root="R", index=2, package="pkg", clock=Clock())
+    for _ in range(mumu_ipc.MAX_FAILS - 1):
+        cap.frame((16, 9, 3))
+    assert got == []
+    cap.frame((16, 9, 3))
+    assert len(got) == 1 and got[0][0] == "MuMu 截图接口" and got[0][2]["fallback"] == "adb 截图"

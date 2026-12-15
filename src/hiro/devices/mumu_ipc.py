@@ -157,9 +157,10 @@ class NemuCapture:
         if self.fails >= MAX_FAILS:
             self.fails = 0
             self.retry_at = self.clock() + COOLDOWN_S
-            logger.warning("MuMu 截图接口连续 %d 次拿不到帧（%s）：%d 秒内改用 adb 截图", MAX_FAILS, why, COOLDOWN_S)
+            # 进冷却记一次降级（最多 60 秒一次）：一直截不出时任务卡上看得到
+            _degraded(f"连续 {MAX_FAILS} 次拿不到帧（{why}），{COOLDOWN_S} 秒内只用 adb")
         else:
-            logger.info("MuMu 截图接口这张没拿到（%s）：退回 adb", why)
+            logger.info("MuMu 截图接口这张没拿到（%s）：退回 adb", why)  # 不算降级：单张，每张都可能走
 
     def reject(self, why: str) -> None:
         """调用方核对后不要这张（内容和 adb 截的对不上）：算一次失败。"""
@@ -233,6 +234,13 @@ def instance_for(serial: str | None, env: Mapping[str, str]) -> int | None:
     return mumu.instance(env)
 
 
+def _degraded(why: str) -> None:
+    """开了 HIRO_MUMU_IPC 却用不上：记进任务结果（outcome.degraded 会打日志，同一件事只显眼提示第一次）。"""
+    from hiro import outcome
+
+    outcome.degraded("MuMu 截图接口", why, fallback="adb 截图", where="hiro.devices.mumu_ipc")
+
+
 def capture_for(serial: str | None, package: str, env: Mapping[str, str] | None = None) -> NemuCapture | None:
     """开关开着、在 Windows 上、实例对得上、找得到 dll 时给一个 NemuCapture；否则 None（照旧只用 adb）。"""
     env = env if env is not None else os.environ
@@ -240,20 +248,20 @@ def capture_for(serial: str | None, package: str, env: Mapping[str, str] | None 
         return None
     index = instance_for(serial, env)
     if index is None:
-        logger.warning("MuMu 截图接口：adb 地址 %s 和 HIRO_EMULATOR_INSTANCE 对不上实例，改用 adb 截图", serial)
+        _degraded(f"adb 地址 {serial} 和 HIRO_EMULATOR_INSTANCE 对不上实例")
         return None
     from hiro.devices import mumu
 
     cands = [env["HIRO_MUMU_ROOT"]] if env.get("HIRO_MUMU_ROOT") else roots(mumu.install_dirs(env))
     found = find_dll(cands)
     if found is None:
-        logger.warning("MuMu 截图接口：在 %s 下没找到 %s，改用 adb 截图", "、".join(cands), DLL)
+        _degraded(f"在 {'、'.join(cands)} 下没找到 {DLL}")
         return None
     root, dll = found
     try:
         lib = CtypesLib(dll)
     except OSError as e:
-        logger.warning("MuMu 截图接口：%s 加载不了（%s），改用 adb 截图", dll, e)
+        _degraded(f"{dll} 加载不了（{e}）")
         return None
-    logger.info("MuMu 截图走 %s（实例 %d），拿不到帧时退回 adb", dll, index)
+    logger.info("MuMu 截图走 %s（实例 %d），拿不到帧时退回 adb", dll, index)  # 不算降级：是开起来了
     return NemuCapture(lib, root=root, index=index, package=package)
