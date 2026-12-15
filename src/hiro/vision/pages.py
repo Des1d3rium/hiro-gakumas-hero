@@ -53,6 +53,7 @@ DIALOG_KINDS = (
         "comm_error",
     ),  # 「通信エラー」：confirm = read_comm_error（リトライ可选 / 时间太久只能閉じる回标题）
     ("通信工ラー", "comm_error"),  # OCR 常把「エ」读成「工」
+    ("再抽選確認", "reroll_confirm"),  # 「スキルカード再抽選確認」：处理见 interrupts.reroll_confirm（按标题字样认）
     (
         "再挑戦",
         "retry_confirm",
@@ -179,12 +180,18 @@ def read_dialog(img: MatLike) -> dict | None:
         if not _title_white(img, y1, y2):
             continue  # 没有白色标题字：获得演出的金色名称栏、橙色背景的场景
         title = "".join(t for t, _ in ocr(img[max(0, y1 - 4) : y2 + 4, 20:560])).replace(" ", "")
-        if not title and y2 - y1 < TITLE_RETRY_H:
-            # 标题条被大号白字切成两段时只认出下半截（「スキルカード再抽選確認」：条 635–695，认出 670–695），字被裁掉读空：往上多裁一截再读
-            title = "".join(t for t, _ in ocr(img[max(0, y1 - TITLE_RETRY_UP) : y2 + 4, 20:560])).replace(" ", "")
+        kind = next((k for key, k in DIALOG_KINDS if key in title), "other")
+        if kind == "other" and y2 - y1 < TITLE_RETRY_H:
+            # 标题条被大号白字切成两段时只认出下半截（「スキルカード再抽選確認」：条 635–695，认出 670–695；
+            # 「インターバル終了確認」：753–786 / 787–816 两段，取的是下面那段），字被裁掉上半：往上多裁一截再读。
+            # 原来只在读空时重读：Vision / RapidOCR 读半截字给空串，SIMD 会读出乱码（「1ノターパル終了確認」
+            # 「Xキ力一个書描送唯読」），不重读就认不出框、实机卡住。现在没认出关键字就重读，重读认出了才换
+            tall = "".join(t for t, _ in ocr(img[max(0, y1 - TITLE_RETRY_UP) : y2 + 4, 20:560])).replace(" ", "")
+            tall_kind = next((k for key, k in DIALOG_KINDS if key in tall), "other")
+            if tall_kind != "other" or not title:
+                title, kind = tall, tall_kind
         if not title:
             continue
-        kind = next((k for key, k in DIALOG_KINDS if key in title), "other")
         # 正文总要读：标题 OCR 偶尔乱码（实测「プロデュース・リタイア確認」→「ーメリダイノ唯談」），
         # 危险弹窗不能只靠标题。danger=True 时执行侧一律只点キャンセル（不依赖 kind 判没判对）
         crop = img[y2 : min(img.shape[0], y2 + 450), 20:700]
@@ -520,6 +527,7 @@ def _brief_pct(img: MatLike, digits: str, b) -> int | None:
     return next((int(c) for c in (digits, digits[1:]) if len(c) >= 2 and any(r.startswith(c) for r in reads)), None)
 
 
+BRIEF_ICON_X2 = 130  # 属性图标列右缘（图标框实测 x 76–113；属性值框右缘 ≥ 195）
 BRIEF_PCT_COL = (296, 466)  # 倍率列的横坐标（「1413%」框 x 300–461）
 
 
@@ -570,8 +578,27 @@ def read_exam_briefing(img: MatLike, boxes) -> dict:
     params, mult = {}, {}
     for attr, cy in BRIEF_ROWS.items():
         row = [(t, b) for t, b in boxes if abs((b[1] + b[3]) // 2 - cy) <= 30]
-        # macOS 27.2.1 的 Vision 会把属性图标读成一个字粘在数字前（「县879」，A16 11-26 briefing-2）
-        p = next((int(mm.group(1)) for t, b in row if (mm := re.fullmatch(r"\D?(\d{2,4})", t)) and b[0] < 230), None)
+        # macOS 27.2.1 的 Vision 会把属性图标读成一个字粘在数字前（「县879」，A16 11-26 briefing-2）。
+        # 框右缘要越过图标列（BRIEF_ICON_X2）：SIMD 会把属性图标单独读成数字（「82」框 x 79–106，q17-121），不是属性值
+        p = next(
+            (
+                int(mm.group(1))
+                for t, b in row
+                if (mm := re.fullmatch(r"\D?(\d{2,4})", t)) and b[0] < 230 and b[2] > BRIEF_ICON_X2
+            ),
+            None,
+        )
+        if p is None:
+            # SIMD 把属性值、「>>」和倍率连成一个框（「568>>1413%」从 x=107 起，briefing-1；dmm qualifydmm1 00252 / 00468 同样）：
+            # 取「>>」前面那串数字（倍率由下面的 _brief_pct_merged 另读）
+            p = next(
+                (
+                    int(mm.group(1))
+                    for t, b in row
+                    if (mm := re.match(r"\D?(\d{2,4})\s*[>＞]", t.strip())) and b[0] < 230
+                ),
+                None,
+            )
         # 「%」可能被漏认（RapidOCR：「1413%」→「1413」）；倍率列靠横坐标限定，和左边的属性值（< 230）分得开。
         # Vision 会把右边的评价标记连进同一个框（「1085%0」「1962%◎」），框也往左多框进「>>」（「21247% ◎」从 x=235 起）：
         # 有「%」时只认到「%」为止，框按字数比例截到「%」

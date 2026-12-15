@@ -721,7 +721,7 @@ def test_reroll_confirm_interrupt_on_resume():
     if not path.exists():
         pytest.skip("需要实机截图 settings/reroll-confirm.png")
     f = Frame(cv2.imread(str(path)), 0.0)
-    assert f.dialog["title"] == "スキルカード再抽選確認"
+    assert f.dialog["title"] == "スキルカード再抽選確認" and f.dialog["kind"] == "reroll_confirm"
     taps = []
     assert "再抽選する" in interrupts.reroll_confirm(f, NS(device=NS(tap=lambda x, y: taps.append((x, y)))))
     assert len(taps) == 1 and taps[0][0] > 380 and abs(taps[0][1] - 1160) < 15
