@@ -84,7 +84,7 @@ func (s *state) gameBlock(c *ui.Context, h plugin.Host, id string, segs []string
 				if kit.RowButton(c, "seg-"+sid, name, sid == id).Padding(kit.S2, kit.S3).Children(func() {
 					ui.Column(c).Gap(kit.S0).Shrink(1).Children(func() {
 						ui.Text(c, shown).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink)
-						ui.Text(c, why).FontSize(kit.FNote).TextColor(col).Wrap()
+						ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.InkOf(col)).Wrap()
 					})
 				}).Clicked() && sid != id {
 					h.OpenPanel("cockpit", "job:"+sid)
