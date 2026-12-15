@@ -35,3 +35,9 @@ def test_merged_box_right_of_value_column_ignored():
     """从倍率列起的框（x≥230）不当属性值：「21247% ◎」这类只是倍率。"""
     r = _brief([("12>>1247%", (235, 1003, 453, 1046))])
     assert r["params"]["Da"] is None
+
+
+def test_icon_read_as_number_not_taken():
+    """SIMD 把 Vi 的属性图标单独读成「82」（框 x 79–106，q17-121），同一行的真值在合框「306>>447%」里：取 306。"""
+    r = _brief([("306>>447%", (106, 1075, 438, 1131)), ("82", (79, 1089, 106, 1116))])
+    assert r["params"]["Vi"] == 306
