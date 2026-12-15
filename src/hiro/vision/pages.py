@@ -293,16 +293,51 @@ def page_fields(page: str, img: MatLike) -> dict:
     return hit[1]
 
 
+# N348：不是弹窗、被 read_dialog 当成弹窗（kind=other）的演出帧。画面上有这些字（按钮 / 危险操作）就不认成演出，照旧当弹窗
+# （宁可交 LLM，也不把真弹窗当演出点掉）。同 hiro.loop.advance.BLOCK_WORDS，再加几个弹窗按钮
+LOOKALIKE_STOP = ("購入", "ジュエル", "破棄", "リタイア", "キャンセル", "決定", "使う", "受け取る", "はい", "いいえ", "閉じる",
+                  "次へ", "終了", "交換", "強化", "削除", "チェンジ", "実行", "リトライ", "タイトルへ", "選択してください",
+                  "開始確認", "開始する", "OK", "スキップ", "使用")  # fmt: skip
+LOOKALIKE_BONUS_DY = 45  # 「パラメータボーナス」大字中心和「标题条」中线（read_dialog 的 y）最多差这么多（实测 20）
+LOOKALIKE_CLEAR_MAX_Y = 320  # 「オーディションクリア」「試験クリア」标题在画面上方（实测 y≈228）
+LOOKALIKE_CLEAR = re.compile(r"(オーディショ|[試式]験).{0,2}リア")
+LOOKALIKE_TAG_MIN_Y = 700  # 被当成标题条的名牌在台词框上（实测 y≈929）
+
+
+def dialog_lookalike(dialog: dict, boxes) -> str | None:
+    """read_dialog 认出的「弹窗」其实是演出（N348，12-15 DMM c3c9：9 次 DIALOG 里 8 次是这样，每次空等 3–5 s 交 LLM，LLM 都回 tap_blank）：
+    - param_bonus：自主レッスン 后的「パラメータボーナス」发光大字，橙色描边被当成标题条（大字就在那一行）；
+    - exam_clear：选拔「オーディションクリア」/ 初 的中间・最终「試験クリア」（画面上方）1 位，台词框上的名牌（「星南」「ことね」）
+      被当成标题条（Mac 12-01–12-07 也交了 LLM 7 次）。
+    只看 kind=other、不危险的；画面上有 LOOKALIKE_STOP 的字就不算。boxes 是整帧 (文字, (x1, y1, x2, y2))。不是返回 None。"""
+    if dialog.get("kind") != "other" or dialog.get("danger"):
+        return None
+    texts = [(t.replace(" ", ""), (b[1] + b[3]) // 2) for t, b in boxes]
+    if any(w in t for t, _ in texts for w in LOOKALIKE_STOP):
+        return None
+    y = int(dialog.get("y") or 0)
+    if any(t.startswith("パラメータボーナス") and abs(cy - y) <= LOOKALIKE_BONUS_DY for t, cy in texts):
+        return "param_bonus"
+    if y >= LOOKALIKE_TAG_MIN_Y and any(
+        LOOKALIKE_CLEAR.search(t) and cy <= LOOKALIKE_CLEAR_MAX_Y for t, cy in texts
+    ):  # 常读错：「オーディショ父クリア」「オーディショ父タリア」（RapidOCR 同一张帧两次读法不同）、「式験クリア」
+        return "exam_clear"
+    return None
+
+
 def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     from hiro.vision.tower import tower_dialog, tower_page
 
     dialog = read_dialog(img)
     if dialog is not None:
-        if (t := tower_dialog(dialog, _texts(img))) is not None:
+        boxes = _texts(img)
+        if (what := dialog_lookalike(dialog, boxes)) is not None:
+            return "TRANSITION", {"kind": "dialog_lookalike", "what": what, "title": dialog.get("title")}
+        if (t := tower_dialog(dialog, boxes)) is not None:
             return t  # 偶像之路：层详情「条件」/ 再挑戦确认（和 H.I.F 的再挑戦確認同标题，按正文分开）
         if (
             "審査基準" in (dialog.get("title") or "")
-            and (t := tower_page(img, _texts(img))) is not None
+            and (t := tower_page(img, boxes)) is not None
             and t[0] == "TOWER_FORMATION"
         ):
             # N228（12-05 Mac）：偶像之路空编成页上的橙色「審査基準」条下面是白底，白字占比在门槛边上，
