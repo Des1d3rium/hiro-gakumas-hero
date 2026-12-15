@@ -250,6 +250,7 @@ def known_for_slice(
     """增量补扫用的「资料库里已有的」。下面几种都返回 None = 这一片全读：
     - 从没完整读过（终审 I3：没读完的片增量会读到已知就停、永远补不全）；
     - 给了 full_after、距上次完整全读（full_at）已超过这么久（N344：一键全收集缺省增量，7 天全读一次，卖掉 / 强化的变化也能收进来）；
+      或者整表扫描快照比 full_at 新（按片筛选出错后改用了整表：出方案 / 资料库在片的 full_at 追上整表前都用整表，增量补进片里的看不到，N344 审查）；
     - 最近一次没读完（被预算打断，#116 第二轮审查：中断处以下的新回忆补不进来）；
     - 库里是带偏移读的，或者和这次的编成上下文不同（empty 不一样：签名对不上，终审 I4 / 第二轮审查）。"""
     from hiro.produce.memory_sig import KnownSet
@@ -261,6 +262,8 @@ def known_for_slice(
         if not cov.get("full_at")
         else f"距上次完整全读已超过 {_days(full_after)} 天"
         if full_after is not None and _older_than(cov["full_at"], full_after, now)
+        else "整表扫描比这片的完整基线新"
+        if full_after is not None and _whole_newer(store, cov["full_at"])
         else "最近一次没有读完"
         if not cov.get("complete")
         else "旧基线从非空编成读取，含属性偏移"
@@ -284,6 +287,12 @@ def _older_than(at: str, age: timedelta, now: datetime | None) -> bool:
         return (now or datetime.now()) - datetime.strptime(at, "%Y-%m-%d %H:%M:%S") > age
     except ValueError:
         return True  # full_at 读不懂：当作太旧，全读一次重建
+
+
+def _whole_newer(store, full_at: str) -> bool:
+    meta, _ = store.latest("memories")
+    whole_at = (meta or {}).get("scanned_at")
+    return bool(whole_at) and whole_at > full_at
 
 
 def _known_for(key: str, empty: bool, full_after: timedelta | None = None):
@@ -779,7 +788,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="增量补扫时，距上次完整全读超过这么多天的片改为全读（一键全收集传 7，N344）；不给就不按时间全读",
     )
+    parser.add_argument(
+        "--skip-fresh",
+        action="store_true",
+        help="全读时 12 小时内完整读过的片跳过（一键全收集 --full 中途停了再点用）；手动「全读回忆」不给，12 片全部重读",
+    )
     return parser
+
+
+def slice_deciders(args, keys: list[str], now_empty: bool, resume_on: bool):
+    """按片扫描每片怎么读：(known_for, fresh)。known_for(片) 给已知集合 = 增量、None = 全读；fresh 是这次跳过的片。"""
+    full_after = timedelta(days=args.full_after_days) if args.full_after_days else None
+    known_for = (lambda key: _known_for(key, now_empty, full_after)) if args.incremental else (lambda key: None)
+    fresh = _fresh_for(keys, now_empty) if resume_on and args.skip_fresh and not args.incremental else {}
+    return known_for, fresh
 
 
 def main():
@@ -827,8 +849,6 @@ def main():
             for s in skipped:
                 print(f"跳过回忆片 {s['key']}：模式未解锁" + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)
             now_empty = bool(ctx and ctx.get("empty"))  # 这次是不是从空编成进的：和库里不一样就全读（签名对不上）
-            full_after = timedelta(days=args.full_after_days) if args.full_after_days else None
-            known_for = (lambda key: _known_for(key, now_empty, full_after)) if args.incremental else (lambda key: None)
             reopen = None
             if where is not None:  # 从首页进来的才知道是哪个编成，才能确认没被改（N218）
                 from hiro.produce import formation_menu as fm_reopen
@@ -838,7 +858,7 @@ def main():
             resume_on = resume_enabled()
             if (resume_on or args.incremental) and (note := not_empty_note(where)):
                 print(note, flush=True)  # #478：续扫 / 跳过 / 增量因为不是空编成用不上，写明原因（原来静默关掉）
-            fresh = _fresh_for(keys, now_empty) if resume_on and not args.incremental else {}
+            known_for, fresh = slice_deciders(args, keys, now_empty, resume_on)
             on_slice, on_progress = slice_hooks(Path(args.out), ctx, resume_on=resume_on)
             inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
                               on_slice=on_slice, reopen=reopen, fresh=fresh,

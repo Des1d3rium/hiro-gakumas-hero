@@ -51,6 +51,9 @@ def test_full_memories_reads_all_slices(tmp_path, monkeypatch):
     assert collect_all.run(tmp_path, None, full_memories=True, runner=runner, importer=importer) == 0
     mem = calls[4]
     assert "--incremental" not in mem and "--full-after-days" not in mem
+    assert "--skip-fresh" in mem  # 中途停了再点：12 小时内刚读完的片不重读
+    # 扫描页「全读回忆」（scan-memories --full）：12 片全部重读，不跳过刚读完的
+    assert "--skip-fresh" not in KINDS["scan-memories"].argv({"full": True}, tmp_path)
 
 
 def test_collect_all_full_flag_reaches_the_step(tmp_path, monkeypatch):

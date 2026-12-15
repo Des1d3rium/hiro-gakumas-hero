@@ -200,7 +200,7 @@ def _one_step(
     print(f"一键全收集：第 {i}/{len(STEPS)} 步 {label}", flush=True)
     # 编成读所有已开放的模式（低等级账号设计：没开放的跳过，不再只读缺省的那一个）
     params = (
-        ({"full": True} if full_memories else {"full_after_days": FULL_AFTER_DAYS})
+        ({"full": True, "skip_fresh": True} if full_memories else {"full_after_days": FULL_AFTER_DAYS})
         if kind == "memories"
         else {"scenario": "open"}
         if kind == "formations"

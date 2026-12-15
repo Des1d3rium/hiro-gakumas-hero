@@ -570,6 +570,7 @@ def _memory_scan_argv(p: dict, d: Path) -> list[str]:
         return [*base, "--out", str(d / "out.json")]
     return [*base, "--slices", p.get("slices") or "all", *([] if p.get("full") else ["--incremental"]),
             *(["--full-after-days", str(p["full_after_days"])] if p.get("full_after_days") and not p.get("full") else []),
+            *(["--skip-fresh"] if p.get("skip_fresh") and p.get("full") else []),
             *(["--budget-s", str(p["budget_s"])] if p.get("budget_s") else []), "--out", str(d / "out.json")]  # fmt: skip
 
 

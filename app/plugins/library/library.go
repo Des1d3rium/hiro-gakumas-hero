@@ -697,7 +697,7 @@ func (s *state) scanPanel(c *ui.Context, h plugin.Host) {
 			})
 			ui.Spacer(c)
 			// 按钮写做什么（改后 critique P1：原来五个都叫「开始扫描」）
-			if sc[0] == "scan-memories" { // N344：手动全读，12 组全部重读（12 小时内读完的组仍跳过）
+			if sc[0] == "scan-memories" { // N344：手动全读，12 组全部重读（不跳过 12 小时内刚读完的组）
 				if kit.Secondary(c, "全读回忆").Key("scan-memories-full").Label("全读回忆").Disabled(live).Clicked() && !live {
 					h.RunArgs("全读回忆", []string{"run", "start", "scan-memories", "--full"})
 				}

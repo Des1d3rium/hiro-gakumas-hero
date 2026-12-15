@@ -946,7 +946,7 @@ func (s *S) scanSection(c *ui.Context) {
 	resume := !st.MemoryScanResumeOff // #454：缺省开
 	ui.Row(c).Key("memory-scan-resume").Children(func() {
 		ui.Checkbox(c, &resume, memoryScanResumeLabel)
-	}).Tooltip("需开启上方分组增量扫描。某组没读完就停了（停止、超时、出错）时，下次核对列表没变后从停下的地方接着读；12 小时内读完的组不再重读。按入手时间排序，排序核对不上时从头读。")
+	}).Tooltip("需开启上方分组增量扫描。某组没读完就停了（停止、超时、出错）时，下次核对列表没变后从停下的地方接着读；一键全收集全读（--full）中途停了再点时，12 小时内读完的组不再重读。按入手时间排序，排序核对不上时从头读。")
 	kit.Note(c, "中途停下的分组下次接着读，不从头再来。")
 	before := st.ScanBeforeStart
 	ui.Row(c).Key("scan-before-start").Children(func() {
