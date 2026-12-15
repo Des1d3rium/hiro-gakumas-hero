@@ -380,7 +380,16 @@ def test_simd_npc_revote_tie_keeps_reads(monkeypatch):
     assert got == [599645, 304890]
 
 
-def test_simd_npc_revote_drops_cell_without_round_reading(monkeypatch):
-    """胜出一轮里某格一次也没读到该轮区间内的值：那格给 None（不拿另一轮的读数凑）。"""
+def test_simd_npc_revote_cell_without_round_reading_keeps_reads(monkeypatch):
+    """胜出一轮里某格一次也没读到该轮区间内的值：不判，原样交回（不只凭另一格定轮）。"""
     got = _revote(monkeypatch, [[599645, None, 599645, 599645], [304890, 304890, 304890, 304890]])
-    assert got == [None, 304890]
+    assert got == [599645, 304890]
+
+
+def test_simd_npc_revote_r2_misread_as_r1_not_adopted(monkeypatch):
+    """d23553b #613 审查用例：真实 R2 [598000, 450000]，第一位首位 5→3、四种裁法都读成 398000（落进 R1），
+    第二位三次读对、一次没读出。R1 4 票胜 R2 3 票，但 R1 里第二位一票都没有：原样交回，不把 R2 当成 R1。"""
+    from hiro.vision import hif
+
+    got = _revote(monkeypatch, [[398000, 398000, 398000, 398000], [450000, 450000, None, 450000]])
+    assert got == [398000, 450000] and hif.finals_round_from_npc(got) is None

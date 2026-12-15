@@ -583,8 +583,12 @@ def _npc_conflict(npc: list[int | None]) -> bool:
 
 def _simd_npc_revote(img: MatLike, xs: list[int], npc: list[int | None]) -> list[int | None]:
     """两位 NPC 读数矛盾（SIMD 把 399645 读成 599645，第二位 304890 仍是 R1）：每格换几种裁法各读一次，
-    两位同属一轮的读数合计最多的那一轮胜出，每格取该轮区间内出现最多的读数。两轮票数相同就不判，原样交回
-    （finals_round_from_npc 照旧给 None、读数作废）。只在矛盾时重读：能定轮的帧不多花 OCR、读数不变。"""
+    两位同属一轮的读数合计最多的那一轮胜出，每格取该轮区间内出现最多的读数。以下情况不判，原样交回
+    （finals_round_from_npc 照旧给 None、读数作废，交给剩余回合等其他信号）：
+    - 两轮票数相同；
+    - 胜出那一轮里，有一格（在画面内、能读）一次也没读到该轮区间内的值：只凭另一格定轮会被 3↔5 误读带偏
+      （真实 R2 [598000, 450000]，第一位四种裁法都读成 398000、第二位三次读对：R1 4 票胜 R2 3 票，R2 被当成 R1 打）。
+    只在矛盾时重读：能定轮的帧不多花 OCR、读数不变。"""
     from collections import Counter
 
     reads = [
@@ -598,6 +602,8 @@ def _simd_npc_revote(img: MatLike, xs: list[int], npc: list[int | None]) -> list
     out = []
     for i, vs in enumerate(reads):
         hits = Counter(v for v in vs if v is not None and npc_round(i, v) == rnd)
+        if vs and not hits:
+            return npc
         out.append(hits.most_common(1)[0][0] if hits else None)
     return out + npc[2:]
 
