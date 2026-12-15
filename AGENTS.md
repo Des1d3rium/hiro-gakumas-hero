@@ -64,7 +64,7 @@
   后两种（以及按 id 选的出招插件）用 `HIRO_HOME/strategy.json` / `HIRO_STRATEGY_FILE` 按决策点选用（入口点名字写 `<种类>.<id>`），
   可以混用；每一步记录是哪个插件定的，每段 trace 有 `plugins.json`。插件给了画面上看不到的信息（`hidden`）时，这一段对局打 `uses_hidden`，战绩单独统计。
 
-- **模拟器**（`hiro/sim`，考试引擎 `vendor/gakumas-player/gakumas_exam`（Rust 后端 `gakumas_exam_rs`：有 cargo 本地编，没有就下预编译包 `scripts/engine_rs.py install`，都不行用 Python 版）、
+- **模拟器**（`hiro/sim`，考试引擎 `vendor/gakumas-player/gakumas_exam`（Rust 后端 `gakumas_exam_rs`：setup 先下预编译包 `scripts/engine_rs.py install`，下不到且有 cargo 才本地编（输出写 `.venv/engine-rs-build.log`），都不行用 Python 版）、
   培育层公式 `gakumas_produce`，主数据由 setup 第 4 步从社区公开的 gakumasu-diff 下载构建；桌面版放在 `HIRO_HOME/master`、在设置页按表更新，见 `docs/assets.md`）：
   轮间买什么 / 刷不刷货架、饮料取舍、本战相談按模拟算第二轮期望分（`HIRO_SIM=0` 关掉，只按社区规则）；
   考试出牌的预演要选用 `SimScreenExamStateSource`（见上表）。主数据没构建时这些自动退回社区规则。
