@@ -575,14 +575,19 @@ def scan_slices(
     resume_for=None,
     fresh: dict[str, str] | None = None,
     on_progress=None,
+    state: dict | None = None,
+    forced_title=None,
 ) -> dict:
     """在回忆选择页里逐片扫（设计 5.4）：记下原来的排序 → 每片设筛选（入手排序）→ 扫（不退出选择页）→ 最后恢复排序、重置筛选、
     点キャンセル。known_for(片) 给 KnownSet 时这一片增量补扫，给 None 时全读。budget_s 到了就停，没扫的片记在 pending。
     #454：resume_for(片) 给 {"row", "entries"}（上次全读没读完）时全读改成从那一行接着读，对不上就从头读；
-    fresh {片: 多久前}：刚完整读过的片跳过（记 fresh，不算没扫完）；on_progress(rec)：正在读的片每页交一次（标没读完）。"""
+    fresh {片: 多久前}：刚完整读过的片跳过（记 fresh，不算没扫完）；on_progress(rec)：正在读的片每页交一次（标没读完）。
+    N74：state 给了就不再读排序（日切换后重开选择页时沿用扫描前的，最后恢复成玩家原来的）；forced_title() 判画面上有没有
+    日付変更 / データ更新 框：没扫完就停下（或出了异常）时框正盖在上面，就不恢复排序、不点キャンセル（框上盲点），也不当成
+    「选择页被关 / 进了详情页」，异常不往外抛，结果里 forced_title=True，交给 scan_slices_recovering 回标题重开。"""
     from hiro.produce import memory_filter, memory_picker
 
-    state = memory_filter.read_state(picker)
+    state = memory_filter.read_state(picker) if state is None else state
     deadline = picker.clock() + budget_s if budget_s else None
     done: list[dict] = []
     pending = list(keys)
@@ -590,6 +595,7 @@ def scan_slices(
     filter_error = None
     left: str | None = None  # 进了回忆详情页退不回的原因（LeftPicker）
     skipped_fresh: list[str] = []
+    dialog = False  # N74：停下时画面上是日付変更 / データ更新 框
     try:
         for idx, key in enumerate(keys, 1):
             if deadline is not None and picker.clock() >= deadline:
@@ -734,17 +740,127 @@ def scan_slices(
                 pending.remove(key)
             if bad or inv.get("stopped") == "budget":
                 break
+        if (pending or closed or left is not None or filter_error is not None) and _forced_title_now(forced_title):
+            dialog = True
+    except Exception:
+        if not _forced_title_now(forced_title):
+            raise
+        dialog = True
+        logging.getLogger(__name__).warning("回忆扫描：游戏弹了日付変更 / データ更新，扫描被打断", exc_info=True)
     finally:
         reset = False
+        if dialog:
+            # 选择页是被框盖住的，不是点成了「決定」/ 进了详情页：撤掉这两个标记，交给外层回标题重开（N74）
+            closed, left = False, None
+            picker.formation_may_have_changed = False
+            if getattr(picker, "left_picker", False):
+                picker.left_picker = False
         # 进了回忆详情页退不回（LeftPicker，#255）：不在选择页了，恢复排序 / 筛选、点キャンセル都会在详情页上盲点
-        if not (
+        elif not (
             closed or getattr(picker, "formation_may_have_changed", False) or getattr(picker, "left_picker", False)
         ):
             restored, reset = _leave_picker(picker, state)
-    return {"slices": done, "pending": pending, "fresh": skipped_fresh, "restored": restored,
+    return {"slices": done, "pending": pending, "fresh": skipped_fresh, "restored": restored, "forced_title": dialog,
+            "sort_state": state,
             "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "formation_may_have_changed": closed, "filter_reset": reset, "filter_error": filter_error, "left_picker": left,
             "complete": not closed and left is None and not pending and filter_error is None and all(s["complete"] for s in done)}  # fmt: skip
+
+
+def _forced_title_now(forced_title) -> bool:
+    """forced_title() 判出错也当没有框（照原来的路走）。"""
+    if forced_title is None:
+        return False
+    try:
+        return bool(forced_title())
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("回忆扫描：判日付変更框出错：%s", e)
+        return False
+
+
+FORCED_TITLE_RETRIES = 2  # 一次回忆扫描里最多为日付変更 / データ更新 回标题重开几次（N74），免得反复回标题打转
+DATE_CHANGE_FAILED = "游戏弹了「日付変更 / データ更新」，回标题后没能重新打开同一个空编成的回忆选择页"
+
+
+def scan_slices_recovering(run, keys: list[str], *, picker, recover, tries: int = FORCED_TITLE_RETRIES) -> dict:
+    """N74：run(keys, state) 是 scan_slices。扫描被日付変更 / データ更新 框打断（结果 forced_title）时调 recover()
+    （回标题进首页、重开同一个空编成的选择页），没读完的片接着扫；最多 tries 次。几次的结果按片合并（后读的盖前读的），
+    最后恢复的排序是第一次读到的。恢复不了：结果里写 date_change_failed，已读的片照样交出去（下次扫描接着读）。"""
+    merged: dict | None = None
+    state = None
+    todo = list(keys)
+    for attempt in range(tries + 1):
+        inv = run(todo, state)
+        state = state if state is not None else inv.get("sort_state")
+        merged = _merge_runs(merged, inv)
+        if not inv.get("forced_title"):
+            break
+        logging.getLogger(__name__).warning(
+            "回忆扫描：游戏弹了日付変更 / データ更新（第 %d 次），回标题再进首页", attempt + 1
+        )
+        if attempt == tries or not recover():
+            merged.update(date_change_failed=DATE_CHANGE_FAILED, filter_error=None)
+            merged["complete"] = False
+            break
+        print("回忆扫描：游戏弹了日付変更 / データ更新，已回标题再进首页、重新打开选择页，接着扫没读完的片", flush=True)
+        todo = [k for k in todo if k in inv["pending"]]
+    assert merged is not None
+    merged.pop("sort_state", None)
+    merged.pop("forced_title", None)
+    return merged
+
+
+def _merge_runs(merged: dict | None, inv: dict) -> dict:
+    """两次 scan_slices 的结果合起来：片按 key 合并（后读的盖前读的，位置照第一次），其余字段用后一次的。"""
+    if merged is None:
+        return dict(inv)
+    by_key = {s["key"]: s for s in merged["slices"]}
+    order = [s["key"] for s in merged["slices"]]
+    for s in inv["slices"]:
+        if s["key"] not in by_key:
+            order.append(s["key"])
+        by_key[s["key"]] = s
+    out = {**inv, "slices": [by_key[k] for k in order], "fresh": [*merged.get("fresh", []), *inv.get("fresh", [])]}
+    out["complete"] = bool(inv["complete"]) and all(s["complete"] for s in out["slices"])
+    return out
+
+
+def _at(where: dict) -> tuple:
+    """实际从哪个编成进的选择页（同 open_scan_picker）。"""
+    return where.get("used_mode") or where.get("mode"), where.get("used") or where.get("set")
+
+
+def make_recover(d, picker, rows: list[dict], arch: dict, where: dict | None, *, open_picker=None):
+    """N74：日付変更 / データ更新 框打断扫描后的恢复：从当前画面重开回忆选择页（open_scan_picker → open_picker → Menu.open；
+    Menu.open 自己会点「タイトルへ」回标题再进首页，N311）。只有回到同一个编成、仍是空编成才算成功（属性偏移和断点都按它算），
+    这时撤掉「选择页被关」的标记；不是从首页进来的、换了编成、重开出错都返回 False。"""
+    open_picker = open_picker or open_scan_picker
+
+    def recover() -> bool:
+        if where is None:
+            return False
+        try:
+            again = open_picker(d, picker, rows, arch, sliced=True)
+        except Exception as e:  # noqa: BLE001  回不去首页 / 开不了选择页：停下，已读的片照样存
+            logging.getLogger(__name__).warning("回忆扫描：日切换后重开选择页出错：%s", e)
+            return False
+        if again is None or _at(again) != _at(where) or bool(again.get("empty")) != bool(where.get("empty")):
+            logging.getLogger(__name__).warning(
+                "回忆扫描：日切换后重开的不是同一个空编成（%s → %s），不接着扫", where, again
+            )
+            return False
+        picker.formation_may_have_changed = False
+        return True
+
+    return recover
+
+
+def _forced_title_screen(dev) -> bool:
+    """dev（formation_writer.Device）当前画面上是不是日付変更 / データ更新 框。"""
+    from hiro.produce import formation_menu as fm
+
+    img = dev.shoot()
+    return fm.forced_title_on(fm._texts(img, dev.ocr))
 
 
 def _leave_picker(picker, state: dict) -> tuple[bool, bool]:
@@ -820,6 +936,7 @@ def main():
     filter_error = None  # 按片扫描设筛选出错的原因（N43）
     keep_scene = False  # 编成可能被改了：保留现场给人核对，收尾不再点
     left: str | None = None  # 进了回忆详情页退不回（LeftPicker，#255）：停下的原因；收尾同样不再点
+    date_failed: str | None = None  # N74：撞日切换没能接着扫的原因（正常退出时记成降级）
     from hiro.state import unlocks
 
     arch = unlocks.load()  # 开放档案（低等级账号设计 5.1）：没解锁模式的片不扫、不挑那里的空编成
@@ -849,21 +966,28 @@ def main():
             for s in skipped:
                 print(f"跳过回忆片 {s['key']}：模式未解锁" + (f"（{s['hint']}）" if s.get("hint") else ""), flush=True)
             now_empty = bool(ctx and ctx.get("empty"))  # 这次是不是从空编成进的：和库里不一样就全读（签名对不上）
+            from hiro.produce import formation_menu as fm_reopen
+
+            fdev = fm_reopen.tool_device(d)
             reopen = None
             if where is not None:  # 从首页进来的才知道是哪个编成，才能确认没被改（N218）
-                from hiro.produce import formation_menu as fm_reopen
-
-                reopen = make_reopen(fm_reopen.tool_device(d), where, ready=lambda img: picker_open(picker.ocr(img)))
+                reopen = make_reopen(fdev, where, ready=lambda img: picker_open(picker.ocr(img)))
             # #454 从断点接着扫（开关 HIRO_MEMORY_SCAN_RESUME，缺省开）：没读完的片接着读；全读时刚读完的片跳过；正在读的片每页落盘
             resume_on = resume_enabled()
             if (resume_on or args.incremental) and (note := not_empty_note(where)):
                 print(note, flush=True)  # #478：续扫 / 跳过 / 增量因为不是空编成用不上，写明原因（原来静默关掉）
             known_for, fresh = slice_deciders(args, keys, now_empty, resume_on)
             on_slice, on_progress = slice_hooks(Path(args.out), ctx, resume_on=resume_on)
-            inv = scan_slices(picker, keys, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
-                              on_slice=on_slice, reopen=reopen, fresh=fresh,
-                              resume_for=(lambda key: _resume_for(key, now_empty)) if resume_on else None,
-                              on_progress=on_progress)  # fmt: skip
+
+            def run(todo: list[str], state: dict | None) -> dict:
+                return scan_slices(picker, todo, Path(args.out).parent, known_for=known_for, budget_s=args.budget_s,
+                                   on_slice=on_slice, reopen=reopen, fresh=fresh,
+                                   resume_for=(lambda key: _resume_for(key, now_empty)) if resume_on else None,
+                                   on_progress=on_progress, state=state,
+                                   forced_title=lambda: _forced_title_screen(fdev))  # fmt: skip
+
+            # N74：中途撞日切换（日付変更 / データ更新）就回标题、重开同一个空编成的选择页，接着扫没读完的片
+            inv = scan_slices_recovering(run, keys, picker=picker, recover=make_recover(d, picker, rows, arch, where))
             inv["skipped"] = skipped
             keep_scene = bool(inv.get("formation_may_have_changed"))
             left = inv.get("left_picker")  # 进了回忆详情页退不回：已读的片照样存，停在原地
@@ -885,6 +1009,8 @@ def main():
             new = new_in_store(inv["slices"])
             logging.getLogger(__name__).info("%d 片、%d 格（新入库 %s）→ %s（complete=%s）", len(inv["slices"]), n,
                                              "结束后导入时算" if new is None else f"{new} 份", args.out, inv["complete"])  # fmt: skip
+            if date_failed := inv.get("date_change_failed"):
+                print(f"{date_failed}：已读的片已存，下次扫描接着读", flush=True)
             print(finish_line(inv, len(keys)), flush=True)  # 最后一行：初星助手当进度 / 结果显示（#454）
         else:
             inv = scan(picker, Path(args.out), max_pages=args.max_pages)
@@ -929,6 +1055,10 @@ def main():
     if filter_error is not None:
         outcome.stop(f"按片扫描回忆时设筛选出错（{filter_error}）")
         return SLICE_FILTER_EXIT
+    if date_failed:  # 任务照常结束，但没读完的片这次没扫：按「功能没用上」记进任务结果（N74 / CodeRabbit #638）
+        outcome.degraded(
+            "补扫回忆", date_failed, fallback="已读到的片（其余下次扫描接着读）", where="日付変更 / データ更新"
+        )
     return 0
 
 
