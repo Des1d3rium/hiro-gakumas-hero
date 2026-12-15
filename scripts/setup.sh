@@ -74,18 +74,23 @@ else
 fi
 
 step "5/6 考试引擎 Rust 后端与考试出牌算法（都可选）"
-# 考试引擎的 Rust 后端（可选，快约 8 倍）：有 Rust 工具链就编译装进 .venv；没有就下预编译包（GitHub Release，按源码哈希对版本、校验 sha256）；
-# 都不行就用 Python 版（同一套规则，结果相同）
-if command -v cargo >/dev/null 2>&1; then
-  echo "  编译考试引擎 Rust 后端（vendor/gakumas-player/gakumas_exam_rs，首次约 1 分钟）…"
-  # 本地编译不成（N45：工具链不全，比如 Windows gnu 工具链没 gcc）就改下预编译包，都不行才用 Python 版
-  uv pip install --python "$PY" -q maturin && VIRTUAL_ENV="$PWD/.venv" "$PY" -m maturin develop --release -q -m vendor/gakumas-player/gakumas_exam_rs/Cargo.toml \
-    || { echo "  Rust 后端没编译成，改下载预编译包…"; "$PY" scripts/engine_rs.py install --python "$PY"; } \
-    || echo "  ⚠ Rust 后端没装上：考试引擎用 Python 版（结果相同，慢一些）"
+# 考试引擎的 Rust 后端（可选，快约 8 倍）：先下预编译包（GitHub Release，按源码哈希对版本、校验 sha256）；
+# 下不到（改过 Rust 源码还没出包、离线）且有 Rust 工具链才本地编译；都不行就用 Python 版（同一套规则，结果相同）。
+# N98（G3r3 Windows）：原来有 cargo 就先编译，编不过（gnu 工具链没 gcc 等）刷一大段红色 cargo 报错才退预编译包。
+# 编译输出写进日志，失败只说一句
+RS_LOG="$PWD/.venv/engine-rs-build.log"
+if "$PY" scripts/engine_rs.py install --python "$PY"; then
+  :
+elif command -v cargo >/dev/null 2>&1; then
+  echo "  没有对应的预编译包：本地编译 Rust 后端（首次约 1 分钟，输出记在 ${RS_LOG}）…"
+  if uv pip install --python "$PY" -q maturin >"${RS_LOG}" 2>&1 \
+    && VIRTUAL_ENV="$PWD/.venv" "$PY" -m maturin develop --release -q -m vendor/gakumas-player/gakumas_exam_rs/Cargo.toml >>"${RS_LOG}" 2>&1; then
+    echo "  Rust 后端编译好了"
+  else
+    echo "  ⚠ Rust 后端没编译成（原因见 ${RS_LOG}）：考试引擎用 Python 版（结果相同，慢一些）"
+  fi
 else
-  echo "  没有 Rust 工具链（cargo）：下载预编译的 Rust 后端…"
-  "$PY" scripts/engine_rs.py install --python "$PY" \
-    || echo "  考试引擎用 Python 版（结果相同，慢一些）；装了 Rust（https://rustup.rs）后重跑本脚本可本地编译"
+  echo "  考试引擎用 Python 版（结果相同，慢一些）；装了 Rust（https://rustup.rs）后重跑本脚本可本地编译"
 fi
 
 # 独立考试出牌插件：huochai67/gakumas-engine（约 4 MB）。设置里的开关默认关，但资源跟运行环境一起装好（12-13 用户定：

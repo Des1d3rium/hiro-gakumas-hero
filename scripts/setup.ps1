@@ -108,23 +108,33 @@ if ($NoData) {
 }
 
 Step "5/6 考试引擎 Rust 后端与考试出牌算法（都可选）"
-# 考试引擎的 Rust 后端（可选，快约 8 倍）：有 Rust 工具链就编译装进 .venv；没有就下预编译包（GitHub Release，按源码哈希对版本、校验 sha256）；
-# 都不行就用 Python 版（同一套规则，结果相同）
-if (Get-Command cargo -ErrorAction SilentlyContinue) {
-    Write-Host "  编译考试引擎 Rust 后端（vendor/gakumas-player/gakumas_exam_rs，首次约 1 分钟）…"
-    uv pip install --python $Py -q maturin
-    $env:VIRTUAL_ENV = Join-Path $Root ".venv"
-    & $Py -m maturin develop --release -q -m vendor/gakumas-player/gakumas_exam_rs/Cargo.toml
-    if ($LASTEXITCODE) {
-        # 本地编译不成（N45，G3 第 3 轮 11-26：gnu 工具链没 gcc，mimalloc 编不了）就改下预编译包，都不行才用 Python 版
-        Write-Host "  Rust 后端没编译成，改下载预编译包…"
-        & $Py scripts/engine_rs.py install --python $Py
-        if ($LASTEXITCODE) { Write-Host "  ⚠ Rust 后端没装上：考试引擎用 Python 版（结果相同，慢一些）" }
+# 考试引擎的 Rust 后端（可选，快约 8 倍）：先下预编译包（GitHub Release，按源码哈希对版本、校验 sha256）；
+# 下不到（改过 Rust 源码还没出包、离线）且有 Rust 工具链才本地编译；都不行就用 Python 版（同一套规则，结果相同）。
+# N98（G3r3 Windows）：原来有 cargo 就先编译，编不过（N45：gnu 工具链没 gcc，mimalloc 编不了）刷一大段红色 cargo 报错才退预编译包。
+# 编译输出写进日志，失败只说一句
+$RsLog = Join-Path $Root ".venv\engine-rs-build.log"
+& $Py scripts/engine_rs.py install --python $Py
+if (-not $LASTEXITCODE) {
+} elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+    Write-Host "  没有对应的预编译包：本地编译 Rust 后端（首次约 1 分钟，输出记在 $RsLog）…"
+    # 原生命令的 stderr 重定向进文件时，Windows PowerShell 5.1 会把每行包成错误记录，Stop 下直接中断脚本：这一段临时用 Continue
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    uv pip install --python $Py -q maturin *> $RsLog
+    $ok = -not $LASTEXITCODE
+    if ($ok) {
+        $env:VIRTUAL_ENV = Join-Path $Root ".venv"
+        & $Py -m maturin develop --release -q -m vendor/gakumas-player/gakumas_exam_rs/Cargo.toml *>> $RsLog
+        $ok = -not $LASTEXITCODE
+    }
+    $ErrorActionPreference = $eap
+    if ($ok) {
+        Write-Host "  Rust 后端编译好了"
+    } else {
+        Write-Host "  ⚠ Rust 后端没编译成（原因见 $RsLog）：考试引擎用 Python 版（结果相同，慢一些）"
     }
 } else {
-    Write-Host "  没有 Rust 工具链（cargo）：下载预编译的 Rust 后端…"
-    & $Py scripts/engine_rs.py install --python $Py
-    if ($LASTEXITCODE) { Write-Host "  考试引擎用 Python 版（结果相同，慢一些）；装了 Rust（https://rustup.rs）后重跑本脚本可本地编译" }
+    Write-Host "  考试引擎用 Python 版（结果相同，慢一些）；装了 Rust（https://rustup.rs）后重跑本脚本可本地编译"
 }
 
 # 独立考试出牌插件：huochai67/gakumas-engine（约 4 MB）。设置里的开关默认关，但资源跟运行环境一起装好（12-13 用户定：
