@@ -112,7 +112,7 @@
      一帧约 5 ms，adb 约 166 ms），点击照旧走 adb；dll 找不到、连不上、截不出、宽高和 adb 的不一样，或 adb 截一张之后的第一帧
      和它内容对不上时，这一张退回 adb；连续 3 次失败后冷却 60 秒再重连。（旧的 `HIRO_MUMU_BACKGROUND` 开关随 KAA 删了，现在不起作用。）安装根目录可用 `HIRO_MUMU_ROOT` 指定。
    - 非 PlayCover 后端不做 PlayCover 专用的退路（横屏 LIVE 黑屏时切全屏、MaaTools 点了没反应时用真实鼠标再点）。
-   - 文字识别（`HIRO_OCR`）：macOS 缺省用 Apple Vision；Windows 装好了本机 SIMD OCR（`docs/assets.md`）就用它，没装或启动失败时退回 RapidOCR，其他系统用 RapidOCR（`rapidocr_onnxruntime` + PaddleOCR PP-OCRv3 日文 / 英文识别模型，
+   - 文字识别（`HIRO_OCR`）：macOS 和 Windows 装好了本机 SIMD OCR（`docs/assets.md`）就用它，没装或启动失败时 macOS 退回 Apple Vision、Windows 退回 RapidOCR，其他系统用 RapidOCR（`rapidocr_onnxruntime` + PaddleOCR PP-OCRv3 日文 / 英文识别模型，
      模型在 `cache/rapidocr/`，由安装脚本调 `tools/assets/rapid_models.py` 从本仓库 GitHub Release `ocr-models-v1` 下载、校验 SHA256）。页面判定、找按钮的整帧文字统一走 `hiro.vision.ocr.screen_texts`。
      RapidOCR 在作者的回归截图上的准确率与速度见 `docs/assets.md`；换平台后先用自己的截图验一遍。
    - Windows 用 PowerShell 版安装脚本：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1`（步骤与 `setup.sh` 相同）。
@@ -230,7 +230,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | （初星助手 / `hiro run start` 开的局） | 上面几项的等待秒数（`HIRO_RETRY_HANDOFF_TIMEOUT_S`、`HIRO_PHOTO_TIMEOUT_S`、`HIRO_LIVE_TIMEOUT_S`）和未读剧情的等待，由设置页「等待时间」统一覆盖：任务启动时 `Job.child_env()` 按 `settings.json` 的 `user_wait`（缺省 60 秒，可选 30–300 秒）写进环境（见 `hiro/cli/play_prefs.py`）。只有直接跑 `play.ps1` 或 `python -m hiro.runtime.*` 这类底层入口时，才按各自的缺省（照片 600 秒等）。 |
 | `HIRO_RETRY_GAP_MAX` | 本战 R2 没拿第 1 时重不重打：离第 1 的差距超过我方本轮分的这个比例就不重打（缺省 `0.3`，用户 11-18 定；读不到第 1 名或本轮分时按原规则重打） |
 | `HIRO_DEVICE` / `HIRO_ADB` / `HIRO_SCREENSHOT` / `HIRO_EMULATOR_INSTANCE` | 设备后端与连接，见「三、环境」的「设备」表 |
-| `HIRO_OCR` | 文字识别后端：`auto`（缺省：macOS → `vision`；Windows 装好了 SIMD → `simd`；否则 `rapidocr`）/ `vision`（Apple Vision，只有 macOS）/ `rapidocr` / `simd`（本机 SIMD PaddleOCR PP-OCRv6，需要 `.deps` 和 .NET 10）/ `winocr` / `ppocr5` |
+| `HIRO_OCR` | 文字识别后端：`auto`（缺省：macOS / Windows 装好了 SIMD → `simd`；否则 macOS → `vision`，其他 → `rapidocr`）/ `vision`（Apple Vision，只有 macOS）/ `rapidocr` / `simd`（本机 SIMD PaddleOCR PP-OCRv6，需要 `.deps` 和 .NET 10）/ `winocr` / `ppocr5` |
 | `HIRO_OCR_DML_DEVICE` | RapidOCR 走 DirectML 时用第几块显卡（缺省 0 号；有核显的机器上独显常是 1 号，实测 0 号比 CPU 还慢） |
 | `HIRO_TRACE_NATIVE=1` | trace 存帧时另存一张原生分辨率 PNG（`frames/<序号>.native.png`），采集 OCR 测试集用（`tools/ocr_dataset/`）；run.json 里的 `platform` 记设备 / 截图方式 / OCR 后端 / 原生尺寸 |
 | `HIRO_OCR_DEVICE` / `HIRO_OCR_THREADS` | RapidOCR 推理设备：`auto`（缺省：CUDA → DirectML → CPU，按装的是哪种 onnxruntime）/ `cuda` / `dml` / `cpu`；加载不成功自动试下一个，日志写实际用的设备。Windows 上 `setup.ps1 -OcrDevice dml` 换成同版本的 `onnxruntime-directml`（缺省 `cpu` 不换：识别阈值按 CPU 版调的，GPU 版先显式打开），RTX 3060 实测整帧识别约 2 s → 0.4 s、识别文字不变。`HIRO_OCR_THREADS`：CPU 推理线程数（缺省占满所有核） |
@@ -264,6 +264,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | 页面认不出 | `hiro/vision/quick.py`、`hiro/vision/pages.py`；未知页面会交给 LLM 兜底（`loop/rescue.py`） |
 
 改代码后：`PYTHONPATH=src pytest -q`。没有截图样例时，读截图的用例会自动跳过；有自己的截图可以设 `HIRO_FIXTURES`。
+Mac 上没设 `HIRO_OCR` 时，截图测试固定按生产缺省 SIMD 跑（`tests/conftest.py` 的 `PINNED_SIMD`），SIMD 起不来时读截图的用例跳过并写明原因；要对着别的后端跑，显式设 `HIRO_OCR=vision` / `rapidocr`。
 
 任务结果（`src/hiro/outcome.py`）：任务卡上的结束原因、「没用上的功能」和「做了什么」都来自程序写的结果文件，不再从日志里猜。
 - 新的任务入口一律 `raise SystemExit(outcome.main(main))`（没接住的异常、`sys.exit("说明")`、非 0 退出都会留下原因）。

@@ -88,12 +88,26 @@ def grey_rows(img: MatLike) -> list[int]:
     return [i for i, y in enumerate(ROW_Y) if _grey_row(hsv, y)]
 
 
+BADGE_ICON_MAX = 2  # 「トラブル追加」前面最多几个字算图标读出来的字
+
+
+def _strip_badge_icon(t: str, b: tuple) -> tuple[str, tuple]:
+    """「トラブル追加」角标左边的图标被读成一个字连进同一框（SIMD「国トラブル追加」x 503 起，event/outing-00125 等）：
+    框左缘按文字主体「トラブル」重算（按字数比例），图标字去掉；BADGE_X 不放宽。别的框原样返回。
+    图标只读出一个字（偶尔带个空格）：「トラブル」前超过 BADGE_ICON_MAX 个字的是正文长句（「…カードやトラブルによる…」），不动。"""
+    i = t.find("トラブル")
+    if not 0 < i <= BADGE_ICON_MAX:
+        return t, b
+    x1, y1, x2, y2 = b
+    return t[i:], (x1 + round((x2 - x1) * i / len(t)), y1, x2, y2)
+
+
 def read_event_choices(img: MatLike) -> dict:
     """→ {"choices": [{index, text, cost_hp, cost_p, trouble, selected, center}], "selected": index | None, "effect": str | None, "complete": bool}。
     文字读不到的行 text 为 None；没有选中时 effect 为 None。"""
     x0, y0, x1, y1 = REGION
     boxes = [
-        (t, (bx1 + x0, by1 + y0, bx2 + x0, by2 + y0))
+        _strip_badge_icon(t, (bx1 + x0, by1 + y0, bx2 + x0, by2 + y0))
         for t, _, (bx1, by1, bx2, by2) in ocr_boxes(img[y0:y1, x0:x1], scale=2)
     ]
     texts: list[list[tuple[int, str]]] = [[] for _ in ROW_Y]
