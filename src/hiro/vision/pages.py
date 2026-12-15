@@ -579,6 +579,7 @@ def _brief_pct(img: MatLike, digits: str, b) -> int | None:
 
 BRIEF_ICON_X2 = 130  # 属性图标列右缘（图标框实测 x 76–113；属性值框右缘 ≥ 195）
 BRIEF_PCT_COL = (296, 466)  # 倍率列的横坐标（「1413%」框 x 300–461）
+BRIEF_PCT_RE = r"(\d{2,6})(?:[%“”\"]|$)"  # 倍率框：数字 +「%」（或读成引号的「%」）/ 行尾
 
 
 def _brief_pct_merged(img: MatLike, row, cy: int) -> int | None:
@@ -651,9 +652,10 @@ def read_exam_briefing(img: MatLike, boxes) -> dict:
             )
         # 「%」可能被漏认（RapidOCR：「1413%」→「1413」）；倍率列靠横坐标限定，和左边的属性值（< 230）分得开。
         # Vision 会把右边的评价标记连进同一个框（「1085%0」「1962%◎」），框也往左多框进「>>」（「21247% ◎」从 x=235 起）：
-        # 有「%」时只认到「%」为止，框按字数比例截到「%」
+        # 有「%」时只认到「%」为止，框按字数比例截到「%」。
+        # 「%」压在发光的倍率上会读成引号（N349，12-06 DMM / 12-07 Mac：「1070“」「766“」）：当「%」认，数字照样交 ddddocr 复核
         hit = next(((mm.group(1), _cut_box(t.strip(), mm.end(), b)) for t, b in row
-                    if (mm := re.match(r"(\d{2,6})(?:%|$)", t.strip())) and 230 <= b[0] <= 340), None)  # fmt: skip
+                    if (mm := re.match(BRIEF_PCT_RE, t.strip())) and 230 <= b[0] <= 340), None)  # fmt: skip
         pct = _brief_pct(img, *hit) if hit else None
         if pct is None:
             pct = _brief_pct_merged(img, row, cy)
