@@ -172,3 +172,39 @@ def test_forced_title_on_ignores_notice_text():
         ("タイトルへ", (280, 300, 440, 330)),
     ]  # 按钮不在下半屏：公告里的字
     assert not fm.forced_title_on(notice)
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_main_records_degraded_when_recovery_failed(monkeypatch, tmp_path, failed):
+    """恢复失败、任务照常退出（0）时，结果里记一条降级「补扫回忆没用上」；恢复成功不记（CodeRabbit #638）。"""
+    import sys
+
+    from hiro import outcome
+
+    class Dev:
+        def screenshot(self):
+            return None
+
+        def tap(self, x, y):
+            pass
+
+        def swipe(self, *a, **k):
+            pass
+
+    inv = {"slices": [], "complete": False, "restored": True}
+    if failed:
+        inv["date_change_failed"] = memory_scan.DATE_CHANGE_FAILED
+    monkeypatch.setattr(memory_scan, "open_tool_device", lambda: Dev())
+    monkeypatch.setattr(memory_scan, "scan_slices_recovering", lambda run, keys, **kw: dict(inv))
+    monkeypatch.setattr(memory_scan, "new_in_store", lambda slices: 0)
+    monkeypatch.setattr(memory_scan, "resume_enabled", lambda: False)
+    got = []
+    monkeypatch.setattr(outcome, "degraded", lambda what, why, **kw: got.append((what, why, kw)))
+    out = tmp_path / "o.json"
+    monkeypatch.setattr(sys, "argv", ["memory_scan", "scan", "--no-calib", "--slices", "sense:hif", "--out", str(out)])
+    assert memory_scan.main() == 0
+    if failed:
+        assert [(w, why) for w, why, _ in got] == [("补扫回忆", memory_scan.DATE_CHANGE_FAILED)]
+        assert got[0][2]["fallback"]
+    else:
+        assert got == []

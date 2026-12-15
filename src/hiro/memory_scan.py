@@ -936,6 +936,7 @@ def main():
     filter_error = None  # 按片扫描设筛选出错的原因（N43）
     keep_scene = False  # 编成可能被改了：保留现场给人核对，收尾不再点
     left: str | None = None  # 进了回忆详情页退不回（LeftPicker，#255）：停下的原因；收尾同样不再点
+    date_failed: str | None = None  # N74：撞日切换没能接着扫的原因（正常退出时记成降级）
     from hiro.state import unlocks
 
     arch = unlocks.load()  # 开放档案（低等级账号设计 5.1）：没解锁模式的片不扫、不挑那里的空编成
@@ -1008,8 +1009,8 @@ def main():
             new = new_in_store(inv["slices"])
             logging.getLogger(__name__).info("%d 片、%d 格（新入库 %s）→ %s（complete=%s）", len(inv["slices"]), n,
                                              "结束后导入时算" if new is None else f"{new} 份", args.out, inv["complete"])  # fmt: skip
-            if inv.get("date_change_failed"):
-                print(f"{inv['date_change_failed']}：已读的片已存，下次扫描接着读", flush=True)
+            if date_failed := inv.get("date_change_failed"):
+                print(f"{date_failed}：已读的片已存，下次扫描接着读", flush=True)
             print(finish_line(inv, len(keys)), flush=True)  # 最后一行：初星助手当进度 / 结果显示（#454）
         else:
             inv = scan(picker, Path(args.out), max_pages=args.max_pages)
@@ -1054,6 +1055,10 @@ def main():
     if filter_error is not None:
         outcome.stop(f"按片扫描回忆时设筛选出错（{filter_error}）")
         return SLICE_FILTER_EXIT
+    if date_failed:  # 任务照常结束，但没读完的片这次没扫：按「功能没用上」记进任务结果（N74 / CodeRabbit #638）
+        outcome.degraded(
+            "补扫回忆", date_failed, fallback="已读到的片（其余下次扫描接着读）", where="日付変更 / データ更新"
+        )
     return 0
 
 
