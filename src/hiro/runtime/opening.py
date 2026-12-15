@@ -670,7 +670,9 @@ def step2(
         # 租借（hiro.produce.rental）走「当前设备」门面 hiro.devices.active（平台模块 feat_matto_handlers）：run_hif 在新主循环里
         # active.use(rt) 后它点的就是带拦截的 rt.device
         if not formation_steps.rental_pick(plan, rental_attr, main_attr):
-            raise ResumeBlocked(_rental_blocked_reason(set_no, plan, rental_attr, main_attr))
+            reason = _rental_blocked_reason(set_no, plan, rental_attr, main_attr)
+            _home_after_rental_failure(rt)
+            raise ResumeBlocked(reason)
 
     def next_step(f):
         if nav.find(f, "Produce.TextStepIndicator3") is not None:
@@ -689,6 +691,15 @@ def step2(
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ", progress_text="支援卡确认后进入回忆编成")
+
+
+def _home_after_rental_failure(rt) -> None:
+    """租借没租上（还没消耗体力）停下前先回首页（N103，G3r3：原来游戏留在「2.サポート選択」，用户要自己退出去关注好友再重试）。
+    重试本来就从首页开局。回首页没成（卡住 / 接手）只记一行，照样按租借的原因停：那句才是要用户做的事。"""
+    try:
+        nav.goto_home(rt)
+    except (ResumeBlocked, TakeoverInterrupted) as e:
+        logger.warning("租借没租上，回首页没完成（%s）：游戏可能还停在第 2 步", e)
 
 
 def _rent_tip_is_memory(f) -> bool:
