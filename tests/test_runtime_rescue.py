@@ -473,10 +473,27 @@ def test_quiet_after_day_countdown_does_not_wake_llm(monkeypatch):
     assert r.begun  # 过了静默期还认不出：照常交 LLM
 
 
-def test_stall_stop_messages_mention_llm_rescue_state():
-    """#533 CodeRabbit：180 s 画面不变、连续认不出这两种停机说明也带上 LLM 兜底情况；放在「停机」后面，
-    reason_text 的白话替换（「LIVE 页面和画面 Ns 没变化，停机」）照常命中。"""
+@pytest.mark.parametrize(
+    ("rescuer", "state"),
+    [(None, "LLM 兜底没开"), (DescribingRescuer("stop"), "LLM 兜底：问了 1 次，最后一次调用失败（timeout）")],
+)
+def test_stall_stop_messages_mention_llm_rescue_state(rescuer, state):
+    """#533 CodeRabbit：180 s 画面不变的停机原话也带上 LLM 兜底情况，放在「停机」后面（日志、明细里看得到）。
+    N122：白话（任务列表里的原因）把这段拿掉，只说游戏画面多久没变、接下来怎么办。"""
     from hiro.cli.reason_text import plain
 
-    out = plain("LIVE 页面和画面 181s 没变化，停机（LLM 兜底没开）")
-    assert out == "LIVE 画面 181 秒没变化，任务已停下（LLM 兜底没开）"
+    clock = Clock()
+    rt = Runtime(Dev(), lambda img: PageHit("DIALOG", "template"), clock=clock, sleep=clock.sleep,
+                 idle_stop_s=100000, rescuer=rescuer)  # fmt: skip
+
+    def shot():
+        f = Frame(np.full((1280, 720, 3), 50, np.uint8), clock.now)  # 画面冻住：看门狗 180 秒停
+        f.__dict__.update(texts=[], has_dialog=False, dialog=None)
+        return f
+
+    rt.screen.shot = shot
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    raw = str(e.value)
+    assert raw == f"DIALOG 页面和画面 180s 没变化，停机（{state}）"
+    assert plain(raw) == "游戏画面 3 分钟没有变化，任务已停下：看看游戏停在哪一页，处理好后可以接着打"
