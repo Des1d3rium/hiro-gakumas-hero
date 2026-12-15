@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,12 @@ os.environ.setdefault(
 )  # 测试里起的服务不在后台建回忆认卡渲染库（仓库素材包 2000+ 张卡，建一次几分钟）
 # 测试不读开发机 HIRO_HOME 里的使用者日程模板、也不继承开发机的 HIRO_SCHEDULE_TEMPLATES（要测的用例自己 monkeypatch）
 os.environ["HIRO_SCHEDULE_TEMPLATES"] = "off"  # 不是 setdefault：开发机 shell 里设过也不继承
+# Mac 上截图测试固定按 SIMD 跑：Mac / Windows 生产缺省都是 SIMD（#182，见 hiro.vision.ocr.engine），截图测试原来对着
+# Apple Vision 写，等于没测生产路径；HIRO_OCR=auto 在 SIMD 起不来时又会悄悄退回 Vision。只改测试，生产缺省不动。
+# 要对着别的后端跑，自己设 HIRO_OCR（vision / rapidocr ……）；SIMD 起不来时读截图的用例跳过，见 _simd_missing
+PINNED_SIMD = sys.platform == "darwin" and not (os.environ.get("HIRO_OCR") or "").strip()
+if PINNED_SIMD:
+    os.environ["HIRO_OCR"] = "simd"
 if not FIXTURES.exists() and os.environ.get("HIRO_FIXTURES") and Path(os.environ["HIRO_FIXTURES"]).is_dir():
     try:
         FIXTURES.symlink_to(Path(os.environ["HIRO_FIXTURES"]).resolve(), target_is_directory=True)
@@ -174,6 +181,30 @@ def _ocr_engine() -> str:
         return "unknown"
 
 
+_SIMD_ERR: list[str | None] = []
+
+
+def _simd_missing() -> str | None:
+    """PINNED_SIMD 时 SIMD 起不来的原因（缺 .deps / 模型 / .NET 10、启动超时）；起得来或没固定 SIMD 时 None。只试一次。"""
+    if not PINNED_SIMD:
+        return None
+    if not _SIMD_ERR:
+        try:
+            from hiro.vision import simd_ocr
+
+            simd_ocr.simd_engine()
+            _SIMD_ERR.append(None)
+        except Exception as e:  # noqa: BLE001  起不来的原因写进跳过理由
+            _SIMD_ERR.append(f"{type(e).__name__}: {e}")
+    return _SIMD_ERR[0]
+
+
+def pytest_report_header(config):
+    if PINNED_SIMD:
+        return "OCR：Mac 截图测试固定按 SIMD 跑（生产缺省）；要换后端设 HIRO_OCR"
+    return None
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "user_assets(*kinds): 需要自建素材（HIRO_USER_ASSETS）；kinds 见 hiro.vision.assets.USER_ASSETS"
@@ -280,6 +311,19 @@ def pytest_collection_modifyitems(config, items):
                 continue
         if not HAVE_FIXTURES and not item.get_closest_marker("synthetic") and _needs_fixtures(item, src):
             item.add_marker(pytest.mark.skip(reason="没有截图样例 tests/fixtures（游戏画面不随仓库发布）"))
+            continue
+        if (
+            PINNED_SIMD
+            and HAVE_FIXTURES
+            and not item.get_closest_marker("synthetic")
+            and (item.get_closest_marker("fixtures") is not None or _needs_fixtures(item, src))
+            and (err := _simd_missing())
+        ):
+            item.add_marker(
+                pytest.mark.skip(
+                    reason=f"Mac 截图测试按 SIMD 跑，SIMD 起不来（{err}）：按 docs/assets.md 装好，或显式设 HIRO_OCR"
+                )
+            )
 
 
 _HELPERS: dict[Path, set[str]] = {}
