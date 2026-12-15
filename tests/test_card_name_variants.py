@@ -40,3 +40,20 @@ def test_idol_scan_uses_the_shared_table():
     from hiro.vision import deck
 
     assert idol_scan._VARIANTS is deck.CHAR_VARIANTS
+
+
+def test_zou_variant_in_drink_effect_prefix():
+    """12-15 SIMD：pdrink_max 被视口切掉的最后一行只露出「パラメータ上昇量增加」，「増」读成简体「增」。
+    前缀「パラメタ上昇量增加」9 字错 1 字，相似度 0.889 < PREFIX_MIN（0.9），候选为空。归一后照常给出两个候选。"""
+    from hiro.vision import items
+    from hiro.vision.textnorm import contains
+
+    assert items._norm_effect("パラメータ上昇量增加") == items._norm_effect("パラメータ上昇量増加")
+    assert contains("パラメータ上昇量增加", "上昇量増加")
+
+
+@pytest.mark.master
+def test_zou_variant_cut_row_candidates():
+    from hiro.vision import items
+
+    assert items._drinks_by_prefix("パラメータ上昇量增加") == items._drinks_by_prefix("パラメータ上昇量増加") != []
