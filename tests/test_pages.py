@@ -200,12 +200,13 @@ def test_consult_incomplete_shelf_is_none():
 @pytest.mark.parametrize(
     ("name", "gain", "shown"),
     [("star_gain-00178", 45, 90),  # 左侧星形图标曾被读成「1」→ 190
-     ("star_gain-00319", 15, None),  # 背景饮料说明的「+5」曾被当成 gain；累计数淡出中读不成整串
+     ("star_gain-00319", 15, (None, 150)),  # 背景饮料说明的「+5」曾被当成 gain；累计数「150」淡出中，读得出（SIMD）或读不成整串（Vision）都行
      ("star_gain-00320", 15, 159)],  # 150→165 滚动途中：star_shown 是画面上的数，star 恒为 None
 )  # fmt: skip
 def test_star_gain(name, gain, shown):
     scene, raw, _ = _page(f"pages/{name}.jpg")
-    assert scene == "STAR_GAIN" and (raw["gain"], raw["star"], raw["star_shown"]) == (gain, None, shown)
+    ok = shown if isinstance(shown, tuple) else (shown,)  # 几种读数都对时给元组
+    assert scene == "STAR_GAIN" and (raw["gain"], raw["star"]) == (gain, None) and raw["star_shown"] in ok, raw
 
 
 @pytest.mark.parametrize(

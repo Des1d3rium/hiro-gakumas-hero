@@ -94,7 +94,7 @@ def test_screen_texts_region_sorted_and_sanitized(monkeypatch):
 
 
 # ---------------------------------------------------------------- 非 macOS 能导入
-def test_modules_import_without_macos_frameworks():
+def test_modules_import_without_macos_frameworks(tmp_path):
     """挡住 AppKit / Quartz / Vision / Foundation / objc，模拟 Windows / Linux：这些模块顶层不能依赖它们。"""
     code = """
 import sys
@@ -111,6 +111,8 @@ print('ok')
 """
     env = {**os.environ, "PYTHONPATH": str(SRC)}  # 保留原环境：Windows 上的 Python 缺 SYSTEMROOT 无法初始化
     env.pop("HIRO_OCR", None)
+    # 模拟的是没有 Apple 框架、也没装 SIMD 的机器：本机装了 SIMD（.deps）时 auto 会先选 simd，断言 rapidocr 就对不上
+    env["HIRO_SIMD_DEPS"] = str(tmp_path / "no-simd")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stderr[-2000:]
 

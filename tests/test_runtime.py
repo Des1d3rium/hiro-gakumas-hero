@@ -1128,12 +1128,12 @@ def test_use_limit_on_real_frame():
         pytest.skip("需要实机截图 pages/home-use-limit.png")
     rt, _ = runtime([frame()])
     assert "使用期限" in interrupts.check(Frame(cv2.resize(cv2.imread(str(path)), (720, 1280)), 0.0), rt)
-    # 按钮中心按 OCR 框算，后端 / 系统版本之间差几个像素（macOS 27.2.1 的 Vision 是 (214, 1161)）
-    assert (
-        len(rt.raw_device.taps) == 1
-        and abs(rt.raw_device.taps[0][0] - 212) <= 6
-        and abs(rt.raw_device.taps[0][1] - 1161) <= 6
-    )
+    # 点落在左下「✕キャンセル」按钮里就行（看图量的范围、两端圆角往里收了一点；右边「イベントへ」在 x > 370）。
+    # 原来比 Vision 的 OCR 框中心 212±6：各后端框的范围不同（SIMD 只框文字、中心 237），点的仍是同一个按钮
+    x1, y1, x2, y2 = (114, 1128, 322, 1190)
+    assert len(rt.raw_device.taps) == 1, rt.raw_device.taps
+    x, y = rt.raw_device.taps[0]
+    assert x1 <= x <= x2 and y1 <= y <= y2, (x, y)
 
 
 def test_live_setting_dialog_on_real_frame():
