@@ -339,6 +339,35 @@ def test_step2_stops_without_rental_or_set_or_on_mismatch(monkeypatch):
         opening.step2(rt, set_no=4)
 
 
+def test_step2_rental_failure_goes_home_before_stopping(monkeypatch):
+    """N103（G3r3）：租借没租上（还没消耗体力）停下时，原来游戏留在「2.サポート選択」。现在先回首页再停，停下原因照旧是租借那句；
+    回首页没成也照样按租借原因停（不拿回首页的原因盖掉）。"""
+    _step2(monkeypatch, picked=False, enabled_after_pick=False)
+    went = []
+    monkeypatch.setattr(nav, "goto_home", lambda rt, *a, **k: went.append("home"))
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
+    with pytest.raises(ResumeBlocked, match="租借") as e:
+        opening.step2(rt, set_no=4)
+    assert went == ["home"] and "回首页" not in str(e.value)
+
+    def stuck(rt, *a, **k):
+        raise ResumeBlocked("回首页没完成")
+
+    monkeypatch.setattr(nav, "goto_home", stuck)
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
+    with pytest.raises(ResumeBlocked, match="租借"):
+        opening.step2(rt, set_no=4)
+
+
+def test_step2_other_stops_stay_in_place(monkeypatch):
+    """编成对不上之类的停下照旧留在原地给人核对（只有租借没租上才回首页）。"""
+    _step2(monkeypatch, mismatch=True)
+    monkeypatch.setattr(nav, "goto_home", lambda rt, *a, **k: pytest.fail("不该回首页"))
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
+    with pytest.raises(ResumeBlocked, match="对不上"):
+        opening.step2(rt, set_no=4)
+
+
 # ---------------------------------------------------------------- 第 3 / 4 步、本战选拔回忆
 def test_step3_confirms_rent_tip_then_next(monkeypatch):
     from hiro.produce import formation_steps, prep_steps
