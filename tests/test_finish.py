@@ -139,6 +139,9 @@ def test_goto_home_from_tower_result(monkeypatch):
     assert rt.raw_device.taps == [(351, 1160), (85, 1211)]
 
 
+TOWER_BACK_BUTTON = (256, 1130, 464, 1190)  # 结果页「一覧に戻る」按钮（720x1280）
+
+
 @pytest.mark.parametrize("name", ["09_result.png", "100_perfect_result.png", "60_failed_ranking.png"])
 def test_tower_back_on_real_frames(name):
     import os
@@ -153,7 +156,10 @@ def test_tower_back_on_real_frames(name):
     if not path.exists():
         pytest.skip(f"需要实机截图 tower/pages/{name}")
     b = nav.tower_back(Frame(cv2.resize(cv2.imread(str(path)), (720, 1280)), 0.0))
-    assert b is not None and abs(b.rect.center.x - 350) < 20 and abs(b.rect.center.y - 1160) < 20
+    # 点落在「一覧に戻る」按钮里就行（看图量的按钮范围，两端圆角往里收了一点；左边的「再挑戦」在 x < 210）。
+    # 原来比 OCR 框中心 350±20：那是 Apple Vision 的框（含左边箭头），SIMD 只框文字、中心 379，点的仍是同一个按钮
+    x1, y1, x2, y2 = TOWER_BACK_BUTTON
+    assert b is not None and x1 <= b.rect.center.x <= x2 and y1 <= b.rect.center.y <= y2, b
 
 
 def test_resume_already_on_nia_page(monkeypatch):

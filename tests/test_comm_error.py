@@ -81,6 +81,16 @@ def test_e209_retry_hits_button_not_hint_sentence():
     assert got["kind"] == "retry" and got["retry"] == (478, 1161)
 
 
+# E209 弹窗右边「リトライ」按钮（两张实机帧都是 720x1280，看图量的范围、两端圆角往里收了一点；左边「タイトルへ」在 x < 350）。
+# 原来比 OCR 框中心 475±30：那是 Apple Vision 的框（含左边对勾），SIMD 只框文字、中心约 522，点的仍是同一个按钮
+RETRY_BUTTON = (394, 1128, 606, 1190)
+
+
+def _on_retry(pt) -> bool:
+    x1, y1, x2, y2 = RETRY_BUTTON
+    return x1 <= pt[0] <= x2 and y1 <= pt[1] <= y2
+
+
 @pytest.mark.fixtures
 def test_e209_on_orange_loading_screen_is_a_dialog():
     """11-19：资源下载的加载画面整片橙黄，E209 弹窗的标题条和背景连成一片，has_dialog=False，中断层没点リトライ，180 s 停机。"""
@@ -100,7 +110,7 @@ def test_e209_on_orange_loading_screen_is_a_dialog():
     f = Frame(cv2.imread(str(path)), 0)
     assert f.has_dialog and (f.dialog or {}).get("kind") == "comm_error"
     e = comm_error(f.boxes)
-    assert e["kind"] == "retry" and abs(e["retry"][0] - 475) < 30 and abs(e["retry"][1] - 1161) < 20
+    assert e["kind"] == "retry" and _on_retry(e["retry"]), e
 
 
 @pytest.mark.fixtures
@@ -128,7 +138,7 @@ def test_e209_on_loading_with_orange_bottom_still_retries():
     rt = SimpleNamespace(screen=SimpleNamespace(shot=lambda: Frame(img, 0)), device=SimpleNamespace(tap=lambda x, y: taps.append((x, y))),
                          sleep=lambda s: None, clock=lambda: 0.0)  # fmt: skip
     assert interrupts.comm(Frame(img, 0), rt) == "通信エラー：retry"
-    assert len(taps) == 1 and abs(taps[0][0] - 478) < 40 and abs(taps[0][1] - 1161) < 20
+    assert len(taps) == 1 and _on_retry(taps[0]), taps
 
 
 def test_retry_question_taps_hai():

@@ -33,8 +33,9 @@ DETAILS = {
     "../support/support-detail-longpress-dmm-20261209.jpg": (None, None),
     "detail-lv1of40-mumu.png": (1, 40),
     "detail-lv55of60-mumu.png": (55, 60),
-    # 满级 60/60 在 MuMu 上的读数是「Lv60/80」「Lv60780」，同 DMM 那张：凑不够两票，给 None
-    "detail-lv60of60-mumu.png": (None, None),
+    # 满级 60/60 在 MuMu 上 Vision 读成「Lv60/80」「Lv60780」，同 DMM 那张：凑不够两票，给 None；SIMD 读得出 60/60。
+    # 两种都对（读不出就停下、不瞎猜），错的是读成 60/80 这类
+    "detail-lv60of60-mumu.png": ((60, 60), (None, None)),
 }
 PANELS = {  # (Lv a, Lv b, MAX, 持有, 剩余, 消耗)
     "panel-plus1-dmm.jpg": (1, 2, False, 1_403_028, 1_402_948, 80),
@@ -68,7 +69,9 @@ def test_detail_page_detected_and_level_read(name):
     img, t = frame(name), texts(name)
     assert su.is_detail(t) and not su.is_panel(t)
     d = su.read_detail(img, t)
-    assert d is not None and (d["level"], d["cap"]) == DETAILS[name]
+    want = DETAILS[name]
+    ok = want if isinstance(want[0], tuple) else (want,)  # 几种读数都对时给元组的元组
+    assert d is not None and (d["level"], d["cap"]) in ok, d
 
 
 TITLES = {  # 详情页右上角的卡名（主数据 SupportCard.name）
