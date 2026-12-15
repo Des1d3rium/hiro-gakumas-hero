@@ -34,6 +34,12 @@ concurrency:
   group: master-update
   cancel-in-progress: false
 
+# 所有 run 显式用 bash：Actions 不写 shell 时 Linux 缺省是 bash -e（没有 pipefail），显式写 bash 才是 bash -eo pipefail。
+# 取提交号的 grep | cut 读不到时要靠 pipefail 让那步失败（不写的话 commit 是空串、静默往下走，#606 CodeRabbit）
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish-prebuilt:
     # 发数据包：没发过就构建并发布；发过整库但没有按表文件（或表格式 / 版本要求变了）就补传；最后在 main 上更新 master-latest 指针。
@@ -52,7 +58,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 取钉的提交号：只用 grep -E + cut（BSD / GNU 都有），不用 GNU 独有的 grep -P；run 默认 bash -eo pipefail，读不到照样失败
+          # 取钉的提交号：只用 grep -E + cut（BSD / GNU 都有），不用 GNU 独有的 grep -P；顶层 defaults 是 shell: bash（-eo pipefail），读不到照样失败
           commit=$(grep -oE '^DEFAULT_COMMIT = "[0-9a-f]{40}' vendor/gakumas-player/scripts/fetch_master.py | cut -d'"' -f2)
           tag="master-${commit:0:12}"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"

@@ -1305,7 +1305,7 @@ def _run_pointer_step(tmp_path: Path, main_commit: str, commit: str) -> list[str
     }
     bash = shutil.which("bash")
     assert bash is not None
-    # 和 GitHub Actions 的 run 一样用 bash -eo pipefail（取提交号的 grep | cut 读不到时靠 pipefail 失败）
+    # 和 CI 一样用 bash -eo pipefail：workflow 顶层 defaults.run.shell 是 bash（见 test_workflow_runs_with_pipefail）
     r = subprocess.run(
         [bash, "-eo", "pipefail", "-c", _pointer_step_script()], env=env, capture_output=True, text=True, timeout=30
     )
@@ -1342,10 +1342,20 @@ def _extract(path: Path) -> subprocess.CompletedProcess:
     return subprocess.run([bash, "-o", "pipefail", "-c", cmd], capture_output=True, text=True, timeout=10)
 
 
+def test_workflow_runs_with_pipefail():
+    """取提交号的 grep | cut 读不到时，要靠 pipefail 让步骤失败。Actions 不写 shell 时 Linux 缺省是 bash -e（没有 pipefail），
+    显式 shell: bash 才是 bash --noprofile --norc -eo pipefail：workflow 顶层必须声明，否则这里测试用的 shell 和 CI 对不上（#606 CodeRabbit）。"""
+    wf = (ROOT / ".github" / "workflows" / "master-update.yml").read_text(encoding="utf-8")
+    assert re.search(r"^defaults:\n  run:\n    shell: bash\n", wf, re.M), (
+        "master-update.yml 顶层要有 defaults.run.shell: bash"
+    )
+    assert not re.search(r"^\s+shell:(?! bash$)", wf.split("\njobs:\n", 1)[1], re.M), "有步骤把 shell 改成了别的"
+
+
 @_needs_bash
 def test_workflow_default_commit_extraction(tmp_path):
     """master-update.yml 里取 DEFAULT_COMMIT 的四处写法一样，照原样跑：从真的 fetch_master.py 取出钉的提交号，
-    注释掉的、名字带前缀的、不是 40 位的都不算；读不到时退出码非 0（Actions 的 bash -eo pipefail 靠它让那步失败）。"""
+    注释掉的、名字带前缀的、不是 40 位的都不算；读不到时退出码非 0（workflow 用 shell: bash = -eo pipefail，靠它让那步失败）。"""
     wf = (ROOT / ".github" / "workflows" / "master-update.yml").read_text(encoding="utf-8")
     sites = re.findall(r"grep -o[A-Z] '[^']+'[^|)]*\| cut -d'\"' -f2", wf)
     assert len(sites) == 4 and "grep -oP" not in wf, sites
