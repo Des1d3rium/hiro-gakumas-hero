@@ -305,7 +305,9 @@ SCROLL_TRACK_BOTTOM = 1050  # 滑块下端到这里以下才算滚到底
 def _norm_effect(text: str) -> str:
     import re
 
-    text = text.replace("<nobr>", "").replace("</nobr>", "")
+    from hiro.vision.textnorm import CHAR_VARIANTS
+
+    text = text.replace("<nobr>", "").replace("</nobr>", "").translate(CHAR_VARIANTS)  # SIMD「增加」→「増加」
     return re.sub(r"[\s（）()・%、。<>/a-zA-Z\[\]♥●★◆◇◎○•+＋\-ー.]", "", text)
 
 
