@@ -124,8 +124,12 @@ def advance(rt, frame, hit) -> bool:
         return True
     if hit.name == "TRANSITION" and (getattr(hit, "fields", None) or {}).get("kind") == "dialog_lookalike":
         # N348：像弹窗的演出（パラメータボーナス / オーディションクリア 名牌）。dialog_header 照样认得出「标题条」，
-        # burst 见到就一下不点：这里直接点角落；画面上有按钮 / 危险字样就不点（判页时已核过，这里按这一拍的字再核一次）
-        if adv.blocked([t.text for t in frame.texts]):
+        # burst 见到就一下不点：这里直接点角落；画面上有按钮 / 危险字样就不点（判页时已核过，这里按这一拍的字再核一次：
+        # 判页用的同一份停止词和归一化 pages.lookalike_blocked，外加 adv.blocked）
+        from hiro.vision.pages import lookalike_blocked
+
+        texts = [t.text for t in frame.texts]
+        if adv.blocked(texts) or lookalike_blocked(texts):
             return False
         rt.device.tap(*adv.ADVANCE_TAP)
         return True

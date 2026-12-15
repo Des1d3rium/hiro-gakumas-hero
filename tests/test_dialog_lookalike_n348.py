@@ -43,6 +43,7 @@ def _img(p):
     import cv2
 
     img = cv2.imread(str(p))
+    assert img is not None, p
     return img if img.shape[:2] == (1280, 720) else cv2.resize(img, (720, 1280))
 
 
@@ -101,3 +102,32 @@ def test_advance_taps_corner_on_lookalike_even_with_header(monkeypatch):
     taps.clear()
     frame.texts = [NS(text="パラメータボーナス"), NS(text="キャンセル")]
     assert play.advance(rt, frame, hit) is False and taps == []
+
+
+@pytest.mark.parametrize("ok", ["OK", "ＯＫ", "ok", "Ok", "ｏｋ"])
+def test_stop_word_matched_after_nfkc_and_upper(ok):
+    """停止词比之前先 NFKC + 大写：全角「ＯＫ」、小写「ok」也算按钮（CodeRabbit #624）。"""
+    d = {"kind": "other", "danger": False, "y": 1025}
+    bonus = [_box("パラメータボーナス", 1005)]
+    assert pages.dialog_lookalike(d, [*bonus, _box(ok, 1150)]) is None, ok
+    assert pages.lookalike_blocked(["パラメータボーナス", ok]) is not None, ok
+
+
+def test_lookalike_blocked_none_on_show_texts():
+    assert pages.lookalike_blocked(["パラメータボーナス", "Vo.+30", "オーディションクリア", "1位"]) is None
+
+
+@pytest.mark.parametrize("word", ["OK", "ＯＫ", "ok", "スキップ", "使用", "開始する"])
+def test_advance_recheck_uses_lookalike_stop_words(word, monkeypatch):
+    """advance 的复核和判页用同一份停止词（含 adv.BLOCK_WORDS 没有的 OK / スキップ / 使用 / 開始する），同样归一化。"""
+    from hiro.loop import advance as adv
+    from hiro.runtime import play
+
+    taps = []
+    rt = NS(device=NS(tap=lambda x, y: taps.append((x, y))), screen=NS(shot=lambda: None), sleep=lambda s: None)
+    hit = NS(name="TRANSITION", fields={"kind": "dialog_lookalike", "what": "param_bonus"})
+    import numpy as np
+
+    frame = NS(img=np.zeros((1280, 720, 3), np.uint8), t=0.0, texts=[NS(text="パラメータボーナス"), NS(text=word)])
+    assert adv.blocked([word]) is None  # BLOCK_WORDS 里没有：只靠 adv.blocked 会点下去
+    assert play.advance(rt, frame, hit) is False and taps == [], word
