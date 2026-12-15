@@ -21,11 +21,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hiro.cli.home import ensure_home
-from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, jobs_dir
+from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, game_of, jobs_dir
 
 logger = logging.getLogger(__name__)
 
 RECENT = 10
+_JOB_STAMP = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")  # Job.__init__ 起的任务编号（按开局时刻）
 PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
 
 
@@ -75,6 +76,8 @@ class Manager:
         self.preview_manual = False
         self.preview_session_file: Path | None = None
         self.jobs: dict[str, Job] = {}
+        # 任务编号 → game_of（N126）；任务的 trace 开局后不变，读过就不再读
+        self._game_cache: dict[str, tuple[str, int] | None] = {}
         self._mark_lost()
 
     def _mark_lost(self) -> None:
@@ -120,11 +123,50 @@ class Manager:
 
     def status(self) -> dict:
         cur = self.current if self.current and self.current.state in LIVE + ("stopping",) else None
-        return {
+        out = {
             "current": cur.describe() if cur else None,
             "recent": self._recent(),
             "preview_manual": self.preview_manual,
         }
+        self._mark_games([r for r in (out["current"], *out["recent"]) if r])
+        return out
+
+    def _mark_games(self, recs: list[dict]) -> None:
+        """N126：一局培育停了再续打会拆成几个任务。给培育任务记录加上 game（这一局的 trace 基名）、segments（这一局按顺序的
+        任务编号）、segment（自己是第几段，从 1 数）。第一段可能早掉出「最近 10 个」，所以从最早那一局的第一段往后翻任务目录；
+        任务编号按开局时刻起名，比它早的目录不用读。基名不是任务编号（开局时手动给了 --trace）的局，只从记录里最早那段往后找。"""
+        keys = {r["id"]: k for r in recs if (k := game_of(r))}
+        if not keys:
+            return
+        games = {g for g, _ in keys.values()}
+        lower = min(g if _JOB_STAMP.fullmatch(g) else jid for jid, (g, _) in keys.items())
+        found: dict[str, list[tuple[int, str]]] = {g: [] for g in games}
+        for d in sorted(jobs_dir(self.home).iterdir()):
+            if d.name < lower or not d.is_dir():
+                continue
+            key = self._game_key(d)
+            if key and key[0] in games:
+                found[key[0]].append((key[1], d.name))
+        for r in recs:
+            if (k := keys.get(r["id"])) is None:
+                continue
+            segs = [jid for _, jid in sorted({*found[k[0]], (k[1], r["id"])})]  # 自己的 job.json 没读到也算上
+            r.update(game=k[0], segments=segs, segment=segs.index(r["id"]) + 1)
+
+    def _game_key(self, d: Path) -> tuple[str, int] | None:
+        if d.name in self._game_cache:
+            return self._game_cache[d.name]
+        job = self.jobs.get(d.name)
+        if job is not None:
+            rec = {"id": job.id, "kind": job.kind.name, "params": job.params}
+        else:
+            try:
+                rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None  # 还没写好 / 坏了：不记缓存，下次再读
+        key = game_of(rec) if isinstance(rec, dict) else None
+        self._game_cache[d.name] = key
+        return key
 
     def start(self, kind: str, params: dict, llm_env: dict | None = None) -> dict:
         if kind not in KINDS:

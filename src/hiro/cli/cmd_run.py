@@ -1270,7 +1270,8 @@ def _service_stop(a: dict) -> dict:
 @command(
     "run status",
     Risk.READ,
-    "查看当前任务和最近 10 个任务。paused / takeover 表示已请求；pause_ready 为 true 时才已停稳。",
+    "查看当前任务和最近 10 个任务。paused / takeover 表示已请求；pause_ready 为 true 时才已停稳。"
+    "培育任务带 game（属于哪一局）、segments（这一局按顺序的任务编号：停了再续打会拆成几个任务）、segment（第几段）。",
 )
 def _status(a: dict) -> dict:
     return client.data("status")
