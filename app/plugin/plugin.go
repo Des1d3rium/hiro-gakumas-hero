@@ -160,6 +160,7 @@ type Check struct {
 	OK     bool
 	Option bool   // 可以先不弄（不影响开始）
 	Busy   bool   // 正在检测：下一步按钮灰掉、写「检测中…」
+	Last   bool   // 排在各插件的准备状态最后（资料库的「库存」提示，N70）：报它的插件注册得早，也不排到「游戏」前面、不抢主按钮
 	Fix    string // 没好时能点的下一步
 	Run    func(h Host)
 }

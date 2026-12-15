@@ -22,12 +22,19 @@ type homeFx struct {
 	fixed  []string // 被点的入口 / 下一步
 	probed int
 	only1  bool // 插件只给「开始培育」一个入口
+	stock  bool // 另有一个先注册的插件报「库存」（Last，同资料库，N70）
 }
 
 func (f *homeFx) app(t *testing.T) (*App, *SyncRunner, *fakeCall, *ui.Tester) {
 	t.Helper()
 	reg := viewReg()
 	reg.Add(&plugin.Plugin{ID: "cockpit", Name: "运行状态", Panel: func(c *ui.Context, _ plugin.Host, route string) { ui.Text(c, "运行状态页"+route) }})
+	if f.stock {
+		reg.Add(&plugin.Plugin{ID: "lib-fx", Checks: func(plugin.Host) []plugin.Check {
+			return []plugin.Check{{Name: "库存", Value: "偶像卡还没扫过", Option: true, Last: true, Fix: "去扫描",
+				Run: func(plugin.Host) { f.fixed = append(f.fixed, "去扫描") }}}
+		}})
+	}
 	reg.Add(&plugin.Plugin{ID: "home-fx",
 		Checks: func(plugin.Host) []plugin.Check {
 			g := plugin.Check{Name: "游戏", Value: "学マス（PlayCover）已连接", OK: true}
@@ -563,5 +570,44 @@ func TestLogPhase(t *testing.T) {
 		if got != c.want || prog != c.prog {
 			t.Errorf("%q → %q %v，要 %q %v", c.in, got, prog, c.want, c.prog)
 		}
+	}
+}
+
+// N70：库存没扫全时首页那一行准备状态里有「库存 · 偶像卡还没扫过 · 去扫描 ›」，点了去扫描；排在游戏、AI 模型后面。
+// 第一次用（游戏没连上）的清单里它也在最后，主按钮仍是「检测连接」。
+func TestHomeShowsStockHint(t *testing.T) {
+	f := &homeFx{gameOK: true, stock: true}
+	_, _, _, tt := f.app(t)
+	if !tt.HasText("库存") || !tt.HasText("偶像卡还没扫过") {
+		t.Fatalf("首页没有库存提示：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "去扫描 ›"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fixed) != 1 || f.fixed[0] != "去扫描" {
+		t.Errorf("点「去扫描」：%v", f.fixed)
+	}
+	idx := func(tt *ui.Tester, s string) int {
+		for i, x := range tt.Texts() {
+			if x == s {
+				return i
+			}
+		}
+		return -1
+	}
+	if g, m, k := idx(tt, "游戏"), idx(tt, "AI 模型"), idx(tt, "库存"); !(g >= 0 && g < m && m < k) {
+		t.Errorf("准备状态顺序：游戏 %d、AI 模型 %d、库存 %d", g, m, k)
+	}
+
+	f2 := &homeFx{stock: true}
+	_, _, _, tt2 := f2.app(t)
+	if !tt2.HasText("先连上游戏") || !tt2.HasText("库存（可以先跳过）") {
+		t.Fatalf("第一次用：%q", tt2.Texts())
+	}
+	if err := plugintest.ClickButton(tt2, "检测连接"); err != nil {
+		t.Fatal(err)
+	}
+	if f2.probed != 1 || len(f2.fixed) != 0 {
+		t.Errorf("主按钮该是检测连接：probed %d fixed %v", f2.probed, f2.fixed)
 	}
 }
