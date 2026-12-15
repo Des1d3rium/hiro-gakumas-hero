@@ -945,7 +945,7 @@ func TestWizardConnectAsksAccessibilityAndRechecks(t *testing.T) {
 		"doctor --ask-accessibility": `{"accessibility":false}`})
 	var pending []func()
 	old := scheduleRecheck
-	scheduleRecheck = func(_ plugin.Host, f func()) { pending = append(pending, f) }
+	scheduleRecheck = func(_ plugin.Host, _ time.Duration, f func()) { pending = append(pending, f) }
 	defer func() { scheduleRecheck = old }()
 	connectedPause = 0
 	defer func() { connectedPause = 1200 * time.Millisecond }()
@@ -989,7 +989,7 @@ func TestSettingsPageAccessibilityButtonRechecks(t *testing.T) {
 		"doctor --ask-accessibility": `{"accessibility":true}`})
 	var pending []func()
 	old := scheduleRecheck
-	scheduleRecheck = func(_ plugin.Host, f func()) { pending = append(pending, f) }
+	scheduleRecheck = func(_ plugin.Host, _ time.Duration, f func()) { pending = append(pending, f) }
 	defer func() { scheduleRecheck = old }()
 	s := New(f.deps())
 	s.Probe(h)
@@ -1016,14 +1016,15 @@ func TestSettingsPageAccessibilityButtonRechecks(t *testing.T) {
 	}
 }
 
-// CodeRabbit #244：向导停在「连接游戏」、一直没开权限时，自动重测最多等 accessibilityWait，不一直每 3 秒起进程连游戏。
+// CodeRabbit #244：向导停在「连接游戏」、一直没开权限时，不一直每 3 秒起进程连游戏：accessibilityWait 之后放慢，
+// accessibilityWaitSlow 之后停（N127：原来 2 分钟就停，用户晚开权限向导就不动了）。
 func TestWizardAccessibilityRecheckStopsAfterWait(t *testing.T) {
 	need := `{"id":"platform","ok":false,"detail":"Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限","next":"点「打开系统设置」","need_accessibility":true}`
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`, "doctor --probe": `{"items":[` + need + `]}`})
 	var pending []func()
 	old := scheduleRecheck
-	scheduleRecheck = func(_ plugin.Host, f func()) { pending = append(pending, f) }
+	scheduleRecheck = func(_ plugin.Host, _ time.Duration, f func()) { pending = append(pending, f) }
 	defer func() { scheduleRecheck = old }()
 	s := New(f.deps())
 	s.step = 1
@@ -1038,7 +1039,7 @@ func TestWizardAccessibilityRecheckStopsAfterWait(t *testing.T) {
 	if len(pending) != 1 {
 		t.Fatalf("还没到时限应接着重测：%d", len(pending))
 	}
-	h.At = h.At.Add(2 * time.Second)
+	h.At = h.At.Add(accessibilityWaitSlow)
 	next = pending[0]
 	pending = nil
 	next()
@@ -1050,6 +1051,49 @@ func TestWizardAccessibilityRecheckStopsAfterWait(t *testing.T) {
 	s.Probe(h)
 	if len(pending) != 1 {
 		t.Fatalf("点了按钮后应重新开始重测：%d", len(pending))
+	}
+}
+
+// N127（G1r11 rc.19）：用户在系统设置里开辅助功能晚于 accessibilityWait，向导原来就不再重测，要点「检测连接」才过。
+// 之后改成慢速重测（accessibilityRecheckSlow），开好后照样自己连上、进下一步。
+func TestWizardAccessibilityLateGrantStillContinues(t *testing.T) {
+	need := `{"id":"platform","ok":false,"detail":"Mac · PlayCover：已连接，但初星助手还没有「辅助功能」权限","next":"点「打开系统设置」","need_accessibility":true}`
+	good := `{"id":"platform","ok":true,"detail":"Mac · PlayCover：已连接，画面 720×1280"}`
+	f := &fake{secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`, "doctor --probe": `{"items":[` + need + `]}`})
+	var pending []func()
+	var delays []time.Duration
+	old := scheduleRecheck
+	scheduleRecheck = func(_ plugin.Host, d time.Duration, f func()) {
+		pending, delays = append(pending, f), append(delays, d)
+	}
+	defer func() { scheduleRecheck = old }()
+	connectedPause = 0
+	defer func() { connectedPause = 1200 * time.Millisecond }()
+	s := New(f.deps())
+	s.step, s.connectAuto = 1, true
+	s.Probe(h)
+	if len(delays) != 1 || delays[0] != accessibilityRecheck {
+		t.Fatalf("刚发现缺权限时按 accessibilityRecheck 重测：%v", delays)
+	}
+	// 5 分钟后还没开：照样重测，只是放慢
+	h.At = h.At.Add(5 * time.Minute)
+	next := pending[0]
+	pending = nil
+	next()
+	if len(delays) != 2 || delays[1] != accessibilityRecheckSlow {
+		t.Fatalf("过了 accessibilityWait 应慢速接着重测：%v", delays)
+	}
+	// 这时用户开好了：下一次重测连上，向导自己进「游戏静音」
+	h.Resp["doctor --probe"] = hiroapi.Result{OK: true, Data: json.RawMessage(`{"items":[` + good + `]}`)}
+	next = pending[0]
+	pending = nil
+	next()
+	if s.step != 2 {
+		t.Fatalf("晚开权限也应自动连上并进下一步，现在第 %d 步", s.step)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("连上以后不该再排重测：%d", len(pending))
 	}
 }
 

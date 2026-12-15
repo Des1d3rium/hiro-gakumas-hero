@@ -331,15 +331,27 @@ func (s *S) Probe(h plugin.Host) {
 			} else if s.axSince.IsZero() {
 				s.axSince = h.Now()
 			}
-			// 向导停在「连接游戏」也只自动重测 accessibilityWait（CodeRabbit #244：原来没上限，一直每 3 秒起进程连游戏）；
-			// 之后点「打开系统设置」会再给一段
-			inWizard := s.step == 1 && !s.d.Settings().WizardDone && h.Now().Sub(s.axSince) < accessibilityWait
+			// 自动重测有上限（CodeRabbit #244：原来没上限，一直每 3 秒起进程连游戏）：从发现缺权限或点「打开系统设置」起，
+			// accessibilityWait 内每 accessibilityRecheck 一次；向导停在「连接游戏」时之后放慢到 accessibilityRecheckSlow，
+			// 到 accessibilityWaitSlow 为止（N127：原来 2 分钟就停，用户晚开权限向导就不动了，要点「检测连接」）
+			start := s.axSince
+			if s.axAskedAt.After(start) {
+				start = s.axAskedAt
+			}
+			waited := h.Now().Sub(start)
+			inWizard := s.step == 1 && !s.d.Settings().WizardDone
 			asked := !s.axAskedAt.IsZero() && h.Now().Sub(s.axAskedAt) < accessibilityWait
-			if need && (inWizard || asked) && !s.axRecheck {
+			fast := asked || (inWizard && waited < accessibilityWait)
+			slow := inWizard && waited < accessibilityWaitSlow
+			if need && (fast || slow) && !s.axRecheck {
 				// N101：等用户在系统设置里打开「辅助功能」，开好后自动连上、向导自己往下走（不用再点「检测连接」）。
 				// axRecheck：已经排了一次就不再排（手动「检测连接」等别的入口不会叠出第二条重测链）
 				s.axRecheck = true
-				scheduleRecheck(h, func() {
+				delay := accessibilityRecheck
+				if !fast {
+					delay = accessibilityRecheckSlow
+				}
+				scheduleRecheck(h, delay, func() {
 					s.axRecheck = false
 					s.Probe(h)
 				})
@@ -363,15 +375,21 @@ func (s *S) Probe(h plugin.Host) {
 var connectedPause = 1200 * time.Millisecond
 
 // accessibilityRecheck 是缺「辅助功能」权限时隔多久再试连一次（N101，测试里调短）。只在向导「连接游戏」这一步，
-// 或点了「打开系统设置」后 accessibilityWait 之内重测（不在别的页面一直连游戏截图）。
+// 或点了「打开系统设置」后 accessibilityWait 之内重测（不在别的页面一直连游戏截图）；向导里之后放慢，见 accessibilityRecheckSlow。
 var accessibilityRecheck = 3 * time.Second
 
-const accessibilityWait = 2 * time.Minute
+// accessibilityRecheckSlow 是向导里过了 accessibilityWait 还没开权限时的重测间隔（N127），到 accessibilityWaitSlow 为止。
+var accessibilityRecheckSlow = 15 * time.Second
 
-// scheduleRecheck 隔 accessibilityRecheck 后在界面线程跑 f（测试里换掉：假宿主的 Go 是同步的，会一直递归试连）。
-var scheduleRecheck = func(h plugin.Host, f func()) {
+const (
+	accessibilityWait     = 2 * time.Minute
+	accessibilityWaitSlow = 20 * time.Minute
+)
+
+// scheduleRecheck 隔 delay 后在界面线程跑 f（测试里换掉：假宿主的 Go 是同步的，会一直递归试连）。
+var scheduleRecheck = func(h plugin.Host, delay time.Duration, f func()) {
 	h.Go(func() func() {
-		time.Sleep(accessibilityRecheck)
+		time.Sleep(delay)
 		return f
 	})
 }
