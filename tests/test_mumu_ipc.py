@@ -250,3 +250,39 @@ def test_adb_device_close_disconnects_capture():
     cap.frame(expect=img.shape)
     AdbDevice("127.0.0.1:16448", adb="adb", run=lambda argv, timeout: (0, b"", b""), capture=cap).close()
     assert ("disconnect", 1) in lib.calls and cap.handle == 0
+
+
+def test_looks_same_tolerates_animation_but_not_another_screen():
+    """d23553b 复核 1：宽高一样但不是游戏的显示（桌面、换了显示）要认出来：缩小后比平均绝对差。"""
+    yy, xx = np.mgrid[0:1600, 0:900]
+    img = np.dstack([xx * 255 // 900, yy * 255 // 1600, ((xx // 100 + yy // 100) % 2) * 255]).astype(np.uint8)
+    anim = img.copy()
+    anim[1270:1495, 188:819] = 0  # 动画那一块整个变了（12-15 实测 TAP TO START + 水波那块）
+    other = 255 - img
+    assert mumu_ipc.looks_same(img, img) and mumu_ipc.looks_same(img, anim)
+    assert not mumu_ipc.looks_same(img, other)
+
+
+def test_first_ipc_frame_after_adb_is_checked_against_it():
+    """adb 截过一张（第一张、退回、定期核对）之后的第一张 IPC 帧和它比内容，对不上算失败、这张用 adb。"""
+    from hiro.devices.adb import AdbDevice
+
+    adb_img = np.zeros((1600, 900, 4), np.uint8)
+    head = np.array([900, 1600, 1, 0], "<u4").tobytes()
+    cmds = []
+
+    def run(argv, timeout):
+        cmds.append(argv)
+        return 0, head + adb_img.tobytes(), b""
+
+    lib = FakeLib(np.full((1600, 900, 3), 200, np.uint8))  # 宽高一样、内容是别的画面
+    cap = mumu_ipc.NemuCapture(lib, root="R", index=2, package="pkg")
+    d = AdbDevice("127.0.0.1:16448", adb="adb", run=run, capture=cap)
+    d.screenshot()
+    d.screenshot()
+    assert sum("screencap" in a for a in cmds) == 2 and cap.fails == 1  # 内容对不上：退回 adb、记一次失败
+    lib.frame = np.zeros((1600, 900, 3), np.uint8)  # 换回游戏画面
+    d.screenshot()
+    assert sum("screencap" in a for a in cmds) == 2  # 对上了：走 IPC
+    d.screenshot()
+    assert sum("screencap" in a for a in cmds) == 2  # 之后不再每张都比

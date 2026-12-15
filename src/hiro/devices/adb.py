@@ -84,6 +84,7 @@ class AdbDevice:
         # None 时照旧 adb screencap。第一张、拿不到帧、宽高对不上都走 adb
         self.capture = capture
         self._adb_shape: tuple[int, ...] | None = None
+        self._adb_ref = None  # 最近一张 adb 截图（缩小的）：之后的第一张 IPC 帧和它比内容，比过就清掉
         self.adb = adb or os.environ.get("HIRO_ADB_PATH") or shutil.which("adb") or "adb"
         self.package = package
         self._run = run or self._subprocess  # 测试注入：run(argv, timeout) -> (returncode, stdout, stderr)
@@ -193,11 +194,22 @@ class AdbDevice:
 
     def _grab(self) -> np.ndarray:
         if self.capture is not None and (img := self.capture.frame(self._adb_shape)) is not None:
-            return img
+            ref, self._adb_ref = self._adb_ref, None
+            if ref is None:
+                return img
+            from .mumu_ipc import looks_same
+
+            if looks_same(img, ref):
+                return img
+            self.capture.reject("和 adb 截的不是同一个画面")  # 宽高一样但不是游戏（桌面 / 换了显示，d23553b 复核 1）
         img = parse_screencap(
             self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
         )
         self._adb_shape = img.shape
+        if self.capture is not None:
+            from .mumu_ipc import small
+
+            self._adb_ref = small(img)
         return img
 
     def _native(self, x: float, y: float) -> tuple[int, int]:

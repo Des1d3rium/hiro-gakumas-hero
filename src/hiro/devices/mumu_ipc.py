@@ -11,7 +11,8 @@ adb exec-out screencap 一帧约 166 ms；MuMu 自带的截图接口（nemu_capt
 - int nemu_connect(const wchar_t* root, int index)：返回句柄，0 = 失败
 - void nemu_disconnect(int handle)
 - int nemu_get_display_id(int handle, const char* package, int app_index)：游戏所在的显示，< 0 = 失败
-  （MuMu 后台运行时游戏在单独的显示上：实测是 2；显示 0 是模拟器桌面，不能拿来顶）
+  （12-15 实测 MuMu 后台运行时游戏在单独的显示 2 上，显示 0 是模拟器桌面。用它给的号；取不到时不拿 0 顶上——
+  0 不一定是游戏。adb 截一张之后的第一张帧还要和 adb 的比内容，对不上退回 adb）
 - int nemu_capture_display(int handle, unsigned display, int size, int* w, int* h, unsigned char* pixels)：
   size=0 先问宽高，再给 w*h*4 的缓冲区取帧，返回 0 = 成功；像素是 RGBA、上下颠倒
 任何一步失败（连不上、取不到显示、截图出错、宽高和 adb 截的不一样）这一张就退回 adb、下次重连；连续 MAX_FAILS 次失败
@@ -25,6 +26,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import PureWindowsPath
@@ -39,6 +41,22 @@ DLL_DIRS = (r"nx_device\15.0\shell\sdk", r"nx_device\12.0\shell\sdk", r"shell\sd
 MAX_FAILS = 3
 COOLDOWN_S = 60  # 连续出错后这么久只用 adb，过后再试
 RECHECK_S = 10  # 一直拿得到帧时，每这么久让 adb 截一张核对宽高、重新取显示
+MAX_MAD = 20.0  # adb 截一张之后的第一张 IPC 帧和它比：缩小后平均绝对差超过这个就当不是同一个画面（d23553b 复核 1）
+SMALL = (36, 64)  # 比内容时缩到的宽 × 高
+
+
+def small(img: np.ndarray) -> np.ndarray:
+    import cv2
+
+    return cv2.resize(img, SMALL, interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def looks_same(a: np.ndarray, b: np.ndarray, *, max_mad: float = MAX_MAD) -> bool:
+    """两张图是不是同一个画面：缩小后比平均绝对差。动画（12-15 实测 TAP TO START 和水波那块约 10% 的面积）不算不同；
+    桌面、别的显示、黑屏这类整张不一样的算不同。b 可以是已经缩小过的。"""
+    sa = small(a)
+    sb = b if b.shape[:2] == (SMALL[1], SMALL[0]) else small(b)
+    return float(np.abs(sa - sb).mean()) <= max_mad
 
 
 def enabled(env: Mapping[str, str] | None = None, *, platform: str | None = None) -> bool:
@@ -125,6 +143,8 @@ class NemuCapture:
         self.fails = 0
         self.retry_at = 0.0
         self.checked_at: float | None = None
+        # 截图可能被不同线程调（主循环、实时画面保存在同一线程，但接管 / 工具可能另开）：句柄和显示号的读写加锁（d23553b 复核 3）
+        self._lock = threading.RLock()
 
     @property
     def disabled(self) -> bool:
@@ -141,7 +161,16 @@ class NemuCapture:
         else:
             logger.info("MuMu 截图接口这张没拿到（%s）：退回 adb", why)
 
+    def reject(self, why: str) -> None:
+        """调用方核对后不要这张（内容和 adb 截的对不上）：算一次失败。"""
+        with self._lock:
+            self._fail(why)
+
     def frame(self, expect: tuple[int, ...] | None) -> np.ndarray | None:
+        with self._lock:
+            return self._frame(expect)
+
+    def _frame(self, expect: tuple[int, ...] | None) -> np.ndarray | None:
         if expect is None or self.disabled:
             return None
         now = self.clock()
@@ -179,10 +208,11 @@ class NemuCapture:
         return np.ascontiguousarray(rgba[..., 2::-1])
 
     def close(self) -> None:
-        if self.handle:
-            with contextlib.suppress(OSError):
-                self.lib.disconnect(self.handle)
-            self.handle = 0
+        with self._lock:
+            if self.handle:
+                with contextlib.suppress(OSError):
+                    self.lib.disconnect(self.handle)
+                self.handle = 0
 
 
 def instance_for(serial: str | None, env: Mapping[str, str]) -> int | None:
