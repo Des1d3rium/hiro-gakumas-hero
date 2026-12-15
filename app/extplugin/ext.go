@@ -411,6 +411,15 @@ func (e *Ext) Plugin() *plugin.Plugin {
 			}
 			kit.Note(c, "插件「"+m.Name+"」没有这一页："+route)
 		}
+		// 网页面板整页占满高度（N69）；插件自己画的面板照旧可以滚动
+		p.FullHeight = func(route string) bool {
+			for _, pn := range m.Contributes.Panels {
+				if pn.Route == route {
+					return pn.Kind == "web"
+				}
+			}
+			return false
+		}
 	}
 	if m.Contributes.Settings {
 		p.Settings = func(c *ui.Context, h plugin.Host) {
