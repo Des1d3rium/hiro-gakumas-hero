@@ -53,6 +53,7 @@ DIALOG_KINDS = (
         "comm_error",
     ),  # 「通信エラー」：confirm = read_comm_error（リトライ可选 / 时间太久只能閉じる回标题）
     ("通信工ラー", "comm_error"),  # OCR 常把「エ」读成「工」
+    ("再抽選確認", "reroll_confirm"),  # 「スキルカード再抽選確認」：处理见 interrupts.reroll_confirm（按标题字样认）
     (
         "再挑戦",
         "retry_confirm",
@@ -179,12 +180,18 @@ def read_dialog(img: MatLike) -> dict | None:
         if not _title_white(img, y1, y2):
             continue  # 没有白色标题字：获得演出的金色名称栏、橙色背景的场景
         title = "".join(t for t, _ in ocr(img[max(0, y1 - 4) : y2 + 4, 20:560])).replace(" ", "")
-        if not title and y2 - y1 < TITLE_RETRY_H:
-            # 标题条被大号白字切成两段时只认出下半截（「スキルカード再抽選確認」：条 635–695，认出 670–695），字被裁掉读空：往上多裁一截再读
-            title = "".join(t for t, _ in ocr(img[max(0, y1 - TITLE_RETRY_UP) : y2 + 4, 20:560])).replace(" ", "")
+        kind = next((k for key, k in DIALOG_KINDS if key in title), "other")
+        if kind == "other" and y2 - y1 < TITLE_RETRY_H:
+            # 标题条被大号白字切成两段时只认出下半截（「スキルカード再抽選確認」：条 635–695，认出 670–695；
+            # 「インターバル終了確認」：753–786 / 787–816 两段，取的是下面那段），字被裁掉上半：往上多裁一截再读。
+            # 原来只在读空时重读：Vision / RapidOCR 读半截字给空串，SIMD 会读出乱码（「1ノターパル終了確認」
+            # 「Xキ力一个書描送唯読」），不重读就认不出框、实机卡住。现在没认出关键字就重读，重读认出了才换
+            tall = "".join(t for t, _ in ocr(img[max(0, y1 - TITLE_RETRY_UP) : y2 + 4, 20:560])).replace(" ", "")
+            tall_kind = next((k for key, k in DIALOG_KINDS if key in tall), "other")
+            if tall_kind != "other" or not title:
+                title, kind = tall, tall_kind
         if not title:
             continue
-        kind = next((k for key, k in DIALOG_KINDS if key in title), "other")
         # 正文总要读：标题 OCR 偶尔乱码（实测「プロデュース・リタイア確認」→「ーメリダイノ唯談」），
         # 危险弹窗不能只靠标题。danger=True 时执行侧一律只点キャンセル（不依赖 kind 判没判对）
         crop = img[y2 : min(img.shape[0], y2 + 450), 20:700]
