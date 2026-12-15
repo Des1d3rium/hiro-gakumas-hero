@@ -532,12 +532,13 @@ def test_step4_boost_panel_needs_two_frames_in_a_row(monkeypatch):
     读到一帧、下一帧又读不到（还在淡入）就重新数，在那一帧上不读勾。"""
     ind = {"Produce.TextStepIndicator4Or2": (1, 1)}
     labels = _texts(("獲得量上昇", 449, 903), ("アイテム", 437, 927))
-    half, fading, done = frame(ind, labels), frame(ind), frame(ind, labels)
-    rt, _ = rig(monkeypatch, [fading, fading, half, done])
+    half, fading, done, done2 = frame(ind, labels), frame(ind), frame(ind, labels), frame(ind, labels)
+    # 第一帧给「等第 4 步」；加成栏这段依次看到 half → fading（清零）→ done → done2
+    rt, _ = rig(monkeypatch, [frame(ind), half, fading, done, done2])
     at = []
     monkeypatch.setattr(opening, "_set_checkbox", lambda rt, name, want: at.append(rt.screen.frame))
     opening.step4(rt, **opening.boost_kw(None))
-    assert at and at[0] is done  # 单帧判断会在 half 上就开始读勾
+    assert at and at[0] is done2  # 单帧判断在 half 上就开始读勾；fading 不清零会在 done 上放行
 
 
 def test_step4_stops_when_use_label_unreadable(monkeypatch):
