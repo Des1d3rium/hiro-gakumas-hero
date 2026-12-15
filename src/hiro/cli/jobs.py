@@ -745,6 +745,7 @@ KINDS: dict[str, Kind] = {
             "hiro.produce.formation_survey",
             "--mode",
             p.get("scenario") or SCAN_FORMATIONS_DEFAULT,
+            *(["--refresh-days", str(p["refresh_days"])] if p.get("refresh_days") else []),
             "--out",
             str(d / "out.json"),
         ],

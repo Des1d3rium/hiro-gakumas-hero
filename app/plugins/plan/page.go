@@ -377,19 +377,23 @@ func (s *state) slotOptions(sc, kind, cur string) []string {
 
 func (s *state) slotLabel(sc, kind string, n int) string {
 	base := fmt.Sprintf("%d 号", n)
+	empty := base + " · 空"
+	if d := s.staleDay(sc, kind, n); d != "" { // N345：沿用旧读数的号写上哪天读的，不说成现在空着
+		empty += "（" + d + " 读）"
+	}
 	if r := s.regRow(sc, kind, n); r != nil {
 		switch {
 		case r.IdolName != "":
 			return base + " · " + r.IdolName
 		case r.State == "empty":
-			return base + " · 空"
+			return empty
 		case slotTitle(r) != "":
 			return base + " · " + slotTitle(r)
 		}
 	}
 	if f := s.slotFilled(sc, kind, n); f != nil {
 		if *f == 0 {
-			return base + " · 空"
+			return empty
 		}
 		return base + " · 有卡"
 	}
@@ -421,6 +425,16 @@ func (s *state) regRow(sc, kind string, n int) *regSlot {
 		}
 	}
 	return nil
+}
+
+// staleDay：这个号在最近一次读数里是沿用上次的（carried）时给读到那天「12-10」，否则空串。
+func (s *state) staleDay(sc, kind string, n int) string {
+	for _, r := range s.slots {
+		if r.Mode == sc && r.Kind == kind && r.Set == n && r.Carried && len(r.ReadAt) >= 10 {
+			return r.ReadAt[5:10]
+		}
+	}
+	return ""
 }
 
 func (s *state) slotFilled(sc, kind string, n int) *int {
@@ -493,6 +507,8 @@ func (s *state) overwriteNote(sc string, p *Summary) string {
 				own += "「" + t + "」"
 			}
 			parts = append(parts, head+own+"，写入会换掉")
+		case ((r != nil && r.State == "empty") || (f != nil && *f == 0)) && s.staleDay(sc, k.kind, n) != "":
+			parts = append(parts, head+" "+s.staleDay(sc, k.kind, n)+" 读到是空的，现在可能有卡：原来有卡的话会被换掉")
 		case (r != nil && r.State == "empty") || (f != nil && *f == 0):
 			parts = append(parts, head+"空着")
 		case f != nil:

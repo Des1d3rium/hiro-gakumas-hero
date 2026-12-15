@@ -558,7 +558,6 @@ def _prepare_in_job(a: dict, home: Path, plan: dict, kind: str, todo: list[str],
     - 编成号定了、没写进去：任务里先写编成（写完回读核对）。
     什么都不用做时返回 False（照旧往下核对）。"""
     from hiro.brain import formation_plan as fp
-    from hiro.cli.store import open_store
 
     if fp.reserved_on(home):
         return _prepare_reserved(a, home, plan, kind, todo, base=plan if base is None else base)
@@ -591,7 +590,7 @@ def _prepare_in_job(a: dict, home: Path, plan: dict, kind: str, todo: list[str],
     if missing and not all(writable(w) for w in given):
         return False
     if missing:
-        meta, rows = open_store().latest("formations")
+        meta, rows = latest_formations()
         fresh = [r for r in rows if r.get("mode") == kind] if meta is not None else []
         if meta is not None and fresh and not _wrote_formation_since(meta.get("scanned_at"), kind):
             picked, unread, reused = {}, [], set()
@@ -601,6 +600,10 @@ def _prepare_in_job(a: dict, home: Path, plan: dict, kind: str, todo: list[str],
                     unread.append(w)
                     continue
                 blanks = sorted(int(r["set"]) for r in fresh if r.get("kind") == w and r.get("filled") == 0)
+                if not blanks and any(r.get("kind") == w and r.get("carried") for r in fresh):
+                    # N345 审查：一键全收集这次没刷新的号（沿用旧读数，不知道现在空不空）可能还空着：任务里先读再挑，不报都满了
+                    unread.append(w)
+                    continue
                 if not blanks and (ours := own_full_slots(home, kind, w, fresh)):
                     picked[w] = ours[0]  # D26：都满了，覆盖初星助手自己写过的号
                     reused.add(w)
@@ -667,7 +670,6 @@ def _prepare_reserved(a: dict, home: Path, plan: dict, kind: str, todo: list[str
     方案里的号不在 18–20（以前挑的空位）又没写进游戏的，改挑 18–20；玩家在对话里点名覆盖的号（--overwrite）照用。
     都写进去了（written 记着）返回 False，照旧往下核对。"""
     from hiro.brain import formation_plan as fp
-    from hiro.cli.store import open_store
 
     label = {"support": "支援卡", "memory": "回忆"}
     left = fp.unwritten(plan, kind, todo)
@@ -678,7 +680,7 @@ def _prepare_reserved(a: dict, home: Path, plan: dict, kind: str, todo: list[str
         for w, n in parse_overwrite(a.get("overwrite")).items()
         if (plan.get(w) or {}).get("set") == n and w in left
     }
-    meta, rows = open_store().latest("formations")
+    meta, rows = latest_formations()
     fresh = (
         [r for r in rows if r.get("mode") == kind]
         if meta is not None and not _wrote_formation_since(meta.get("scanned_at"), kind)
@@ -766,16 +768,24 @@ def slot_written_by_us(home: Path, kind: str, what: str, n) -> bool:
     return False
 
 
+def latest_formations() -> tuple[dict | None, list[dict]]:
+    """最近一次的编成位读数，给「哪个号空着、能不能直接写」这类判断用：分级刷新时沿用上次读数的行（carried，N345）
+    filled 改成 None（不知道现在空不空：这几天玩家可能自己配了卡），只有这次真读到的行才算数。"""
+    from hiro.cli.store import open_store
+
+    meta, rows = open_store().latest("formations")
+    return meta, [{**r, "filled": None} if r.get("carried") else r for r in rows]
+
+
 def _slot_ours_or_blank(home: Path, kind: str, what: str, n) -> bool:
     """这个模式的 what（support / memory）n 号编成位能不能直接写：初星助手写过（哪份方案的 written 记着这个号），
     或者最近一次读的编成位现状（读完没再写过）里它是空的。"""
-    from hiro.cli.store import open_store
 
     if n is None:
         return False
     if slot_written_by_us(home, kind, what, n):
         return True
-    meta, rows = open_store().latest("formations")
+    meta, rows = latest_formations()
     if meta is None or _wrote_formation_since(meta.get("scanned_at"), kind):
         return False
     return any(
@@ -901,7 +911,6 @@ def _formation_slots_blank(a: dict) -> bool:
     """要写的编成位（方案里的支援卡 / 回忆编成号）在最近一次读的编成位现状里都是空的。读不到、读的是别的模式都按不空算。"""
     from hiro.cli import paths
     from hiro.cli.home import hiro_home
-    from hiro.cli.store import open_store
 
     try:
         plan = json.loads(paths.plan_path(hiro_home()).read_text(encoding="utf-8"))
@@ -912,7 +921,7 @@ def _formation_slots_blank(a: dict) -> bool:
     want = {(w, (plan.get(w) or {}).get("set")) for w in what}
     if any(n is None for _, n in want):
         return False
-    meta, rows = open_store().latest("formations")
+    meta, rows = latest_formations()
     if meta is None or _wrote_formation_since(meta.get("scanned_at"), mode):
         return False  # 读完以后写过编成：读到的「空」已经不准（CodeRabbit #79）
     filled = {(r.get("kind"), r.get("set")): r.get("filled") for r in rows if r.get("mode") == mode}
@@ -940,9 +949,16 @@ def _wrote_formation_since(scanned_at: str | None, mode: str) -> bool:
         writes = writes or (bool(p.get("prepare")) and j.get("kind") == mode)
         if not writes:
             continue
-        if (j.get("started_at") or 0) >= t0:
+        started = float(j.get("started_at") or 0)
+        # 开始得比读早、但读的时候还没结束的也算（N345 审查：开局任务先在任务里读编成位、再写进挑中的空位）；
+        # 没记结束时间的（还在跑、或崩了没写）按开始后 WRITE_JOB_MAX_S 内都可能在写
+        ended = j.get("ended_at")
+        if started >= t0 or float(ended if ended is not None else started + WRITE_JOB_MAX_S) >= t0:
             return True
     return False
+
+
+WRITE_JOB_MAX_S = 6 * 3600
 
 
 def _summary(a: dict, *, check_exam: bool = True) -> str:

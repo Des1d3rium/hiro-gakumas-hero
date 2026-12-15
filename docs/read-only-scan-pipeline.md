@@ -3,7 +3,7 @@
 缺省开（2026-12-08 起；设 `HIRO_SCAN_PIPELINE=0` 关掉，退回逐张同步识别，排查扫描问题时用）。开着时以下四项全量只读扫描会将画面采集与后台识别解耦，由主线程继续翻页 / 滚动，后台单线程顺序执行识别：
 
 - 全量回忆扫描（`hiro.produce.memory_picker`）
-- 编成位全扫（`hiro.produce.formation_survey`）
+- 编成位全扫（`hiro.produce.formation_survey`；一键全收集带 `--refresh-days 7`，只读 18–20 号和到期的 1–17 号，N345）
 - 支援卡库存列表全扫（`tools/support_inventory.py --list`）
 - 偶像卡库存全扫（`hiro.produce.idol_scan`）
 

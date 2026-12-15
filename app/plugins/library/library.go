@@ -325,6 +325,13 @@ func formationRow(c *ui.Context, it map[string]any) {
 	if filled == "0" {
 		state, color = "空", kit.Good
 	}
+	// N345：一键全收集 1–17 号 7 天读一次：这次没刷新、沿用上次读数的行写上哪天读的（不一定还是这样）
+	if carried, _ := it["carried"].(bool); carried {
+		if at := str(it, "read_at"); len(at) >= 10 {
+			state += "（" + at[5:10] + " 读）"
+		}
+		color = kit.Ink2
+	}
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S0, 0).Children(func() {
 		name := kind + " " + str(it, "set") + " 号"
 		// 一键全收集读所有已开放的模式（低等级账号设计）：写上是哪个模式，三份同号的编成位才分得清

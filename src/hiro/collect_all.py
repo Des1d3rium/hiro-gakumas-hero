@@ -25,6 +25,7 @@ STEPS = (
 )
 KIND_NAMES = tuple(k for k, _, _ in STEPS)
 FULL_AFTER_DAYS = 7  # 回忆每片距上次完整全读超过这么多天就全读一次（N344）
+FORMATION_REFRESH_DAYS = 7  # 编成位 1–17 号距上次读超过这么多天才读，18–20 号每次读（N345，12-15 用户定）
 
 
 KEEP_SCENE_EXIT = 5  # 同 hiro.memory_scan：选择页中途关了、编成可能被改，要保留现场，后面的步骤都不做
@@ -104,6 +105,8 @@ def _run_steps(
         outcome.handled()
         print(f"一键全收集：第 {i} 步（{label}）运行出错（退出码 {rc}），已入库的照样保留，接着做下一步", flush=True)
     parts = [f"完成 {done} 步"]
+    if stale := _not_refreshed(job_dir):
+        parts.append(stale)
     if skipped:
         parts.append(f"跳过 {len(skipped)} 项（{'；'.join(skipped)}）")
     if interrupted:
@@ -114,6 +117,19 @@ def _run_steps(
     if first:
         outcome.stop("一键全收集没做完：" + "；".join(whys))
     return first
+
+
+def _not_refreshed(job_dir: Path) -> str | None:
+    """编成这一步这次没读的号（N345 分级刷新）：「编成这次没刷新：初 支援卡 1–17 号（7 天内读过，上次 12-10）」。"""
+    from hiro.produce.formation_survey import not_refreshed_text
+
+    i = next(n for n, (k, _, _) in enumerate(STEPS, 1) if k == "formations")
+    try:
+        items = json.loads((job_dir / f"{i}-formations" / "out.json").read_text(encoding="utf-8")).get("not_refreshed")
+    except (OSError, ValueError, AttributeError):
+        return None
+    text = not_refreshed_text(items, FORMATION_REFRESH_DAYS)
+    return "编成" + text if text else None
 
 
 def _partial_memories(out: Path) -> str | None:
@@ -202,7 +218,7 @@ def _one_step(
     params = (
         ({"full": True, "skip_fresh": True} if full_memories else {"full_after_days": FULL_AFTER_DAYS})
         if kind == "memories"
-        else {"scenario": "open"}
+        else {"scenario": "open", "refresh_days": FORMATION_REFRESH_DAYS}
         if kind == "formations"
         else {}
     )
