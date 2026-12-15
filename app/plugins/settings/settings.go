@@ -1315,9 +1315,17 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		}
 		kit.Note(c, "API Key 仅保存在本机，不会上传或写入日志。")
 	}
+	if !s.d.Settings().WizardDone {
+		// 向导里「下一步」本身会先存再测、测通了自己往下走：「保存」「测试连接」都不放（11-30 critique；N92 G3r3：
+		// 摆着「测试连接」小白会先点它再点「下一步」，多一下，测完多出的「模型回答」一行还把「下一步」挤下去）
+		if needsKey(s.provider) {
+			kit.Note(c, "点「下一步」会先测这个模型能不能用，能用就自动进下一步。")
+		}
+		s.noteLine(c)
+		return
+	}
 	ui.Row(c).Gap(kit.S3).Children(func() {
-		// 向导里「下一步」本身会保存并测试：不再放第二个橙色按钮（11-30 critique）
-		if s.d.Settings().WizardDone && kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
+		if kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
 			s.saveModel()
 		}
 		if kit.Secondary(c, "测试连接").Disabled(s.busy).Clicked() {

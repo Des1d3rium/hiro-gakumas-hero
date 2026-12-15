@@ -235,13 +235,9 @@ func TestWizardModelEditAfterTestSavesAgain(t *testing.T) {
 	tt.Frame()
 	s.provider, s.model, s.key = "deepseek", "deepseek-chat", "sk-test-not-real"
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "测试连接"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Frame()
+	testedThenBack(t, tt, s) // 向导里没有「测试连接」（N92）：下一步测通进第 4 步，再回到这一步
 	if !s.testedOK() || s.step != 3 {
-		t.Fatalf("测试连接测通、不自己往下走：%v 第 %d 步", s.testedOK(), s.step)
+		t.Fatalf("测通后回到模型这一步：%v 第 %d 步", s.testedOK(), s.step)
 	}
 	s.model = "deepseek-reasoner"
 	tt.Frame()
@@ -313,10 +309,7 @@ func TestWizardModelRetestAfterSavingOther(t *testing.T) {
 	tt.Frame()
 	s.provider, s.model, s.key = "deepseek", "deepseek-chat", "sk-test-not-real"
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "测试连接"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	testedThenBack(t, tt, s)
 	s.provider = "none"
 	tt.Frame()
 	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
@@ -387,4 +380,21 @@ func TestFooterLastProbeNotOverwrittenByCloseGame(t *testing.T) {
 	if !tt.HasText("上次检测：已连接 10:00") {
 		t.Errorf("上次检测要是真正那次试连：%q", tt.Texts())
 	}
+}
+
+// testedThenBack：向导模型这一步点「下一步」测通（自己进第 4 步），再点「上一步」回来，表单还是测通的那一份。
+func testedThenBack(t *testing.T, tt *ui.Tester, s *S) {
+	t.Helper()
+	if err := plugintest.ClickButton(tt, "下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if s.step != 4 {
+		t.Fatalf("下一步测通应进第 4 步：第 %d 步 %q", s.step, tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "上一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 }

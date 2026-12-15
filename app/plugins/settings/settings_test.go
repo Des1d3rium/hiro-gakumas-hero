@@ -213,6 +213,20 @@ func TestWizardModelNextSavesTestsAndAdvances(t *testing.T) {
 	}
 }
 
+// N92（G3r3）：向导模型这一步「下一步」本来就先存再测，页面上还摆着「测试连接」，小白先点它再点「下一步」，多一下；
+// 测完多出的「模型回答」一行还把「下一步」挤下去（g3r8 点空一次）。向导里不放「测试连接」，设置页照旧有。
+func TestWizardModelStepHasNoSeparateTestButton(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", Model: "deepseek-chat", HasKey: true}, secrets: map[string]string{}, ready: true}
+	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
+	_, tt := wizardAt(t, f, h, 3)
+	if tt.HasText("测试连接") || !tt.HasText("下一步") {
+		t.Errorf("向导模型这一步不该有单独的「测试连接」：%q", tt.Texts())
+	}
+	if !tt.HasText("点「下一步」会先测") {
+		t.Errorf("要告诉玩家「下一步」会先测：%q", tt.Texts())
+	}
+}
+
 func TestWizardModelNextStaysWhenTestFails(t *testing.T) {
 	f := &fake{secrets: map[string]string{}, ready: true}
 	h := plugintest.New(map[string]string{"doctor": `{"items":[]}`})
