@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
@@ -53,7 +54,15 @@ func TestFullHeightRouteFillsSidePanel(t *testing.T) {
 	if !a.ui.panelOpen {
 		t.Fatal("对话界面没打开右侧面板")
 	}
-	if got := h.Bounds(ctx).H; got < 700 {
-		t.Errorf("右侧面板整页网页只有 %.0f 高（窗口 900），没撑满", got)
+	box := h.Bounds(ctx)
+	if box.H < 700 {
+		t.Errorf("右侧面板整页网页只有 %.0f 高（窗口 900），没撑满", box.H)
+	}
+	// #639 审查：不能先建一个滚动框再换成 Column——ui.Scroll(c) 一调用就挂到父节点上，面板里会多出一个空滚动框
+	panelLeft := box.X - kit.S5
+	for _, n := range tt.AccessAll() {
+		if n.Role == ui.RoleScroll && n.Bounds.X >= panelLeft-0.5 {
+			t.Errorf("整页网页的右侧面板里多了一个滚动框：%+v", n.Bounds)
+		}
 	}
 }
