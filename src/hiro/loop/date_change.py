@@ -93,6 +93,8 @@ def date_change_button(boxes) -> tuple[int, int] | None:
 
 BANNER_NAV_Y = (1000, 1110)  # 横幅上橙色导航按钮「お知らせへ / ガシャへ / イベントへ」的文字行
 BANNER_NAV_SKIP = ("次", "タイトル")  # 「次へ」「タイトルへ」不是横幅导航
+# 本战「開始確認」页底部橙色「H.I.F本戦へ」也以「へ」结尾、居中，下方地板像浅色圆钮面（N347 扫 936 张实机帧，误认 2 张）
+NOT_BANNER_PAGES = ("開始確認",)
 
 
 def _banner_x():
@@ -117,6 +119,8 @@ def banner_close_button(img, boxes) -> tuple[int, int] | None:
             nav = True
             break
     if not nav or img is None or not hasattr(img, "shape"):
+        return None
+    if any(w in _norm(t) for t, _, _ in boxes for w in NOT_BANNER_PAGES):
         return None
     x1, y1, x2, y2 = CLOSE_ZONE
     near = [_norm(t) for t, _, b in boxes if x1 <= _center(b)[0] <= x2 and y1 <= _center(b)[1] <= y2]
