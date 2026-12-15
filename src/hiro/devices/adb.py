@@ -76,8 +76,14 @@ class AdbDevice:
 
     name = "adb"
 
-    def __init__(self, serial: str | None = None, *, adb: str | None = None, package: str = PACKAGE, run=None):
+    def __init__(
+        self, serial: str | None = None, *, adb: str | None = None, package: str = PACKAGE, run=None, capture=None
+    ):
         self.serial = serial or os.environ.get("HIRO_ADB") or DEFAULT_SERIAL
+        # 另一种截图方式（N346：MuMu 的 external_renderer_ipc）：capture.frame(上一张 adb 截图的宽高) 给 BGR 或 None；
+        # None 时照旧 adb screencap。第一张、拿不到帧、宽高对不上都走 adb
+        self.capture = capture
+        self._adb_shape: tuple[int, ...] | None = None
         self.adb = adb or os.environ.get("HIRO_ADB_PATH") or shutil.which("adb") or "adb"
         self.package = package
         self._run = run or self._subprocess  # 测试注入：run(argv, timeout) -> (returncode, stdout, stderr)
@@ -181,12 +187,16 @@ class AdbDevice:
     # -- 截图 / 输入
     def screenshot(self) -> np.ndarray:
         """截图 → 逻辑分辨率；进 LIVE 横竖屏切换时重截（base.settled_frame）。"""
-        return settled_frame(
-            lambda: parse_screencap(
-                self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
-            ),
-            self.screen,
+        return settled_frame(self._grab, self.screen)
+
+    def _grab(self) -> np.ndarray:
+        if self.capture is not None and (img := self.capture.frame(self._adb_shape)) is not None:
+            return img
+        img = parse_screencap(
+            self._cmd("exec-out", "screencap", timeout=screencap_timeout(self.serial), retry_timeout=True)
         )
+        self._adb_shape = img.shape
+        return img
 
     def _native(self, x: float, y: float) -> tuple[int, int]:
         if self.screen.native is None:

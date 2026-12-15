@@ -109,6 +109,9 @@
      地址问 `MuMuManager info -v <实例>`，问不到按 `127.0.0.1:(16384 + 32·实例号)`。
      MuMu 缺省开后台模式（按游戏包名截它所在的显示；MuMu 6 把应用放在单独的显示里，不开时截到的是模拟器桌面），
      `HIRO_MUMU_BACKGROUND=0` 关掉。
+     `HIRO_MUMU_IPC=1`（缺省关，N346）：Windows 上截图改走 MuMu 自带的 `external_renderer_ipc.dll`（`hiro.devices.mumu_ipc`，
+     按游戏包名找它所在的显示；12-15 MuMu 6.8.8 实测一帧约 5 ms，adb 约 166 ms），点击照旧走 adb；dll 找不到、连不上、
+     截不出或宽高和 adb 的不一样时这一张退回 adb，连续 3 次失败本次改用 adb。安装根目录可用 `HIRO_MUMU_ROOT` 指定。
    - 非 PlayCover 后端不做 PlayCover 专用的退路（横屏 LIVE 黑屏时切全屏、MaaTools 点了没反应时用真实鼠标再点）。
    - 文字识别（`HIRO_OCR`）：macOS 缺省用 Apple Vision；Windows 装好了本机 SIMD OCR（`docs/assets.md`）就用它，没装或启动失败时退回 RapidOCR，其他系统用 RapidOCR（`rapidocr_onnxruntime` + PaddleOCR PP-OCRv3 日文 / 英文识别模型，
      模型在 `cache/rapidocr/`，由安装脚本调 `tools/assets/rapid_models.py` 从本仓库 GitHub Release `ocr-models-v1` 下载、校验 SHA256）。页面判定、找按钮的整帧文字统一走 `hiro.vision.ocr.screen_texts`。
