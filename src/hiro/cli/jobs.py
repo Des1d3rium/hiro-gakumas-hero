@@ -903,6 +903,38 @@ def game_of(rec: dict) -> tuple[str, int] | None:
     return (m.group(1), int(m.group(2))) if m else (trace, 0)
 
 
+JOB_STAMP = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")  # Job.__init__ 起的任务编号（按开局时刻，字符串顺序就是时间顺序）
+
+
+def read_game_key(d: Path) -> tuple[str, int] | None:
+    """任务目录 d 的 game_of；job.json 读不了为 None。"""
+    try:
+        rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return game_of(rec) if isinstance(rec, dict) else None
+
+
+def game_members(
+    jobs: Path, keys: dict[str, tuple[str, int]], key_of: Callable[[Path], tuple[str, int] | None] = read_game_key
+) -> dict[str, list[str]]:
+    """keys（任务编号 → game_of）里这几局各自按续打顺序的全部任务编号（N126）。第一段可能很早，从最早那一局的第一段往后翻
+    任务目录；任务编号按开局时刻起名，比它早的目录不用读。基名不是任务编号（开局时手动给了 --trace）的局，只从 keys 里
+    最早那段往后找。keys 里的任务自己的 job.json 没读到也算上。"""
+    games = {g for g, _ in keys.values()}
+    found: dict[str, set[tuple[int, str]]] = {g: set() for g in games}
+    for jid, (g, n) in keys.items():
+        found[g].add((n, jid))
+    if keys:
+        lower = min(g if JOB_STAMP.fullmatch(g) else jid for jid, (g, _) in keys.items())
+        for d in sorted(jobs.iterdir()) if jobs.is_dir() else ():
+            if d.name < lower or not d.is_dir():
+                continue
+            if (k := key_of(d)) and k[0] in games:
+                found[k[0]].add((k[1], d.name))
+    return {g: [jid for _, jid in sorted(v)] for g, v in found.items()}
+
+
 def jobs_dir(home: Path) -> Path:
     d = home / "jobs"
     d.mkdir(parents=True, exist_ok=True)
