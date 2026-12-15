@@ -1,7 +1,8 @@
 """一键全收集（资料库扫描设计 5.7 / D7 / D12）：按顺序做 5 步扫描（首页数值 → 偶像卡 → 支援卡 → 编成 → 回忆），每步跑完就入库；某一步出错就停下，写明第几步。
-回忆这一步是 12 片逐片全读（不是增量）。只读：每一步都是现有的只读扫描任务（不点決定、不改编成）。
+回忆这一步缺省按片增量补扫，距上次完整全读超过 FULL_AFTER_DAYS 天的片全读（N344，12-15 用户定；原来每次 12 片全读）；
+--full-memories 照旧 12 片全读。只读：每一步都是现有的只读扫描任务（不点決定、不改编成）。
 
-    python -m hiro.collect_all --dir <任务目录> [--only idols,memories]
+    python -m hiro.collect_all --dir <任务目录> [--only idols,memories] [--full-memories]
 """
 
 from __future__ import annotations
@@ -23,12 +24,13 @@ STEPS = (
     ("memories", "scan-memories", "回忆"),
 )
 KIND_NAMES = tuple(k for k, _, _ in STEPS)
+FULL_AFTER_DAYS = 7  # 回忆每片距上次完整全读超过这么多天就全读一次（N344）
 
 
 KEEP_SCENE_EXIT = 5  # 同 hiro.memory_scan：选择页中途关了、编成可能被改，要保留现场，后面的步骤都不做
 
 
-def run(job_dir: Path, only: list[str] | None, *, runner=None, importer=None) -> int:
+def run(job_dir: Path, only: list[str] | None, *, full_memories: bool = False, runner=None, importer=None) -> int:
     """only：只做这几步（FirstScan 只补没扫过的）。按步隔离（低等级账号设计 3 / 5.4）：一步出错不挡后面的，全部跑完再汇总；
     返回退出码：0 = 每步完成或只是跳过了没开放的部分；非 0 = 第一个出错的那一步的退出码。退出码 5（保留现场）立即停下。"""
     from hiro.devices.scrcpy_session import scrcpy_session
@@ -36,12 +38,18 @@ def run(job_dir: Path, only: list[str] | None, *, runner=None, importer=None) ->
     keep = [False]
     rc = 1
     with scrcpy_session(preserve_if=lambda: keep[0] or rc != 0):
-        rc = _run_steps(job_dir, only, runner=runner, importer=importer, keep=keep)
+        rc = _run_steps(job_dir, only, full_memories=full_memories, runner=runner, importer=importer, keep=keep)
     return rc
 
 
 def _run_steps(
-    job_dir: Path, only: list[str] | None, *, runner=None, importer=None, keep: list[bool] | None = None
+    job_dir: Path,
+    only: list[str] | None,
+    *,
+    full_memories: bool = False,
+    runner=None,
+    importer=None,
+    keep: list[bool] | None = None,
 ) -> int:
     if importer is None:
         from hiro.cli.cmd_info import import_inventory as importer
@@ -58,7 +66,7 @@ def _run_steps(
             continue
         flag = job_dir / f"{i}-{kind}" / "danger"
         off = outcome.mark()
-        rc = _one(job_dir, i, kind, job_kind, label, runner, importer, flag)
+        rc = _one(job_dir, i, kind, job_kind, label, runner, importer, flag, full_memories=full_memories)
         skipped += _skipped(kind, job_dir / f"{i}-{kind}" / "out.json")
         menu_gone = menu_gone or (kind == "formations" and any("编成菜单进不去" in s for s in skipped))
         if flag.is_file():  # 被危险拦截（#371 CodeRabbit）：不管退出码是几，都当保留现场
@@ -148,14 +156,23 @@ def _skipped(kind: str, out: Path) -> list[str]:
 
 
 def _one(
-    job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer, flag: Path | None = None
+    job_dir: Path,
+    i: int,
+    kind: str,
+    job_kind: str,
+    label: str,
+    runner,
+    importer,
+    flag: Path | None = None,
+    *,
+    full_memories: bool = False,
 ) -> int:
     """做一步：跑扫描任务、入库（回忆按片扫描失败时改整表扫描）。返回这一步的退出码。
     N218：一键全收集开始前账号已核过一次，子任务不再每步包 hiro.account_guard 重复读账号——argv 在调用时读开关，所以算 argv 之前先关，做完恢复。"""
     old = os.environ.get("HIRO_ACCOUNT_CHECK")
     os.environ["HIRO_ACCOUNT_CHECK"] = "0"
     try:
-        return _one_step(job_dir, i, kind, job_kind, label, runner, importer, flag)
+        return _one_step(job_dir, i, kind, job_kind, label, runner, importer, flag, full_memories=full_memories)
     finally:
         if old is None:
             os.environ.pop("HIRO_ACCOUNT_CHECK", None)
@@ -164,7 +181,16 @@ def _one(
 
 
 def _one_step(
-    job_dir: Path, i: int, kind: str, job_kind: str, label: str, runner, importer, flag: Path | None = None
+    job_dir: Path,
+    i: int,
+    kind: str,
+    job_kind: str,
+    label: str,
+    runner,
+    importer,
+    flag: Path | None = None,
+    *,
+    full_memories: bool = False,
 ) -> int:
     from hiro.cli.jobs import KINDS
 
@@ -173,7 +199,13 @@ def _one_step(
     d.mkdir(parents=True, exist_ok=True)
     print(f"一键全收集：第 {i}/{len(STEPS)} 步 {label}", flush=True)
     # 编成读所有已开放的模式（低等级账号设计：没开放的跳过，不再只读缺省的那一个）
-    params = {"full": True} if kind == "memories" else {"scenario": "open"} if kind == "formations" else {}
+    params = (
+        ({"full": True} if full_memories else {"full_after_days": FULL_AFTER_DAYS})
+        if kind == "memories"
+        else {"scenario": "open"}
+        if kind == "formations"
+        else {}
+    )
     danger = {"HIRO_DANGER_FLAG": str(flag)} if flag is not None else {}  # 子任务被危险拦截时在这里留记号
     r = runner(k.argv(params, d), env={**os.environ, **k.env, **danger})
     out = d / "out.json"
@@ -284,9 +316,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="一键全收集（只读）")
     ap.add_argument("--dir", required=True, help="任务目录（每一步的输出放在子目录里）")
     ap.add_argument("--only", help=f"只做这几步，逗号分隔：{','.join(KIND_NAMES)}")
+    ap.add_argument("--full-memories", action="store_true", help="回忆 12 片全读（缺省增量补扫，N344）")
     a = ap.parse_args()
     only = [x.strip() for x in a.only.split(",") if x.strip()] if a.only else None
-    return run(Path(a.dir), only)
+    return run(Path(a.dir), only, full_memories=a.full_memories)
 
 
 if __name__ == "__main__":

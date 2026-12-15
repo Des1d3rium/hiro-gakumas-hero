@@ -137,6 +137,28 @@ def test_known_for_full_reads_unfinished_or_offset_slices(tmp_path):
     assert memory_scan.known_for_slice(st, "anomaly:hif") is None
 
 
+def test_known_for_full_reads_slices_not_fully_read_for_too_long(tmp_path):
+    """N344（12-15 用户定）：一键全收集的回忆缺省改增量，每片距上次完整全读超过 7 天自动全读。
+    看的是 full_at（只有完整全读才更新），中间的增量补扫不算；不给 full_after 时照旧（开局前补扫等不受影响）。"""
+    from datetime import datetime, timedelta
+
+    st = Store(tmp_path / "hiro.db")
+    ctx = {"empty": True}
+    rows = [{"card": {"card_id": "a"}}]
+    st.save_slice("sense:hif", rows, mode="full", complete=True, context=ctx, scanned_at="2026-12-01 10:00:00")
+    st.save_slice("sense:hif", rows, mode="incremental", complete=True, context=ctx, scanned_at="2026-12-07 10:00:00")
+    week = timedelta(days=7)
+    assert memory_scan.known_for_slice(st, "sense:hif", full_after=week, now=datetime(2026, 12, 8, 10, 0, 1)) is None
+    assert memory_scan.known_for_slice(st, "sense:hif", full_after=week, now=datetime(2026, 12, 8, 9, 59)) is not None
+    assert memory_scan.known_for_slice(st, "sense:hif", now=datetime(2026, 12, 30)) is not None
+
+
+def test_scan_cli_takes_full_after_days():
+    a = memory_scan.build_parser().parse_args(["scan", "--slices", "all", "--incremental", "--full-after-days", "7"])
+    assert a.full_after_days == 7
+    assert memory_scan.build_parser().parse_args(["scan"]).full_after_days is None
+
+
 def test_finished_slices_handed_out_before_a_later_slice_fails(fakes, tmp_path, monkeypatch):
     """终审 I2：第 2 片出错时，第 1 片已经交出去（main 每片落盘，任务失败也能入库），筛选照样恢复。"""
     from hiro.produce import memory_filter
