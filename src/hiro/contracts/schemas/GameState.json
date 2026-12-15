@@ -98,6 +98,9 @@
     },
     "unread_remaining": {
      "type": "integer"
+    },
+    "left_exam": {
+     "type": "boolean"
     }
    },
    "required": [

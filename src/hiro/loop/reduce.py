@@ -1,19 +1,21 @@
 """reduce(state, obs) → 新 GameState。纯函数：同样的输入永远得到同样的输出，不读时钟、不读设备。
 
 规则（docs/state-machine.md §3）：
-1. 观测不完整不清空：字段为 None 保留旧值；瞬态页面（unknown / LOADING）不改 page，也不改字段。
+1. 观测不完整不清空：字段为 None 保留旧值；瞬态页面（unknown / LOADING）不改 page，也不改字段（只记 exam_session.left_exam，见 5）。
 2. 来源优先级 save > screen > infer：低优先级写入不覆盖同一帧或更新帧里高优先级写的值；值不同且来源不同时记入 conflicts。
 3. 页面转移按 transitions.allowed 校验：合法转移立即接受；不合法的、或目标是弱证据页面（IDLE）的，要连续 DEBOUNCE 帧同一页面才接受（pending_page）。
 4. mode 由 page 推出。
 5. 进入考试（从非考试页面到 HIF_EXAM）清空 exam 与 exam_session；remaining_turns 变小视为新回合。
-   剩余回合先过一致性检查（N352，plausible_remaining）：一下少了 2 以上的读数这一拍不写、不算换回合，下一拍对得上才采信。
+   剩余回合先过一致性检查（N352，plausible_remaining）：一下少了 2 以上的读数这一拍不写、不算换回合，下一拍对得上才采信；
+   一下多了 2 以上只在上一次采信的 ≤ 2、或上一次采信之后见过 LEFT_EXAM_PAGES（瞬态页面也算）时直接采信，否则同样先挂起；
+   超过 REMAINING_MAX 的读数按没读到算。
 6. 隐藏信息（GameState.hidden，数据来源插件给的）换页清空，和 page_fields 一样只管当前页。
 """
 
 import copy
 from typing import Any
 
-from hiro.brain.state import plausible_remaining
+from hiro.brain.state import REMAINING_MAX, plausible_remaining
 from hiro.contracts import GameState, Observation, PageState, Source
 from hiro.contracts.game_state import PRIORITY
 from hiro.loop.transitions import EXAM_PAGES, WEAK, allowed, is_transient, mode_of
@@ -49,14 +51,23 @@ REPLACE_WHOLE = {"hand", "drinks", "buffs", "pitems", "params", "growth_permil",
 MAX_CONFLICTS = 20
 # 不在 produce 分区的页面（CONSULT 等）读到也写进 produce：底栏的持有饮料、头部的体力 / P 点（D43：识屏 140621f 相談页读头部）
 ANY_PAGE_PRODUCE = {"drinks", "drink_capacity", "stamina", "max_stamina", "produce_point"}
+# 看到就说明离开过考试、下一拍可能是新的一场（N352：剩余回合上跳 2 以上直接采信的依据 (b)）：结算页（培育 HIF_EXAM_RESULT、偶像之路
+# TOWER_EXAM_RESULT / TOWER_RESULT）、名次页（本战 HIF_FINALS_RANKING、偶像之路 TOWER_RANKING）、再挑戦确认（偶像之路
+# TOWER_RETRY_CONFIRM、初 / N.I.A EXAM_RETRY）、过场 / 加载（transitions.TRANSIENT 里的 TRANSITION / LOADING）。
+# 不含 unknown（没认出，考试中的演出帧也会是它）。按观测的页面名算，不等页面防抖：偶像之路的名次 / 再挑戦页常只有一两帧
+# （不在转移图里，要连续 3 帧才换页），之后直接回到下一场的考试帧。
+LEFT_EXAM_PAGES = frozenset({"HIF_EXAM_RESULT", "TOWER_EXAM_RESULT", "TOWER_RESULT", "HIF_FINALS_RANKING", "TOWER_RANKING",
+                             "TOWER_RETRY_CONFIRM", "EXAM_RETRY", "TRANSITION", "LOADING"})  # fmt: skip
 
 
 def reduce(state: GameState, obs: Observation) -> GameState:
     s = copy.deepcopy(state)
     s.seq = obs.seq
     page = obs.page.name
+    if page in LEFT_EXAM_PAGES and obs.source != "plugin" and s.exam_session.last_remaining is not None:
+        s.exam_session.left_exam = True  # N352：瞬态页面也要记，所以在提前返回之前
     if is_transient(page):
-        return s  # 转场 / 没认出：什么都不改
+        return s  # 转场 / 没认出：除了上面的标记什么都不改
     if obs.source != "plugin":  # 1.3：页面只由画面决定，插件观测不加帧数、不推进防抖
         _reduce_page(s, obs)
         _easy_key(s, obs)  # 获得演出常只停一两帧、页面还在防抖：看到就记，不等页面确认
@@ -100,6 +111,7 @@ def _enter(s: GameState, page: str, area: str, seq: int, *, frames: int = 1) -> 
         s.exam_session.turn = 0
         s.exam_session.last_remaining = None
         s.exam_session.pending_remaining, s.exam_session.unread_remaining = None, 0
+        s.exam_session.left_exam = False
         for k in [k for k in s.sources if k.startswith("exam.")]:
             del s.sources[k]
     if page in ("HIF_EXAM_RESULT", "TOWER_EXAM_RESULT"):
@@ -262,18 +274,19 @@ def _attr_permil(s: GameState, obs: Observation) -> None:
 
 def _hold_remaining(s: GameState, obs: Observation, origin: str) -> bool:
     """剩余回合读数和上一次采信的对不上（N352）：返回 True = 这一拍不写 exam.remaining_turns、不算换回合，读数记进
-    exam_session.pending_remaining 等下一拍确认。存档等比画面高档的来源直接采信。"""
+    exam_session.pending_remaining 等下一拍确认。存档等比画面高档的来源直接采信。超过 REMAINING_MAX 的读数同样不写，按没读到计数。
+    采信后清掉 left_exam（上跳的依据只用一次）。"""
     es, new = s.exam_session, obs.fields.get("remaining_turns")
     got, es.pending_remaining, why = plausible_remaining(
         es.last_remaining, new, es.pending_remaining,
-        resync=PRIORITY.get(origin, 0) > PRIORITY["screen"], unread=es.unread_remaining,
+        resync=PRIORITY.get(origin, 0) > PRIORITY["screen"], unread=es.unread_remaining, left_exam=es.left_exam,
     )  # fmt: skip
     if why:
         _note(s, f"seq {obs.seq}: {why}")
-    if new is None:
+    if new is None or new > REMAINING_MAX:
         es.unread_remaining += 1
     elif got is not None:
-        es.unread_remaining = 0
+        es.unread_remaining, es.left_exam = 0, False
     return got is None and new is not None
 
 

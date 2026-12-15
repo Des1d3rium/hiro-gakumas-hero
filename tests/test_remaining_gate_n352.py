@@ -239,3 +239,145 @@ def test_report_single_exam_after_gated_outlier(tmp_path):
     seg.mkdir()
     (seg / "steps.jsonl").write_text("\n".join(json.dumps(x) for x in steps) + "\n", encoding="utf-8")
     assert report.exam_scores(seg.name, tmp_path) == [{"label": "nia-final", "score": 700}]
+
+
+# ---------------------------------------------------------------- 第二轮（协调 12-15）：上跳也要有依据，读数不超过回合上限
+# 上跳（比上一次采信的多 2 以上）只在两种情况下直接当新的一场：(a) 上一次采信的 ≤ 2（考试快结束了）；(b) 上一次采信之后见过结算 /
+# 名次 / 再挑戦确认 / 过场 / 加载页（hiro.loop.reduce.LEFT_EXAM_PAGES）。别的上跳和大跌一样先挂起，下一拍对得上（相同或差 1）才采信。
+# 超过任何模式回合数上限（hiro.brain.state.REMAINING_MAX）的读数按没读到处理，也不挂起。
+def test_upward_jump_mid_exam_held_then_confirmed():
+    got, pending, why = plausible_remaining(3, 13, None)
+    assert got is None and pending == 13 and why and "3" in why and "13" in why
+    assert plausible_remaining(3, 13, 13)[:2] == (13, None)
+    assert plausible_remaining(3, 12, 13)[:2] == (12, None)
+    assert plausible_remaining(3, 3, 13)[:2] == (3, None)  # 读回原来的数：挂起的作废
+
+
+def test_upward_jump_near_end_accepted_at_once():
+    for last in (0, 1, 2):
+        got, pending, why = plausible_remaining(last, 12, None)
+        assert got == 12 and pending is None and why and "新的一场" in why
+    assert plausible_remaining(3, 12, None)[0] is None
+
+
+def test_upward_jump_after_left_exam_accepted_at_once():
+    got, pending, why = plausible_remaining(5, 15, None, left_exam=True)
+    assert got == 15 and pending is None and why and "新的一场" in why
+    assert plausible_remaining(5, 15, None)[0] is None
+
+
+def test_reading_above_cap_never_accepted():
+    from hiro.brain.state import REMAINING_MAX
+
+    assert REMAINING_MAX == 28  # 主数据最长 25 回合（偶像之路）+ 开考前最多 3 个追加回合
+    big = REMAINING_MAX + 1
+    for kw in ({}, {"resync": True}, {"left_exam": True}):
+        got, pending, why = plausible_remaining(None, big, None, **kw)
+        assert got is None and pending is None and why and str(REMAINING_MAX) in why
+    assert plausible_remaining(10, big, 9)[:2] == (None, 9)  # 不挂起，原来挂起的照旧
+    assert plausible_remaining(1, 70, None)[:2] == (None, None)  # 上跳条件满足也不行
+    assert plausible_remaining(None, REMAINING_MAX, None)[0] == REMAINING_MAX
+
+
+def _page(seq, name):
+    return Observation(seq, float(seq), PageObs(name, "produce"))
+
+
+def test_reduce_upward_jump_mid_exam_held_then_confirmed():
+    states = _run([5, 4, 3, 13, 12])
+    assert [st.exam["remaining_turns"] for st in states] == [5, 4, 3, 3, 12]
+    assert states[3].exam_session.pending_remaining == 13 and states[3].sources["exam.remaining_turns"].seq == 3
+    assert [st.exam_session.turn for st in states] == [1, 2, 3, 3, 3]  # 上跳不算换回合
+    assert any("seq 4" in c and "13" in c for c in states[3].conflicts)
+    states = _run([5, 4, 3, 13, 13])
+    assert [st.exam["remaining_turns"] for st in states][-2:] == [3, 13]
+
+
+def test_reduce_upward_jump_near_end_accepted_at_once():
+    states = _run([2, 1, 12])
+    assert [st.exam["remaining_turns"] for st in states] == [2, 1, 12]
+
+
+def test_reduce_upward_jump_after_transition_accepted_at_once():
+    s = reduce(GameState(), _obs(1, 5))
+    s = reduce(s, _page(2, "TRANSITION"))  # 瞬态页面：reduce 不改页面和字段，只记「离开过考试」
+    assert s.page.name == "HIF_EXAM" and s.exam_session.left_exam is True
+    s = reduce(s, _obs(3, 15))
+    assert (s.exam or {}).get("remaining_turns") == 15 and s.exam_session.pending_remaining is None
+    assert s.exam_session.left_exam is False  # 采信后清掉
+    s = reduce(s, _obs(4, 14))
+    s = reduce(s, _obs(5, 24))  # 之后再上跳：没有新的依据，挂起
+    assert (s.exam or {}).get("remaining_turns") == 14 and s.exam_session.pending_remaining == 24
+
+
+def test_reduce_upward_jump_after_result_page_accepted_on_first_exam_beat():
+    s = reduce(GameState(), _obs(1, 5))
+    s = reduce(s, _page(2, "HIF_EXAM_RESULT"))
+    assert s.page.name == "HIF_EXAM_RESULT" and s.exam_session.left_exam is True
+    # HIF_EXAM_RESULT → HIF_EXAM 要防抖 3 帧（test_reduce.test_exam_entry_resets_and_counts_turns），结算页算考试页、exam_session 不清空
+    for seq in (3, 4, 5):
+        s = reduce(s, _obs(seq, 15))
+    assert s.page.name == "HIF_EXAM" and s.exam_session.last_remaining == 15
+    assert (s.exam or {}).get("remaining_turns") == 15
+
+
+def test_reduce_single_debounced_ranking_frame_counts_as_left_exam():
+    s = reduce(GameState(), _obs(1, 5))
+    s = reduce(s, _page(2, "TOWER_RANKING"))  # 不在转移图里：只这一帧，页面没换过去
+    assert s.page.name == "HIF_EXAM" and s.exam_session.left_exam is True
+    s = reduce(s, _obs(3, 15))
+    assert (s.exam or {}).get("remaining_turns") == 15
+
+
+def test_reduce_other_pages_do_not_count_as_left_exam():
+    s = reduce(GameState(), _obs(1, 5))
+    s = reduce(s, _page(2, "unknown"))  # 没认出：不算离开考试
+    s = reduce(s, _obs(3, 15))
+    assert s.exam_session.left_exam is False and (s.exam or {}).get("remaining_turns") == 5
+
+
+def test_reduce_reading_above_cap_is_unread():
+    states = _run([10, 70, 8])
+    assert [st.exam["remaining_turns"] for st in states] == [10, 10, 8]  # 70 那拍按没读到算：下一拍少 2 也放行
+    assert states[1].exam_session.pending_remaining is None and states[1].exam_session.unread_remaining == 1
+    assert [st.exam_session.turn for st in states] == [1, 1, 2]
+    first = _run([70])[0]
+    assert (first.exam or {}).get("remaining_turns") is None and first.exam_session.last_remaining is None
+
+
+def test_reduce_left_exam_round_trip_and_reset():
+    s = reduce(GameState(), _obs(1, 5))
+    s = reduce(s, _page(2, "LOADING"))
+    back = GameState.from_dict(json.loads(json.dumps(s.to_dict())))
+    assert back.exam_session.left_exam is True
+    assert "left_exam" not in GameState().to_dict()["exam_session"]  # 默认值不写
+    s = reduce(s, _page(3, "commu"))
+    s = reduce(s, _obs(4, 12))  # 从非考试页面进考试：exam_session 清空
+    assert s.exam_session.left_exam is False and (s.exam or {}).get("remaining_turns") == 12
+
+
+def _mem_at(remaining):
+    m = ExamMemory(exam="final")
+    m.observe_turn(remaining)
+    return m
+
+
+def test_screen_state_upward_jump_mid_exam_held_then_confirmed():
+    m = _mem_at(3)
+    st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 13, "hand": []}, _Frame(13))
+    assert st.remaining_turns == 3 and m.pending_remaining == 13 and m.last_remaining == 3
+    st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 12, "hand": []}, _Frame(12))
+    assert st.remaining_turns == 12 and m.pending_remaining is None
+
+
+def test_screen_state_upward_jump_near_end_accepted():
+    m = _mem_at(1)
+    assert screen_state(m, CAMPUS_HIRO, {"remaining_turns": 12, "hand": []}, _Frame(12)).remaining_turns == 12
+
+
+def test_screen_state_reading_above_cap_is_unread():
+    m = _mem_at(10)
+    st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 70, "hand": []}, _Frame(10))
+    assert st.remaining_turns == 10 and m.pending_remaining is None  # 执行器读数对得上：取它
+    st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 70, "hand": []}, _Frame(None))
+    assert st.remaining_turns is None and m.unread_remaining == 1 and m.pending_remaining is None

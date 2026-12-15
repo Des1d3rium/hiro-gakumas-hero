@@ -15,7 +15,7 @@ import time
 from typing import Any
 
 from hiro.brain.cards import card_view, drink_view
-from hiro.brain.state import BattleState, ExamMemory, exam_kwargs, plausible_remaining
+from hiro.brain.state import REMAINING_MAX, BattleState, ExamMemory, exam_kwargs, plausible_remaining
 
 OVERLAY_LAYOUTS = ("overlay",)
 
@@ -60,8 +60,16 @@ def gate_remaining(memory: ExamMemory, candidates: list, conflicts: list[str] | 
     """本拍的剩余回合（N352）：候选依次是识别读数、执行器读数（Frame.remaining，识别读不到时原本就用它）。先取和上一次采信的
     （memory.last_remaining）相同或差 1 的；没有再取 plausible_remaining 放行的（上跳 = 新的一场、连续两拍对得上）。都不放行：本拍按
     未识别处理，沿用上一次的值，读数记进 memory.pending_remaining 等下一拍。12-15 job 1d2f 那一拍识别读成 1、执行器读的是 10，就取 10。
-    都没读到时 None（不猜）。"""
+    超过 REMAINING_MAX 的候选当没读到；都没读到时 None（不猜）。
+
+    上跳 2 以上的依据只有 (a)（上一次采信的 ≤ 2），不传 left_exam：一个 ExamMemory 只管一场考试（exec.exam.run_exam 每场
+    brain.new_memory；结算页 ended / EXAM_END_PAGES 就退出循环；读回的记忆遇到画面剩余回合更大时丢掉重开；场次按审查日程面板改了也
+    重开），考试循环里不会点再挑戦，进到下一场时 last_remaining 是 None、第一拍直接采信。所以同一个记忆里的上跳只可能是读错。"""
     seen = [c for i, c in enumerate(candidates) if c is not None and c not in candidates[:i]]
+    over = [c for c in seen if c > REMAINING_MAX]
+    seen = [c for c in seen if c <= REMAINING_MAX]
+    if over and conflicts is not None:
+        conflicts.append(f"剩余回合读数 {over} 超过任何模式的回合数上限 {REMAINING_MAX}，按未识别处理")
     if not seen:
         memory.unread_remaining += 1
         return None
