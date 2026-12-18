@@ -540,15 +540,15 @@ def test_drive_does_not_count_now_loading_time():
 
 def test_drive_loading_forever_still_stops():
     """一直在读取：最多顺延 LOADING_STEP_MAX_S，之后照常超时停；全黑帧不算读取（照原来按 timeout 停）。"""
-    from hiro.loop.errors import ResumeBlocked
+    from hiro.loop.errors import DriveTimeoutError
     from hiro.runtime import loop
 
     rt, clock = runtime([frame(fill=250)])
-    with pytest.raises(ResumeBlocked, match="没完成"):
+    with pytest.raises(DriveTimeoutError, match="没完成"):
         rt.drive(lambda f: None, 5, "x")
     assert loop.LOADING_STEP_MAX_S <= clock.now <= loop.LOADING_STEP_MAX_S + 5 + 1
     rt, clock = runtime([frame(fill=0)])
-    with pytest.raises(ResumeBlocked, match="没完成"):
+    with pytest.raises(DriveTimeoutError, match="没完成"):
         rt.drive(lambda f: None, 5, "x")
     assert clock.now <= 5 + 1 and not loop._loading_beat(frame(fill=0))
 
