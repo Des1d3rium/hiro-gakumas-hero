@@ -147,6 +147,7 @@
      - `DmmWin32Device`（`hiro/devices/dmm_win32.py`）自己调 Win32（ctypes），不依赖 MaaFramework / pywin32（2026-11-25 去掉 maafw）。
        截图 `HIRO_DMM_CAPTURE`：`printwindow`（缺省，做法同 KAA 的 DMM 截图）/ `gdi`（BitBlt 窗口 DC，普通权限实测约 11 ms 一张，窗口被挡住的部分截不到，实验）/ `wgc`（Windows.Graphics.Capture，不经游戏窗口线程，缺省关；windows-capture 不进可选组，setup 时设 `HIRO_DMM_CAPTURE=wgc` 由 setup.ps1 `--no-deps` 装、自检不过就卸掉退回 PrintWindow）；
        点击 / 滑动和上面的后台点击同一种做法（挪窗口让目标点落在光标下 + PostMessage），读光标「拒绝访问」时同样等桌面恢复。
+       游戏被初星助手窗口盖住时缺省不动 Z 序（助手在前台时照常看得见，游戏在后面点；被挡着时点击生效与否、卡不卡要实机看）；`HIRO_DMM_RAISE_COVERED=1` 才每次点击前把游戏不激活地提到助手上面（N189 的旧做法），`gdi` 截图没设时也照旧提（截不到被挡住的部分）。开关从启动助手 / 服务的进程环境继承。
        2026-11-25 hiro-w4 实机（管理员）：PrintWindow 约 34 ms 一张，窗口被挡着也截得对；点击、底部导航 3/3、横幅滑动 2/2 通过。
      - 游戏窗口尺寸（用户 2026-11-14 定）：客户区按显示器自适应，9:16，高 = 主显示器工作区高（去掉任务栏）− 窗口外框高，
        上限 1080x1920、下限 540x960；窗口挪到工作区左上角，整个窗口在屏幕内。开局时 `hiro.runtime.play.fit_dmm_window`
