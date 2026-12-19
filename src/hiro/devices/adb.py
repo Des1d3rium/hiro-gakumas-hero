@@ -1,7 +1,7 @@
 """MuMu / 雷电 / 真机等安卓设备：直接调 adb 命令（不经 KAA），设备统一接口的实现。
 
     HIRO_ADB       adb 地址 ip:port（缺省 127.0.0.1:5555；MuMu 12 一般是 127.0.0.1:16384），也可以是 USB 序列号
-    HIRO_ADB_PATH  adb 可执行文件（缺省 PATH 里的 adb）
+    HIRO_ADB_PATH  adb 可执行文件（没设时按 find_adb：MuMu 自带的 adb.exe → PATH 里的 adb）
 
 - 截图：`adb exec-out screencap`（不压 PNG，原始 RGBA，比 `-p` 快），头 12 字节（宽、高、格式；安卓 12 起多 4 字节
   色彩空间），转成 BGR 再拉伸到逻辑分辨率。
@@ -28,6 +28,18 @@ from .base import DeviceGone, DeviceUnavailable, LogicalScreen, settled_frame
 logger = logging.getLogger(__name__)
 
 PACKAGE = "com.bandainamcoent.idolmaster_gakuen"
+
+
+def find_adb(env=None) -> str | None:
+    """adb 查找规则：HIRO_ADB_PATH → MuMu 自带的 adb.exe → PATH 里的 adb；都没有返回 None。
+    设备搜索（selection.discover）、ScrcpyDevice、AdbDevice 共用这一条（#414 CodeRabbit：原来只有搜索认 MuMu 自带的 adb，
+    只装了 MuMu、PATH 里没有 adb 的 Windows 搜得到手机，「连接游戏」却报找不到 adb）。"""
+    from . import mumu
+
+    env = os.environ if env is None else env
+    return env.get("HIRO_ADB_PATH") or mumu.bundled_adb(env) or shutil.which("adb")
+
+
 DEFAULT_SERIAL = "127.0.0.1:5555"
 GONE_WORDS = ("offline", "not found", "no devices", "unauthorized", "closed", "cannot connect", "failed to connect")
 
@@ -85,7 +97,7 @@ class AdbDevice:
         self.capture = capture
         self._adb_shape: tuple[int, ...] | None = None
         self._adb_ref = None  # 最近一张 adb 截图（缩小的）：之后的第一张 IPC 帧和它比内容，比过就清掉
-        self.adb = adb or os.environ.get("HIRO_ADB_PATH") or shutil.which("adb") or "adb"
+        self.adb = adb or find_adb() or "adb"
         self.package = package
         self._run = run or self._subprocess  # 测试注入：run(argv, timeout) -> (returncode, stdout, stderr)
         self.screen = LogicalScreen()

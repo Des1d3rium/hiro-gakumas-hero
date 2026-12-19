@@ -102,5 +102,7 @@ python -m hiro.devices.scrcpy --probe --wait 10 --out cache/scrcpy-probe.png
 | `HIRO_SCRCPY_BITRATE` | `16000000` | 视频码率（bps），高码率减少小字 OCR 压缩损失 |
 | `HIRO_SCRCPY_FPS` | `30` | 最大帧率 |
 | `HIRO_SCRCPY_WAKE` | `1` | `1` = 连接前唤醒并保持亮屏，`0` = 关闭 |
-| `HIRO_SCRCPY_START_APP` | `1` | `1` = 虚拟屏自动拉起游戏，`0` = 不自动启动 |
+| `HIRO_SCRCPY_START_APP` | `1` | `1` = 虚拟屏自动拉起未运行的游戏，`0` = 不自动启动 |
 | `HIRO_SCRCPY_EMULATOR_OK` | 不设 | `1` = 认成模拟器也照样开虚拟屏（只给经本机端口转发连接的真机用，见上文「模拟器不要用 scrcpy」） |
+
+游戏已在其他屏幕运行时不会自动重启；请在桌面助手点击「连接游戏」并确认重建。

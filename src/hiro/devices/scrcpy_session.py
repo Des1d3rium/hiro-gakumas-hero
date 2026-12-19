@@ -39,6 +39,10 @@ _RECOVERY_COOLDOWN = 2.0
 
 
 def is_scrcpy_device(env: Mapping[str, str] | None = None) -> bool:
+    if env is None:
+        from .selection import apply_selected
+
+        apply_selected()
     src = os.environ if env is None else env
     return (src.get("HIRO_DEVICE") or "").strip().lower() == "scrcpy"
 
@@ -832,6 +836,7 @@ class ScrcpySessionHub:
             "adb": self.dev.adb,
             "virtual": self.dev.virtual,
             "persistent": self._persistent,
+            "display_id": getattr(self.dev, "display_id", None),
             "emulator_ok": emulator_ok(),  # N294：放行开着起的会话，别的进程复用时不按模拟器拒
         }
 
@@ -919,6 +924,8 @@ class ScrcpySessionHub:
                             "codec": self.dev.codec,
                             "virtual": self.dev.virtual,
                             "persistent": self._persistent,
+                            "display_id": getattr(self.dev, "display_id", None),
+                            "clients": self._clients,
                         },
                     )
                     continue
@@ -950,7 +957,13 @@ class ScrcpySessionHub:
                     return
 
                 try:
-                    if op == "control_mode":
+                    if op == "prepare_app":
+                        with self._input:
+                            if self._manual:
+                                raise ValueError("请先结束手动接管再连接游戏")
+                            self.dev.prepare_app()
+                        _send_msg(conn, {"ok": True})
+                    elif op == "control_mode":
                         with self._input:
                             self._manual = bool(req["manual"])
                             self._input.notify_all()

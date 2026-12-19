@@ -83,7 +83,6 @@ func TestWizardConnectButtons(t *testing.T) {
 	}
 
 	h.Resp["doctor --probe"] = hiroapi.Result{OK: true, Data: []byte(`{"items":[{"id":"platform","ok":true,"detail":"学マス（PlayCover）：已连上"}]}`)}
-	s.connectAuto = false // 连上后先别自己往下走（自动前进另有测试）
 	s.Probe(h)
 	for i := 0; i < 3; i++ {
 		tt.Frame()

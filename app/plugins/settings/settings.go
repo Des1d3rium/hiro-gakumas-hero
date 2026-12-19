@@ -181,11 +181,8 @@ type S struct {
 	booting   bool
 	step      int
 	sound     bool
-	// N27（G3 第 2 轮：Windows 从安装到开局点了 18 下）：这次刚装好环境 / 第一次走到「连游戏」并连上，就自己进下一步。
-	// connectAuto：第一次停在「连游戏」这一步期间才自动前进；离开过（往前或往后）就不再自动跳（#154 review）
+	// N27（G3 第 2 轮）：这次刚装好环境就自己进「连接游戏」；「连接游戏」有设备选择，不再连上就自动跳走
 	installedNow bool
-	connectSeen  bool
-	connectAuto  bool
 	modelOK      bool
 	reinstallAsk bool   // 点了「重装运行环境」、在等确认
 	copiedURL    string // 刚点「复制」复制过的获取地址（按钮写「已复制」）
@@ -217,6 +214,7 @@ type S struct {
 	secretNote string
 
 	// 游戏连接（Context 在后台线程读，改和读都要拿 devMu）
+	devices  devicePicker
 	devMu    sync.Mutex
 	device   string
 	deviceOK *bool
@@ -344,7 +342,7 @@ func (s *S) Probe(h plugin.Host) {
 			fast := asked || (inWizard && waited < accessibilityWait)
 			slow := inWizard && waited < accessibilityWaitSlow
 			if need && (fast || slow) && !s.axRecheck {
-				// N101：等用户在系统设置里打开「辅助功能」，开好后自动连上、向导自己往下走（不用再点「检测连接」）。
+				// N101：等用户在系统设置里打开「辅助功能」，开好后自动连上（不用再点「检测连接」）。
 				// axRecheck：已经排了一次就不再排（手动「检测连接」等别的入口不会叠出第二条重测链）
 				s.axRecheck = true
 				delay := accessibilityRecheck
@@ -356,23 +354,9 @@ func (s *S) Probe(h plugin.Host) {
 					s.Probe(h)
 				})
 			}
-			if ok && s.step == 1 && s.connectAuto && !s.d.Settings().WizardDone {
-				// N27：向导第一次走到「连游戏」并连上：停一下让人看到「已连上」，再自己进下一步
-				h.Go(func() func() {
-					time.Sleep(connectedPause)
-					return func() {
-						if s.step == 1 && s.connectAuto {
-							s.step = 2
-						}
-					}
-				})
-			}
 		}
 	})
 }
-
-// connectedPause 是向导里连上游戏后停留多久再自己进下一步（测试里调成 0）。
-var connectedPause = 1200 * time.Millisecond
 
 // accessibilityRecheck 是缺「辅助功能」权限时隔多久再试连一次（N101，测试里调短）。只在向导「连接游戏」这一步，
 // 或点了「打开系统设置」后 accessibilityWait 之内重测（不在别的页面一直连游戏截图）；向导里之后放慢，见 accessibilityRecheckSlow。
@@ -724,7 +708,6 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 			s.stepLoaded = true
 			if n := min(s.d.Settings().WizardStep, len(steps)-1); n > 0 { // 旧版存的步数可能多一步（原来有「账号密码」）
 				s.step = n
-				s.connectSeen = n > 1 // 重开时已经过了「连游戏」：退回去看不算第一次停留，不自动前进（#154 review）
 			}
 			s.savedStep = s.step
 		}
@@ -739,11 +722,6 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				s.savedStep = s.step
 			}
 		}
-	}
-	if s.step == 1 && !s.connectSeen {
-		s.connectSeen, s.connectAuto = true, true
-	} else if s.step != 1 {
-		s.connectAuto = false
 	}
 	ui.Row(c).Fill().Background(kit.Bg).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(232).Shrink(0).Background(kit.Side).Padding(kit.S6, kit.S5).Gap(kit.S2).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Children(func() {
@@ -780,6 +758,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				case 0:
 					s.envSection(c, h)
 				case 1:
+					s.deviceSelection(c, h)
 					// N5（G1 实测）：进这一步就自己试连一次，不用玩家先点「试连」
 					if s.deviceOK == nil && !s.probing && s.probedAt.IsZero() {
 						s.Probe(h)
@@ -1523,6 +1502,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		ui.Text(c, "AI 用在哪").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.aiModeSection(c)
 	case 2:
+		s.deviceSelection(c, h)
 		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.deviceLine(c, h)
 		if kit.Secondary(c, "检测连接").Key("probe").Disabled(s.probing || h.LiveJob() != "").Clicked() {

@@ -140,3 +140,40 @@ def test_posix_adb_path_is_not_joined_windows_style():
     """Mac / Linux 上 HIRO_ADB_PATH=/opt/pt/adb：同目录按 POSIX 拼（#503 review），不变成 \\opt\\pt。"""
     dirs = mumu.install_dirs({"HIRO_ADB_PATH": "/opt/pt/adb"}, registry=list)
     assert "/opt/pt" in dirs
+
+
+def test_bundled_adb_returns_none_when_missing():
+    bundled = NEW_DIR + r"\adb.exe"
+    assert mumu.bundled_adb({}, exists=_exists(bundled), registry=list) == bundled
+    assert mumu.bundled_adb({}, exists=_exists(), registry=list) is None
+
+
+def test_instance_from_serial_follows_mumu12_port_rule():
+    assert mumu.instance_from_serial("127.0.0.1:16384") == 0
+    assert mumu.instance_from_serial("127.0.0.1:16448") == 2
+    assert mumu.instance_from_serial("localhost:16416") == 1
+    assert mumu.instance_from_serial("127.0.0.1:5555") is None
+    assert mumu.instance_from_serial("127.0.0.1:16385") is None
+    assert mumu.instance_from_serial("192.168.1.10:16384") is None
+    assert mumu.instance_from_serial("USB-ONE") is None
+
+
+def test_instances_parses_multi_and_single_manager_json():
+    mgr = NEW_DIR + r"\MuMuManager.exe"
+    multi = json.dumps(
+        {
+            "0": {"index": "0", "name": "MuMu模拟器12", "adb_host_ip": "127.0.0.1", "adb_port": 16384},
+            "2": {"index": "2", "name": "学マス小号", "adb_host_ip": "127.0.0.1", "adb_port": 16448},
+            "3": {"index": "3", "name": "未启动"},
+        }
+    )
+    got = mumu.instances({}, run=lambda argv: multi, exists=_exists(mgr), registry=list)
+    assert got == {
+        "127.0.0.1:16384": {"index": 0, "name": "MuMu模拟器12"},
+        "127.0.0.1:16448": {"index": 2, "name": "学マス小号"},
+    }
+    single = json.dumps({"index": "0", "name": "默认实例", "adb_host_ip": "127.0.0.1", "adb_port": 16384})
+    assert mumu.instances({}, run=lambda argv: single, exists=_exists(mgr), registry=list) == {
+        "127.0.0.1:16384": {"index": 0, "name": "默认实例"}
+    }
+    assert mumu.instances({}, run=lambda argv: "[1]", exists=_exists(mgr), registry=list) == {}

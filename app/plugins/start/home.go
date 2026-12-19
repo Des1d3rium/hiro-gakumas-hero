@@ -478,6 +478,10 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	}
 	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
 		func() {
+			if kit.Secondary(c, "选择育成设备").Key("home-device-picker").Clicked() {
+				s.produceOpen = false
+				h.OpenPanel("settings", "game")
+			}
 			ui.Column(c).Gap(kit.S3).Children(func() {
 				for _, o := range opts {
 					s.produceRow(c, o)

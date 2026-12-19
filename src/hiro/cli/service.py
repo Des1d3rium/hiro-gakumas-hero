@@ -23,6 +23,7 @@ from pathlib import Path
 
 from hiro.cli.home import ensure_home
 from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, chain_main_params, game_members, game_of, jobs_dir
+from hiro.devices.base import DeviceError
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,9 @@ class Manager:
     def __init__(self, home: Path):
         self.home = home
         self.lock = threading.Lock()
+        from hiro.devices.selection import apply_selected
+
+        apply_selected(home)
         self.current: Job | None = None
         self.preview_manual = False
         self.preview_session_file: Path | None = None
@@ -173,8 +177,6 @@ class Manager:
             job = Job(self.home, KINDS[kind], params, on_exit=self._exited, llm_env=llm_env)
             self.jobs[job.id] = job
             self.current = job
-            from hiro.devices.base import DeviceError
-
             try:
                 job.start()
                 if job.scrcpy_session_file is not None:
@@ -377,6 +379,28 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 res = {"ok": True, "data": {"pid": os.getpid()}}
             elif path == "status":
                 res = {"ok": True, "data": mgr.status()}
+            elif path in ("device/list", "device/select", "device/prepare"):
+                from hiro.devices import selection
+
+                try:
+                    with mgr.lock:
+                        if path == "device/list":
+                            data = selection.discover()
+                        elif path == "device/select":
+                            data = selection.select(mgr, body)
+                            mgr.preview_session_file = None
+                            mgr.preview_manual = False
+                        else:
+                            if mgr.current is not None and mgr.current.state in (*LIVE, "stopping"):
+                                raise ValueError("有任务正在使用设备，请先结束任务再连接游戏")
+                            confirm = body.get("confirm_restart") is True
+                            data = selection.prepare(confirm_restart=confirm)
+                            if confirm and data.get("prepared"):
+                                mgr.preview_session_file = None
+                                mgr.preview_manual = False
+                    res = {"ok": True, "data": data}
+                except (ValueError, DeviceError, OSError) as exc:
+                    res = _err("device", str(exc))
             elif path == "start":
                 res = mgr.start(body.get("kind", ""), body.get("params") or {}, body.get("llm_env") or {})
             elif path == "run/prepare-start":
@@ -419,7 +443,6 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 res = {"ok": True, "data": uinet.decide(generation, obs)}
             elif path in ("preview/input", "preview/control"):
                 from hiro.cli.preview import control, manual_input
-                from hiro.devices.base import DeviceError
 
                 try:
                     with mgr.lock:
@@ -427,8 +450,6 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 except (KeyError, TypeError, ValueError, DeviceError, OSError, EOFError) as exc:
                     res = _err("preview_input", str(exc))
             elif path in ("pause", "takeover", "resume", "stop"):
-                from hiro.devices.base import DeviceError
-
                 try:
                     with mgr.lock:
                         res = mgr.control(path, body.get("job"))

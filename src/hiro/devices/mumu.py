@@ -135,6 +135,13 @@ def manager(env: Mapping[str, str] | None = None, *, exists: Callable[[str], boo
     return _find("MuMuManager.exe", env, exists, registry)
 
 
+def bundled_adb(env: Mapping[str, str] | None = None, *, exists: Callable[[str], bool] = os.path.exists,
+                registry: Callable[[], Iterable[str]] = registry_locations) -> str | None:  # fmt: skip
+    """MuMu 安装目录自带的 adb.exe（找不到返回 None）。"""
+    env = env if env is not None else os.environ
+    return _find("adb.exe", env, exists, registry)
+
+
 def adb_path(env: Mapping[str, str] | None = None, *, which: Callable[[str], str | None] = shutil.which,
              exists: Callable[[str], bool] = os.path.exists,
              registry: Callable[[], Iterable[str]] = registry_locations) -> str:  # fmt: skip
@@ -142,7 +149,19 @@ def adb_path(env: Mapping[str, str] | None = None, *, which: Callable[[str], str
     env = env if env is not None else os.environ
     if env.get("HIRO_ADB_PATH"):
         return env["HIRO_ADB_PATH"]
-    return _find("adb.exe", env, exists, registry) or which("adb") or "adb"
+    return bundled_adb(env, exists=exists, registry=registry) or which("adb") or "adb"
+
+
+def instance_from_serial(serial: str) -> int | None:
+    """按 MuMu 12 端口规则 127.0.0.1:(16384 + 32·N) 换算实例号；不符合返回 None。"""
+    m = re.fullmatch(r"(?:127\.0\.0\.1|localhost):(\d+)", (serial or "").strip())
+    if not m:
+        return None
+    port = int(m.group(1))
+    if port < BASE_PORT or (port - BASE_PORT) % PORT_STEP != 0:
+        return None
+    idx = (port - BASE_PORT) // PORT_STEP
+    return idx if idx <= 999 else None
 
 
 def _run_manager(argv: list[str]) -> str:
@@ -153,6 +172,42 @@ def _run_manager(argv: list[str]) -> str:
         logger.info("MuMuManager 读实例信息失败：%s", e)
         return ""
     return (p.stdout or b"").decode("utf-8", "replace")
+
+
+def instances(env: Mapping[str, str] | None = None, *, run: Callable[[list[str]], str] | None = _run_manager,
+              exists: Callable[[str], bool] = os.path.exists,
+              registry: Callable[[], Iterable[str]] = registry_locations) -> dict[str, dict]:  # fmt: skip
+    """问 MuMuManager info -v all，返回 {adb_host_ip:adb_port: {"index": int, "name": str}}。问不到返回 {}。"""
+    env = env if env is not None else os.environ
+    mgr = manager(env, exists=exists, registry=registry) if run is not None else None
+    if not mgr or run is None:
+        return {}
+    try:
+        raw = json.loads(run([mgr, "info", "-v", "all"]) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    entries: list[tuple[str | None, dict]]
+    if "adb_port" in raw or "index" in raw:
+        entries = [(None, raw)]
+    else:
+        entries = [(str(k), v) for k, v in raw.items() if isinstance(v, dict)]
+    out: dict[str, dict] = {}
+    for key, item in entries:
+        host, port = item.get("adb_host_ip"), item.get("adb_port")
+        if not host or not port:
+            continue
+        raw_idx = item.get("index", key)
+        try:
+            idx = int(str(raw_idx).strip())
+        except (TypeError, ValueError):
+            idx = instance_from_serial(f"{host}:{port}")
+        if idx is None:
+            continue
+        name = str(item.get("name") or "").strip()
+        out[f"{host}:{port}"] = {"index": idx, "name": name}
+    return out
 
 
 def serial(env: Mapping[str, str] | None = None, *, run: Callable[[list[str]], str] | None = _run_manager,
