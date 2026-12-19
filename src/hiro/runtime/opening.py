@@ -1156,6 +1156,24 @@ def on_finals_step1(f) -> bool:
     return any("選抜試験メモリ" in t.text.replace(" ", "") for t in (getattr(f, "texts", None) or []))
 
 
+FINALS_PAGE_WAIT_S = 6.0  # --chained：选拔结算刚点完，开始页可能还在淡入（成就提示条盖着页头等）：多看一会儿
+
+
+class NotOnFinalsPage(ResumeBlocked):
+    """--chained 的本战：画面不在本战开始页（选拔没过等）。不是故障：play.run 写成结果、正常退出。"""
+
+
+def _settled_on_finals_page(rt, f):
+    """等到本战开始页 / 本战第 1 步就返回那一帧；FINALS_PAGE_WAIT_S 内没等到返回 None。"""
+    t0 = rt.clock()
+    while not on_finals_page(f):
+        if rt.clock() - t0 >= FINALS_PAGE_WAIT_S:
+            return None
+        rt.sleep(0.5)
+        f = rt.screen.shot()
+    return f
+
+
 def on_finals_page(f) -> bool:
     """本战开局已经走到一半的页（第 1 步 / 开始确认页）：开局从这里接着走，不回首页（用户 12-16：玩家先在游戏里选好回忆再让助手开局）。"""
     return on_start_confirm(f) or on_finals_step1(f)
@@ -1204,8 +1222,14 @@ def new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
             dev.on_tap = prev
 
 
-def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
-    if mode == "main" and on_finals_page(f0 := rt.screen.shot()):
+def _new_produce(rt, mode: str, *, event: bool | None = None, require_finals_page: bool = False, **prep) -> None:
+    f0 = rt.screen.shot()
+    # 选拔任务带 --then-main 接着开的本战（--chained）：结算没停在本战开始页（选拔没过 / 结算没点完）就不从首页另开本战
+    if require_finals_page and (mode != "main" or (f0 := _settled_on_finals_page(rt, f0)) is None):
+        raise NotOnFinalsPage(
+            "选拔打完后画面不在本战开始页（选拔没过，或结算没点到「H.I.F本戦へ」那页），没有接着开本战"
+        )
+    if mode == "main" and on_finals_page(f0):
         # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）或本战第 1 步（玩家在游戏里选好了回忆，12-16）：
         # 从这页接着走，不回首页重走一遍
         where = "第 1 步" if on_finals_step1(f0) else "开始确认页"

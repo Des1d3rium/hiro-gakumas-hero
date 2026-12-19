@@ -320,6 +320,8 @@ def _hif_argv(p: dict, d: Path) -> list[str]:
         argv += ["--boost", p["boost"]]
     if p.get("event") and (p.get("command") or "new") == "new":
         argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（初 / N.I.A 在剧本页，见 _produce_argv）
+    if p.get("chained") and p.get("mode") == "main" and (p.get("command") or "new") == "new":
+        argv.append("--chained")  # 选拔任务带 then_main 打完后服务接着开的本战（service.Service._chain_main）
     if p.get("no_llm"):
         argv.append("--no-llm")
     return argv
@@ -550,9 +552,10 @@ def _hif_summary(p: dict) -> str:
         return "继续 H.I.F 培育" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p)
     event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
-        return "H.I.F 本战" + event + _search_suffix(p)
+        return "H.I.F 本战" + ("（接选拔）" if p.get("chained") else "") + event + _search_suffix(p)
     return (
         "H.I.F 选拔"
+        + (" → 本战" if p.get("then_main") else "")
         + event
         + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
         + _search_suffix(p)
@@ -898,6 +901,27 @@ def resume_chain(
         if not params.get(key) and pp.get(key):
             out[key] = pp[key]
     return out
+
+
+CHAIN_MAIN_KEEP = (
+    "idol",
+    "no_llm",
+    "main_attr",
+    "exam_search",
+    "plugins",
+    "sources",
+)  # 接着开的本战沿用选拔任务的这几项
+
+
+def chain_main_params(kind: str, params: dict, exit_code: int | None, state: str) -> dict | None:
+    """H.I.F 选拔任务带 then_main、正常打完（退出码 0、不是用户停的）时，接着开的本战任务的参数；不接时 None（12-16 用户）。
+    本战是单独的任务：自己的编号、trace、续打链、成绩和「接着打」的模式都按本战算（不在选拔任务里换段，审查 12-17）。"""
+    if kind != "hif" or not params.get("then_main") or (params.get("mode") or "qualify") != "qualify":
+        return None
+    if exit_code != 0 or state == "stopping":
+        return None
+    out = {k: params[k] for k in CHAIN_MAIN_KEEP if params.get(k) not in (None, "")}
+    return {**out, "command": "new", "mode": "main", "chained": True}
 
 
 def game_of(rec: dict) -> tuple[str, int] | None:

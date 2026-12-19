@@ -112,6 +112,12 @@ def main():
         default="",
         help="本战开局前核对选中的选拔回忆：逗号分隔的属性数字（如 1697,1936,815），对不上就不开局",
     )
+    parser.add_argument(
+        "--chained",
+        action="store_true",
+        help="（服务内部用）选拔任务带了 --then-main、打完后接着开的本战：只从选拔结算停下的「H.I.F本戦へ」开始页开，"
+        "不在那页（选拔没过等）就写明结果、不开",
+    )
     args = parser.parse_args()
     if args.debug_recog:
         os.environ["HIRO_DEBUG_RECOG"] = "1"  # Session 读它：全部 Check 写进 trace、页面变化都存帧

@@ -580,6 +580,13 @@ var closeRetries = 24
 // 出错、暂停、手动停止或进程中断均保留现场，不关游戏也不关助手。
 // 等 5 秒再看：「全部开始」排着的下一项这时已经开始了，就不关（不然下一项连不上游戏）。
 // 「跑完关助手」也在这里：游戏要关的先关游戏，关成了再关助手（没关成留着窗口，让你看到原因）。
+// chainsToMain：H.I.F 选拔任务勾了「打完选拔接着打本战」：服务接着开本战任务，这时不关游戏（等本战任务结束再关；
+// 选拔没过时本战任务也会正常结束）。Go 端要等轮询才看到新任务，靠 LiveJob 判断会在本战开局时把游戏关掉（审查 12-17）。
+func chainsToMain(j *plugin.Job) bool {
+	mode, _ := j.Params["mode"].(string)
+	return j.Kind == "hif" && j.Params["then_main"] == true && (mode == "" || mode == "qualify")
+}
+
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	want := func() (game, self bool) {
 		st := s.d.Settings()
@@ -588,7 +595,7 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
-	if v.Job != nil && v.Job.Kind == "fit-window" {
+	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job)) {
 		return
 	}
 	previewManual := func() bool {

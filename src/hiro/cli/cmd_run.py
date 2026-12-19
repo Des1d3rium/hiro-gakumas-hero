@@ -39,6 +39,7 @@ PARAMS = (
     "exam_search",
     "boost",
     "event",
+    "then_main",
     "items",
     "contest_pick",
     "shop",
@@ -1129,6 +1130,11 @@ def _first_reason(out: str) -> str:
             "on = 活动模式开局（H.I.F 活动模式本战只能用活动模式打出的选拔回忆）、off = 普通模式；"
             "不给 = 保持游戏现状。要开但这一期没有开关、切不过去时停下不开局",
             choices=("on", "off"),
+        ),
+        Arg(
+            "--then-main",
+            "hif 选拔（--mode qualify）：正常打完后服务接着开一个本战任务（回忆用刚打出的那份，从结算停下的本战开始页开；选拔没过就不开）",
+            type="bool",
         ),
         Arg(
             "--final-rank",

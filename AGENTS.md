@@ -192,6 +192,9 @@ PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --
 #   初 / N.I.A（hiro.runtime.hajime / nia_sample）也有 --event（12-14）：开关在剧本页，位置、样式和 H.I.F 页一样；
 #   到了对的那一种初（初 / 初 LEGEND）、认出难度按钮后、点它之前切。助手对三个模式都总带 on / off（共用一个勾选）
 PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进行中的培育
+# 选拔打完接着打本战：hiro run start hif --mode qualify --then-main（助手开局页勾「打完选拔接着打本战」）。选拔任务正常结束后服务另开一个本战任务
+#   （run_hif new --mode main --chained：只从结算停下的「H.I.F本戦へ」开始页开，等不到这页 = 选拔没过等，写成结果、不开；日切换回首页后照常从首页进本战）。
+#   本战是单独的任务（自己的 trace、续打链、成绩），「接着打」按本战续。--chained 是服务内部参数，「再打一把」不带
 ```
 
 `play_game` 的 `--` 之后的参数原样交给 `run_hif`（例如 `-- --no-llm` 只用规则）。
@@ -229,7 +232,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | `HIRO_RETRY_MAX` | 同一场考试失败后最多再挑戦几次（0–3，缺省 3 = 游戏上限）。设成小于 3 时，这一场用了几次按本局 trace 记录数：画面「あと N回」是当天全局共用、每天重置的次数，只用来判断还有没有（あと0回 就不点）。`play.ps1 -RetryMax` |
 | `HIRO_RETRY_HANDOFF` / `HIRO_RETRY_HANDOFF_TIMEOUT_S` | 考试没过线、要不要再挑戦之前停下交给人（缺省关）：发通知、DMM 窗口居中，看画面判断：`HIRO_RETRY_HANDOFF_TIMEOUT_S` 秒（缺省 60）内你点了「再挑戦」就等你亲手打完（不计时），打完回到结算页连着两拍读到「突破」就交回程序（程序随即点次へ：过线后想再刷分要在这几秒内点再挑戦）、打完离开结算页程序接着走、又没过再给 60 秒，交回程序时按新画面重新判断：你没打过就用新按钮再挑戦，你打过就重读结果（敗退才再挑戦；读不出按等你时最后读到的，也没读到就停机交给人，不点次へ；连看 3 帧读不到再挑戦按钮、又不能确认已离开结算页（读到字却没有「突破 / 敗退」）也停机交给人，那时已经在考试里就当你点了再挑戦、接着打）；没人动 = 交回程序按规则决定；你点了次へ 不打了 = 从当前画面接着走。不用删文件。用来分清是打牌还是养成的问题。`play.ps1 -RetryHandoff`。见 `hiro/runtime/retry_handoff.py` |
 | `HIRO_PHOTO_PICK` / `HIRO_PHOTO_TIMEOUT_S` | LIVE 后的选回忆照片页（「メモリーにするフォト」）：`auto`（缺省，用默认的第一张）/ `stop`：不点，发通知、写等人文件，等你自己选照片、点「次へ」「決定」，两种画面都不在了自动继续；删掉等人文件或 `HIRO_PHOTO_TIMEOUT_S` 秒（缺省 600）没人管 = 用默认的那张继续。`play.ps1 -PhotoPick stop`。见 `hiro/runtime/photo_pick.py` |
-| `HIRO_LIVE` / `HIRO_LIVE_TIMEOUT_S` | 培育结束后的 LIVE：`play`（缺省，照旧点开始、播完，照片按 `HIRO_PHOTO_PICK`）/ `watch`（我亲自看：曲目页开始前停下，像未读剧情一样发通知、写等人文件、DMM 窗口居中，你点开始看完程序接着走，照片自己选；`HIRO_LIVE_TIMEOUT_S` 秒（缺省 60）没人点开始就关游戏并退出（码 3）；删等人文件 = 这场跳过）/ `pick`（跳过 LIVE，照片自己选）/ `auto`（跳过 LIVE，照片用默认）。跳过 = 点右上角 SKIP（认不到时点画面中间调出菜单，有次数上限）。`play.ps1 -Live`。见 `hiro/runtime/live_mode.py` |
+| `HIRO_LIVE` / `HIRO_LIVE_TIMEOUT_S` | 培育结束后的 LIVE：`play`（缺省，照旧点开始、播完，照片按 `HIRO_PHOTO_PICK`）/ `watch`（我亲自看：曲目页开始前停下，像未读剧情一样发通知、写等人文件、DMM 窗口居中，你点开始看完程序接着走，照片自己选；`HIRO_LIVE_TIMEOUT_S` 秒（缺省 60）没人点开始就关游戏并退出（码 3）；删等人文件 = 这场跳过；考试结束时竖屏的「横画面で開始 / TAP TO START」提示同样停下等人，不替你点；没有曲目页、横屏后直接开播的 LIVE（12-17 H.I.F 选拔突破后）停不下来：横屏 6 秒还没见曲目页就发一次「LIVE 已经开始了」通知、窗口居中，演出不点，照片自己选）/ `pick`（跳过 LIVE，照片自己选）/ `auto`（跳过 LIVE，照片用默认）。跳过 = 点右上角 SKIP（认不到时点画面中间调出菜单，有次数上限）。`play.ps1 -Live`。见 `hiro/runtime/live_mode.py` |
 | （初星助手 / `hiro run start` 开的局） | 上面几项的等待秒数（`HIRO_RETRY_HANDOFF_TIMEOUT_S`、`HIRO_PHOTO_TIMEOUT_S`、`HIRO_LIVE_TIMEOUT_S`）和未读剧情的等待，由设置页「等待时间」统一覆盖：任务启动时 `Job.child_env()` 按 `settings.json` 的 `user_wait`（缺省 60 秒，可选 30–300 秒）写进环境（见 `hiro/cli/play_prefs.py`）。只有直接跑 `play.ps1` 或 `python -m hiro.runtime.*` 这类底层入口时，才按各自的缺省（照片 600 秒等）。 |
 | `HIRO_RETRY_GAP_MAX` | 本战 R2 没拿第 1 时重不重打：离第 1 的差距超过我方本轮分的这个比例就不重打（缺省 `0.3`，用户 11-18 定；读不到第 1 名或本轮分时按原规则重打） |
 | `HIRO_DEVICE` / `HIRO_ADB` / `HIRO_SCREENSHOT` / `HIRO_EMULATOR_INSTANCE` | 设备后端与连接，见「三、环境」的「设备」表 |

@@ -523,6 +523,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := eventRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
+	if row, ok := thenMainRow(r.Kind, r.Flags); ok {
+		e.Rows = append(e.Rows, row)
+	}
 	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
@@ -650,6 +653,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	}
 	if eventKind(m.id) && !s.resume {
 		s.search.drawEvent(c, h, m.id == "hif" && s.hifMain == 1)
+		if m.id == "hif" && s.hifMain == 0 {
+			s.search.drawThenMain(c, h)
+		}
 	}
 	if produce && !s.resume {
 		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
@@ -658,7 +664,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		s.dailyChecklist(c, h)
 	}
 	// 不常改的收起来：刷回忆（只有初）、考试出牌；收起时标题后面写现在是什么
-	groups := examGroups(m.id, s.hifMain, s.resume)
+	groups := examGroups(m.id, s.hifMain, s.bothHifGroups())
 	if m.id == "hajime" || len(groups) > 0 {
 		if s.farm {
 			s.moreOpen = true // 刷回忆开着时要填转写目标，展开
@@ -681,6 +687,14 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			})
 		})
 	}
+}
+
+// bothHifGroups：H.I.F 考试出牌要不要选拔、本战两组都列（接着打；或选拔新开一局勾了「打完接着打本战」）。
+func (s *state) bothHifGroups() bool {
+	if s.resume {
+		return true
+	}
+	return modes[s.mode].id == "hif" && s.hifMain == 0 && s.search.useThenMain()
 }
 
 // needIdol：这一模式要不要选偶像卡（培育、偶像之路都要）。
@@ -737,6 +751,9 @@ func (s *state) moreSummary(mode string, groups []string) string {
 		flags := map[string]string{"exam-search": a[1], "mode": []string{"qualify", "main"}[s.hifMain]}
 		if s.resume {
 			flags["command"] = "resume" // 接着打 H.I.F：选拔、本战两组都写（#270 审查）
+		}
+		if s.bothHifGroups() && !s.resume {
+			flags["then-main"] = "true" // 打完选拔接着打本战：同上两组都写
 		}
 		if row, ok := examSearchRow(mode, flags); ok {
 			parts = append(parts, "考试出牌："+row[1])
@@ -908,7 +925,7 @@ func (s *state) args() ([]string, string) {
 	if m.id == "hif" {
 		a = append(a, "--mode", []string{"qualify", "main"}[s.hifMain])
 	}
-	a = append(a, s.search.args(examGroups(m.id, s.hifMain, s.resume))...)
+	a = append(a, s.search.args(examGroups(m.id, s.hifMain, s.bothHifGroups()))...)
 	farm := m.id == "hajime" && s.farm
 	if farm && !s.resume {
 		// 程序不会选租借回忆：新开一局会按游戏当前的回忆开，花了 AP 却几乎不是目标回忆（审查 #198 第 8 条）
@@ -934,6 +951,9 @@ func (s *state) args() ([]string, string) {
 	}
 	a = append(a, s.search.boostArgs()...)
 	a = append(a, s.search.eventArgsFor(m.id)...)
+	if m.id == "hif" && s.hifMain == 0 {
+		a = append(a, s.search.thenMainArgs()...)
+	}
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}
@@ -1090,6 +1110,7 @@ func replay(j plugin.Job, name, mode string) func(h plugin.Host) {
 	}
 	// 续打时并进来的记录目录（resume_chain 的 trace）不带：run start 没有 --trace，新局自己建（CodeRabbit #138 / #197）
 	delete(params, "trace")
+	delete(params, "chained") // 选拔任务接着开的本战（服务内部参数）：再打一把是从首页开的本战，run start 也不认这个参数
 	if idol, _ := params["idol"].(string); j.Kind == "tower" && strings.HasPrefix(idol, "i_card") {
 		return nil // 旧的偶像之路记录存的是偶像卡编号：列表页按偶像名找，重放会停在列表页（CodeRabbit #197），首页不出这一项
 	}

@@ -397,11 +397,12 @@ def run(args, session) -> int:
     _core, rt = build(args, session, device)
     active.use(rt)
     started = args.command != "new"  # resume：本来就在培育里
+    chained = getattr(args, "chained", False)  # 选拔任务带 --then-main 接着开的本战：只从结算停下的本战开始页开
     try:
         for attempt in range(MAX_DATE_CHANGES + 1):
             try:
                 if not started:
-                    if not (args.mode == "main" and opening.on_finals_page(rt.screen.shot())):
+                    if not chained and not (args.mode == "main" and opening.on_finals_page(rt.screen.shot())):
                         # 上一局停在结算页时先回首页；本战开局时已经在本战开始确认页 / 本战第 1 步就留着（new_produce 从这里接着走，
                         # 原来点回首页，再从首页进本战走完整编成，Mac p15-main 11-17；第 1 步：玩家先在游戏里选好回忆，12-16）
                         finish.finish_produce_end(rt, go_home=True)
@@ -409,11 +410,16 @@ def run(args, session) -> int:
                                         plan=formation_env.ACTIVE_PLAN, rental_attr=args.main_attr, main_attr=args.main_attr,
                                         expect_memory=tuple(v.strip() for v in args.expect_memory.split(",") if v.strip()),
                                         event=opening.event_kw(getattr(args, "event", None)),
+                                        require_finals_page=chained,
                                         **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
                     started = True
                 elif attempt or args.command == "resume":
                     finish.resume_produce(rt)
                 rt.run(until=lambda: getattr(rt, "finished", False))
+                return 0
+            except opening.NotOnFinalsPage as e:
+                outcome.result(str(e))  # 选拔没过是正常结局：不当停机（不劝「接着打」）
+                logger.warning("%s", e)
                 return 0
             except DateChanged:
                 if attempt >= MAX_DATE_CHANGES:
@@ -421,6 +427,7 @@ def run(args, session) -> int:
                 logger.warning("日切换（第 %d 次，%s）：回首页后%s", attempt + 1, "已开局" if started else "还没开局",
                                "续跑" if started else "重新开局")  # fmt: skip
                 recover_date_change(rt, session)
+                chained = False  # 日切换回了首页：开始页没了，照常从首页进本战（选拔回忆还在）
     except (ResumeBlocked, DeviceError) as e:  # 设备没了 / 连续空帧也停机交给人，不带着 traceback 整个崩掉
         return outcome.stop_for(e)
     finally:
