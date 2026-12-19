@@ -319,7 +319,7 @@ def _hif_argv(p: dict, d: Path) -> list[str]:
     if p.get("boost"):
         argv += ["--boost", p["boost"]]
     if p.get("event") and (p.get("command") or "new") == "new":
-        argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（只有 H.I.F 有）
+        argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（初 / N.I.A 在剧本页，见 _produce_argv）
     if p.get("no_llm"):
         argv.append("--no-llm")
     return argv
@@ -454,6 +454,8 @@ def _produce_argv(module: str, default_level: str):
                 argv += [flag, str(p[key])]
         if p.get("no_llm"):
             argv.append("--no-llm")
+        if p.get("event") and (p.get("command") or "new") == "new":
+            argv += ["--event", p["event"]]  # 剧本页「イベントモード」开关（新开才有；接着打跟着游戏里那一局）
         if p.get("final_rank") and module.endswith(".hajime"):
             argv += ["--final-rank", str(p["final_rank"])]  # 只有初支持：期末没到这个名次就用再挑戦
         return argv
@@ -513,6 +515,7 @@ def _produce_summary(name: str, default_level: str):
             return f"继续 {name}" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + farm + _search_suffix(p)
         return (
             f"{name} {level}"
+            + (" · 活动模式" if p.get("event") == "on" else "")
             + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
             + farm
             + _search_suffix(p)

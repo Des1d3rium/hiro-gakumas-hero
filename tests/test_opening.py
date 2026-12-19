@@ -1,6 +1,7 @@
 """开局导航（hiro.runtime.opening / nav）：假设备 + 假帧（每帧标出能看到哪些模板、在哪），不跑真识别。"""
 
 import os
+import re
 import subprocess
 import sys
 
@@ -1225,6 +1226,7 @@ def test_sibling_titles_from_catalog():
 # ON 时右边橙底「ON」(433,751,475,776)，OFF 时深底「OFF」(447,752,498,776)。
 EV_LABEL = ("イベントモード", 340, 763)
 ORANGE_BGR = (40, 140, 245)  # 开关 ON 的橙底
+EVENT_NOTE_TEXT = "※プロデュースでのみ使用可能なメモリーが獲得できます"  # 开关开着时下面多出的说明行
 
 
 def ev_frame(state, *, seen=None, label=True, orange=None, dialog=False):
@@ -1448,3 +1450,147 @@ def test_new_produce_event_finals_keeps_other_stop_reasons(monkeypatch):
         with pytest.raises(type(exc)) as e:
             opening.new_produce(rt, "main", event=True)
         assert type(e.value) is type(exc) and "活动模式" not in str(e.value)
+
+
+# ---------------------------------------------------------------- 初 / N.I.A 剧本页「イベントモード」开关（12-14）
+# 位置、样式和 H.I.F 页一样（12-14 实机三页都读到 ON、点 (453,762)）；剧本页 logo 模板命中算在这一页（没读到开关时数「没有开关」）。
+def scen_frame(state, logo, **kw):
+    """初 / N.I.A 剧本页一帧（开关画法同 ev_frame，模板换成剧本 logo）。"""
+    return ev_frame(state, seen={logo: (360, 300)}, **kw)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_read_event_switch_on_scenario_page(monkeypatch, scenario, logo):
+    rig(monkeypatch, [frame({})])  # 假模板查找：帧上 seen 的模板算命中
+    assert opening.read_event_switch(scen_frame("ON", logo), scenario) == (True, (454, 763))
+    assert opening.read_event_switch(scen_frame("OFF", logo), scenario) == (False, (472, 764))
+    # 标签没读出：剧本页上截图位置是橙底、而且读到开着时才有的说明行 = 开着；不在剧本页（logo 没命中）不按位置看
+    f = scen_frame("ON", logo, label=False)
+    f.__dict__["texts"] = [*f.texts, *_texts((EVENT_NOTE_TEXT, 360, 800))]
+    assert opening.read_event_switch(f, scenario) == (True, opening.EVENT_TAP_FIXED)
+    assert opening.read_event_switch(ev_frame("ON", label=False, seen={}), scenario) is None
+    # 只有那块是橙色、没有标签也没有说明行：剧本页上没验证过活动期外那块是什么颜色（立绘 / 底色可能偏橙），
+    # 不能当成开着（会在没有开关的地方点），也不能当成没有开关（开关真开着时，要普通模式会悄悄开出活动模式）：状态不明
+    assert opening.read_event_switch(scen_frame("ON", logo, label=False), scenario) == (None, opening.EVENT_TAP_FIXED)
+    # 标签和状态读成一段：同 H.I.F 按截图位置取样、点
+    f = scen_frame(None, logo, orange=True)
+    f.__dict__["texts"] = [Text("イベントモードON", Box(272, 752, 480, 776))]
+    assert opening.read_event_switch(f, scenario) == (True, opening.EVENT_TAP_FIXED)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_set_event_mode_on_scenario_page(monkeypatch, scenario, logo):
+    rt, _ = rig(monkeypatch, [scen_frame("OFF", logo)], on_tap=lambda taps: [scen_frame("ON", logo)] * 2)
+    assert opening.set_event_mode(rt, True, scenario=scenario) is True
+    assert rt.raw_device.taps == [(472, 764)]
+    # 剧本页上没有开关：要开就停下（原因写哪个模式），要关照常开局
+    name = opening.EVENT_PAGES[scenario][0]
+    rt, _ = rig(monkeypatch, [scen_frame(None, logo, label=False)])
+    with pytest.raises(ResumeBlocked, match=f"{re.escape(name)} 页上没读到活动模式开关"):
+        opening.set_event_mode(rt, True, scenario=scenario)
+    rt, _ = rig(monkeypatch, [scen_frame(None, logo, label=False)])
+    assert opening.set_event_mode(rt, False, scenario=scenario) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_scenario_page_ignores_hif_buttons(monkeypatch):
+    """初的剧本页判据是 logo：只有 H.I.F 按钮模板（别的页）不算「在剧本页、没有开关」，接着等。"""
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)] * 4 + [scen_frame("ON", "Produce.LogoHajime")])
+    assert opening.set_event_mode(rt, True, scenario="hajime") is True
+
+
+@pytest.mark.parametrize("mod_name,scenario", [("hajime", "hajime"), ("nia_sample", "nia")])
+def test_scenario_new_produce_passes_event_to_difficulty(monkeypatch, mod_name, scenario):
+    """初 / N.I.A 开局：翻到剧本 → 选难度（里面认出难度按钮后、点之前切活动模式，见 test_hajime_legend_switch）→ 编成。"""
+    import importlib
+
+    mod = importlib.import_module(f"hiro.runtime.{mod_name}")
+    from hiro.runtime import nia_sample
+
+    calls = []
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_scenario", lambda rt, logo: calls.append("scenario"))
+    monkeypatch.setattr(
+        nia_sample,
+        "choose_difficulty",
+        lambda rt, d, **k: calls.append(("difficulty", d, k.get("mode", "nia"), k.get("event"), k.get("set_event"))),
+    )
+    monkeypatch.setattr(opening, "prepare", lambda *a, **k: calls.append("prepare"))
+    monkeypatch.setattr(opening, "start", lambda rt: calls.append("start"))
+    rt, _ = rig(monkeypatch, [frame({})])
+    mod.new_produce(rt, "pro", event=True, idol="i")
+    assert calls == ["scenario", ("difficulty", "pro", scenario, True, True), "prepare", "start"]
+    calls.clear()
+    mod.new_produce(rt, "pro", idol="i")
+    assert calls[1] == ("difficulty", "pro", scenario, None, True)  # 没给：只读不点（保持游戏现状）
+
+
+def test_start_kw_from_cli_args():
+    """初 / N.I.A run() 新开时给 new_produce 的参数：--event / --boost 都从 args 来。"""
+    from types import SimpleNamespace
+
+    assert opening.start_kw(SimpleNamespace(event="on", boost="on")) == {
+        "event": True,
+        "note_boost": True,
+        "pt_boost": True,
+    }
+    assert opening.start_kw(SimpleNamespace(event=None, boost=None))["event"] is None
+    assert opening.start_kw(SimpleNamespace())["event"] is None
+
+
+@pytest.mark.parametrize("mod_name", ["hajime", "nia_sample"])
+def test_scenario_cli_accepts_event(monkeypatch, mod_name):
+    """runtime 入口认 --event on / off，新开时传给 new_produce。"""
+    import importlib
+
+    mod = importlib.import_module(f"hiro.runtime.{mod_name}")
+    seen = {}
+
+    def fake_run(args):
+        seen["event"] = args.event
+        return 0
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    assert mod.main(["new", "--idol", "i_card-skin-shro-3-007", "--event", "on"]) == 0
+    assert seen["event"] == "on"
+    assert opening.event_kw("on") is True and opening.event_kw("off") is False and opening.event_kw(None) is None
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+@pytest.mark.parametrize("want", [True, False])
+def test_set_event_mode_scenario_orange_only_stops_without_tap(monkeypatch, scenario, logo, want):
+    """剧本页一直只有橙底、读不到开关字样：不点、不当「没有开关」按普通模式开局，超时停下并说明。"""
+    rt, _ = rig(monkeypatch, [scen_frame("ON", logo, label=False)])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, want, scenario=scenario, timeout=5.0)
+    assert rt.raw_device.taps == []
+    assert "没读到开关字样" in str(e.value)
+
+
+def test_set_event_mode_hif_text_colour_mismatch_timeout_reason(monkeypatch):
+    """H.I.F 页标签读到、字和底色一直对不上：超时停下，原因里不写「没读到开关字样」（那句只给剧本页只有橙底的情况）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("ON", orange=False)])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, False, timeout=5.0)
+    assert rt.raw_device.taps == [] and "没读到开关字样" not in str(e.value)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_set_event_mode_unclear_after_tap_does_not_say_not_tapped(monkeypatch, scenario, logo):
+    """#652 审查：先读到 OFF 点了开关，之后一直只读到橙底（状态不明）超时。原来说明里写「没点」，和已经点过一次对不上；
+    现在写明点过开关、之后读不清，开关可能已经切了。照样停下、不开局。"""
+    unclear = [scen_frame("ON", logo, label=False)]
+    rt, _ = rig(monkeypatch, [scen_frame("OFF", logo)], on_tap=lambda taps: unclear)
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, scenario=scenario, timeout=10.0)
+    assert len(rt.raw_device.taps) == 1
+    msg = str(e.value)
+    assert "没点" not in msg and "点过开关" in msg and "可能" in msg and "没开局" in msg
+
+
+def test_set_event_mode_timeout_after_tap_says_switch_may_have_changed(monkeypatch):
+    """点过开关、之后一直读不到开关（不是橙底读不清）超时：说明里补一句开关可能已经切了（停机不会撤回）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [frame({})])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, timeout=3.0)
+    msg = str(e.value)
+    assert len(rt.raw_device.taps) == 1 and "可能已经切了" in msg and "没点" not in msg and "没开局" in msg

@@ -648,8 +648,8 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		s.diff = min(s.diff, len(names)-1)
 		ui.Segmented(c, &s.diff, names...)
 	}
-	if m.id == "hif" && !s.resume {
-		s.search.drawEvent(c, h, s.hifMain == 1)
+	if eventKind(m.id) && !s.resume {
+		s.search.drawEvent(c, h, m.id == "hif" && s.hifMain == 1)
 	}
 	if produce && !s.resume {
 		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
@@ -933,9 +933,7 @@ func (s *state) args() ([]string, string) {
 		return a, "继续 " + m.name + "（" + s.pick.Chosen.Name + "）"
 	}
 	a = append(a, s.search.boostArgs()...)
-	if m.id == "hif" {
-		a = append(a, s.search.eventArgs()...)
-	}
+	a = append(a, s.search.eventArgsFor(m.id)...)
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}

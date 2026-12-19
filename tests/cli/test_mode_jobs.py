@@ -276,16 +276,21 @@ def test_user_wait_applies_to_all_waits(hiro_home):
     assert Job(hiro_home, KINDS["hajime"], {}).child_env()["HIRO_PHOTO_TIMEOUT_S"] == "60"  # 认不出的值按缺省
 
 
-def test_event_mode_passed_to_hif_job_and_summary(hiro_home):
-    """开局页「活动模式」：--event on / off 只传给 H.I.F（初 / N.I.A 没有イベントモード开关）；没选不传（= 保持游戏现状）。
+def test_event_mode_passed_to_produce_jobs_and_summary(hiro_home):
+    """开局页「活动模式」：--event on / off 传给 H.I.F / 初 / N.I.A（12-14 起初 / N.I.A 剧本页的开关也切）；没选不传（= 保持游戏现状）。
     摘要写明是不是活动模式，确认卡上看得到。"""
     p = {"command": "new", "idol": "i_card-skin-shro-3-007"}
-    for v in ("on", "off"):
-        a = argv("hif", {**p, "event": v})
-        assert a[a.index("--event") + 1] == v
-    assert "--event" not in argv("hif", p)
+    for kind in ("hif", "hajime", "nia"):
+        for v in ("on", "off"):
+            a = argv(kind, {**p, "event": v})
+            assert a[a.index("--event") + 1] == v, kind
+        assert "--event" not in argv(kind, p), kind
+        resume = {"command": "resume", "idol": p["idol"], "event": "on"}
+        assert "--event" not in argv(kind, resume), kind  # 续跑不碰开关
     for kind in ("hajime", "nia"):
-        assert "--event" not in argv(kind, {**p, "event": "on"}), kind
+        assert "活动模式" in KINDS[kind].summary({**p, "event": "on"}), kind
+        assert "活动模式" not in KINDS[kind].summary({**p, "event": "off"}), kind
+        assert "活动模式" not in KINDS[kind].summary({**p, "command": "resume", "event": "on"}), kind
     assert "活动模式" in KINDS["hif"].summary({**p, "event": "on"})
     assert "活动模式" in KINDS["hif"].summary({**p, "mode": "main", "event": "on"})
     assert "活动模式" not in KINDS["hif"].summary({**p, "event": "off"})

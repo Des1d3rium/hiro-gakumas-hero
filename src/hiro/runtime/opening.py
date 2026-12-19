@@ -136,11 +136,14 @@ def _in_produce(rt, f) -> bool:
     return rt.classify(f.img).name in IN_PRODUCE_PAGES
 
 
-# ---------------------------------------------------------------- H.I.F 页「イベントモード」开关
+# ---------------------------------------------------------------- H.I.F 页 / 初・N.I.A 剧本页「イベントモード」开关
 # 活动期间 H.I.F 页「選抜試験 / 本戦」上方多一个开关（用户 12-09 截图，720x1280）：「イベントモード」标签 (272,752,409,774)，
 # 右边 ON 橙底白字「ON」(433,751,475,776)、OFF 深底白字「OFF」(447,752,498,776)。ON 时开关下多一行
 # 「※プロデュースでのみ使用可能なメモリーが獲得できます」；没有活动模式回忆时「本戦」按钮是灰的（活动模式本战只能用活动模式的选拔回忆）。
+# 初 / N.I.A 的剧本页活动期间也有这个开关（用户 12-14：三个模式都能打活动模式），位置、样式和 H.I.F 页一模一样
+# （12-14 实机：三页都读到 ON、点 (453,762)），读法、截图位置兜底都共用；看起来三个模式是同一个开关状态。
 EVENT_LABEL = "イベントモード"  # 按 textnorm.contains 容错比（7 个字允许读错 1 个）
+EVENT_ON_NOTE = "プロデュースでのみ使用可能"  # 开关开着时下面多出的那行说明（「※プロデュースでのみ使用可能なメモリーが獲得できます」）
 EVENT_STATE_DY = 20  # 状态字和标签同一行：中心 y 差不超过这么多
 EVENT_STATE_DX = 160  # 状态字在标签右边这么远以内（ON 中心离标签右边 45、OFF 63）
 EVENT_SWITCH_DX = (5, 110)  # 开关底色取样：标签右边这一段（x 偏移），上下各宽 4 像素
@@ -152,8 +155,14 @@ EVENT_ORANGE_OFF = 0.05
 EVENT_TIMEOUT = 20.0
 EVENT_TAP_WAIT_S = 3.0  # 点了开关等它变过来（同双倍券勾：动画约 1 秒）；不到时间不重点，免得点回去
 EVENT_TAPS = 2  # 最多点几次
-EVENT_ABSENT_FRAMES = 3  # H.I.F 按钮在、连着这么多帧都没有开关 = 这一期没有活动模式
+EVENT_ABSENT_FRAMES = 3  # 这一页的模板（H.I.F 按钮 / 剧本 logo）在、连着这么多帧都没有开关 = 这一期没有活动模式
 _EVENT_TAIL = re.compile(r"(OFF|OFE|OF|ON|OM)$")  # 标签和状态读成一段时结尾的状态字（已 fold、0 换成 O）
+# 哪个模式的页：(日志里的名字, 在这一页的模板（任一命中）)
+EVENT_PAGES = {
+    "hif": ("H.I.F", ("Produce.ButtonHifQualify", "Produce.ButtonHifMain")),
+    "hajime": ("初", ("Produce.LogoHajime",)),
+    "nia": ("N.I.A", ("Produce.LogoNia",)),
+}
 
 
 def _event_orange(img, x1: int, y1: int, x2: int, y2: int) -> bool | None:
@@ -174,22 +183,26 @@ def _event_word(s: str) -> bool | None:
     return False if s in ("OFF", "OF", "OFE") else True if s in ("ON", "OM") else None
 
 
-def _on_hif_page(f) -> bool:
-    """H.I.F 页：「選抜試験 / 本戦」按钮模板命中。"""
-    return any(nav.find(f, n) is not None for n in ("Produce.ButtonHifQualify", "Produce.ButtonHifMain"))
+def _on_event_page(f, scenario: str = "hif") -> bool:
+    """在放活动模式开关的那一页：H.I.F 页「選抜試験 / 本戦」按钮、初 / N.I.A 剧本页的 logo 模板命中。"""
+    return any(nav.find(f, n) is not None for n in EVENT_PAGES[scenario][1])
 
 
-def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
-    """读 H.I.F 页的活动模式开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
+def read_event_switch(f, scenario: str = "hif") -> tuple[bool | None, tuple[int, int]] | None:
+    """读活动模式开关（scenario：hif / hajime / nia 哪一页）：(开着没有, 点哪里)；画面上没有这个开关返回 None。
     状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。
-    标签没读出、但 H.I.F 页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
+    标签没读出、但这一页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
     texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
     label = next(((s, r) for s, r in texts if textnorm.contains(s, EVENT_LABEL)), None)
     if label is None:
-        # 只在 H.I.F 页上（按钮模板命中）才按位置看底色：读取画面等整片橙黄的画面不算
-        if _on_hif_page(f) and _event_orange(f.img, *EVENT_SWITCH_FIXED) is True:
+        # 只在开关那页上（这一页的模板命中）才按位置看底色：读取画面等整片橙黄的画面不算。
+        if not (_on_event_page(f, scenario) and _event_orange(f.img, *EVENT_SWITCH_FIXED) is True):
+            return None
+        # 初 / N.I.A 剧本页没验证过活动期外那块是什么颜色（立绘、底色可能偏橙）：还要读到开着时才有的说明行才算开着；
+        # 没读到算状态不明（不点，也不当没有开关：开关真开着时要普通模式会悄悄开出活动模式）
+        if scenario == "hif" or any(textnorm.contains(s, EVENT_ON_NOTE) for s, _ in texts):
             return True, EVENT_TAP_FIXED
-        return None
+        return None, EVENT_TAP_FIXED
     s, lr = label
     word, tap = None, None
     folded = textnorm.fold(s).replace("0", "O")
@@ -213,40 +226,48 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
     return (word if orange is word else None), tap
 
 
-def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> bool | None:
-    """在 H.I.F 页把活动模式开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
+def set_event_mode(rt, want: bool | None, *, scenario: str = "hif", timeout: float = EVENT_TIMEOUT) -> bool | None:
+    """把活动模式开关切到 want（True 开 / False 关）。H.I.F 在点「選抜試験 / 本戦」之前、初 / N.I.A 在剧本页点难度之前调
+    （scenario：hif / hajime / nia）。返回读到的开关状态，没有开关 None。
     want=None（没给 --event）：保持游戏现状，只读当前一帧记日志，不点。
     点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮不点；
     通信错误框照常由中断层点「リトライ」重发，之后接着读开关）、
     要开活动模式但这一期没有开关：停下写原因，不开局。"""
+    name = EVENT_PAGES[scenario][0]
     if want is None:
-        sw = read_event_switch(rt.screen.shot())
+        sw = read_event_switch(rt.screen.shot(), scenario)
         state = sw[0] if sw is not None else None
         logger.info(
-            "H.I.F 活动模式：没指定，保持游戏现状（%s）",
+            "%s 活动模式：没指定，保持游戏现状（%s）",
+            name,
             {True: "开", False: "关", None: "没读出 / 没有开关"}[state],
         )
         return state
     word = "开" if want else "关"
-    st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0}
+    st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0, "unclear": False}
 
     def step(f):
         if f.has_dialog:
             if st["tapped_at"] is None:
-                return None  # H.I.F 页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
+                return None  # 开关那页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
             title = (f.dialog or {}).get("title") or "认不出标题"
             raise ResumeBlocked(f"点了活动模式开关后弹了框（{title}），框里的按钮没点，停下，没开局")
-        sw = read_event_switch(f)
+        sw = read_event_switch(f, scenario)
         if sw is None:
+            st["unclear"] = False
             st["same"] = 0  # 连着两帧才算切好：中间夹一帧没读到开关就重新数
-            st["absent"] = st["absent"] + 1 if _on_hif_page(f) else 0
+            st["absent"] = st["absent"] + 1 if _on_event_page(f, scenario) else 0
             if st["absent"] >= EVENT_ABSENT_FRAMES:
                 if st["tapped_at"] is not None:
-                    raise ResumeBlocked("点了活动模式开关后 H.I.F 页上的开关不见了，停下，没开局")
+                    raise ResumeBlocked(f"点了活动模式开关后 {name} 页上的开关不见了，停下，没开局")
                 return "absent"
             return None
         st["absent"] = 0
         state, (x, y) = sw
+        # 只有「标签没读出、按位置兜底、状态不明」（剧本页只有橙底）才在超时原因里补那句；字和底色对不上不算
+        st["unclear"] = state is None and not any(
+            textnorm.contains(t.text.replace(" ", ""), EVENT_LABEL) for t in f.texts
+        )
         if state is None:
             st["same"] = 0
             return None  # 切换动画中 / 字和底色对不上：下一拍再看（连着两帧要重新数）
@@ -260,19 +281,33 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             raise ResumeBlocked(
                 f"活动模式开关点了 {st['taps']} 次还是{'关' if want else '开'}着，切不到{word}，停下，没开局"
             )
-        logger.info("H.I.F 活动模式：现在%s，点开关切到%s", "开" if state else "关", word)
+        logger.info("%s 活动模式：现在%s，点开关切到%s", name, "开" if state else "关", word)
         rt.device.tap(x, y)
         st["taps"] += 1
         st["tapped_at"] = rt.clock()
         return None
 
-    r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
+    try:
+        r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
+    except ResumeBlocked as e:
+        if "没完成" in str(e):  # 只补超时
+            tapped = (
+                st["tapped_at"] is not None
+            )  # 点过开关：游戏里的开关可能已经切了（停机不会撤回），不能写「没点」（#652 审查）
+            if st["unclear"]:
+                did = "点过开关后读不清现在开着没有，没再点；开关可能已经切了" if tapped else "分不清开着没有，没点"
+                e.args = (f"{e}；{name} 页上开关那块是橙色但没读到开关字样，{did}，停下，没开局",)
+            elif tapped:
+                e.args = (f"{e}；点过活动模式开关，游戏里开关可能已经切了，停下，没开局",)
+        raise
     if r == "absent":
         if want:
-            raise ResumeBlocked("H.I.F 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局")
-        logger.info("H.I.F 活动模式：页上没有开关（不在活动期间），按普通模式开局")
+            raise ResumeBlocked(
+                f"{name} 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
+            )
+        logger.info("%s 活动模式：页上没有开关（不在活动期间），按普通模式开局", name)
         return None
-    logger.info("H.I.F 活动模式：已%s", word)
+    logger.info("%s 活动模式：已%s", name, word)
     return r
 
 
@@ -845,6 +880,16 @@ def _set_checkbox(rt, name: str, want: bool | None) -> None:
         f"开局加成 {label}：点了 {CHECKBOX_TAPS} 次都没变成{word}（现在：{after}），停下，没点开始"
         "（加成道具是消耗品，请手动设好勾再继续）"
     )
+
+
+def event_kw(event: str | None) -> bool | None:
+    """--event on / off → set_event_mode 的 want（True / False）；没给 None（保持游戏现状）。"""
+    return {"on": True, "off": False}.get(event or "")
+
+
+def start_kw(args) -> dict:
+    """初 / N.I.A 新开时 new_produce 的 event + 双倍券参数（从命令行 args 的 --event / --boost 来）。"""
+    return {"event": event_kw(getattr(args, "event", None)), **boost_kw(getattr(args, "boost", None))}
 
 
 def boost_kw(boost: str | None) -> dict:

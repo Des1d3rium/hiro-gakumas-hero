@@ -9,16 +9,27 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
-// 开局页「活动模式」（12-10）：只在 H.I.F 新开一局时出现；缺省不勾 = --event off（普通模式），勾上 = --event on，记下来下次照旧。
-func TestEventCheckboxOnlyForHifNewAndPersists(t *testing.T) {
+// 开局页「活动模式」（12-10，12-14 起初 / N.I.A 也有）：H.I.F / 初 / N.I.A 新开一局时出现，偶像之路 / 日常没有；
+// 缺省不勾 = --event off（普通模式），勾上 = --event on，记下来下次照旧。
+func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
 	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
-	if err := tt.Click("初"); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"初", "N.I.A"} {
+		if err := tt.Click(mode); err != nil {
+			t.Fatal(err)
+		}
+		if !tt.HasText(eventLabel) {
+			t.Fatalf("%s 新开一局要有「活动模式」：%q", mode, tt.Texts())
+		}
 	}
-	if tt.HasText(eventLabel) {
-		t.Fatalf("初没有活动模式开关：%q", tt.Texts())
+	for _, mode := range []string{"偶像之路", "日常"} {
+		if err := tt.Click(mode); err != nil {
+			t.Fatal(err)
+		}
+		if tt.HasText(eventLabel) {
+			t.Fatalf("%s 没有活动模式开关：%q", mode, tt.Texts())
+		}
 	}
 	if err := tt.Click("H.I.F"); err != nil {
 		t.Fatal(err)
@@ -90,12 +101,22 @@ func TestEventFinalsNoticeAndRow(t *testing.T) {
 			t.Errorf("确认卡 %v：%v %v", c.flags, row, ok)
 		}
 	}
+	// 初 / N.I.A（12-14）：也出这一行，不带 H.I.F 本战的提示
+	for _, kind := range []string{"hajime", "nia"} {
+		if row, ok := eventRow(kind, map[string]string{"event": "on", "mode": "main"}); !ok || row != [2]string{"模式", "活动模式"} {
+			t.Errorf("%s 确认卡：%v %v", kind, row, ok)
+		}
+		if row, ok := eventRow(kind, map[string]string{"event": "off"}); !ok || row != [2]string{"模式", "普通模式"} {
+			t.Errorf("%s 确认卡：%v %v", kind, row, ok)
+		}
+	}
 	for _, c := range []struct {
 		kind  string
 		flags map[string]string
 	}{
 		{"hif", map[string]string{}},
-		{"hajime", map[string]string{"event": "on"}},
+		{"tower", map[string]string{"event": "on"}},
+		{"nia", map[string]string{"event": "on", "command": "resume"}},
 		{"hif", map[string]string{"event": "on", "command": "resume"}},
 	} {
 		if _, ok := eventRow(c.kind, c.flags); ok {
@@ -104,7 +125,7 @@ func TestEventFinalsNoticeAndRow(t *testing.T) {
 	}
 }
 
-// 首页「再打一把」H.I.F：按现在的「活动模式」选择开（不看上次那局的），选项上写明；初不带 --event。
+// 首页「再打一把」H.I.F / 初：按现在的「活动模式」选择开（不看上次那局的），选项上写明（12-14 起初也带 --event）。
 func TestReplayHifUsesCurrentEventChoice(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
@@ -132,7 +153,45 @@ func TestReplayHifUsesCurrentEventChoice(t *testing.T) {
 	}
 	tt = produceDialog(t, h, New())
 	pickAndStart(t, tt, "再打一把 初 · 月村手毬", "再打一把")
-	if len(h.RunArgs_) != 2 || strings.Contains(strings.Join(h.RunArgs_[1], " "), "--event") {
-		t.Fatalf("初不带 --event：%v", h.RunArgs_)
+	if len(h.RunArgs_) != 2 || !strings.Contains(strings.Join(h.RunArgs_[1], " "), "--event on") {
+		t.Fatalf("初也按现在的选择发 --event on：%v", h.RunArgs_)
+	}
+}
+
+// H.I.F / 初 / N.I.A：不勾 = --event off，勾上 = --event on；偶像之路 / 日常永远不带。
+func TestEventArgsForKinds(t *testing.T) {
+	ss := searchState{}
+	for _, k := range []string{"tower", "daily"} {
+		if a := ss.eventArgsFor(k); a != nil {
+			t.Errorf("%s 不带：%v", k, a)
+		}
+	}
+	for _, k := range []string{"hif", "hajime", "nia"} {
+		if a := ss.eventArgsFor(k); strings.Join(a, " ") != "--event off" {
+			t.Errorf("%s 不勾 = off：%v", k, a)
+		}
+	}
+	on := true
+	ss.event = &on
+	for _, k := range []string{"hif", "hajime", "nia"} {
+		if a := ss.eventArgsFor(k); strings.Join(a, " ") != "--event on" {
+			t.Errorf("%s 勾上 = on：%v", k, a)
+		}
+	}
+	for _, k := range []string{"tower", "daily"} {
+		if a := ss.eventArgsFor(k); a != nil {
+			t.Errorf("%s 勾上也不带：%v", k, a)
+		}
+	}
+	off := false
+	ss.event = &off
+	if p := ss.withEvent("hajime", map[string]any{"event": "on", "idol": "x"}); p["event"] != "off" || p["idol"] != "x" {
+		t.Errorf("再打一把初、现在不勾：off（不看上次的）：%v", p)
+	}
+	if p := ss.withEvent("tower", map[string]any{"event": "on"}); p["event"] != nil {
+		t.Errorf("偶像之路不带 event：%v", p)
+	}
+	if p := ss.withEvent("hif", map[string]any{"event": "on"}); p["event"] != "off" {
+		t.Errorf("再打一把 H.I.F、现在不勾：off：%v", p)
 	}
 }

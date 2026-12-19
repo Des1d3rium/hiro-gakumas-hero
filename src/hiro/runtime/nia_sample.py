@@ -78,6 +78,9 @@ def _other_hajime_page(texts, words) -> bool:
     return legend and not any(w in t for t in band for w in ("ギュラー", "ギユラー", "REGULAR"))
 
 
+EVENT_RESETS = 2  # 点难度前发现开关又不对时最多再切几次（接管时被改了）
+
+
 def choose_difficulty(
     rt,
     difficulty: str,
@@ -85,14 +88,27 @@ def choose_difficulty(
     *,
     words: tuple[str, ...] | None = None,
     mode: str = "nia",
+    event: bool | None = None,
+    set_event: bool = False,
 ) -> None:
     """剧本页点难度按钮（OCR 找「プロ / PRO」），直到进了第 1 步。AP 不足只喝 APドリンク（同 opening.choose_mode）。
-    words：按钮字样（初的「レギュラー / REGULAR」由 hiro.runtime.hajime 传），不给按 DIFFICULTY_WORDS。"""
+    words：按钮字样（初的「レギュラー / REGULAR」由 hiro.runtime.hajime 传），不给按 DIFFICULTY_WORDS。
+    set_event：第一次认出要点的难度按钮时（已经在对的那一种初上：初 / 初 LEGEND 要先点「初 ⇄」切）、点它之前，
+    按 event 切剧本页的「イベントモード」开关（opening.set_event_mode，event=None 只读不点）。必须在点「初 ⇄」换好页之后读开关，
+    否则读到的是换页前那一页的。"""
     from hiro.loop import ap_refill
     from hiro.state import unlocks
 
     words = words or DIFFICULTY_WORDS[difficulty]
-    state = {"refilled": False, "taps": 0, "hint": None, "switched": None, "switches": 0}
+    state = {
+        "refilled": False,
+        "taps": 0,
+        "hint": None,
+        "switched": None,
+        "switches": 0,
+        "event_pending": set_event,
+        "mismatch": 0,
+    }
 
     feature = f"features.difficulty.{mode}.{difficulty}"
 
@@ -102,6 +118,7 @@ def choose_difficulty(
                 unlocks.record(feature, unlocks.OPEN)  # 点了这一档进了第 1 步：开放的（档案误记 locked 时改回来）
             return True
         if nav.find(f, "Produce.TextAPInsufficient") is not None:
+            state["mismatch"] = 0
             if state["refilled"]:
                 raise ResumeBlocked("喝过 APドリンク 后仍然 AP 不足，停下")
             r = ap_refill.refill(lambda: rt.screen.shot().img, rt.device.tap, opening._ocr, extra_ap=0, sleep=rt.sleep, clock=rt.clock,
@@ -117,7 +134,26 @@ def choose_difficulty(
             (t for t in f.texts if lo <= t.rect.center.y <= hi and any(w == t.text.replace(" ", "") for w in words)),
             None,
         )
+        if btn is None:
+            # 「连着 2 帧对不上」要真的连着：没认出难度按钮的帧（过渡帧）打断计数（#652 CodeRabbit）
+            state["mismatch"] = 0
         if btn is not None:
+            if state["event_pending"]:
+                return "event"  # 到了对的那一页：先出去切活动模式开关，回来再点难度
+            # 切好之后、第一次点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：连着 2 帧对不上才回去再切。
+            # 只在还没点过难度、画面上没弹框时看（点过之后的过渡帧 / AP 不足框会把开关那块压暗，单帧会误判）；读不清沿用刚才核对的结果
+            recheck = set_event and event is not None and not state["taps"] and not getattr(f, "has_dialog", False)
+            sw = opening.read_event_switch(f, mode) if recheck else None
+            if sw is not None and sw[0] is not None and sw[0] is not event:
+                state["mismatch"] += 1
+                if state["mismatch"] >= 2:
+                    state["mismatch"] = 0
+                    logger.warning(
+                        "剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关"
+                    )
+                    return "event"
+                return None
+            state["mismatch"] = 0
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
@@ -149,15 +185,32 @@ def choose_difficulty(
             rt.sleep(1.5)
         return None
 
-    rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度")
+    if rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度") != "event":
+        return
+    for _ in range(EVENT_RESETS + 1):
+        event_on = opening.set_event_mode(rt, event, scenario=mode)
+        state["event_pending"] = False
+        try:
+            if rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度") != "event":
+                return
+        except ResumeBlocked as e:
+            if event_on and "没完成" in str(e):  # 只补超时：AP / 锁住等别的停下原因照原样
+                e.args = (f"{e}；活动模式开着：活动模式下难度按钮可能换了位置或少了一档，可以改用普通模式试试",)
+            raise
+    raise ResumeBlocked(
+        f"点难度之前读到活动模式开关和要的（{'开' if event else '关'}）不一样，重新核对了 {EVENT_RESETS + 1} 次还是这样"
+        "（接管时被改了，或者开关读不稳），停下，没开局（游戏里开关可能已经切过）"
+    )
 
 
-def new_produce(rt, difficulty: str, **prep) -> None:
-    """培育入口 → N.I.A → 难度 → 第 1–4 步（同 H.I.F 选拔）→ プロデュース開始（使用者放行开局后才跑）。"""
+def new_produce(rt, difficulty: str, *, event: bool | None = None, **prep) -> None:
+    """培育入口 → N.I.A →（按 event 切剧本页イベントモード）→ 难度 → 第 1–4 步（同 H.I.F 选拔）→ プロデュース開始（使用者放行开局后才跑）。"""
     if opening.enter_produce(rt, new=True) != "new":
         raise ResumeBlocked("没进到剧本选择页")
     opening.select_scenario(rt, "Produce.LogoNia")
-    choose_difficulty(rt, difficulty)
+    choose_difficulty(
+        rt, difficulty, event=event, set_event=True
+    )  # 点难度之前切「イベントモード」（None = 保持游戏现状）
     opening.prepare(rt, "qualify", scope=f"nia:{difficulty}", **prep)
     opening.start(rt)
 
@@ -905,7 +958,7 @@ def run(args) -> int:
         rt.screen.shot = opening_shot
         finish.finish_produce_end(rt, go_home=True)
         new_produce(rt, args.difficulty, idol=args.idol, support_set=support_set, memory_set=memory_set, plan=formation_env.ACTIVE_PLAN,
-                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
+                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.start_kw(args))  # fmt: skip
 
     def resume():
         rt.screen.shot = opening_shot
@@ -941,6 +994,12 @@ def main(argv=None) -> int:
         choices=("on", "off"),
         default=None,
         help="开局用不用双倍券（獲得量上昇アイテム）；不给 = off（缺省不用券）",
+    )
+    ap.add_argument(
+        "--event",
+        choices=("on", "off"),
+        default=None,
+        help="new 时剧本页「イベントモード」开关：on = 活动模式、off = 普通模式；不给 = 保持游戏现状",
     )
     ap.add_argument("--support-set", type=int, default=None)
     ap.add_argument("--memory-set", type=int, default=None)
