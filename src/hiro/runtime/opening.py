@@ -509,28 +509,106 @@ def _selected_label(f) -> str:
     top = [t.text for t in (getattr(f, "texts", None) or []) if t.rect.center[1] < 200 and t.rect.center[0] > 300]
     # 单字是图标（「口」）；一个都没读到多半是弹窗挡住了（这段核对不经过中断层）
     names = [t for t in top if len(t) > 1 and ("[" in t or "【" in t or len(t) <= 6)]
-    return " ".join(names) or "读不出（可能被弹窗挡住）"
+    return " ".join(names) or UNREADABLE
 
 
-def pick_idol(rt, f, skin_id: str, *, overview: bool = True) -> None:
-    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
-    overview=False（本战）：不去一览，选中的不是就停——本战第 1 步的「一覧」按钮图标和选拔不一样（模板 0.46 认不出），
-    本战一览的布局也还没有实机帧，硬去点只会在「打开偶像一览」上等 20 秒停机（12-08 审查）。"""
-    if not overview:
-        # 本战读错就停机（选拔读错只是多开一次一览）：轮播入场时右上名字还没换过来，多看一会儿，有一帧对上就算选中；这里不点任何东西
-        t0 = rt.clock()
-        while not idol_selected(f, skin_id):
-            if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
-                break
-            rt.sleep(FINALS_SELECTED_EVERY_S)
+# 本战第 1 步底部轮播（只显示活动对象偶像，12-16 用户实机图 1125×2000 换算到 720×1280）：选中的那张放大、固定在左数第 2 格
+# （x≈234），点它右边 / 左边那张就选中那张，轮播跟着挪。点的是卡面上半（下半是回忆缩略图）
+FINALS_CAROUSEL_NEXT = (380, 860)
+FINALS_CAROUSEL_PREV = (86, 860)
+FINALS_CAROUSEL_MAX = 12  # 一个方向最多点这么多下
+FINALS_CAROUSEL_END_SAME = 3  # 点了这么多下右上名字都没变 = 到头了（读不出名字的帧不算；后台点击偶尔丢一两下）
+FINALS_CAROUSEL_SETTLE_S = 1.0
+FINALS_CONFIRM_WAIT_S = 0.8  # 轮播里对上目标后隔这么久再核一帧（滑动中途的帧可能按图误认）
+FINALS_DIALOG_TRIES = 3  # 第 1 步的提示框最多关这么多次，还在就停
+UNREADABLE = "读不出（可能被弹窗挡住）"
+
+
+def _on_step1(f) -> bool:
+    """还在第 1 步：步骤指示器模板，认不出时用 OCR 左上「1.アイドル選択」兜底（DMM 小窗口模板分数偏低）。"""
+    if nav.find(f, "Produce.TextStepIndicator1") is not None:
+        return True
+    return any(
+        t.text.replace(" ", "").startswith("1.アイドル") and t.rect.center[1] < 110
+        for t in (getattr(f, "texts", None) or [])
+    )
+
+
+def _finals_picked(rt, skin_id: str) -> bool:
+    """轮播里看到目标后隔一会儿再核一帧（防滑动中途按图误认，12-08 那类用错回忆开本战）。"""
+    rt.sleep(FINALS_CONFIRM_WAIT_S)
+    return idol_selected(rt.screen.shot(), skin_id)
+
+
+def _finals_next_locked(rt) -> bool:
+    """换完偶像「次へ」持续灰 STEP1_LOCKED_S 秒（同选拔第 1 步，过渡中短暂发灰不算）：这张卡在本战里用不了（没有它的选拔回忆 / 卡锁着）。"""
+    t0 = rt.clock()
+    while step1_next_disabled(rt.screen.shot().img):
+        if rt.clock() - t0 >= STEP1_LOCKED_S:
+            return True
+        rt.sleep(FINALS_SELECTED_EVERY_S)
+    return False
+
+
+def pick_finals_idol(rt, f, skin_id: str) -> None:
+    """本战第 1 步（f 是这页的帧）：选中的不是 skin_id 就在底部轮播里找——先往右点到头，再往左点到头，每点一下核对右上选中的偶像。
+    只换偶像，不碰回忆（用户 12-16：选拔回忆用游戏给这个偶像默认的那份，要换就自己在游戏里选好再让助手开局）。
+    不去「一覧」：本战一览的按钮图标和选拔不一样（模板认不出），布局也没有实机帧（12-08 审查）。找不到就停。"""
+    # 轮播入场时右上名字还没换过来：先多看一会儿，有一帧对上就算选中
+    t0 = rt.clock()
+    while not idol_selected(f, skin_id):
+        if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
+            break
+        rt.sleep(FINALS_SELECTED_EVERY_S)
+        f = rt.screen.shot()
+    else:
+        return
+    first = _selected_label(f)
+    logger.info("本战第 1 步：选中的是 %s，不是 %s，在底部轮播里找", first, skin_id)
+    dialogs = 0
+    for pos, side in ((FINALS_CAROUSEL_NEXT, "右"), (FINALS_CAROUSEL_PREV, "左")):
+        last, same = _selected_label(f), 0
+        for _ in range(FINALS_CAROUSEL_MAX):
+            if nav.find(f, "Produce.TextAnotherIdolAvailableDialog") is not None or (
+                nav.find(f, "Common.ButtonIconClose") is not None
+                and nav.find(f, "Common.ButtonConfirmNoIcon") is not None
+            ):
+                dialogs += 1
+                if dialogs > FINALS_DIALOG_TRIES:
+                    raise ResumeBlocked(
+                        f"本战第 1 步有个提示框关了 {FINALS_DIALOG_TRIES} 次还在，不开局，请手动关掉再开始"
+                    )
+                _close_dialog(rt, f)  # 第 1 步的提示框（有新的アナザー偶像可选等）：关掉再点轮播
+                rt.sleep(FINALS_CAROUSEL_SETTLE_S)
+                f = rt.screen.shot()
+                continue
+            if not _on_step1(f):
+                raise ResumeBlocked(f"本战第 1 步在轮播里找 {skin_id} 时画面离开了第 1 步（可能弹了框），不开局")
+            rt.device.tap(*pos)
+            rt.sleep(FINALS_CAROUSEL_SETTLE_S)
             f = rt.screen.shot()
-        else:
-            return
-        got = _selected_label(rt.screen.frame if getattr(rt.screen, "frame", None) is not None else f)
-        raise ResumeBlocked(
-            f"本战第 1 步选中的不是 {skin_id}（右上：{got}）。本战的偶像一览还没适配，请在游戏里本战第 1 步手动选好这张卡"
-            "（游戏会记住，之后默认就是它）再开始"
-        )
+            if _selected_settled(rt, f, skin_id) and _finals_picked(rt, skin_id):
+                logger.info("本战第 1 步：轮播往%s点到了 %s（回忆用游戏默认的）", side, skin_id)
+                if _finals_next_locked(rt):
+                    raise ResumeBlocked(
+                        f"本战第 1 步换到 {skin_id} 后「次へ」是灰的：这张卡在本战里用不了（没有它的选拔回忆，或卡锁着），不开局"
+                    )
+                return
+            got = _selected_label(f)
+            if got != UNREADABLE:  # 读不出名字的帧不算「没变」
+                same = same + 1 if got == last else 0
+                last = got
+            if same >= FINALS_CAROUSEL_END_SAME:
+                break
+    raise ResumeBlocked(
+        f"本战第 1 步底部轮播（只显示活动对象偶像）里没找到 {skin_id}（一开始选中的是：{first}；也可能是点击没生效）。"
+        "请在游戏里本战第 1 步手动选好这张卡（游戏会记住，之后默认就是它）再开始"
+    )
+
+
+def pick_idol(rt, f, skin_id: str) -> None:
+    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
+    本战用 pick_finals_idol。"""
     for n in range(IDOL_TRIES):
         if _selected_settled(rt, f, skin_id):
             return
@@ -943,7 +1021,7 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
             note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
-    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就停、请手动选）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
+    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就在底部轮播里换，回忆用游戏默认的）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
 
@@ -979,10 +1057,10 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     if first_step <= 1 and idol:
                         # 本战第 1 步也是「1.アイドル選択」：选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」，游戏取这张卡的），
                         # 游戏默认选着上次用的偶像。12-08：界面选了広，原来直接点次へ，用千奈的回忆开了本战。核对选中的是它才点次へ，
-                        # 不是就停、请手动选（本战一览还没适配：一覧按钮图标和选拔不同，一览布局没有实机帧）
+                        # 不是就在底部轮播里换（12-16），回忆不动
                         f1 = rt.drive(finals_step1, STEP_TIMEOUT, "等本战第 1 步", progress_text="核对本战选中的偶像")
                         if f1 is not True:
-                            pick_idol(rt, f1, idol, overview=False)
+                            pick_finals_idol(rt, f1, idol)
                     r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ", progress_text="进入本战开局确认")
                     if r == "started":
                         logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
@@ -1071,6 +1149,18 @@ def _tap_step1_next(rt, f) -> bool:
     return True
 
 
+def on_finals_step1(f) -> bool:
+    """画面是从首页进本战的第 1 步「1.アイドル選択」：步骤指示器 1 + 右上「選抜試験メモリー」（选拔的第 1 步没有）。"""
+    if nav.find(f, "Produce.TextStepIndicator1") is None:
+        return False
+    return any("選抜試験メモリ" in t.text.replace(" ", "") for t in (getattr(f, "texts", None) or []))
+
+
+def on_finals_page(f) -> bool:
+    """本战开局已经走到一半的页（第 1 步 / 开始确认页）：开局从这里接着走，不回首页（用户 12-16：玩家先在游戏里选好回忆再让助手开局）。"""
+    return on_start_confirm(f) or on_finals_step1(f)
+
+
 def on_start_confirm(f) -> bool:
     """画面是本战的开始确认页：「H.I.F本戦へ」那种（选拔后保留的本战，_finals_start），或者从首页进本战的「2.開始確認」
     （步骤指示器 + 页头读到「2.開始確認」；选拔的「4.開始確認」不算）。"""
@@ -1115,11 +1205,13 @@ def new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
 
 
 def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
-    if mode == "main" and on_start_confirm(rt.screen.shot()):
-        # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
-        logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
+    if mode == "main" and on_finals_page(f0 := rt.screen.shot()):
+        # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）或本战第 1 步（玩家在游戏里选好了回忆，12-16）：
+        # 从这页接着走，不回首页重走一遍
+        where = "第 1 步" if on_finals_step1(f0) else "开始确认页"
+        logger.info("本战开局：已经在%s，从这里接着走", where)
         if event is not None:
-            logger.info("本战开局：已经在开始确认页，不经过 H.I.F 页，--event 不生效（活动模式跟着选拔那一局）")
+            logger.info("本战开局：已经在%s，不经过 H.I.F 页，--event 不生效（活动模式跟着画面上这一局）", where)
         if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)

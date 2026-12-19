@@ -354,11 +354,40 @@ def _confirm_dialog(boxes, texts) -> bool:
     # 顺序要紧：确认框叠在详情框上面，先处理上层
     for title, button, min_y in HIF_DIALOGS:
         if any(title in t for t in texts):
+            if title == "横画面で開始" and _watch_live():
+                return True
             pos = _ocr_button(button, min_y=min_y, boxes=boxes)
             if pos:
                 logger.info("H.I.F「%s」→ %s %s", title, button, pos)
                 sleep(1.0)
                 return True
+    return False
+
+
+def _watch_live() -> bool:
+    """HIRO_LIVE=watch：「横画面で開始 / TAP TO START」不替人点，交给 live_mode.watch_wait 停下等人
+    （你点开始 = 返回；删等人文件 = 这场不看：返回 False，照常点开始，之后演出由 live_mode 跳过）。"""
+    from hiro.runtime import live_mode
+
+    if live_mode.mode() != "watch":
+        return False
+
+    def items():
+        img = device.screenshot()
+        h, w = (img.shape[:2]) if img is not None else (1280, 720)
+        return w, h, [(t.text, (int(t.rect.center.x), int(t.rect.center.y))) for t in screen_texts(img)]
+
+    d = live_mode.driver()
+    if d.watched and d.last is not None and d.clock() - d.last <= live_mode.NEW_LIVE_GAP_S:
+        return True  # 这场已经等过人、你说要看：提示框闪一下又读到也不再通知 / 写等人文件
+    d._reset(
+        d.clock()
+    )  # 新的一场：上一场留下的「这场不看」等不能带过来（--then-main 时选拔、本战两场 LIVE 在一个服务里接连跑）
+    if live_mode.watch_wait(items=items) == "user":
+        d.watched = True  # 同一场 LIVE 不再在曲目页 / 没曲目页时重复等人、通知
+        d.last = d.clock()
+        return True
+    d.skip_this, d.last = True, d.clock()  # 这场不看：接下来的横屏帧（30 秒内）照这个跳过
     return False
 
 

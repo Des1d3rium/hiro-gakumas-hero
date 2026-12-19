@@ -141,7 +141,12 @@ def _run_with(monkeypatch, new_effects, run_effects, command="new", mode="qualif
         "hiro.devices.open_device", lambda: NS(connect=lambda: None, close=lambda: calls.append("close"))
     )
     rt = NS(run=effect(list(run_effects), "run"), screen=NS(shot=lambda: None))
-    monkeypatch.setattr(opening, "on_start_confirm", lambda f: False)
+    monkeypatch.setattr(
+        play, "fit_dmm_window", lambda device, session: None
+    )  # 本机没开游戏时真去找 DMM 窗口会停下（Windows），和这里测的无关
+    monkeypatch.setattr(
+        opening, "on_finals_page", lambda f: False
+    )  # play.run 本战分支判「已经在本战开局页」（开始确认页 / 第 1 步）
     monkeypatch.setattr(play, "build", lambda args, session, device: (None, rt))
     monkeypatch.setattr(active, "use", lambda r: None)
     monkeypatch.setattr(opening, "new_produce", effect(list(new_effects), "new"))

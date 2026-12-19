@@ -769,6 +769,10 @@ def _refresh_before_start(kind: Kind) -> Kind:
     def on(p: dict) -> bool:
         from hiro.memory_refresh import enabled
 
+        if kind.name == "hif" and p.get("mode") == "main":
+            return (
+                False  # 本战不走编成（只核对选拔回忆）：补扫回忆没用，还会把停着的本战第 1 步 / 开始确认页带走（12-17）
+            )
         return enabled() and (p.get("command") or "new") == "new" and bool(p.get("idol"))
 
     def argv(p: dict, d: Path) -> list[str]:
@@ -798,9 +802,9 @@ def _account_guard(kind: Kind) -> Kind:
         from hiro.account_guard import enabled
 
         orig = kind.argv(p, d)
-        if (
-            not enabled() or p.get("command") == "resume"
-        ):  # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）
+        # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）；
+        # 选拔后接着开的本战（chained）：选拔任务几分钟前刚核过、同一局，读账号会把「H.I.F本戦へ」开始页带走（12-17）
+        if not enabled() or p.get("command") == "resume" or p.get("chained"):
             return orig
         return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
 

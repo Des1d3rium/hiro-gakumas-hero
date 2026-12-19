@@ -764,27 +764,138 @@ def test_prepare_main_idol_check_waits_for_carousel(monkeypatch):
     assert rt.raw_device.taps == [(360, 1150)]
 
 
-def test_prepare_main_wrong_idol_stops_with_clear_reason(monkeypatch):
-    """本战第 1 步选中的是别的偶像：不点次へ、不开局，也不去点本战一览（「一覧」按钮图标和选拔不同，模板认不出，会白等 20 秒），
-    停机说明写清选中的是谁、要手动选好哪张卡。"""
-    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: False)
+class _Carousel:
+    """本战第 1 步底部轮播（只显示活动对象偶像）：选中的固定在左数第 2 格，点右边那张 / 左边那张就选中它，轮播跟着挪。"""
+
+    def __init__(self, names, at):
+        self.names, self.at = list(names), at
+
+    def frame(self):
+        name = self.names[self.at]
+        f = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
+                  _texts(("1.アイドル選択", 90, 50), ("選抜試験メモリー", 560, 232), (f"[{name}]", 560, 140), (name, 600, 175)))  # fmt: skip
+        f.who = name
+        return f
+
+    def on_tap(self, taps):
+        x, y = taps[-1]
+        if (x, y) == opening.FINALS_CAROUSEL_NEXT:
+            self.at = min(self.at + 1, len(self.names) - 1)
+        elif (x, y) == opening.FINALS_CAROUSEL_PREV:
+            self.at = max(self.at - 1, 0)
+        elif (x, y) == (360, 1150):  # 次へ
+            return [frame({"Produce.TextStepIndicator4Or2": (65, 49)})]
+        return [self.frame()]
+
+
+def _carousel_rig(monkeypatch, names, at, target):
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: getattr(f, "who", None) == target)
     monkeypatch.setattr(opening, "select_idol", lambda *a, **k: pytest.fail("本战不去偶像一览"))
-    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: pytest.fail("不该走到核对"))
-    s1 = frame(
-        {"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
-        _texts(
-            ("口", 420, 140), ("[雨上がりのアイリス]", 560, 140), ("倉本千奈", 600, 175), ("1.アイドル選択", 90, 50)
-        ),
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    c = _Carousel(names, at)
+    rt, _ = rig(monkeypatch, [c.frame()], on_tap=c.on_tap)
+    return rt, c
+
+
+def test_prepare_main_switches_idol_in_carousel(monkeypatch):
+    """12-16：本战第 1 步默认选着上次的美鈴，原来直接停机请手动选。现在在底部轮播里点到目标（只换偶像，回忆用游戏默认的），再点次へ。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "倉本千奈"], 0, "倉本千奈")
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    nxt = opening.FINALS_CAROUSEL_NEXT
+    assert rt.raw_device.taps == [nxt, nxt, (360, 1150)] and c.names[c.at] == "倉本千奈"
+
+
+def test_prepare_main_carousel_walks_back_left(monkeypatch):
+    """目标在选中那张左边：先往右走到头（右上名字不再变），再往左找。"""
+    rt, c = _carousel_rig(monkeypatch, ["倉本千奈", "秦谷美鈴", "葛城リーリヤ"], 1, "倉本千奈")
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert c.names[c.at] == "倉本千奈" and rt.raw_device.taps[-1] == (360, 1150)
+    assert opening.FINALS_CAROUSEL_PREV in rt.raw_device.taps
+
+
+def test_prepare_main_idol_not_in_carousel_stops_with_clear_reason(monkeypatch):
+    """轮播里两头都找过了没有：不点次へ、不开局，停机说明写清选中的是谁、要手动选好哪张卡。"""
+    rt, _ = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ"], 0, "倉本千奈")
+    with pytest.raises(ResumeBlocked, match="i_card-kcna-3-019") as e:
+        opening.prepare(rt, "main", idol="i_card-kcna-3-019")
+    assert "手动选好" in str(e.value) and (360, 1150) not in rt.raw_device.taps
+    assert len(rt.raw_device.taps) <= 2 * (opening.FINALS_CAROUSEL_END_SAME + 2)
+
+
+def test_prepare_main_carousel_unreadable_names_are_not_end(monkeypatch):
+    """review #4：右上名字读不出的帧不算「没变」（不提前判到头、换方向）。"""
+    rt, c = _carousel_rig(
+        monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "花海咲季", "月村手毬", "篠澤広", "倉本千奈"], 0, "倉本千奈"
     )
-    rt, _ = rig(monkeypatch, [s1])
-    with pytest.raises(ResumeBlocked, match="i_card-shro-3-007") as e:
-        opening.prepare(rt, "main", idol="i_card-shro-3-007")
-    assert (
-        "倉本千奈" in str(e.value)
-        and "手动选好" in str(e.value)
-        and "口" not in str(e.value)
-        and rt.raw_device.taps == []
+    orig = c.frame
+
+    def frame_maybe_blind():  # 点过以后右上名字一直读不出（目标那张除外）
+        f = orig()
+        if f.who != "倉本千奈":
+            f.texts = [t for t in f.texts if t.rect.center[1] > 200 or t.rect.center[0] < 300]  # 右上名字读不出
+        return f
+
+    c.frame = frame_maybe_blind
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert opening.FINALS_CAROUSEL_PREV not in rt.raw_device.taps and c.names[c.at] == "倉本千奈"
+
+
+def test_prepare_main_carousel_mid_swipe_misread_is_rechecked(monkeypatch):
+    """review #6：滑动中途一帧按图认成目标，隔一会儿再核不是：接着找，不点次へ开局。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "倉本千奈"], 0, "倉本千奈")
+    orig_tap, state = c.on_tap, {"taps": 0}
+
+    def on_tap(taps):
+        nxt = orig_tap(taps)
+        state["taps"] += 1
+        if state["taps"] == 1:  # 第一下点完：滑动中途一帧，后面几帧都是到位的美鈴旁边那张
+            glitch = c.frame()
+            glitch.glitch = True
+            return [glitch, *nxt]
+        return nxt
+
+    c.on_tap = on_tap
+    rt, _ = rig(monkeypatch, [c.frame()], on_tap=c.on_tap)
+    monkeypatch.setattr(
+        opening, "idol_selected", lambda f, skin: getattr(f, "glitch", False) or getattr(f, "who", None) == "倉本千奈"
     )
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert c.names[c.at] == "倉本千奈" and rt.raw_device.taps.count(opening.FINALS_CAROUSEL_NEXT) == 2
+
+
+def test_prepare_main_switched_idol_with_grey_next_stops(monkeypatch):
+    """review #7：换到的偶像「次へ」一直灰（本战用不了）：直接说明原因停下，不在次へ上等 20 秒。"""
+    rt, _ = _carousel_rig(monkeypatch, ["秦谷美鈴", "倉本千奈"], 0, "倉本千奈")
+    monkeypatch.setattr(opening, "step1_next_disabled", lambda img: True)
+    with pytest.raises(ResumeBlocked, match="灰"):
+        opening.prepare(rt, "main", idol="i_card-kcna-3-019")
+    assert (360, 1150) not in rt.raw_device.taps
+
+
+def test_prepare_main_switched_idol_brief_grey_next_is_fine(monkeypatch):
+    """review 2-#1：换卡后「次へ」短暂发灰（面板加载）不算卡锁着，亮了照常点次へ。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "倉本千奈"], 0, "倉本千奈")
+    grey = {"n": 0}
+    monkeypatch.setattr(
+        opening, "step1_next_disabled", lambda img: (grey.__setitem__("n", grey["n"] + 1) or grey["n"]) <= 3
+    )
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert rt.raw_device.taps[-1] == (360, 1150) and c.names[c.at] == "倉本千奈"
+
+
+def test_new_produce_main_on_finals_step1_does_not_go_home(monkeypatch):
+    """开局时已经停在本战第 1 步（玩家在游戏里选好了回忆）：不回首页重走，直接在这页找偶像、开始。选拔的第 1 步不算。"""
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: pytest.fail("不该回首页"))
+    called = []
+    monkeypatch.setattr(opening, "prepare", lambda rt, mode, **kw: called.append(mode) or True)
+    c = _Carousel(["倉本千奈"], 0)
+    rt, _ = rig(monkeypatch, [c.frame()])
+    assert opening.on_finals_page(c.frame())
+    opening.new_produce(rt, "main", idol="i_card-kcna-3-019")
+    assert called == ["main"]
+    qualify_step1 = frame({"Produce.TextStepIndicator1": (60, 50)}, _texts(("1.アイドル選択", 90, 50)))
+    assert not opening.on_finals_page(qualify_step1)
 
 
 @pytest.mark.synthetic  # 不读 tests/fixtures，由 FINALS_STEP1_FRAME 决定跑不跑
