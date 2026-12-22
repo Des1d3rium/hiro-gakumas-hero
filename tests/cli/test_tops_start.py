@@ -473,3 +473,21 @@ def test_takeover_without_deck_plays_visible_legal_card(tmp_path, monkeypatch):
     state = NS(hp=None, remaining_turns=1, hand=hand, drinks=[])
     choice = advisor.decide(state, NS(blocked=[]), [], [Action.from_legal(k) for k in ("play:1", "skip")])
     assert choice.action.legal_key() == "play:1"
+
+
+def test_tops_waits_for_preparation_buttons_before_scrolling(tmp_path, monkeypatch):
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, route="Sense")
+    game._selected_idol = "a"
+    rt = NS(clock=lambda: 0)
+    hit = NS(fields={"idol_id": "a", "max_hp": 30, "bonus_pct": [150, 200, 170]})
+    assert game.on_prep_2(rt, None, hit) == tops_play.STAY
+    game._formation = 1
+    for now in (0, 0.2, 0.5):
+        rt.clock = lambda t=now: t
+        assert game.on_prep_3(rt, None, hit) == tops_play.STAY
+    rt.clock = lambda: 5
+    with pytest.raises(ResumeBlocked, match="挑战按钮"):
+        game.on_prep_3(rt, None, hit)
+    with pytest.raises(ResumeBlocked, match="回忆编成"):
+        game.on_prep_2(rt, None, hit)
+    assert not game.state_path.exists()

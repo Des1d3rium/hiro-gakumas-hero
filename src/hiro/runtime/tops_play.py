@@ -112,6 +112,7 @@ class TopsPlay:
         self.route = route
         self._selected_idol: str | None = None
         self._formation: int | None = None
+        self._prep_wait: dict[str, float] = {}
         self._started = False
         self._last_progress = None
         self.scratch_dir = scratch_dir
@@ -376,6 +377,11 @@ class TopsPlay:
         self._mark_acted(rt, "TOPS_TOP")
         return DONE
 
+    def _loading_prep(self, rt, page: str) -> bool:
+        # 过场可先读出偶像和体力，按钮要晚几帧才出现。等待期间不点击或滚动。
+        now = _now(rt)
+        return now - self._prep_wait.setdefault(page, now) < 4.0
+
     def on_prep_1(self, rt, f, hit):
         if self._just_acted(rt, "TOPS_PREP_1"):
             return STAY
@@ -388,6 +394,7 @@ class TopsPlay:
             self.route = next((name for name in tops_routes.configured() if tops_routes.ROUTES[name] == plan), None)
             if not self.route:
                 raise ResumeBlocked("没有该偶像对应的 TOPS 考试配置")
+        self._prep_wait.clear()
         self._selected_idol = hit.fields["idol_id"]
         self._formation = None
         rt.device.tap(*hit.fields["next_pos"])
@@ -399,6 +406,8 @@ class TopsPlay:
             return STAY
         fno = hit.fields.get("formation_no")
         if not fno or not hit.fields.get("next_pos") or not hit.fields.get("idol_id"):
+            if self._selected_idol and self._loading_prep(rt, "TOPS_PREP_2"):
+                return STAY
             raise ResumeBlocked("未能读清回忆编成或偶像卡，请在游戏里检查后重新开始")
         if self._selected_idol != hit.fields["idol_id"]:
             raise ResumeBlocked("偶像卡与选择页不一致，请返回首页重新开始")
@@ -458,6 +467,13 @@ class TopsPlay:
             return STAY
         if self._started:
             raise ResumeBlocked("已点过挑战，未确认进入对局，请检查游戏画面")
+        if (
+            self._selected_idol
+            and self._formation
+            and not all(hit.fields.get(k) for k in ("start_pos", "idol_id", "bonus_pct", "max_hp"))
+            and self._loading_prep(rt, "TOPS_PREP_3")
+        ):
+            return STAY
         fresh = self._read_initial(rt, getattr(f, "img", None), hit.fields)
         # 首次建图库可能耗时数秒。只点复核后的按钮，避免点击期间出现的其他弹窗。
         current = tops_classify(rt.device.screenshot())
