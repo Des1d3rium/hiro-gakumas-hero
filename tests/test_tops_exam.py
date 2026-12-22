@@ -304,6 +304,12 @@ def test_align_rx_ignores_single_frame_rem1_noise_and_self_heals():
 
 
 def test_focus_truncation_guard_and_homogeneous_alpha_fast_path():
+    _real()
+    from gakumas_exam import native
+
+    if not native.available():
+        pytest.skip("没装 Rust 后端 gakumas_exam_rs")
+
     from hiro.brain.cards import CardView
     from hiro.brain.state import BattleState, ExamMemory
     from hiro.contracts import Action

@@ -1317,7 +1317,6 @@ class TopsExamStateSource:
             logger.debug("[%s] 实时存档探测跳过", self.exam_label, exc_info=True)
 
     def read(self, frame, memory: ExamMemory) -> tuple[BattleState | None, str]:
-        self._probe_live_save()
         raw = read_screen(frame.img)
         if raw.get("hand_layout") in OVERLAY_LAYOUTS:
             return None, f"hand_{raw['hand_layout']}"
@@ -1585,7 +1584,7 @@ class TopsExamAdvisor:
             self._drinks_used_this_exam = max(0, self._drinks_used_this_exam - 1)
         if self.prev is not None:
             self.rx = self.prev.clone()
-            logger.info("[%s] 动作 %s 未生效（%s），引擎回退到出牌前局面", self.exam_label, action, why)
+            logger.info("[%s] 动作 %s 未生效（%s），引擎回退到出牌前局面", self.exam_label, action, why)  # 不算降级
 
     def _step_budget(self) -> float:
         if self.is_lesson:
@@ -2332,6 +2331,9 @@ class TopsExamAdvisor:
                             decider="battle",
                         )
             except Exception:  # noqa: BLE001
+                from hiro import outcome
+
+                outcome.degraded("TOPS 考试决策", "联合搜索异常", fallback="规则出牌", where=self.exam_label)
                 logger.exception("[%s] 联合盘算异常，回退 TOPS 规则出牌", self.exam_label)
 
         return self._fallback_decide(state, legal_keys, t0)

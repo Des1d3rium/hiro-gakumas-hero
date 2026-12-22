@@ -460,6 +460,8 @@ def test_main_refresh_days_reads_only_due_sets(tmp_path, monkeypatch, capsys):
     from hiro.state import unlocks
 
     st = Store(tmp_path / "hiro.db")
+    refresh = m._refresh_kw
+    monkeypatch.setattr(m, "_refresh_kw", lambda days: refresh(days, now=m.datetime(2026, 12, 14, 10, 0)))
     st.save_snapshot("formations", _prev("hajime", "support", range(1, 21)), "t", scanned_at="2026-12-13 10:00:00")
     monkeypatch.setattr("hiro.cli.store.open_store", lambda: st)
     monkeypatch.setattr("hiro.cli.cmd_run._wrote_formation_since", lambda at, mode: False)

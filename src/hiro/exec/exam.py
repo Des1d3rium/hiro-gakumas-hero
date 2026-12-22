@@ -2197,7 +2197,7 @@ def run_exam(
                 animating = True
                 continue
             wait_state.reset()
-            if stale_streak < STALE_MAX:
+            if str(exam).startswith("tops-") and stale_streak < STALE_MAX:
                 from hiro.vision.hand_slots import played_card_floating
 
                 if (
