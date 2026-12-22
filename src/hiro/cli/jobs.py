@@ -608,11 +608,13 @@ KINDS: dict[str, Kind] = {
             d.name,
             "--max-runs",
             str(p.get("max_runs", 1)),
+            *(["--tops-route", p["tops_route"]] if p.get("tops_route") else []),
             *(["--resume-job", p.get("tops_job") or "missing"] if p.get("command") == "resume" else []),
             *(["--tops-retry"] if p.get("tops_retry") else []),
         ],
         lambda p: (
             f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
+            + (f" · {p['tops_route']}" if p.get("tops_route") else "")
             + (
                 " · 继续本账号上次中断的对局 · "
                 if p.get("command") == "resume"

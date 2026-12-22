@@ -66,12 +66,16 @@ func defaultDiff(kind string) string {
 type idol = common.IdolItem
 
 type state struct {
-	topsRuns   int
-	topsRetry  bool
-	topsResume bool
-	moreOpen   bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
-	mode       int
-	resume     bool
+	topsRuns    int
+	topsRetry   bool
+	topsResume  bool
+	topsRoutes  []string
+	topsRoute   int
+	topsLoading bool
+	topsLoaded  time.Time
+	moreOpen    bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
+	mode        int
+	resume      bool
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
@@ -351,6 +355,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 			e.Title = "继续 TOPS 等级考试"
 			e.Subtitle = "继续本账号上次中断的对局，当前局计入局数"
 		}
+		if route := r.Flags["tops-route"]; route != "" {
+			e.Rows = append(e.Rows, [2]string{"考试路线", route})
+		}
 		e.Rows = append(e.Rows, [2]string{"局数上限", or(r.Flags["max-runs"], "1") + " 局，达到 1 级提前结束"})
 		e.Cost = "不再挑战，不使用钻石"
 		if r.Flags["tops-retry"] == "true" {
@@ -626,6 +633,35 @@ func intOr(p *int) string {
 
 // ---- 面板 ----
 
+func (s *state) loadTopsRoutes(h plugin.Host) {
+	if s.topsLoading || (!s.topsLoaded.IsZero() && h.Now().Sub(s.topsLoaded) < time.Minute) {
+		return
+	}
+	s.topsLoading = true
+	h.Go(func() func() {
+		var data struct {
+			Routes []string `json:"routes"`
+		}
+		err := h.Call(context.Background(), []string{"run", "tops-routes"}).Decode(&data)
+		return func() {
+			s.topsLoading, s.topsLoaded = false, h.Now()
+			if err != nil {
+				return
+			}
+			selected := ""
+			if s.topsRoute < len(s.topsRoutes) {
+				selected = s.topsRoutes[s.topsRoute]
+			}
+			s.topsRoutes, s.topsRoute = data.Routes, 0
+			for i, name := range data.Routes {
+				if selected == name {
+					s.topsRoute = i
+				}
+			}
+		}
+	})
+}
+
 func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if kit.Secondary(c, "选择育成设备").Key("start-device-picker").Clicked() {
 		h.OpenPanel("settings", "game")
@@ -652,7 +688,14 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		if s.topsResume {
 			kit.Note(c, "请确认游戏仍在同一账号、同一局。当前局计入局数。")
 		} else {
-			kit.Note(c, "先在游戏里选好偶像和回忆编成，再回到首页。助手会读取初始牌组和道具，不会改写编成。")
+			s.loadTopsRoutes(h)
+			if len(s.topsRoutes) > 1 {
+				kit.Section(c, "考试路线")
+				ui.Segmented(c, &s.topsRoute, s.topsRoutes...)
+			} else if len(s.topsRoutes) == 1 {
+				kit.Note(c, "考试路线 · "+s.topsRoutes[0])
+			}
+			kit.Note(c, "在游戏里选好偶像和回忆编成，再回到首页。助手只读取编成。")
 		}
 		kit.Section(c, "最多挑战")
 		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
@@ -943,6 +986,8 @@ func (s *state) args() ([]string, string) {
 		a = append(a, "--max-runs", n)
 		if s.topsResume {
 			a = append(a, "--command", "resume")
+		} else if s.topsRoute < len(s.topsRoutes) {
+			a = append(a, "--tops-route", s.topsRoutes[s.topsRoute])
 		}
 		if s.topsRetry {
 			a = append(a, "--tops-retry")

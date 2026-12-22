@@ -19,12 +19,21 @@ func TestTopsStart(t *testing.T) {
 		actions []string
 		want    string
 	}{
+		{"single", 410, 490, nil, "run start tops --max-runs 1 --tops-route Sense"},
+		{"routes", 410, 490, []string{"Logic"}, "run start tops --max-runs 1 --tops-route Logic"},
 		{"compact", 410, 490, nil, "run start tops --max-runs 1"},
 		{"resume", 410, 490, []string{"继续上次中断的对局"}, "run start tops --max-runs 1 --command resume"},
 		{"wide", 900, 640, []string{"3 局", "允许免费重试和使用再挑战券"}, "run start tops --max-runs 3 --tops-retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, p := host(), New()
+			if tc.name == "single" || tc.name == "routes" || tc.name == "resume" {
+				routes := `{"routes":["Sense","Logic","Anomaly"]}`
+				if tc.name == "single" {
+					routes = `{"routes":["Sense"]}`
+				}
+				h.Resp["run tops-routes"] = plugintest.New(map[string]string{"run tops-routes": routes}).Resp["run tops-routes"]
+			}
 			tt := ui.NewTester(plugintest.PageView(p, h, ""), tc.w, tc.h)
 			for _, action := range append([]string{"TOPS"}, tc.actions...) {
 				if err := tt.Click(action); err != nil {

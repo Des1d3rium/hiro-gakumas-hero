@@ -14,6 +14,7 @@ from hiro.cli import client
 from hiro.cli.jobs import KINDS, LIVE, LLM_VARS
 from hiro.cli.registry import Arg, CliError, Risk, command
 from hiro.state.modes import DEFAULT_FAMILY
+from hiro.state.tops_routes import ROUTES, configured
 
 _TERMINAL_WAIT = 0.5
 
@@ -25,6 +26,7 @@ PARAMS = (
     "layers",
     "max_runs",
     "tops_retry",
+    "tops_route",
     "seconds",
     "no_llm",
     "scenario",
@@ -89,6 +91,11 @@ def _precheck(a: dict) -> None:
     from hiro.cli.registry import CliError
 
     if a["kind"] == "tops":
+        if route := a.get("tops_route"):
+            if a.get("command") == "resume":
+                raise CliError("bad_args", "续打沿用原路线", "请移除 --tops-route", exit_code=2)
+            if route not in configured():
+                raise CliError("bad_args", f"没有完整的 {route} 考试配置", "请检查游戏数据和开放路线", exit_code=2)
         limit = a.get("max_runs")
         if limit is not None and not 1 <= limit <= 10:
             raise CliError("bad_args", "TOPS 局数超出范围", "请选择 1 至 10 局", exit_code=2)
@@ -101,8 +108,8 @@ def _precheck(a: dict) -> None:
             if not checkpoint or a.get("tops_job", checkpoint.parent.parent.name) != checkpoint.parent.parent.name:
                 raise CliError("bad_args", "当前账号没有匹配的 TOPS 中断记录", "请核对助手账号和游戏进度", exit_code=2)
             a["tops_job"] = checkpoint.parent.parent.name
-    elif a.get("max_runs") is not None or a.get("tops_retry"):
-        raise CliError("bad_args", "局数和再挑战选项仅用于 TOPS", "请移除 --max-runs 和 --tops-retry", exit_code=2)
+    elif a.get("max_runs") is not None or a.get("tops_retry") or a.get("tops_route"):
+        raise CliError("bad_args", "路线、局数和再挑战选项仅用于 TOPS", "请移除 TOPS 专用参数", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
         raise CliError("windows_only", "调窗口大小只用于 Windows DMM 版", "Mac 上 PlayCover 的窗口不用调")
     if a["kind"] == "write-formation" and a.get("scenario") == "open":
@@ -1193,6 +1200,7 @@ def _first_reason(out: str) -> str:
             "daily：硬币扭蛋（off 不抽，缺省 / auto 抽 1 次 / friend:1,sense:2，池：friend sense logic anomaly）",
         ),
         Arg("--max-runs", "tops：最多挑战局数（1 至 10，默认 1）", type="int"),
+        Arg("--tops-route", "tops：指定考试路线，默认自动识别，续打沿用原路线", choices=tuple(ROUTES)),
         Arg("--tops-retry", "tops：允许免费重试和使用再挑战券，默认关闭", type="bool"),
         Arg("--layers", "tower：打几层", type="int"),
         Arg("--chapter", "story：初星コミュ第几章（缺省 1）", type="int"),
@@ -1277,6 +1285,11 @@ def _game_close(a: dict) -> dict:
 
 
 SCREEN_KEEP = 3  # game screen 存的图只留最近几张
+
+
+@command("run tops-routes", Risk.READ, "读取具备完整考试配置的 TOPS 路线", agent=False)
+def _tops_routes(a: dict) -> dict:
+    return {"routes": configured()}
 
 
 @command("game preview", Risk.READ, "连接 scrcpy 实时预览（桌面内部接口）", agent=False)

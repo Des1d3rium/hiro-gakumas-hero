@@ -103,6 +103,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 | `hajime` | 同上（没有 `--mode`），另有 `--difficulty regular\|pro\|master\|legend`；`--exam-search` 场次是 `mid1,final,lesson`（缺省全搜） | 「初」培育。`new` 必须给 `--idol`；`resume` 不给难度就接上一段 |
 | `nia` | 同 `hajime`，`--difficulty pro\|master`；`--exam-search` 场次是 `mid1,mid2,final`（缺省都不搜） | N.I.A 培育。认不出的页面会停下：请用户手动处理后 `--command resume` |
 | `tower` | `--idol <路线的偶像名>`、`--layers N`、`--no-llm` | 偶像之路 |
+| `tops` | `--max-runs N`（1 至 10，默认 1）、`--tops-route Sense\|Logic\|Anomaly`（仅新局）、`--command resume`、`--tops-retry` | TOPS 等级考试。新局从首页开始，沿用游戏内偶像和回忆编成。续打沿用当前账号和设备的中断记录。考试没通过也正常结算。仅在玩家明确同意使用免费次数和再挑战券后加 `--tops-retry` |
 | `daily` | `--items activity_funds,presents,assignment,contest,shop,coin_gacha,mission_reward,club_reward`（可选，缺省全部）；`--contest-pick lowest\|1\|2\|3`；`--shop off\|recommended\|all`（缺省 off）、`--shop-items 名字,…`；`--shop-ap pt,note,retry,regen`（体力商店，缺省不买）；`--shop-refresh on\|off`（买完用每日免费刷新再买一轮，缺省 off）；`--coin-gacha off\|auto\|friend:1,sense:2`（缺省 off） | 日常：活动费、礼物、工作派遣、竞赛、商店（金币）、体力商店（可选）、硬币扭蛋、任务奖励、社团。结束事件 `done` 的文字是每项结果 |
 | `scan-account` | — | 读首页顶栏的 PLv / AP / ジュエル（只截一张图，不点；游戏要停在首页、没有弹窗） |
 | `scan-supports` | — | 扫描支援卡（只读，不改编成） |
@@ -144,6 +145,7 @@ description: 用 hiro 命令行查学マス账号信息和游戏资料库、开�
 
 | 命令 | 用途 |
 |---|---|
+| `hiro run tops-routes` | 本机主数据中有完整十关考试配置的 TOPS 路线。实际开放情况以游戏内入口为准 |
 | `hiro run status` | 当前任务（`running` / `paused` / `takeover` / `stopping`）和最近 10 个任务；暂停或接管时须等 `pause_ready: true` 才已停稳 |
 | `hiro run events [--job 编号] [--since N] [--follow]` | 任务事件：每一步的日志和结果。轮询时把上次最后一条的 `seq + 1` 作为 `--since`；`--follow` 一直跟到结束（每条事件一行） |
 | `hiro run pause` | 暂停：主循环停在下一个检查点，不再点击 |

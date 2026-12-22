@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from hiro.state.tops_routes import BUTTONS
 from hiro.vision.classify import PageHit, classify
 from hiro.vision.digits import read_number
 from hiro.vision.ocr import Text, screen_texts
@@ -1053,10 +1054,12 @@ def tops_classify(img: object) -> PageHit:
 
     # ---- TOPS 首页
     if "初星プロデューサー等級試験" in joined or (
-        "マイベスト等級" in joined and ("センス" in joined or "ロジック" in joined)
+        "マイベスト等級" in joined and any(label in joined for label in BUTTONS.values())
     ):
-        sense_btn = _find_btn(texts, "センス", min_y=650, max_y=950)
-        return PageHit("TOPS_TOP", "ocr", fields={"sense_pos": sense_btn})
+        routes = {
+            name: pos for name, label in BUTTONS.items() if (pos := _find_btn(texts, label, min_y=650, max_y=950))
+        }
+        return PageHit("TOPS_TOP", "ocr", fields={"routes": routes})
 
     # ---- コンテスト选择页（含 TOPS 入口卡片）
     if any("TOPS" in _clean(t.text) and 620 <= t.rect.center.y <= 780 for t in texts) and (

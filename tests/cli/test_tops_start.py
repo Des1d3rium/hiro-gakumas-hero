@@ -44,7 +44,7 @@ def test_tops_invalid_settings(run_cli, flags):
     assert code == 2 and env["error"]["code"] == "bad_args"
 
 
-def prepare(game, rt, monkeypatch, idol, formation):
+def prepare(game, rt, monkeypatch, idol, formation, plan=1):
     from hiro.bench_bridge import tops
     from hiro.vision import tops_opening
 
@@ -54,7 +54,14 @@ def prepare(game, rt, monkeypatch, idol, formation):
     header = {"idol_id": idol, "next_pos": (100, 990)}
     fields = {"idol_id": idol, "bonus_pct": [181, 211, 158], "max_hp": 39, "start_pos": (350, 1089)}
     monkeypatch.setattr(tops_play, "tops_classify", lambda _: NS(name="TOPS_PREP_3", fields=fields))
-    monkeypatch.setattr(tops, "master", lambda: NS(setting=lambda: {"minInitialProduceCardCount": 6}))
+    monkeypatch.setattr(tops_play.tops_routes, "configured", lambda: list(tops_play.tops_routes.ROUTES))
+    monkeypatch.setattr(tops_play.tops_routes, "idol_plan", lambda _: plan)
+
+    def setting(actual):
+        assert actual == plan
+        return {"minInitialProduceCardCount": 6}
+
+    monkeypatch.setattr(tops, "master", lambda: NS(setting=setting))
     cards = [{"id": f"card-{i}", "name": f"card-{i}", "upgrade": 0} for i in range(6)]
     monkeypatch.setattr(tops_opening, "read_opening", lambda *a: (cards, [("item", "测试道具")]))
     handlers = game.handlers()
@@ -312,3 +319,59 @@ def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change):
         assert len(taps) == 5 and taps[0] == tops_play.CONTEST_TAB
     rows = report.tops_results("next", work / "traces")
     assert [(row["grade"], row["score"]) for row in rows] == [(10, 163)]
+
+
+@pytest.mark.parametrize(("route", "plan"), [("Sense", 1), ("Logic", 2), ("Anomaly", 3)])
+def test_tops_route_from_confirmation_to_exam(route, plan, run_cli, tmp_path, monkeypatch):
+    from hiro.bench_bridge import tops
+
+    calls = []
+    monkeypatch.setattr(cmd_run, "configured", lambda: list(tops_play.tops_routes.ROUTES))
+    monkeypatch.setattr(cmd_run, "exam_algo_problem", lambda: None)
+    monkeypatch.setattr(cmd_run.client, "data", lambda op, data: calls.append(data) or {})
+    code, env = run_cli("run", "start", "tops", "--tops-route", route)
+    assert code == 3, env
+    pending = env["data"]["pending"]
+    assert route in pending["summary"]
+    assert run_cli("confirm", pending["id"])[0] == 0
+    argv = jobs.KINDS["tops"].argv(calls[0]["params"], tmp_path)
+    assert argv[argv.index("--tops-route") + 1] == route
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, route=route)
+    taps = []
+    rt = NS(device=NS(tap=lambda *xy: taps.append(xy)))
+    monkeypatch.setattr(tops_play.tops_routes, "configured", cmd_run.configured)
+    routes = {"Sense": (210, 815), "Logic": (360, 815), "Anomaly": (510, 815)}
+    game.on_tops_top(rt, None, NS(fields={"routes": routes}))
+    assert taps == [routes[route]]
+    prepare(game, rt, monkeypatch, "test-idol", 7, plan)
+    assert game.state.to_loadout(is_lesson=False)["plan"] == plan
+    monkeypatch.setattr(tops, "section", lambda n, plan: NS(npc_max=100 * plan + n))
+    assert game.exam_source.npc_cap() == 100 * plan + 1
+    resumed = tops_play.TopsPlay(None, scratch_dir=tmp_path / "resume", desktop=True, resume_from=game.state_path)
+    assert resumed.route == route and resumed.state.plan == plan
+
+
+def test_tops_route_requires_full_data_visible_entry_and_matching_idol(run_cli, tmp_path, monkeypatch):
+    routes = tops_play.tops_routes
+
+    def rows(sql, *args):
+        if "RefineSetting" in sql:
+            return [("refine_setting-refine_plan1",), ("refine_setting-refine_plan2",)]
+        if "IdolCard" in sql:
+            return [("ProducePlanType_Plan2",)]
+        return [
+            (f"refine_step_audition-refine_plan{p}-section_{n:02d}",)
+            for p in [1, 2, 3]
+            for n in range(1, 10 if p == 2 else 11)
+        ]
+
+    monkeypatch.setattr(routes.master, "rows", rows)
+    assert run_cli("run", "tops-routes")[1]["data"]["routes"] == ["Sense"]
+    assert run_cli("run", "start", "tops", "--tops-route", "Logic")[0] == 2
+    assert run_cli("run", "start", "daily", "--tops-route", "Sense")[0] == 2
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, route="Sense")
+    rt = NS(device=NS(tap=lambda *xy: pytest.fail("路线不符不能点击")))
+    with pytest.raises(ResumeBlocked):
+        game.on_tops_top(rt, None, NS(fields={"routes": {"Logic": (210, 815)}}))
+    with pytest.raises(ResumeBlocked):
+        game.on_prep_1(rt, None, NS(fields={"idol_id": "test-idol", "next_pos": (212, 1090)}))

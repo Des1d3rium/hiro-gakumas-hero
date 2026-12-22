@@ -55,6 +55,7 @@ from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime.loop import DONE, STAY, Outcome
 from hiro.search.tops import TopsDeciders, TopsExamAdvisor, TopsExamStateSource
+from hiro.state import tops_routes
 from hiro.vision.tops import (
     SETUP_CUSTOM_BTN,
     SETUP_DELETE_BTN,
@@ -103,10 +104,12 @@ class TopsPlay:
         desktop: bool = False,
         resume_from: Path | None = None,
         allow_retry: bool = True,
+        route: str | None = None,
     ):
         self.core = core
         self.desktop = desktop
         self.allow_retry = allow_retry
+        self.route = route
         self._selected_idol: str | None = None
         self._formation: int | None = None
         self._started = False
@@ -142,6 +145,10 @@ class TopsPlay:
             base_run = max(existing_runs, default=0)
             self.state = TopsRunState(run_no=base_run)
 
+        if self._started:
+            self.route = next((name for name, plan in tops_routes.ROUTES.items() if plan == self.state.plan), None)
+            if not self.route:
+                raise ResumeBlocked("中断记录中的 TOPS 路线未知")
         self.next_run_no = self.state.run_no + 1
         if resume_from is not None:
             self._bind_state(self.state)
@@ -314,10 +321,18 @@ class TopsPlay:
             return END
         if self._just_acted(rt, "TOPS_TOP"):
             return STAY
-        pos = hit.fields.get("sense_pos")
-        if not pos:
+        routes = hit.fields.get("routes")
+        if not routes:
             return STAY
-        logger.info("TOPS 首页 → 点「センス」入口 %s（准备开启 Run %d）", pos, self.next_run_no)
+        available = [name for name in tops_routes.configured() if name in routes]
+        if not self.route:
+            if len(available) > 1:
+                raise ResumeBlocked("检测到多条 TOPS 路线，请在开局页选择路线")
+            self.route = available[0] if available else None
+        if not self.route or self.route not in available:
+            raise ResumeBlocked("没有匹配的 TOPS 路线，请核对游戏入口和考试配置")
+        pos = routes[self.route]
+        logger.info("TOPS 选择 %s 路线，入口 %s", self.route, pos)
         rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_TOP")
         return DONE
@@ -327,6 +342,13 @@ class TopsPlay:
             return STAY
         if not hit.fields.get("idol_id") or not hit.fields.get("next_pos"):
             return STAY
+        plan = tops_routes.idol_plan(hit.fields["idol_id"])
+        if not plan or (self.route and tops_routes.ROUTES[self.route] != plan):
+            raise ResumeBlocked("偶像与挑战路线不匹配，请检查游戏中的选择")
+        if not self.route:
+            self.route = next((name for name in tops_routes.configured() if tops_routes.ROUTES[name] == plan), None)
+            if not self.route:
+                raise ResumeBlocked("没有该偶像对应的 TOPS 考试配置")
         self._selected_idol = hit.fields["idol_id"]
         self._formation = None
         rt.device.tap(*hit.fields["next_pos"])
@@ -357,7 +379,10 @@ class TopsPlay:
         if not hp or not bonus or len(bonus) != 3 or not fields.get("start_pos"):
             raise ResumeBlocked("开局确认页未读清体力、三项倍率或挑战按钮，请检查游戏画面")
         # 仅滚动上方初始牌组，不触碰追加奖励、编成详情或挑战按钮。
-        minimum = int(tops.master().setting()["minInitialProduceCardCount"])
+        if not self.route:
+            raise ResumeBlocked("无法确认挑战路线")
+        plan = tops_routes.ROUTES[self.route]
+        minimum = int(tops.master().setting(plan)["minInitialProduceCardCount"])
         rt.device.swipe(544, 600, 544, 420, duration=0.42)
         rt.sleep(0.65)
         bottom = rt.device.screenshot()
@@ -375,6 +400,7 @@ class TopsPlay:
             raise ResumeBlocked(str(exc)) from exc
         return TopsRunState(
             run_no=self.next_run_no,
+            plan=plan,
             section=1,
             bonus_pct=list(bonus),
             hp=hp,
@@ -1382,7 +1408,7 @@ class TopsPlay:
         from hiro.exec.exam import run_exam
 
         sec_no = max(1, min(10, int(self.state.section)))
-        sec = tops.section(sec_no)
+        sec = tops.section(sec_no, plan=self.state.plan)
         if not getattr(self, "_pending_exam_retry", False):
             self._exam_entry_hp = int(self.state.hp)
             self._exam_entry_drinks = list(self.state.drinks)
@@ -2642,6 +2668,7 @@ def run(args) -> int:
         target_grade=args.target_grade,
         desktop=args.desktop,
         resume_from=resume_from,
+        route=args.tops_route,
         allow_retry=not args.desktop or args.tops_retry,
     )
     device = open_device()
@@ -2700,6 +2727,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-seed-run5", action="store_true", help=argparse.SUPPRESS)  # 兼容旧启动脚本
     ap.add_argument("--desktop", action="store_true", help="桌面任务，核对编成")
     ap.add_argument("--resume-job", help="续打已确认的 TOPS 中断任务")
+    ap.add_argument("--tops-route", choices=tuple(tops_routes.ROUTES), help="新局考试路线")
     ap.add_argument("--tops-retry", action="store_true", help="桌面任务允许再挑战")
     ap.add_argument("--no-llm", action="store_true", default=True)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")

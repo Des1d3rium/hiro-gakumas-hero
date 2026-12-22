@@ -1115,7 +1115,7 @@ class TopsExamStateSource:
 
         section = max(1, min(10, int(self.run_state.section)))
         if section not in self._npc_caps:
-            self._npc_caps[section] = int(tops.section(section).npc_max)
+            self._npc_caps[section] = int(tops.section(section, plan=self.run_state.plan).npc_max)
         return self._npc_caps[section]
 
     def confidence(self) -> str:
