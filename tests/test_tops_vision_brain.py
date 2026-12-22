@@ -19,6 +19,17 @@ import tops_samples
 SHOTS_DIR = Path(os.getenv("HIRO_TOPS_SHOTS", Path(__file__).parent / "fixtures/tops/shots")).resolve()
 
 
+@pytest.mark.parametrize("value", ["31/33", "♥31/33", "❤️ 31 / 33"])
+def test_tops_header_heart_icon(value):
+    from hiro.vision.ocr import Box, Text
+    from hiro.vision.tops import read_tops_header
+
+    box = Box(290, 60, 430, 90)
+    assert read_tops_header([Text(value, box)]) == {"hp": 31, "max_hp": 33}
+    for invalid in ("♥34/33", "x31/33", "♥31/33x"):
+        assert read_tops_header([Text(invalid, box)]) == {}
+
+
 def test_card_move_spec_from_title_and_text():
     assert card_move.spec_from_title("手札へ移動") == ("hand", 1)
     assert card_move.spec_from_title("✦ 山札へ移動") == ("deck_top", 1)
@@ -1114,7 +1125,7 @@ def test_desktop_tops_opening_replay(tmp_path):
         img = cv2.imread(str(SHOTS_DIR / f"{n:05d}.png"))
         hit = tops_classify(img)
         handlers[hit.name](rt, SimpleNamespace(img=img), hit)
-    assert len(taps) == 5 and taps[-1] == (359, 1089)
+    assert len(taps) == 5 and taps[-1] == pytest.approx((359, 1089), abs=15)
     assert game.state.run_no == 1 and game.state.section == 1
     assert len(game.state.deck) == 6 and game.state.deck[-2:] == game.state.deck[:2]
     assert len(game.state.items) == 3 and game.state.idol_id == "i_card-shro-3-018"
@@ -1164,7 +1175,8 @@ def test_failed_exam_settles_then_enters_next_run(tmp_path):
         if page == "TOPS_FINAL_RESULT":
             assert hit.fields["grade"] == 10 and hit.fields["total_score"] == 163
         handlers[page](rt, NS(img=img), hit)
-    assert taps[:3] == [(380, 1132), (237, 1160), (359, 1161)]
     assert len(taps) == 5
+    for actual, center in zip(taps[:3], [(380, 1132), (237, 1160), (359, 1161)], strict=True):
+        assert actual == pytest.approx(center, abs=15)
     assert game.runs_done == 1 and game.next_run_no == 2 and not game.finished
     assert game.state.section_log["1"]["passed"] is False

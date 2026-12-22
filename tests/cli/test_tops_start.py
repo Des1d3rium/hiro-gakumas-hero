@@ -329,13 +329,18 @@ def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change, tak
     params = {"tops_takeover": True} if takeover else {"command": "resume", "tops_job": d.name}
     argv = jobs.KINDS["tops"].argv(params, job)
     assert tops_play.main(argv[argv.index("hiro.runtime.tops_play") + 1 :]) == 0
-    assert events[-1] == "close" and taps[-2:] == [(380, 1132), (237, 1160)]
+    assert events[-1] == "close"
+    # Vision 与 SIMD 的文字框中心不同，仍须落在对应按钮中央。
+    assert taps[-2] == pytest.approx((380, 1132), abs=15)
+    assert taps[-1] == pytest.approx((237, 1160), abs=15)
     if takeover:
         saved = TopsRunState.load(job / "tops" / "tops_live_state.json")
         assert saved.screen_only and not saved.deck and saved.settled
         assert len(taps) == 3 and taps[0][0] > 600
     else:
-        assert taps[-3] == (521, 1158)
+        # 「再開する」橙色按钮范围 x=370..630，y=1115..1200。
+        x, y = taps[-3]
+        assert 420 <= x <= 580 and 1135 <= y <= 1180
     assert events.count("recovered") == int(date_change)
     if date_change:
         assert len(taps) == 5 and taps[0] == tops_play.CONTEST_TAB

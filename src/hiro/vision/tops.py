@@ -171,7 +171,7 @@ def read_tops_header(texts: list[Text]) -> dict[str, Any]:
         cx, cy = t.rect.center.x, t.rect.center.y
         if cy < 100 and (m := re.search(r"セクション(\d+)", s)):
             out["section"] = int(m.group(1))
-        if cy < 120 and 280 <= cx <= 480 and (m := re.search(r"^(\d+)/(\d+)$", s)):
+        if cy < 120 and 280 <= cx <= 480 and (m := re.fullmatch(r"[♥❤]?\ufe0f?(\d+)/(\d+)", s)):
             hp_v, mhp_v = int(m.group(1)), int(m.group(2))
             if 10 <= mhp_v <= 150 and 0 <= hp_v <= mhp_v:
                 out["hp"], out["max_hp"] = hp_v, mhp_v
@@ -407,7 +407,7 @@ def _selected_idol(texts: list[Text]) -> str | None:
 
 def read_final_grade(img: np.ndarray) -> int | None:
     """分离结算页的大号彩色数字，去掉相邻的「級」字和背景。"""
-    from hiro.vision.ocr import ocr
+    from hiro.vision.ocr import engine, ocr
 
     if img.shape != (1280, 720, 3):
         return None
@@ -421,7 +421,8 @@ def read_final_grade(img: np.ndarray) -> int | None:
     binary = cv2.cvtColor(255 - np.isin(labels, digits).astype(np.uint8) * 255, cv2.COLOR_GRAY2BGR)
     # 一位等级和 10 级的字形数量不同。两种缩放结果不一致时保留未知。
     grade = None
-    for scale in (0.2, 1.0):
+    # Apple Vision 在 0.2 倍图上读出 10 的置信度仅 0.5，保留双尺度和置信度校验。
+    for scale in (0.4 if engine() == "vision" else 0.2, 1.0):
         words = ocr(binary, scale=scale)
         if len(words) != 1:
             return None
