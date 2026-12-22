@@ -1053,6 +1053,14 @@ class TopsPlay:
 
         return self._exit_setup(rt, hit)
 
+    def on_setup_exit_confirm(self, rt, f, hit):
+        pos = hit.fields.get("next_pos")
+        if not pos or self._just_acted(rt, "TOPS_SETUP_EXIT_CONFIRM"):
+            return STAY
+        rt.device.tap(*pos)
+        self._mark_acted(rt, "TOPS_SETUP_EXIT_CONFIRM")
+        return DONE
+
     def _exit_setup(self, rt, hit):
         if not hit.fields.get("exit_btn") or hit.fields.get("heal_popup"):
             return STAY
@@ -1062,6 +1070,7 @@ class TopsPlay:
         self._append_run_log(f"S{self.state.section} セットアップ完成：进考 HP **{hp}/{max_hp}**，剩余 {p}P")
         self._sync_state_md(f"完成 S{self.state.section} セットアップ（HP {hp}/{max_hp}），准备試験")
         rt.device.tap(*hit.fields["exit_btn"])
+        self._setup_settle_until = _now(rt) + 2.0
         rt.sleep(0.6)
         return DONE
 
@@ -2665,6 +2674,7 @@ class TopsPlay:
             "TOPS_LESSON": self.on_lesson,
             "TOPS_LESSON_RESULT": self.on_lesson_result,
             "TOPS_SETUP": self.on_setup,
+            "TOPS_SETUP_EXIT_CONFIRM": self.on_setup_exit_confirm,
             "TOPS_SETUP_HEAL_CONFIRM": self.on_setup_heal_confirm,
             "TOPS_SETUP_ENHANCE": self.on_setup_enhance,
             "SKILL_CARD_ENHANCE": self.on_setup_enhance,

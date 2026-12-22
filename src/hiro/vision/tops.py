@@ -493,6 +493,13 @@ def tops_classify(img: object) -> PageHit:
             },
         )
 
+    if "セットアップ終了確認" in joined and "試験へ進みますか" in joined:
+        return PageHit(
+            "TOPS_SETUP_EXIT_CONFIRM",
+            "ocr",
+            fields={"next_pos": _find_btn(texts, "次へ", min_y=1080)},
+        )
+
     # ---- 再抽選確認弹窗
     if "再抽選確認" in joined or (
         "再抽選チケット" in joined and "決定" in joined and "キャンセル" in joined and "次回以降表示しない" in joined

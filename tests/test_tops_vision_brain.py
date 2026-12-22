@@ -1202,3 +1202,34 @@ def test_first_visit_tops_story_and_contest(monkeypatch):
     assert tops_classify(img).name == "TOPS_SPLASH"
     texts.pop()
     assert tops_classify(img).name == "TOPS_TOP"
+
+
+def test_setup_exit_confirm_preserves_prompt_settings(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+
+    from hiro.runtime.tops_play import STAY, TopsPlay
+    from hiro.vision import tops
+    from hiro.vision.ocr import Box, Text
+
+    import numpy as np
+
+    texts = [
+        Text("セットアップ終了確認", Box(45, 775, 406, 825)),
+        Text("セットアップを終了して試験へ進みますか?", Box(68, 902, 654, 940)),
+        Text("次回以降表示しない", Box(250, 981, 490, 1021)),
+        Text("キャンセル", Box(125, 1130, 338, 1188)),
+    ]
+    img = np.zeros((1280, 720, 3), dtype=np.uint8)
+    monkeypatch.setattr(tops, "screen_texts", lambda *a, **kw: texts)
+    taps = []
+    rt = NS(clock=lambda: 1, device=NS(tap=lambda *xy: taps.append(xy)))
+    game = TopsPlay(None, scratch_dir=tmp_path, desktop=True)
+    game._started = True
+    handler = game.handlers()["TOPS_SETUP_EXIT_CONFIRM"]
+    assert handler(rt, None, tops_classify(img)) == STAY
+    texts.append(Text("次へ", Box(480, 1130, 562, 1188)))
+    hit = tops_classify(img)
+    assert hit.name == "TOPS_SETUP_EXIT_CONFIRM"
+    handler(rt, None, hit)
+    assert handler(rt, None, hit) == STAY
+    assert taps == [(521, 1159)]
