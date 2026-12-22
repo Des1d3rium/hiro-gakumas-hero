@@ -98,6 +98,10 @@ def test_tops_multiple_runs_and_progress(tmp_path, monkeypatch):
     for n in (1, 2):
         prepare(game, rt, monkeypatch, "i_card-ttmr-3-018", n)
         assert game.state.run_no == n
+        assert not game._pending_exam_retry and game._swap_advanced_from == 0
+        assert game.exam_source.run_state is game.state
+        game._swap_advanced_from = 1
+        game._pending_exam_retry = True
         game.state.section = 6
         handlers["TOPS_EXAM_BRIEFING"](rt, None, NS(fields={}))
         assert events[-1] == (f"第 {n}/2 局 · 第 6 关", "TOPS_EXAM_BRIEFING")
@@ -192,3 +196,119 @@ def test_ticket_requires_explicit_request_and_visible_confirmation(tmp_path):
     game.on_retry_confirm(rt, None, offer)
     game.on_retry_ticket_confirm(rt, None, ticket)
     assert taps[-2:] == [(450, 1150), (470, 1150)]
+
+
+def test_tops_first_account_and_device_change(hiro_home, monkeypatch):
+    import json
+
+    from hiro.brain.tops import TopsRunState
+
+    monkeypatch.setattr(jobs, "_account_info", lambda _: ("A", None))
+    monkeypatch.setenv("HIRO_DEVICE", "scrcpy")
+    monkeypatch.setenv("HIRO_ADB", "device-one")
+    device = jobs.tops_device_key(hiro_home)
+    assert "device-one" not in device
+    d = jobs.jobs_dir(hiro_home) / "first"
+    state = TopsRunState(run_no=1, section=2, idol_id="test", deck=[{"id": "a"}])
+    path = d / "tops" / "tops_live_state.json"
+    state.save(path)
+    (d / "job.json").write_text(json.dumps({"account": None, "kind": "tops", "state": "stopped"}))
+    assert jobs.tops_checkpoint(hiro_home) is None
+    trace = hiro_home / "work" / "traces" / d.name
+    trace.mkdir(parents=True)
+    (trace / "run.json").write_text(json.dumps({"account": "A", "tops_device": device}))
+    assert jobs.tops_checkpoint(hiro_home) == path
+    monkeypatch.setenv("HIRO_ADB", "device-two")
+    assert jobs.tops_checkpoint(hiro_home) is None
+
+
+def test_tops_occlusion_invalidates_old_tap(tmp_path, monkeypatch):
+    from hiro.devices import active
+    from hiro.runtime.loop import TakeoverInterrupted
+
+    taps = []
+    device = NS(tap=lambda *xy: taps.append(xy), swipe=lambda *a: None)
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True)
+    visible = iter([True, True, False, False])
+    monkeypatch.setattr(tops_play, "_is_game_space_occluded", lambda: next(visible))
+    waits = []
+    monkeypatch.setattr(active, "sleep", waits.append)
+    tops_play._wrap_space_occlusion_guard(device, game)
+    with pytest.raises(TakeoverInterrupted):
+        device.tap(1, 2)
+    device.tap(4, 5)
+    assert waits == [4, 0.8] and taps == [(4, 5)]
+
+
+@pytest.mark.parametrize("date_change", [False, True])
+def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change):
+    import json
+    from pathlib import Path
+
+    from hiro import devices
+    from hiro.brain.tops import TopsRunState
+    from hiro.cli import report
+    from hiro.produce.hif import HifCore
+
+    import cv2
+
+    root = Path(__file__).resolve().parents[1] / "fixtures/tops/shots"
+    if not (root / "01335.png").exists():
+        pytest.skip("需本地 TOPS 中断与结算截图")
+    for key in ("recorder", "session", "use_llm", "llm_spec"):
+        monkeypatch.setattr(HifCore, key, getattr(HifCore, key))
+    d = jobs.jobs_dir(hiro_home) / "previous"
+    work = hiro_home / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("HIRO_DEVICE", "adb")
+    monkeypatch.setattr(jobs, "_account_info", lambda _: ("A", None))
+    state = TopsRunState(
+        run_no=3,
+        section=1,
+        idol_id="i_card-shro-3-018",
+        max_hp=33,
+        hp=28,
+        formation_no=4,
+        deck=[{"id": "a", "name": "a"}],
+    )
+    state.save(d / "tops" / "tops_live_state.json")
+    (d / "job.json").write_text(json.dumps({"account": "A", "kind": "tops", "state": "stopped"}))
+    events = []
+    taps = []
+
+    frames = [1696, 1329, 1330, 1335]
+    if date_change:
+        from hiro.loop.date_change import DateChanged
+        from hiro.runtime import play
+
+        monkeypatch.setattr(play, "recover_date_change", lambda rt, session: events.append("recovered"))
+        frames = [1694, 1695, *frames]
+
+    def capture():
+        events.append("capture")
+        if date_change and len(events) == 2:
+            raise DateChanged()
+        if len(events) > 24:
+            pytest.fail(f"未推进到结算 {taps}")
+        return cv2.imread(str(root / f"{frames[len(taps)]:05d}.png"))
+
+    device = NS(
+        name="replay",
+        connect=lambda: events.append("connect"),
+        close=lambda: events.append("close"),
+        alive=lambda: True,
+        screenshot=capture,
+        tap=lambda *xy: taps.append(xy),
+        swipe=lambda *a: pytest.fail("unexpected swipe"),
+    )
+    monkeypatch.setattr(devices, "open_device", lambda: device)
+    job = d.parent / "next"
+    argv = jobs.KINDS["tops"].argv({"command": "resume", "tops_job": d.name}, job)
+    assert tops_play.main(argv[argv.index("hiro.runtime.tops_play") + 1 :]) == 0
+    assert events[-1] == "close" and taps[-3:] == [(521, 1158), (380, 1132), (237, 1160)]
+    assert events.count("recovered") == int(date_change)
+    if date_change:
+        assert len(taps) == 5 and taps[0] == tops_play.CONTEST_TAB
+    rows = report.tops_results("next", work / "traces")
+    assert [(row["grade"], row["score"]) for row in rows] == [(10, 163)]

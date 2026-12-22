@@ -870,6 +870,21 @@ def _account_info(home: Path) -> tuple[str | None, float | None]:
         return None, None
 
 
+def tops_device_key(home: Path) -> str:
+    """区分本机选中的游戏设备，不把 ADB 地址写入对局记录。"""
+    import hashlib
+
+    from hiro.devices import device_name
+    from hiro.devices.selection import ANDROID, current
+
+    selected = current(home=home)
+    backend = device_name(selected["backend"], env=os.environ)
+    if backend in ANDROID:
+        serial = hashlib.sha256(selected["serial"].encode()).hexdigest()
+        return f"{backend}/{serial}"
+    return backend or "auto"
+
+
 def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
     """只接当前账号最近的 TOPS 任务。结算或没有账本时不可回退到更早的对局。"""
     account, _ = _account_info(home)
@@ -880,8 +895,15 @@ def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
             continue
         try:
             rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
-            if rec.get("kind") != "tops" or rec.get("account") != account:
+            if rec.get("kind") != "tops":
                 continue
+            # 首次开局时 job.json 早于账号核对写入，run.json 才有刚识别出的账号。
+            run = home / "work" / "traces" / d.name / "run.json"
+            meta = json.loads(run.read_text(encoding="utf-8")) if run.is_file() else {}
+            if (meta.get("account") or rec.get("account")) != account:
+                continue
+            if meta.get("tops_device") and meta["tops_device"] != tops_device_key(home):
+                return None
             if rec.get("state") in (*LIVE, "stopping", "done") or rec.get("exit_code") == account_guard.EXIT_SWITCHED:
                 return None
             path = d / "tops" / "tops_live_state.json"

@@ -143,11 +143,18 @@ class TopsPlay:
             self.state = TopsRunState(run_no=base_run)
 
         self.next_run_no = self.state.run_no + 1
+        if resume_from is not None:
+            self._bind_state(self.state)
+        else:
+            self._reset_run()
+
+    def _reset_run(self) -> None:
+        """每局独立的搜索器、交易状态和防重复标记。连续开局只保留任务级进度。"""
         self.exam_source = TopsExamStateSource(self.state)
         self.exam_source.state_save_path = self.state_path
         self.exam_advisor = TopsExamAdvisor(self.state, self.exam_source)
         self.tops_deciders = TopsDeciders(
-            getattr(core, "deciders", None), run_state=self.state, exam_source=self.exam_source
+            getattr(self.core, "deciders", None), run_state=self.state, exam_source=self.exam_source
         )
 
         self._acted: tuple[str, float] | None = None
@@ -180,8 +187,16 @@ class TopsPlay:
         self._pending_exam_retry = False
         self._pending_lesson_retry = False
         self._last_logged_exam: tuple[int, int, int | None] | None = None
-        if resume_from is not None:
-            self._bind_state(self.state)
+        self._swap_entry_section = 0
+        self._swap_advanced_from = 0
+        self._setup_delete_tried_sec = 0
+        self._unexpected_change_section = 0
+        self._lesson_retry_guard_until = 0.0
+        self._setup_settle_until = 0.0
+        self._heal_balance_deadline = 0.0
+        self._free_cust_page_phase = 0
+        self._custom_menu_tries = 0
+        self._s10_passed = bool(self.state.section_log.get("10", {}).get("passed"))
 
     def _bind_state(self, new_state: TopsRunState) -> None:
         if self.core is not None:
@@ -196,9 +211,7 @@ class TopsPlay:
                 idol_card_id=new_state.idol_id,
             )
         self.state = new_state
-        self.exam_source.run_state = new_state
-        self.exam_advisor.run_state = new_state
-        self.tops_deciders.run_state = new_state
+        self._reset_run()
         self.state.save(self.state_path)
 
     def _just_acted(self, rt, page: str, wait_s: float = ACT_WAIT_S) -> bool:
@@ -392,11 +405,6 @@ class TopsPlay:
             raise ResumeBlocked("挑战前画面发生变化，未开始新局")
         self._bind_state(fresh)
         self._started = True
-        self._s10_passed = False
-        self._setup_section_entered = None
-        self._swap_skipped_section = None
-        self._swapped_same_base.clear()
-        self._pending_swap_pair = None
         self._append_run_log(
             f"新局开战：Run {fresh.run_no}（Vo {fresh.bonus_pct[0]:.1f}% / Da {fresh.bonus_pct[1]:.1f}% / Vi {fresh.bonus_pct[2]:.1f}%，HP {fresh.hp}/{fresh.max_hp}）"
         )
@@ -2575,6 +2583,9 @@ def _wrap_space_occlusion_guard(device, tp: TopsPlay) -> None:
     orig_swipe = device.swipe
 
     def _wait_visible() -> None:
+        from hiro.devices.active import sleep
+        from hiro.runtime.loop import TakeoverInterrupted
+
         if not _is_game_space_occluded():
             return
         logger.warning(
@@ -2583,15 +2594,14 @@ def _wrap_space_occlusion_guard(device, tp: TopsPlay) -> None:
         tp._sync_state_md("等待桌面空间恢复可见（检测到全屏空间占用，onscreen=False，自动待机中）")
         waited = 0
         while _is_game_space_occluded():
-            time.sleep(4.0)
+            sleep(4.0)
             waited += 4
             if waited % 120 == 0:
                 logger.info("仍在等待学マス所在桌面空间恢复可见（已等待 %ds）...", waited)
-        time.sleep(0.8)
-        with contextlib.suppress(Exception):
-            device.screenshot()
-        logger.info("学マス所在桌面空间已恢复可见（等待 %ds），刷新分辨率后无缝继续推进！", waited)
-        tp._sync_state_md("桌面空间已恢复可见，继续自动推进")
+        sleep(0.8)
+        tp._sync_state_md("桌面空间已恢复可见，重新识别画面")
+        # 等待期间可能已跨日、切页或有人接手。旧画面算出的点击和拖动一律作废。
+        raise TakeoverInterrupted()
 
     def guarded_tap(x: int, y: int) -> None:
         _wait_visible()
@@ -2606,23 +2616,22 @@ def _wrap_space_occlusion_guard(device, tp: TopsPlay) -> None:
 
 
 def run(args) -> int:
+    from hiro.cli.home import hiro_home
+    from hiro.cli.jobs import tops_checkpoint, tops_device_key
     from hiro.contracts import TraceWriter
-    from hiro.devices import active, open_device
+    from hiro.devices import active, device_name, open_device
     from hiro.loop.session import Session
     from hiro.produce.hif import HifCore
     from hiro.runtime import play
     from hiro.runtime.loop import Runtime
 
-    session = Session(TraceWriter(name=args.trace or "tops-play"))
+    session = Session(TraceWriter(name=args.trace or "tops-play", meta={"tops_device": tops_device_key(hiro_home())}))
     session.state.produce = dict(session.state.produce or {}, mode="tops")
     HifCore.session, HifCore.use_llm, HifCore.llm_spec = session, False, None
     core = HifCore(scenario="qualify", idol="")
 
     resume_from = None
     if args.resume_job:
-        from hiro.cli.home import hiro_home
-        from hiro.cli.jobs import tops_checkpoint
-
         resume_from = tops_checkpoint(hiro_home(), skip=Path(args.scratch_dir).parent.name)
         if resume_from is None or resume_from.parent.parent.name != args.resume_job:
             return outcome.stop_for(ResumeBlocked("账号或 TOPS 中断记录发生变化，请重新确认"))
@@ -2636,8 +2645,6 @@ def run(args) -> int:
         allow_retry=not args.desktop or args.tops_retry,
     )
     device = open_device()
-    device.connect()
-    _wrap_space_occlusion_guard(device, tp)
     from hiro.runtime import interrupts as _interrupts
 
     tops_interrupts = tuple(
@@ -2647,19 +2654,24 @@ def run(args) -> int:
         not in ("retry_end_confirm", "customize_confirm", "reroll_confirm", "decision_confirm")
     )
 
-    rt = Runtime(
-        raw_device=device,
-        classify=tops_classify,
-        handlers=tp.handlers(),
-        advance=play.advance,
-        interrupts=tops_interrupts,
-        session=session,
-        dialog_words=("ジュエル", "有償", "課金"),
-        idle_stop_s=IDLE_STOP_S,
-        rescue=False,
-    )
-    active.use(rt)
     try:
+        device.connect()
+        if (err := play.fit_dmm_window(device, session)) is not None:
+            return outcome.stop_for(ResumeBlocked(err))
+        if device_name() == "maatools":
+            _wrap_space_occlusion_guard(device, tp)
+        rt = Runtime(
+            raw_device=device,
+            classify=tops_classify,
+            handlers=tp.handlers(),
+            advance=play.advance,
+            interrupts=tops_interrupts,
+            session=session,
+            dialog_words=("ジュエル", "有償", "課金"),
+            idle_stop_s=IDLE_STOP_S,
+            rescue=False,
+        )
+        active.use(rt)
         play.segment_with_date_changes(
             rt,
             session,
