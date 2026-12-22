@@ -100,6 +100,7 @@ class TopsPlay:
         max_runs: int = 12,
         target_grade: int = 1,
         desktop: bool = False,
+        resume_from: Path | None = None,
         allow_retry: bool = True,
     ):
         self.core = core
@@ -123,7 +124,12 @@ class TopsPlay:
 
         if desktop and self.state_path.exists():
             raise ResumeBlocked("TOPS 开局需要独立的新任务目录，请从开局页重新发起")
-        if self.state_path.is_file():
+        if resume_from is not None:
+            self.state = TopsRunState.load(resume_from)
+            if self.state.settled or not self.state.idol_id or not self.state.deck or not 1 <= self.state.section <= 10:
+                raise ResumeBlocked("中断记录不完整或已经结算")
+            self._started = True
+        elif self.state_path.is_file():
             self.state = TopsRunState.load(self.state_path)
             logger.info(
                 "读取已有 TOPS 实时账本：Run %d S%d（%s）", self.state.run_no, self.state.section, self.state_path
@@ -173,6 +179,8 @@ class TopsPlay:
         self._pending_exam_retry = False
         self._pending_lesson_retry = False
         self._last_logged_exam: tuple[int, int, int | None] | None = None
+        if resume_from is not None:
+            self._bind_state(self.state)
 
     def _bind_state(self, new_state: TopsRunState) -> None:
         if self.core is not None:
@@ -2396,6 +2404,8 @@ class TopsPlay:
 
         # 结算动画期间可能重复判页。允许再次点下一步，但同一局只能计数一次。
         if self._counted_final_run != self.state.run_no:
+            self.state.settled = True
+            self.state.save(self.state_path)
             self._counted_final_run = self.state.run_no
             self.runs_done += 1
             self.next_run_no = self.state.run_no + 1
@@ -2456,6 +2466,8 @@ class TopsPlay:
 
     def _desktop_page(self, page: str) -> None:
         """桌面新任务不接管未知存档。仅在页面或关卡变化时更新进度。"""
+        if self._started and page in {"TOPS_PREP_1", "TOPS_PREP_2"}:
+            raise ResumeBlocked("当前是新局准备页，与中断记录不符，已暂停")
         if not self._started and page not in {
             "home",
             "TOPS_CONTEST",
@@ -2599,12 +2611,21 @@ def run(args) -> int:
     HifCore.session, HifCore.use_llm, HifCore.llm_spec = session, False, None
     core = HifCore(scenario="qualify", idol="")
 
+    resume_from = None
+    if args.resume_job:
+        from hiro.cli.home import hiro_home
+        from hiro.cli.jobs import tops_checkpoint
+
+        resume_from = tops_checkpoint(hiro_home(), skip=Path(args.scratch_dir).parent.name)
+        if resume_from is None or resume_from.parent.parent.name != args.resume_job:
+            return outcome.stop_for(ResumeBlocked("账号或 TOPS 中断记录发生变化，请重新确认"))
     tp = TopsPlay(
         core,
         scratch_dir=Path(args.scratch_dir),
         max_runs=args.max_runs,
         target_grade=args.target_grade,
         desktop=args.desktop,
+        resume_from=resume_from,
         allow_retry=not args.desktop or args.tops_retry,
     )
     device = open_device()
@@ -2658,7 +2679,8 @@ def main(argv=None) -> int:
     ap.add_argument("--target-grade", type=int, default=1, help="目标等级（1 = 通关 Section 10 取得 1 級）")
     ap.add_argument("--trace", default=None)
     ap.add_argument("--no-seed-run5", action="store_true", help=argparse.SUPPRESS)  # 兼容旧启动脚本
-    ap.add_argument("--desktop", action="store_true", help="只从新局开始，核对编成")
+    ap.add_argument("--desktop", action="store_true", help="桌面任务，核对编成")
+    ap.add_argument("--resume-job", help="续打已确认的 TOPS 中断任务")
     ap.add_argument("--tops-retry", action="store_true", help="桌面任务允许再挑战")
     ap.add_argument("--no-llm", action="store_true", default=True)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")

@@ -608,11 +608,16 @@ KINDS: dict[str, Kind] = {
             d.name,
             "--max-runs",
             str(p.get("max_runs", 1)),
+            *(["--resume-job", p.get("tops_job") or "missing"] if p.get("command") == "resume" else []),
             *(["--tops-retry"] if p.get("tops_retry") else []),
         ],
         lambda p: (
             f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
-            " · 沿用游戏中选好的偶像和回忆编成 · "
+            + (
+                " · 继续本账号上次中断的对局 · "
+                if p.get("command") == "resume"
+                else " · 沿用游戏中选好的偶像和回忆编成 · "
+            )
             + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
         ),
         env={"HIRO_RUNTIME": "own"},
@@ -863,6 +868,35 @@ def _account_info(home: Path) -> tuple[str | None, float | None]:
             st.db.close()  # 同 idol_locks.current_account：Windows 上连接不关会占住库文件
     except Exception:  # noqa: BLE001  信息库坏了不该让开任务失败
         return None, None
+
+
+def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
+    """只接当前账号最近的 TOPS 任务。结算或没有账本时不可回退到更早的对局。"""
+    account, _ = _account_info(home)
+    if not account:
+        return None
+    for d in sorted(jobs_dir(home).glob("*"), reverse=True):
+        if d.name == skip or not (d / "job.json").is_file():
+            continue
+        try:
+            rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+            if rec.get("kind") != "tops" or rec.get("account") != account:
+                continue
+            if rec.get("state") in (*LIVE, "stopping", "done") or rec.get("exit_code") == account_guard.EXIT_SWITCHED:
+                return None
+            path = d / "tops" / "tops_live_state.json"
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                not state.get("settled")
+                and state.get("idol_id")
+                and state.get("deck")
+                and 1 <= state.get("section", 0) <= 10
+            ):
+                return path
+            return None
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+    return None
 
 
 def resume_chain(

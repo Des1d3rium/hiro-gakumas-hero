@@ -104,3 +104,44 @@ def test_tops_multiple_runs_and_progress(tmp_path, monkeypatch):
         handlers["TOPS_FINAL_RESULT"](rt, None, NS(fields={"grade": 6, "total_score": 115157}))
         assert events[-1] == (f"第 {n}/2 局 · 6 级 · 115,157 分", "TOPS_FINAL_RESULT")
         assert game.finished == (n == 2)
+
+
+def test_tops_resume_account_and_settlement(run_cli, hiro_home, monkeypatch):
+    import json
+
+    from hiro.brain.tops import TopsRunState
+
+    account = ["A"]
+    monkeypatch.setattr(jobs, "_account_info", lambda _: (account[0], None))
+    monkeypatch.setattr(cmd_run, "exam_algo_problem", lambda: None)
+    calls = []
+    monkeypatch.setattr(cmd_run.client, "data", lambda op, data: calls.append(data) or {})
+    d = jobs.jobs_dir(hiro_home) / "previous"
+    path = d / "tops" / "tops_live_state.json"
+    state = TopsRunState(
+        run_no=3, section=5, idol_id="i_card-hski-3-018", formation_no=7, deck=[{"id": "a", "name": "a"}]
+    )
+    state.save(path)
+    (d / "job.json").write_text(json.dumps({"account": "A", "kind": "tops", "state": "stopped", "ended_at": 1}))
+    account[0] = "B"
+    assert jobs.tops_checkpoint(hiro_home) is None
+    account[0] = "A"
+    assert jobs.tops_checkpoint(hiro_home) == path
+    code, env = run_cli("run", "start", "tops", "--command", "resume")
+    assert code == 3, env
+    assert run_cli("confirm", env["data"]["pending"]["id"])[0] == 0
+    argv = jobs.KINDS["tops"].argv(calls[0]["params"], d)
+    assert argv[argv.index("--resume-job") + 1] == d.name
+    game = tops_play.TopsPlay(
+        None, scratch_dir=d.parent / "resumed" / "tops", desktop=True, resume_from=path, max_runs=1
+    )
+    assert game.state == state
+    rt = NS(device=NS(tap=lambda *xy: None))
+    with pytest.raises(ResumeBlocked):
+        game.handlers()["TOPS_PREP_1"](rt, None, NS(fields={}))
+    game.on_resume(rt, None, NS(fields={"resume": (40, 50)}))
+    assert game.on_final_result(rt, None, NS(fields={"grade": 7})) == tops_play.END
+    assert TopsRunState.load(game.state_path).settled
+    assert not TopsRunState.load(path).settled
+    game.state.save(path)
+    assert jobs.tops_checkpoint(hiro_home) is None

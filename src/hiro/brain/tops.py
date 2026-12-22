@@ -394,6 +394,7 @@ class TopsRunState:
     idol_id: str = ""
     formation_no: int | None = None
     plan: int = 1
+    settled: bool = False
 
     def apply_vo_lesson_result(self, *, cleared: bool, perfect: bool) -> None:
         """按本次课程结束时的加成更新进考倍率。突破奖励从下一节起生效三次。"""
@@ -576,7 +577,9 @@ class TopsRunState:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
 
     @classmethod
     def load(cls, path: Path) -> TopsRunState:

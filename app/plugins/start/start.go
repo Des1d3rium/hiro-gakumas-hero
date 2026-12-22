@@ -30,7 +30,7 @@ var modes = []mode{
 	{"nia", "N.I.A", "PRO / MASTER，遇到未知页面自动暂停接管。", []string{"pro", "master"}},
 	{"tower", "偶像之路", "按偶像路线逐层推进，优先三星。", nil},
 	{"daily", "日常", "自动清理日常任务、活动费、礼物、竞赛与商店，不消耗钻石。", nil},
-	{"tops", "TOPS", "等级考试（实验） · 从游戏首页开始，达到 1 级后提前结束。", nil},
+	{"tops", "TOPS", "等级考试（实验） · 新局从首页开始，达到 1 级后提前结束。", nil},
 }
 
 func modeName(kind string) string {
@@ -66,11 +66,12 @@ func defaultDiff(kind string) string {
 type idol = common.IdolItem
 
 type state struct {
-	topsRuns  int
-	topsRetry bool
-	moreOpen  bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
-	mode      int
-	resume    bool
+	topsRuns   int
+	topsRetry  bool
+	topsResume bool
+	moreOpen   bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
+	mode       int
+	resume     bool
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
@@ -346,6 +347,10 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	case r.Kind == "tops":
 		e.Title = "开始 TOPS 等级考试（实验）"
 		e.Subtitle = "沿用游戏中选好的偶像和回忆编成"
+		if r.Flags["command"] == "resume" {
+			e.Title = "继续 TOPS 等级考试"
+			e.Subtitle = "继续本账号上次中断的对局，当前局计入局数"
+		}
 		e.Rows = append(e.Rows, [2]string{"局数上限", or(r.Flags["max-runs"], "1") + " 局，达到 1 级提前结束"})
 		e.Cost = "不再挑战，不使用钻石"
 		if r.Flags["tops-retry"] == "true" {
@@ -643,8 +648,12 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	})
 	kit.Note(c, m.desc)
 	if m.id == "tops" {
-		kit.Section(c, "开局准备")
-		kit.Note(c, "先在游戏里选好偶像和回忆编成，再回到首页。助手会读取初始牌组和道具，不会改写编成。")
+		ui.Checkbox(c, &s.topsResume, "继续上次中断的对局")
+		if s.topsResume {
+			kit.Note(c, "请确认游戏仍在同一账号、同一局。当前局计入局数。")
+		} else {
+			kit.Note(c, "先在游戏里选好偶像和回忆编成，再回到首页。助手会读取初始牌组和道具，不会改写编成。")
+		}
 		kit.Section(c, "最多挑战")
 		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
 		ui.Checkbox(c, &s.topsRetry, "允许免费重试和使用再挑战券")
@@ -932,6 +941,9 @@ func (s *state) args() ([]string, string) {
 	case "tops":
 		n := strconv.Itoa([...]int{1, 3, 5, 10}[s.topsRuns])
 		a = append(a, "--max-runs", n)
+		if s.topsResume {
+			a = append(a, "--command", "resume")
+		}
 		if s.topsRetry {
 			a = append(a, "--tops-retry")
 		}

@@ -20,6 +20,7 @@ func TestTopsStart(t *testing.T) {
 		want    string
 	}{
 		{"compact", 410, 490, nil, "run start tops --max-runs 1"},
+		{"resume", 410, 490, []string{"继续上次中断的对局"}, "run start tops --max-runs 1 --command resume"},
 		{"wide", 900, 640, []string{"3 局", "允许免费重试和使用再挑战券"}, "run start tops --max-runs 3 --tops-retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,7 +49,7 @@ func TestTopsStart(t *testing.T) {
 				t.Fatalf("%v", h.RunArgs_)
 			}
 			e, ok := p.Explain(h, hiroapi.Pending{Command: tc.want})
-			if !ok || !strings.Contains(e.Title, "TOPS") || !strings.Contains(e.Subtitle, "回忆编成") || strings.Contains(e.Cost, "再挑战券") != (tc.name == "wide") {
+			if !ok || !strings.Contains(e.Title, "TOPS") || strings.Contains(e.Subtitle, "回忆编成") == (tc.name == "resume") || strings.Contains(e.Cost, "再挑战券") != (tc.name == "wide") {
 				t.Fatalf("%+v", e)
 			}
 			h.Live = "busy"

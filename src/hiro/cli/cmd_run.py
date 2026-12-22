@@ -71,6 +71,8 @@ SCENARIO_JOBS = ("write-formation", "scan-formations")  # 按 --scenario 选模�
 
 def _params(a: dict) -> dict:
     out = {k: a[k] for k in PARAMS if a.get(k) not in (None, False)}
+    if a.get("kind") == "tops" and a.get("tops_job"):
+        out["tops_job"] = a["tops_job"]
     if a.get("kind") in SCENARIO_JOBS:
         # 把实际用的模式写进 job.json：以后判断「写过哪个模式的编成」不靠当时的缺省值去猜（#360 CodeRabbit）
         # 读编成位缺省读所有已开放的模式（N246）；写编成缺省初
@@ -90,8 +92,15 @@ def _precheck(a: dict) -> None:
         limit = a.get("max_runs")
         if limit is not None and not 1 <= limit <= 10:
             raise CliError("bad_args", "TOPS 局数超出范围", "请选择 1 至 10 局", exit_code=2)
-        if any(a.get(k) for k in ("command", "idol", "mode", "memory_set", "support_set")):
-            raise CliError("bad_args", "TOPS 仅支持从首页新开", "请先在游戏中选择偶像和回忆编成", exit_code=2)
+        if any(a.get(k) for k in ("idol", "mode", "memory_set", "support_set")):
+            raise CliError("bad_args", "TOPS 使用游戏内编成", "请先在游戏中选择偶像和回忆编成", exit_code=2)
+        if a.get("command") == "resume":
+            from hiro.cli.home import hiro_home
+
+            checkpoint = jobs.tops_checkpoint(hiro_home())
+            if not checkpoint or a.get("tops_job", checkpoint.parent.parent.name) != checkpoint.parent.parent.name:
+                raise CliError("bad_args", "当前账号没有匹配的 TOPS 中断记录", "请核对助手账号和游戏进度", exit_code=2)
+            a["tops_job"] = checkpoint.parent.parent.name
     elif a.get("max_runs") is not None or a.get("tops_retry"):
         raise CliError("bad_args", "局数和再挑战选项仅用于 TOPS", "请移除 --max-runs 和 --tops-retry", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
