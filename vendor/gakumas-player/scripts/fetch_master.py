@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_COMMIT = "146d0c031b582da049c3b1ef6d7bf48aadcffaa0"
+DEFAULT_COMMIT = "0ba551c6c3f80abbc17ff046393c5a7461cf4167"
 REPO = "https://github.com/vertesan/gakumasu-diff"
 RELEASE_BASE = "https://github.com/matto49/hiro-gakumas-hero/releases/download"
 
