@@ -200,6 +200,23 @@ def test_sort_direction_from_icon():
     assert mf.sort_direction(np.zeros((1280, 720, 3), np.uint8)) is None
 
 
+def test_sort_direction_ignores_stray_pixels_below_arrow():
+    """12-20 实机（写编成 6ce2 / 12f1，Windows DMM）：图标是 ↓（新的在前），取样框最底下一行多了 2 个亮像素（按钮下方的白底），
+    离箭头隔了 10 行。原来按「最上 ~ 最下亮行」算箭头长度，尖的位置被拉到中间（0.53），认不出，写编成停在「认不出排序方向」。
+    每行亮像素照实机帧排：竖线 3、尖 5–8，箭头 rows 11–30，第 41 行 2 个。"""
+    import numpy as np
+
+    rows = {**dict.fromkeys(range(11, 25), 3), 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3, 41: 2}
+    img = np.zeros((1280, 720, 3), np.uint8)
+    x0, y0 = mf.DIR_ICON[0], mf.DIR_ICON[1]
+    for dy, w in rows.items():
+        img[y0 + dy, x0 + 11 - w // 2 : x0 + 11 - w // 2 + w] = 255
+    assert mf.sort_direction(img) == "desc"
+    flipped = img.copy()  # 上下翻过来（↑ + 杂点在最上面）= asc
+    flipped[y0 : mf.DIR_ICON[3]] = img[y0 : mf.DIR_ICON[3]][::-1]
+    assert mf.sort_direction(flipped) == "asc"
+
+
 def test_apply_slice_flips_to_newest_first():
     """入手排序要新的在前（增量补扫靠它：反了会读到旧回忆就停）。方向不对就点一下按钮，再核对。"""
     p = FakePicker()
@@ -923,3 +940,27 @@ def test_first_slice_skips_sort_when_player_already_sorts_by_newest():
     mf.apply_slice(p, "sense:hajime")
     assert p.sort_tab_n == 0 and p.sort_taps == [] and p.sort == "入手"
     assert checked_in(p, 900, 1090) == ["センス"]
+
+
+def _real_arrow(direction, white=()):
+    """按 12-20 实机帧画的箭头：rows 11–30，竖线 3 像素宽，尖 5–8；asc 上下翻过来。white：再加的整行白（左 22 列）。"""
+    import numpy as np
+
+    rows = {**dict.fromkeys(range(11, 25), 3), 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3}
+    if direction == "asc":
+        rows = {41 - dy: w for dy, w in rows.items()}
+    img = np.zeros((1280, 720, 3), np.uint8)
+    x0, y0 = mf.DIR_ICON[0], mf.DIR_ICON[1]
+    for dy, w in rows.items():
+        img[y0 + dy, x0 + 11 - w // 2 : x0 + 11 - w // 2 + w] = 255
+    for dy in white:
+        img[y0 + dy, x0 : x0 + 22] = 255
+    return img
+
+
+@pytest.mark.parametrize("direction,white", [("asc", range(37, 42)), ("desc", range(5))])
+def test_sort_direction_white_rows_outside_arrow_do_not_flip(direction, white):
+    """审查：按钮再往上 / 下偏几个像素时，按钮圆角外的白底会成整行进取样框（左 22 列整行白）。
+    上下半亮像素 2 倍的规则原来按整个取样框数，白行跟着投票：↑ 加尖另一头 5 行白读成 desc（不点、按旧的在前写编成），
+    ↓ 反过来读成 asc。现在只数箭头那一段。"""
+    assert mf.sort_direction(_real_arrow(direction, white)) == direction

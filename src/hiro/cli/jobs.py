@@ -999,6 +999,7 @@ CHAIN_MAIN_KEEP = (
     "exam_search",
     "plugins",
     "sources",
+    "boost",  # 双倍券：12-18 实机选拔勾了、接着的本战没带上（本战开始页的勾要用户自己点）
 )  # 接着开的本战沿用选拔任务的这几项
 
 
