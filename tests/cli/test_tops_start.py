@@ -6,6 +6,9 @@ from hiro.runtime import tops_play
 
 import pytest
 
+# 任务入口测试使用模拟设备，不依赖 OCR。仅真实截图回放需要 play。
+pytestmark = pytest.mark.play_free
+
 
 @pytest.mark.parametrize("retry", [False, True])
 def test_tops_confirmation_and_launch(run_cli, tmp_path, monkeypatch, retry):
@@ -258,6 +261,7 @@ def test_tops_occlusion_invalidates_old_tap(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("date_change", "takeover"), [(False, False), (True, False), (False, True)])
+@pytest.mark.play
 def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change, takeover):
     import json
     from pathlib import Path
@@ -437,6 +441,7 @@ def test_tops_takeover_stops_before_input(tmp_path, monkeypatch, change):
 @pytest.mark.parametrize(
     "frame,section,hp,lesson", [(3215, 1, 33, True), (3236, 1, 33, True), (3320, 1, 31, False), (3708, 2, 17, False)]
 )
+@pytest.mark.play
 def test_tops_takeover_checkpoint(tmp_path, monkeypatch, frame, section, hp, lesson):
     from pathlib import Path
 
