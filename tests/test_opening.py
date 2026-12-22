@@ -468,20 +468,21 @@ def test_step4_boost_on_only_taps_unchecked(monkeypatch):
     assert rt.raw_device.taps == [(100, 800)]  # 只勾没勾的 NoteBoost
 
 
-def test_prepare_finals_start_page_leaves_boost(monkeypatch, caplog):
-    """选拔后保留的本战（「H.I.F本戦へ」页）不走第 4 步，加成勾的位置在这种页上没核对过：不点，记一行。"""
+def test_prepare_finals_start_page_sets_boost(monkeypatch):
+    """选拔后保留的本战（「H.I.F本戦へ」页）：给了 --boost 就按它勾两个加成，再点「H.I.F本戦へ」。
+    12-18 实机两局（7acb / f68f）这页的加成栏和「2.開始確認」同一处 (544,1022) / (632,1022)，模板 0.95（没勾）/ 0.63–0.69（勾着），
+    「使う」同一行、勾没勾读得对（原来这页没核对过，只记一行不点，用户得自己勾）。没给 --boost：照旧不动画面上的勾。"""
     called = []
-    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
-    monkeypatch.setattr(opening, "_set_checkbox", lambda rt, name, want: called.append(name) or True)
-    monkeypatch.setattr(opening, "_press_finals_start", lambda rt: True)
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: called.append("memory"))
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: called.append(("step4", kw)))
+    monkeypatch.setattr(opening, "_press_finals_start", lambda rt: called.append("press") or True)
     monkeypatch.setattr(opening, "_finals_start", lambda f: True)
     rt, _ = rig(monkeypatch, [frame({})])
     assert opening.prepare(rt, "main", idol="x", **opening.boost_kw("on")) is True
-    assert called == []
-    assert "--boost 不生效" in caplog.text  # 只记 warning，不停机
-    caplog.clear()
-    assert opening.prepare(rt, "main", idol="x") is True  # 没给 --boost：不用提示
-    assert "--boost 不生效" not in caplog.text
+    assert called == ["memory", ("step4", {"note_boost": True, "pt_boost": True}), "press"]
+    called.clear()
+    assert opening.prepare(rt, "main", idol="x") is True
+    assert called == ["memory", "press"]
 
 
 def test_step4_waits_for_late_toggle_without_retapping(monkeypatch):
@@ -1705,3 +1706,33 @@ def test_set_event_mode_timeout_after_tap_says_switch_may_have_changed(monkeypat
         opening.set_event_mode(rt, True, timeout=3.0)
     msg = str(e.value)
     assert len(rt.raw_device.taps) == 1 and "可能已经切了" in msg and "没点" not in msg and "没开局" in msg
+
+
+ASSIST_TEXTS = (("確認", 89, 844), ("アシストモードでプロデュース開始します", 292, 926), ("よろしいですか?", 157, 961),
+                ("キャンセル", 239, 1158), ("決定", 522, 1158))  # fmt: skip
+
+
+def test_finals_start_taps_ok_on_assist_mode_dialog(monkeypatch):
+    """12-18 实机（f68f / 7acb）：アシストモード时点「H.I.F本戦へ」后弹「アシストモードでプロデュース開始します よろしいですか?」，
+    原来没人点、交给 LLM 兜底说停，一直挂着。认出这个框（按框里的字）就点「決定」，框没了交主循环。"""
+    confirm = frame(
+        {"Produce.TextStepIndicator4Or2": (65, 49)}, _texts(("開始確認", 120, 40), ("H.I.F本戦へ", 470, 1160))
+    )
+    dialog = frame({"Common.ButtonConfirm": (472, 1160)}, _texts(*ASSIST_TEXTS))
+    rt, _ = rig(monkeypatch, [confirm], on_tap=lambda taps: [frame({}), dialog] if len(taps) == 1 else [frame({})])
+    assert opening._press_finals_start(rt) is True
+    assert rt.raw_device.taps == [(470, 1160), (472, 1160)]
+
+
+def test_finals_start_leaves_other_confirm_dialogs(monkeypatch):
+    """别的确认框（字对不上）不点「決定」：只认アシストモード开局这一个。"""
+    confirm = frame(
+        {"Produce.TextStepIndicator4Or2": (65, 49)}, _texts(("開始確認", 120, 40), ("H.I.F本戦へ", 470, 1160))
+    )
+    other = frame(
+        {"Common.ButtonConfirm": (472, 1160)},
+        _texts(("確認", 89, 844), ("アイテムを使用しますか?", 292, 926), ("決定", 522, 1158)),
+    )
+    rt, _ = rig(monkeypatch, [confirm], on_tap=lambda taps: [other])
+    opening._press_finals_start(rt)
+    assert rt.raw_device.taps == [(470, 1160)]

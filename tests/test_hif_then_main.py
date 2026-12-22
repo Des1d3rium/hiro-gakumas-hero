@@ -16,7 +16,15 @@ QUAL = {"command": "new", "mode": "qualify", "idol": IDOL, "then_main": True, "e
 
 def test_chain_main_params_only_after_finished_qualify():
     nxt = jobs.chain_main_params("hif", QUAL, 0, "running")
-    assert nxt == {"idol": IDOL, "exam_search": "q3,r1,r2", "command": "new", "mode": "main", "chained": True}
+    # 双倍券（--boost）也带过去：12-18 实机两局（莉莉娅 / 美铃）选拔勾了券，接着开的本战没带上，本战开始页没勾（用户手动勾的）
+    assert nxt == {
+        "idol": IDOL,
+        "exam_search": "q3,r1,r2",
+        "boost": "on",
+        "command": "new",
+        "mode": "main",
+        "chained": True,
+    }
     assert jobs.chain_main_params("hif", QUAL, 3, "running") is None  # 选拔停机了：不接
     assert jobs.chain_main_params("hif", QUAL, 0, "stopping") is None  # 用户停的
     assert jobs.chain_main_params("hif", {**QUAL, "then_main": False}, 0, "running") is None

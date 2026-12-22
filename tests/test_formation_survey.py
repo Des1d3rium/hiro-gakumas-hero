@@ -470,6 +470,16 @@ def test_main_refresh_days_reads_only_due_sets(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
     monkeypatch.setattr(unlocks, "load", dict)
     monkeypatch.setattr(unlocks, "record", lambda *a, **kw: None)
+    from datetime import datetime
+
+    class _Day(
+        datetime
+    ):  # 「现在」钉在读过的第二天：原来用真实时间，12-20 起 12-13 读的已满 7 天、全部到期，这条测试跟着日期挂了
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 14, 10, 0, 0)
+
+    monkeypatch.setattr(m, "datetime", _Day)
     got = {}
 
     def fake_survey(dev, mode, sets=None, **kw):

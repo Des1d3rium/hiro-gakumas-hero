@@ -1068,11 +1068,10 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     check_main_memory(rt, expect_memory)
                     if r == "finals_start":
                         if note_boost is not None or pt_boost is not None:
-                            # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
-                            # 不去点（误中别的东西会点开回忆列表），记一行
-                            logger.warning(
-                                "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
-                            )
+                            # 选拔后保留的本战（「H.I.F本戦へ」页）：加成栏和「2.開始確認」同一处，12-18 实机两局（7acb / f68f）
+                            # 离线核对过：两个勾 (544,1022) / (632,1022)，「使う」同一行，第 4 步指示器模板也命中，勾没勾读得对。
+                            # 没给 --boost 时照旧不动画面上的勾
+                            step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))
                         return _press_finals_start(rt)
                 step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
                 return False
@@ -1104,7 +1103,46 @@ def _press_finals_start(rt) -> bool:
         return None
 
     rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ", progress_text="开始 H.I.F 本战")
+    _confirm_assist_start(rt)
     return True
+
+
+ASSIST_START_TEXT = "アシストモードでプロデュース開始"  # アシストモード开局确认框的正文（按 textnorm.contains 容错）
+ASSIST_WAIT_S = 10.0  # 点「H.I.F本戦へ」后这么久内看有没有弹这个框（12-18 实机：点完 1–4 秒弹出）
+ASSIST_TAPS = 3  # 点了这么多次「決定」框还在：停机，不一直点
+ASSIST_RETAP_S = 2.5  # 点完「決定」等这么久再看（框淡出时正文还读得到，太快会在淡出的框上补点，同 START_RETAP_S）
+
+
+def _assist_start_dialog(f) -> tuple[int, int] | None:
+    """アシストモード开局确认框（「アシストモードでプロデュース開始します よろしいですか?」+ キャンセル / 決定，12-18 实机 f68f）：
+    返回「決定」位置；不是这个框 None。只按框里的正文认，别的确认框（用道具之类）不在这里点。"""
+    if not any(textnorm.contains(_norm(t.text), ASSIST_START_TEXT) for t in f.texts):
+        return None
+    for name in ("Common.ButtonConfirm", "Common.ButtonConfirmNoIcon"):
+        if (m := nav.find(f, name)) is not None:
+            return (m.rect.center.x, m.rect.center.y)
+    b = next((t for t in f.texts if _norm(t.text) == "決定"), None)
+    return (b.rect.center.x, b.rect.center.y) if b is not None else None
+
+
+def _confirm_assist_start(rt) -> None:
+    """点「H.I.F本戦へ」后弹アシストモード开局确认框就点「決定」（玩家在游戏设置里开着アシストモード，每次开局都弹；
+    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。"""
+    t0, taps = rt.clock(), 0
+    while rt.clock() - t0 < ASSIST_WAIT_S:
+        f, done = rt.tick()
+        if done is None:
+            if (pos := _assist_start_dialog(f)) is not None:
+                if taps >= ASSIST_TAPS:
+                    raise ResumeBlocked(f"アシストモード开局确认框：点了 {taps} 次「決定」还在，停下")
+                logger.info("本战开局：アシストモード开局确认框，点「決定」%s", pos)
+                rt.device.tap(*pos)
+                taps += 1
+                rt.sleep(ASSIST_RETAP_S)
+                continue
+            if _in_produce(rt, f):
+                return
+        rt.sleep(0.3)
 
 
 STEP1_RETAP_S = 5.0  # 点过第 1 步「次へ」后这么久内不再点（等页面换掉，同 KAA prepare_hif_main 点完等 5 秒）

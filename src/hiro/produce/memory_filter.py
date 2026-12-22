@@ -355,8 +355,13 @@ def sort_direction(img) -> str | None:
         return None
     x1, y1, _x2, y2 = DIR_ICON
     g = img[y1:y2, x1 : x1 + 22].min(axis=2) > 200  # 白色像素（三个通道都亮）
-    h = g.shape[0] // 2
-    top, bottom = int(g[:h].sum()), int(g[h:].sum())
+    rows = _arrow_rows(np.nonzero(g.sum(axis=1))[0])
+    if len(rows) == 0:
+        return None
+    # 只数箭头那一段、按它的中点分上下（按钮偏几个像素时圆角外的白底会成整行进取样框，跟着投票会把方向读反，12-20 审查）
+    seg = g[int(rows[0]) : int(rows[-1]) + 1]
+    h = seg.shape[0] // 2
+    top, bottom = int(seg[:h].sum()), int(seg[h:].sum())
     if bottom >= 10 and bottom >= 2 * top:
         return "desc"
     if top >= 10 and top >= 2 * bottom:
@@ -368,20 +373,39 @@ def _direction_by_tip(g) -> str | None:
     """按箭头尖认方向：尖是箭头里最宽的那几行，看它在箭头上下哪一头（G3 11-29 Windows DMM：窗口大、竖线粗，
     上下亮像素只差 1.9 倍（18 比 34），上面那条 2 倍的规则认不出，整个按片扫描第一片就停了）。"""
     w = g.sum(axis=1)
-    rows = np.nonzero(w)[0]
+    rows = _arrow_rows(np.nonzero(w)[0])
     if len(rows) < 8:
         return None
     first, last = int(rows[0]), int(rows[-1])
+    w = w[first : last + 1]  # 只看箭头那一段（段外的杂点不算尖）
     peak = int(w.max())
-    if peak < max(3, 1.8 * float(np.median(w[rows]))):  # 没有明显比竖线宽的一段：不是箭头
+    if peak < max(3, 1.8 * float(np.median(w[w > 0]))):  # 没有明显比竖线宽的一段：不是箭头
         return None
-    at = float(np.nonzero(w >= 0.8 * peak)[0].mean())
+    at = first + float(np.nonzero(w >= 0.8 * peak)[0].mean())
     pos = (at - first) / max(1, last - first)
     if pos > 0.65:
         return "desc"
     if pos < 0.35:
         return "asc"
     return None
+
+
+ARROW_GAP = 2  # 箭头那一列亮行之间最多断这么多行还算同一段（细线偶尔一行读不到白）
+
+
+def _arrow_rows(rows):
+    """亮行里最长的连续一段（断开不超过 ARROW_GAP 行）= 箭头（假设箭头是最长的一段：实机箭头约 20 行，杂点 1–4 行）；
+    离得远的零星亮行不算。
+    12-20 实机（Windows DMM，写编成 6ce2 / 12f1）：取样框最底下一行有 2 个亮像素（按钮下方白底），离箭头 10 行，
+    原来按最上 ~ 最下亮行算箭头长度，尖的位置被拉到中间，认不出方向。"""
+    if len(rows) == 0:
+        return rows
+    runs, start = [], 0
+    for i in range(1, len(rows) + 1):
+        if i == len(rows) or rows[i] - rows[i - 1] > ARROW_GAP + 1:
+            runs.append(rows[start:i])
+            start = i
+    return max(runs, key=len)
 
 
 DIR_LOOKS, DIR_GAP = 3, 0.5  # 读升降序图标：一帧认不出就隔一会儿再看，最多看几帧
