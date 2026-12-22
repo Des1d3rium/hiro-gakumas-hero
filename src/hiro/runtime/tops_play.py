@@ -360,7 +360,8 @@ class TopsPlay:
     def on_tops_top(self, rt, f, hit):
         if self.finished:
             return END
-        if self._just_acted(rt, "TOPS_TOP"):
+        # 首次加载要下载编成数据，按钮在加载时仍然可见。
+        if self._just_acted(rt, "TOPS_TOP", 15.0):
             return STAY
         routes = hit.fields.get("routes")
         if not routes:
@@ -384,6 +385,10 @@ class TopsPlay:
         return now - self._prep_wait.setdefault(page, now) < 4.0
 
     def on_prep_1(self, rt, f, hit):
+        if hit.fields.get("empty_main"):
+            if self._loading_prep(rt, "TOPS_PREP_1"):
+                return STAY
+            raise ResumeBlocked("尚未选择主回忆，请在游戏里选好主回忆和回忆编成，再从首页开始 TOPS")
         if self._just_acted(rt, "TOPS_PREP_1"):
             return STAY
         if not hit.fields.get("idol_id") or not hit.fields.get("next_pos"):

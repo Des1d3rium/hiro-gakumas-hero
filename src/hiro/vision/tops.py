@@ -139,7 +139,9 @@ def _enhance_price(texts, *, grid=False):
 
 
 def _clean(s: str) -> str:
-    return (s or "").replace(" ", "").replace("\u3000", "").strip()
+    text = (s or "").replace(" ", "").replace("\u3000", "").strip()
+    # Apple Vision 会把比赛入口的斜体标识读成 ToPS。
+    return re.sub("tops", "TOPS", text, flags=re.IGNORECASE)
 
 
 def _parse_int(s: str) -> int | None:
@@ -1019,6 +1021,7 @@ def tops_classify(img: object) -> PageHit:
             "TOPS_PREP_1",
             "ocr",
             fields={
+                "empty_main": "メインメモリー編成" in joined and joined.count("-%") >= 2,
                 "idol_id": _selected_idol(texts),
                 "next_pos": _find_btn(texts, "次へ", min_y=1000),
             },
@@ -1058,6 +1061,15 @@ def tops_classify(img: object) -> PageHit:
                 "start_pos": _find_btn(texts, "挑戦する", min_y=1000),
             },
         )
+
+    # 首次进入的剧情也带等級試験标题。核对底部剧情工具栏后逐句翻页。
+    if (
+        "初星プロデューサー等級試験" in joined
+        and _find_btn(texts, "SKIP", min_y=1160, max_y=1240)
+        and _find_btn(texts, "ログ", min_y=1160, max_y=1240)
+        and _find_btn(texts, "AUTO", min_y=1160, max_y=1240)
+    ):
+        return PageHit("TOPS_SPLASH", "ocr", fields={"tap": (640, 1095)})
 
     # ---- TOPS 首页
     if "初星プロデューサー等級試験" in joined or (

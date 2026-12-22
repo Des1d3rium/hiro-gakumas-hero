@@ -1180,3 +1180,25 @@ def test_failed_exam_settles_then_enters_next_run(tmp_path):
         assert actual == pytest.approx(center, abs=15)
     assert game.runs_done == 1 and game.next_run_no == 2 and not game.finished
     assert game.state.section_log["1"]["passed"] is False
+
+
+def test_first_visit_tops_story_and_contest(monkeypatch):
+    from hiro.vision import tops
+    from hiro.vision.ocr import Box, Text
+
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), dtype=np.uint8)
+    texts = [Text("ToPS", Box(418, 680, 518, 734)), Text("コンテスト", Box(430, 878, 580, 920))]
+    monkeypatch.setattr(tops, "screen_texts", lambda *args, **kw: texts)
+    hit = tops_classify(img)
+    assert hit.name == "TOPS_CONTEST" and hit.fields["tops_pos"] == (468, 707)
+    texts[:] = [
+        Text("~初星プロデューサー等級試験~", Box(28, 70, 270, 93)),
+        Text("以 SKIP", Box(180, 1180, 260, 1220)),
+        Text("、ログ", Box(310, 1180, 400, 1220)),
+        Text("D▶ AUTO", Box(425, 1180, 545, 1220)),
+    ]
+    assert tops_classify(img).name == "TOPS_SPLASH"
+    texts.pop()
+    assert tops_classify(img).name == "TOPS_TOP"

@@ -501,3 +501,14 @@ def test_tops_waits_for_preparation_buttons_before_scrolling(tmp_path, monkeypat
     with pytest.raises(ResumeBlocked, match="回忆编成"):
         game.on_prep_2(rt, None, hit)
     assert not game.state_path.exists()
+
+
+def test_empty_main_memory_stops_before_opening_picker(tmp_path):
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, route="Sense")
+    rt = NS(clock=lambda: 0, device=NS(tap=lambda *xy: pytest.fail("unexpected input")))
+    hit = NS(fields={"empty_main": True, "idol_id": "a", "next_pos": (373, 1090)})
+    assert game.on_prep_1(rt, None, hit) == tops_play.STAY
+    rt.clock = lambda: 5
+    with pytest.raises(ResumeBlocked, match="主回忆"):
+        game.on_prep_1(rt, None, hit)
+    assert not game.state_path.exists()
