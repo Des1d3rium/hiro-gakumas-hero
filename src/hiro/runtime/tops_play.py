@@ -1,12 +1,12 @@
 """TOPS（初星プロデューサー等級試験，Refine）端到端自动主循环：中途无缝接管 + 多局自动重开冲刺 1 級。
 
 桌面任务走 hiro run start tops --max-runs 1，使用独立任务目录。
-独立运行可用 python -m hiro.runtime.tops_play --scratch-dir <目录> --no-seed-run5。
+独立运行可用 python -m hiro.runtime.tops_play --scratch-dir <目录>。
 
 硬性红线护栏：
 1. 所有点击经过 GuardedDevice（禁ジュエル / 購入 / 課金 / 有償 / 破棄 / リタイア）。
 2. 遇到「TOPSデータの破棄」弹窗立即抛 ResumeBlocked 停机并写入 STATE.md，绝不点開始。
-3. 编成页强制校验「メモリー編成2」，绝不触碰编成 1，绝不点おまかせ / リセット。
+3. 仅读取玩家选好的编成，绝不点おまかせ / リセット。
 4. 通关 Section 10（取得 1 級）后自动保存结算截图、最终账本与复盘记录并正常结束。
 """
 
@@ -98,14 +98,14 @@ class TopsPlay:
         scratch_dir: Path,
         max_runs: int = 12,
         target_grade: int = 1,
-        seed_run5: bool = False,
         desktop: bool = False,
         allow_retry: bool = True,
     ):
         self.core = core
         self.desktop = desktop
         self.allow_retry = allow_retry
-        self._verified_formation = False
+        self._selected_idol: str | None = None
+        self._formation: int | None = None
         self._started = False
         self._last_progress = None
         self.scratch_dir = scratch_dir
@@ -120,30 +120,27 @@ class TopsPlay:
         self.achieved_grade: int | None = None
         self._s10_passed = False
 
-        if desktop and (self.state_path.exists() or seed_run5):
+        if desktop and self.state_path.exists():
             raise ResumeBlocked("TOPS 开局需要独立的新任务目录，请从开局页重新发起")
         if self.state_path.is_file():
             self.state = TopsRunState.load(self.state_path)
-            logger.info("读取已有 TOPS 实时账本：Run %d S%d（%s）", self.state.run_no, self.state.section, self.state_path)
-        elif seed_run5:
-            self.state = TopsRunState.seed_run5_s2_swap()
-            self.state.save(self.state_path)
-            logger.info("初始化 Run 5 S2 断点账本 → %s", self.state_path)
+            logger.info(
+                "读取已有 TOPS 实时账本：Run %d S%d（%s）", self.state.run_no, self.state.section, self.state_path
+            )
         else:
             existing_runs = [
-                int(m.group(1))
-                for p in self.runs_dir.glob("run*.md")
-                if (m := re.search(r"run(\d+)\.md$", p.name))
+                int(m.group(1)) for p in self.runs_dir.glob("run*.md") if (m := re.search(r"run(\d+)\.md$", p.name))
             ]
             base_run = max(existing_runs, default=0)
-            self.state = TopsRunState.from_formation_2(run_no=base_run)
-            self.state.save(self.state_path)
+            self.state = TopsRunState(run_no=base_run)
 
         self.next_run_no = self.state.run_no + 1
         self.exam_source = TopsExamStateSource(self.state)
         self.exam_source.state_save_path = self.state_path
         self.exam_advisor = TopsExamAdvisor(self.state, self.exam_source)
-        self.tops_deciders = TopsDeciders(getattr(core, "deciders", None), run_state=self.state, exam_source=self.exam_source)
+        self.tops_deciders = TopsDeciders(
+            getattr(core, "deciders", None), run_state=self.state, exam_source=self.exam_source
+        )
 
         self._acted: tuple[str, float] | None = None
         self._bt_rerolls = 0
@@ -177,6 +174,17 @@ class TopsPlay:
         self._last_logged_exam: tuple[int, int, int | None] | None = None
 
     def _bind_state(self, new_state: TopsRunState) -> None:
+        if self.core is not None:
+            from hiro.brain.state import profile_for
+
+            profile = profile_for(new_state.idol_id)
+            self.core.profile = self.core.brain.profile = self.core.deciders.profile = profile
+            self.core.s.state.produce = dict(
+                self.core.s.state.produce or {},
+                mode="tops",
+                max_stamina=new_state.max_hp,
+                idol_card_id=new_state.idol_id,
+            )
         self.state = new_state
         self.exam_source.run_state = new_state
         self.exam_advisor.run_state = new_state
@@ -198,7 +206,7 @@ class TopsPlay:
         if not p.is_file():
             header = (
                 f"# Run {self.state.run_no} 实战记录（初星助手 `tops_play` 自动执行）\n\n"
-                f"- 角色：篠澤広 `[ガラクタロード]` (`20388`, メモリー編成 2)\n"
+                f"- 偶像卡：{self.state.idol_id}，回忆编成 {self.state.formation_no}\n"
                 f"- 开始时间：{_ts()}\n\n"
             )
             p.write_text(header, encoding="utf-8")
@@ -219,7 +227,11 @@ class TopsPlay:
             f"- 当前牌组（{len(st.deck)} 张）："
             + "、".join(
                 f"{c.get('name')}{'+' * int(c.get('upgrade', 0))}"
-                + (f"[{','.join(x['id'].rsplit('-', 1)[-1] for x in c.get('customizations') or [])}]" if c.get("customizations") else "")
+                + (
+                    f"[{','.join(x['id'].rsplit('-', 1)[-1] for x in c.get('customizations') or [])}]"
+                    if c.get("customizations")
+                    else ""
+                )
                 for c in st.deck
             )
             + "\n"
@@ -286,19 +298,11 @@ class TopsPlay:
     def on_prep_1(self, rt, f, hit):
         if self._just_acted(rt, "TOPS_PREP_1"):
             return STAY
-        cur_hit = hit
-        if not cur_hit.fields.get("has_hiro"):
-            # 从 TOPS 首页刚切入时首帧经常处于角色立绘/文字淡入过渡，等待重读几次避免误停
-            for _ in range(3):
-                rt.sleep(0.5)
-                cur_hit = tops_classify(rt.device.screenshot())
-                if cur_hit.name != "TOPS_PREP_1":
-                    return STAY
-                if cur_hit.fields.get("has_hiro"):
-                    break
-            else:
-                raise ResumeBlocked("TOPS 1.アイドル選択页当前不是篠澤広 [ガラクタロード]，停机请确认编成")
-        rt.device.tap(*(cur_hit.fields.get("next_pos") or (379, 1089)))
+        if not hit.fields.get("idol_id") or not hit.fields.get("next_pos"):
+            return STAY
+        self._selected_idol = hit.fields["idol_id"]
+        self._formation = None
+        rt.device.tap(*hit.fields["next_pos"])
         self._mark_acted(rt, "TOPS_PREP_1")
         return DONE
 
@@ -306,31 +310,72 @@ class TopsPlay:
         if self._just_acted(rt, "TOPS_PREP_2"):
             return STAY
         fno = hit.fields.get("formation_no")
-        if self.desktop and fno != 2:
-            raise ResumeBlocked("未能确认回忆编成 2，请在游戏中选好后重新开始")
-        if fno is not None and fno != 2:
-            raise ResumeBlocked(f"TOPS 2.サブメモリー選択当前为メモリー編成{fno}（红线要求只用メモリー編成2、不动編成1），停机保护")
-        self._verified_formation = True
-        logger.info("TOPS 编成核验通过：メモリー編成 %s → 点「次へ」", fno or "2(默认)")
-        rt.device.tap(*(hit.fields.get("next_pos") or (379, 1089)))
+        if not fno or not hit.fields.get("next_pos") or not hit.fields.get("idol_id"):
+            raise ResumeBlocked("未能读清回忆编成或偶像卡，请在游戏里检查后重新开始")
+        if self._selected_idol != hit.fields["idol_id"]:
+            raise ResumeBlocked("偶像卡与选择页不一致，请返回首页重新开始")
+        self._formation = fno
+        rt.device.tap(*hit.fields["next_pos"])
         self._mark_acted(rt, "TOPS_PREP_2")
         return DONE
 
+    def _read_initial(self, rt, img, fields) -> TopsRunState:
+        from hiro.bench_bridge import tops
+        from hiro.vision.tops_opening import UnreadableOpening, read_opening
+
+        if not self._selected_idol or not self._formation or self._selected_idol != fields.get("idol_id"):
+            raise ResumeBlocked("无法核对本局偶像和编成，请返回首页重新开始")
+        bonus = fields.get("bonus_pct")
+        hp = fields.get("max_hp")
+        if not hp or not bonus or len(bonus) != 3 or not fields.get("start_pos"):
+            raise ResumeBlocked("开局确认页未读清体力、三项倍率或挑战按钮，请检查游戏画面")
+        # 仅滚动上方初始牌组，不触碰追加奖励、编成详情或挑战按钮。
+        minimum = int(tops.master().setting()["minInitialProduceCardCount"])
+        rt.device.swipe(544, 600, 544, 420, duration=0.42)
+        rt.sleep(0.65)
+        bottom = rt.device.screenshot()
+        after = tops_classify(bottom)
+        if (
+            after.name != "TOPS_PREP_3"
+            or not after.fields
+            or any(fields.get(k) != after.fields.get(k) for k in ("idol_id", "bonus_pct", "max_hp"))
+            or not after.fields.get("start_pos")
+        ):
+            raise ResumeBlocked("读取初始牌组时画面已变化，已停止开局")
+        try:
+            cards, items = read_opening(img, bottom, minimum)
+        except UnreadableOpening as exc:
+            raise ResumeBlocked(str(exc)) from exc
+        return TopsRunState(
+            run_no=self.next_run_no,
+            section=1,
+            bonus_pct=list(bonus),
+            hp=hp,
+            max_hp=hp,
+            idol_id=self._selected_idol,
+            formation_no=self._formation,
+            deck=cards,
+            items=[key for key, _ in items],
+            item_names=[name for _, name in items],
+        )
+
     def on_prep_3(self, rt, f, hit):
         if self.state.section > 1 and self.state_path.is_file():
-            raise ResumeBlocked(f"Run {self.state.run_no} S{self.state.section} 账本仍在，新局确认页不覆盖原进度")
+            raise ResumeBlocked("上一局尚未结束，不覆盖已有进度")
         if self._just_acted(rt, "TOPS_PREP_3"):
             return STAY
-        if self.desktop and not (
-            self._verified_formation and hit.fields.get("has_garakuta") and hit.fields.get("has_20388")
+        if self._started:
+            raise ResumeBlocked("已点过挑战，未确认进入对局，请检查游戏画面")
+        fresh = self._read_initial(rt, getattr(f, "img", None), hit.fields)
+        # 首次建图库可能耗时数秒。只点复核后的按钮，避免点击期间出现的其他弹窗。
+        current = tops_classify(rt.device.screenshot())
+        if (
+            current.name != "TOPS_PREP_3"
+            or not current.fields
+            or not current.fields.get("start_pos")
+            or any(current.fields.get(key) != hit.fields.get(key) for key in ("idol_id", "bonus_pct", "max_hp"))
         ):
-            raise ResumeBlocked("请检查篠泽广【ガラクタロード】、主回忆评分 20388 和回忆编成 2")
-        new_run = max(self.next_run_no, self.state.run_no + (1 if self.state.section > 1 else 0))
-        fresh = TopsRunState.from_formation_2(run_no=new_run)
-        if hit.fields.get("bonus_pct"):
-            fresh.bonus_pct = [float(x) for x in hit.fields["bonus_pct"][:3]]
-        if hit.fields.get("max_hp"):
-            fresh.max_hp = fresh.hp = int(hit.fields["max_hp"])
+            raise ResumeBlocked("挑战前画面发生变化，未开始新局")
         self._bind_state(fresh)
         self._started = True
         self._s10_passed = False
@@ -341,8 +386,8 @@ class TopsPlay:
         self._append_run_log(
             f"新局开战：Run {fresh.run_no}（Vo {fresh.bonus_pct[0]:.1f}% / Da {fresh.bonus_pct[1]:.1f}% / Vi {fresh.bonus_pct[2]:.1f}%，HP {fresh.hp}/{fresh.max_hp}）"
         )
-        self._sync_state_md(f"开启 Run {fresh.run_no}（メモリー編成 2）")
-        rt.device.tap(*(hit.fields.get("start_pos") or (359, 1089)))
+        self._sync_state_md(f"开启 Run {fresh.run_no}（回忆编成 {fresh.formation_no}）")
+        rt.device.tap(*current.fields["start_pos"])
         self._mark_acted(rt, "TOPS_PREP_3")
         return DONE
 
@@ -454,7 +499,9 @@ class TopsPlay:
             picked_names.append(nm)
             self.state.add_reward_by_name(nm, desc=it.get("desc") or "")
         self.state.save(self.state_path)
-        self._append_run_log(f"S{self.state.section} 報酬受取：选槽位 {best_idx + 1}（{' + '.join(picked_names) or chosen['raw'][:45]}）")
+        self._append_run_log(
+            f"S{self.state.section} 報酬受取：选槽位 {best_idx + 1}（{' + '.join(picked_names) or chosen['raw'][:45]}）"
+        )
         rt.sleep(0.6)
         return DONE
 
@@ -524,7 +571,13 @@ class TopsPlay:
         perfect = bool(hit.fields.get("perfect"))
         cleared = bool(hit.fields.get("cleared"))
         retry_left = int(hit.fields.get("retry_left") or 0)
-        if self.allow_retry and not cleared and retry_left > 0 and self.state.lesson_retry_left > 0 and self.state.section >= 2:
+        if (
+            self.allow_retry
+            and not cleared
+            and retry_left > 0
+            and self.state.lesson_retry_left > 0
+            and self.state.section >= 2
+        ):
             logger.warning("TOPS S%d レッスン未 CLEAR 且有免费再挑戦 → 点「再挑戦」", self.state.section)
             self.state.lesson_retry_left = 0
             if getattr(self, "_lesson_entry_hp", None) is not None:
@@ -541,7 +594,9 @@ class TopsPlay:
         self.state.apply_vo_lesson_result(cleared=cleared, perfect=perfect)
         self.state.save(self.state_path)
         verdict = "PERFECT" if perfect else ("CLEAR" if cleared else "MISS")
-        self._append_run_log(f"S{self.state.section} Vo レッスン结束：**{verdict}**（出课 HP {self.state.hp}/{self.state.max_hp}）")
+        self._append_run_log(
+            f"S{self.state.section} Vo レッスン结束：**{verdict}**（出课 HP {self.state.hp}/{self.state.max_hp}）"
+        )
         rt.device.tap(*(hit.fields.get("next_pos") or (379, 1133)))
         self._mark_acted(rt, "TOPS_LESSON_RESULT")
         return DONE
@@ -557,8 +612,9 @@ class TopsPlay:
     @staticmethod
     def _plain_leap_index(img, cards):
         # Run32 36598：绿色为回忆，额外蓝色徽章才是本局定制。两张必须同时可见。
-        pair = [(i, c) for i, c in enumerate(cards)
-                if c.get("name") == "飛躍" and c.get("card_id") == "p_card-01-act-2_033"]
+        pair = [
+            (i, c) for i, c in enumerate(cards) if c.get("name") == "飛躍" and c.get("card_id") == "p_card-01-act-2_033"
+        ]
         if len(pair) != 2:
             return None
         plain = marked = None
@@ -568,7 +624,7 @@ class TopsPlay:
             x, y, w, h = c["rect"]
             if w != 118 or h != 118:
                 return None
-            patch = img[y+73:y+98, x+34:x+84]
+            patch = img[y + 73 : y + 98, x + 34 : x + 84]
             if patch.shape[:2] != (25, 50):
                 return None
             hue, sat, val = cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV))
@@ -584,13 +640,13 @@ class TopsPlay:
     def _plain_loop_leap(self):
         copies = [c for c in self.state.deck if c.get("name") == "飛躍"]
         if len(copies) != 2 or not all(
-            c.get("upgrade") == 2 and LEAP_GRAVE_ID in (c.get("reward_memory_ids") or [])
-            for c in copies
+            c.get("upgrade") == 2 and LEAP_GRAVE_ID in (c.get("reward_memory_ids") or []) for c in copies
         ):
             return None
         plain = [c for c in copies if not c.get("customizations")]
-        if len(plain) == 1 and any(str(x.get("id", "")).endswith("-001")
-                                   for c in copies for x in c.get("customizations") or []):
+        if len(plain) == 1 and any(
+            str(x.get("id", "")).endswith("-001") for c in copies for x in c.get("customizations") or []
+        ):
             return plain[0]
         return None
 
@@ -598,18 +654,26 @@ class TopsPlay:
         if self.state.section >= 5 and points >= 100 and self._plain_loop_leap() is not None:
             return "飛躍"
         # Run30 S6：120P 时移除势头卡比补第二瓶榛果多过线51/128。
-        if self.state.section >= 5 and 100 <= points < 150 and self.state.drinks and any(
-            c.get("name") == "勢い任せ" and not c.get("customizations")
-            and not c.get("reward_memory_ids") and not c.get("upgrade")
-            for c in self.state.deck
+        if (
+            self.state.section >= 5
+            and 100 <= points < 150
+            and self.state.drinks
+            and any(
+                c.get("name") == "勢い任せ"
+                and not c.get("customizations")
+                and not c.get("reward_memory_ids")
+                and not c.get("upgrade")
+                for c in self.state.deck
+            )
         ):
             return "勢い任せ"
         return None
 
     def on_setup(self, rt, f, hit):
         # 定制或回血确认后淡出的底图仍显示扣点前余额。等页面稳定再同步，避免重复进入菜单。
-        if (self._just_acted(rt, "TOPS_SETUP_CUSTOMIZE_CONFIRM", 2.0)
-                or _now(rt) < getattr(self, "_setup_settle_until", 0.0)):
+        if self._just_acted(rt, "TOPS_SETUP_CUSTOMIZE_CONFIRM", 2.0) or _now(rt) < getattr(
+            self, "_setup_settle_until", 0.0
+        ):
             return STAY
         if _now(rt) < getattr(self, "_heal_balance_deadline", 0.0):
             balance = hit.fields.get("p_points")
@@ -640,7 +704,10 @@ class TopsPlay:
 
         if self._pending_bought_card_text:
             price = int(self._pending_bought_card_text.partition(":")[0])
-            if not self._pending_change_out_card or hit.fields.get("p_points") != getattr(self, "_shop_balance_before", -1) - price:
+            if (
+                not self._pending_change_out_card
+                or hit.fields.get("p_points") != getattr(self, "_shop_balance_before", -1) - price
+            ):
                 logger.warning("商店换卡未确认扣点，不写入卡组账本")
                 self._pending_bought_card_text = None
                 self._pending_change_out_card = None
@@ -664,17 +731,23 @@ class TopsPlay:
         hp, max_hp, p = self.state.hp, self.state.max_hp, self.state.p_points
         need_hp = target_exam_hp(max_hp)
         enhance_names = {nm for nm, _ in SETUP_ENHANCE_PRIORITY}
-        has_unup_core = any(
-            int(c.get("upgrade") or 0) == 0 and c.get("name") in enhance_names for c in self.state.deck
-        )
+        has_unup_core = any(int(c.get("upgrade") or 0) == 0 and c.get("name") in enhance_names for c in self.state.deck)
 
         # 1. 铁律第一优先级：体力补到 ≥80%（27/33，留+3缓冲至30/33）激活『あなたがくれた夢+』使用数+1！
         if hp < need_hp and p >= 5:
             if hit.fields.get("heal_popup"):
-                logger.info("TOPS S%d セットアップ：体力 %d/%d < %d → 点「回復」", self.state.section, hp, max_hp, need_hp)
+                logger.info(
+                    "TOPS S%d セットアップ：体力 %d/%d < %d → 点「回復」", self.state.section, hp, max_hp, need_hp
+                )
                 rt.device.tap(*SETUP_HEAL_POPUP_RECOVER)
             else:
-                logger.info("TOPS S%d セットアップ：体力 %d/%d < %d → 打开「増加/回復」", self.state.section, hp, max_hp, need_hp)
+                logger.info(
+                    "TOPS S%d セットアップ：体力 %d/%d < %d → 打开「増加/回復」",
+                    self.state.section,
+                    hp,
+                    max_hp,
+                    need_hp,
+                )
                 rt.device.tap(*SETUP_HEAL_OPEN_BTN)
             rt.sleep(0.5)
             return DONE
@@ -695,7 +768,15 @@ class TopsPlay:
                 shot_c = rt.device.screenshot()
                 pv_txt = " ".join(t.text.strip() for t in screen_texts(shot_c, (35, 165, 650, 325)))
                 sc, card_nm = score_setup_shop_card(pv_txt, self.state)
-                logger.info("TOPS S%d セットアップ技能卡探测 %s (%dP)：%.0f 分 (%s) ← %s", self.state.section, pos, pr, sc, card_nm, pv_txt[:55])
+                logger.info(
+                    "TOPS S%d セットアップ技能卡探测 %s (%dP)：%.0f 分 (%s) ← %s",
+                    self.state.section,
+                    pos,
+                    pr,
+                    sc,
+                    card_nm,
+                    pv_txt[:55],
+                )
                 min_card_sc = 400.0 if (p - pr < 50) else 280.0
                 if sc >= min_card_sc and card_nm and (best_cd is None or sc > best_cd[0]):
                     best_cd = (sc, pr, pos, card_nm)
@@ -710,15 +791,25 @@ class TopsPlay:
                     return STAY
                 self._shop_balance_before = p
                 self._pending_bought_card_text = f"{pr}:{card_nm}"
-                logger.info("TOPS S%d セットアップ：购入核心技能卡『%s』(%.0f 分, %dP) → 点「交換する」", self.state.section, card_nm, sc, pr)
+                logger.info(
+                    "TOPS S%d セットアップ：购入核心技能卡『%s』(%.0f 分, %dP) → 点「交換する」",
+                    self.state.section,
+                    card_nm,
+                    sc,
+                    pr,
+                )
                 rt.device.tap(*ex_btn)
                 rt.sleep(0.5)
                 return DONE
 
         # 强化费随局内进度变化，先留够一次 001 的费用。
         price = hit.fields.get("enhance_price")
-        can_enhance = (price is not None and hit.fields.get("enhance_left") != 0
-                       and has_unup_core and not self._setup_enhance_exhausted)
+        can_enhance = (
+            price is not None
+            and hit.fields.get("enhance_left") != 0
+            and has_unup_core
+            and not self._setup_enhance_exhausted
+        )
         if can_enhance and p >= price + 25:
             self._enhance_price = price
             logger.info("TOPS S%d 剩余 %dP，打开 %dP 强化并预留定制", self.state.section, p, price)
@@ -728,7 +819,12 @@ class TopsPlay:
 
         # 2b. 第二优先级：25P 给已强化核心非 α 卡打 001（生成適応力α），或 75P 给アドリブ+打 007（回数+1）
         if hit.fields.get("custom_left") != 0 and p >= 25 and not self._setup_custom_exhausted:
-            logger.info("TOPS S%d セットアップ：剩余 %dP、可定制 %s 枚 → 打开「カスタム」", self.state.section, p, hit.fields.get("custom_left"))
+            logger.info(
+                "TOPS S%d セットアップ：剩余 %dP、可定制 %s 枚 → 打开「カスタム」",
+                self.state.section,
+                p,
+                hit.fields.get("custom_left"),
+            )
             rt.device.tap(*SETUP_CUSTOM_BTN)
             rt.sleep(0.6)
             return DONE
@@ -785,7 +881,14 @@ class TopsPlay:
                     shot_d = rt.device.screenshot()
                     pv_txt = " ".join(t.text.strip() for t in screen_texts(shot_d, (35, 175, 650, 315)))
                     sc = score_drink(pv_txt)
-                    logger.info("TOPS S%d セットアップ饮料探测 %s (%dP)：%.0f 分 ← %s", self.state.section, pos, pr, sc, pv_txt[:60])
+                    logger.info(
+                        "TOPS S%d セットアップ饮料探测 %s (%dP)：%.0f 分 ← %s",
+                        self.state.section,
+                        pos,
+                        pr,
+                        sc,
+                        pv_txt[:60],
+                    )
                     min_drink_sc = 168.0 if len(self.state.drinks) <= 1 else 180.0
                     if sc >= min_drink_sc and (best_dr is None or sc > best_dr[0]):
                         best_dr = (sc, pr, pos, pv_txt)
@@ -799,7 +902,12 @@ class TopsPlay:
                         logger.warning("兑换前准备页或余额变化，放弃本次兑换并重读")
                         return STAY
                     self._pending_bought_drink_text = f"{pr}:{pv_txt}"
-                    logger.info("TOPS S%d セットアップ：购入高分饮料 (%.0f 分, %dP) → 点「交換する」", self.state.section, sc, pr)
+                    logger.info(
+                        "TOPS S%d セットアップ：购入高分饮料 (%.0f 分, %dP) → 点「交換する」",
+                        self.state.section,
+                        sc,
+                        pr,
+                    )
                     rt.device.tap(*ex_btn)
                     rt.sleep(0.5)
                     return DONE
@@ -826,15 +934,22 @@ class TopsPlay:
         for _ in range(clicks):
             rt.device.tap(*hit.fields["plus_btn"])
             rt.sleep(0.22)
-        logger.info("TOPS S%d 体力回復確認：当前目标 %d + %d 次(+2) → 点「回復する」", self.state.section, cur_target, clicks)
+        logger.info(
+            "TOPS S%d 体力回復確認：当前目标 %d + %d 次(+2) → 点「回復する」", self.state.section, cur_target, clicks
+        )
         rt.device.tap(*hit.fields["confirm"])
         self.state.hp = min(max_hp, cur_target + clicks * 2)
         self.state.p_points = max(0, p - (1 + clicks) * 5)
         # Run34 S3 39413：恢复后2秒体力已满，余额仍显示扣款前140P。
         self._setup_settle_until = _now(rt) + 2.0
         self._heal_balance_deadline = _now(rt) + 5.0
-        logger.info("TOPS S%d 恢复后预计 HP %d/%d、余额 %dP，等待页面稳定再同步",
-                    self.state.section, self.state.hp, max_hp, self.state.p_points)
+        logger.info(
+            "TOPS S%d 恢复后预计 HP %d/%d、余额 %dP，等待页面稳定再同步",
+            self.state.section,
+            self.state.hp,
+            max_hp,
+            self.state.p_points,
+        )
         self.state.save(self.state_path)
         rt.sleep(0.6)
         return DONE
@@ -850,8 +965,7 @@ class TopsPlay:
         from hiro.vision.tops import _enhance_price
 
         price = _enhance_price(screen_texts(f.img), grid=True)
-        if (rem_e == 0 or price is None or price != self._enhance_price
-                or self.state.p_points < price):
+        if rem_e == 0 or price is None or price != self._enhance_price or self.state.p_points < price:
             self._setup_enhance_exhausted = True
             rt.device.tap(*back_btn)
             rt.sleep(0.5)
@@ -882,7 +996,13 @@ class TopsPlay:
 
         chosen = cards[idx]
         self._pending_enhance_card = chosen.get("name") or chosen.get("card_id")
-        logger.info("TOPS S%d 強化：选中槽位 %d『%s』→ 点「強化」(%dP)", self.state.section, idx, self._pending_enhance_card, price)
+        logger.info(
+            "TOPS S%d 強化：选中槽位 %d『%s』→ 点「強化」(%dP)",
+            self.state.section,
+            idx,
+            self._pending_enhance_card,
+            price,
+        )
         rt.device.tap(*chosen["center"])
         rt.sleep(0.35)
         rt.device.tap(*confirm_btn)
@@ -921,14 +1041,23 @@ class TopsPlay:
             failed_second_custom_bases=self._setup_failed_second_custom,
         )
         if idx is None or not (0 <= idx < len(cards)):
-            if not self._setup_scrolled and hit.fields.get("remaining_cards") != 0 and self.state.p_points >= 25 and len(cards) >= 6:
+            if (
+                not self._setup_scrolled
+                and hit.fields.get("remaining_cards") != 0
+                and self.state.p_points >= 25
+                and len(cards) >= 6
+            ):
                 logger.info("TOPS S%d カスタム：首屏无更优未定制卡，上滑查看牌组下半屏", self.state.section)
                 self._setup_scrolled = True
                 self._setup_tried_cards.clear()
                 rt.device.swipe(360, 860, 360, 420, duration=0.35)
                 rt.sleep(0.55)
                 return DONE
-            logger.info("TOPS S%d カスタム：本屏已无适合当前 P 点（%dP）定制的非 α 卡 → 返回セットアップ", self.state.section, self.state.p_points)
+            logger.info(
+                "TOPS S%d カスタム：本屏已无适合当前 P 点（%dP）定制的非 α 卡 → 返回セットアップ",
+                self.state.section,
+                self.state.p_points,
+            )
             self._setup_custom_exhausted = True
             rt.device.tap(*(hit.fields.get("back") or (240, 1159)))
             rt.sleep(0.5)
@@ -938,7 +1067,12 @@ class TopsPlay:
         self._pending_custom_card = chosen.get("name") or chosen.get("card_id")
         self._pending_customized = bool(chosen.get("customized"))
         self._custom_menu_tries = 0
-        logger.info("TOPS S%d カスタム：选中槽位 %d『%s』→ 点「カスタマイズ」", self.state.section, idx, self._pending_custom_card)
+        logger.info(
+            "TOPS S%d カスタム：选中槽位 %d『%s』→ 点「カスタマイズ」",
+            self.state.section,
+            idx,
+            self._pending_custom_card,
+        )
         rt.device.tap(*chosen["center"])
         rt.sleep(0.35)
         rt.device.tap(*(hit.fields.get("confirm") or (521, 1159)))
@@ -953,10 +1087,12 @@ class TopsPlay:
         options = []
         for dc in matches:
             customs = dc.get("customizations") or []
-            options.append((
-                any(str(x.get("id", "")).endswith("-001") for x in customs),
-                sum(int(x.get("count") or 1) for x in customs),
-            ))
+            options.append(
+                (
+                    any(str(x.get("id", "")).endswith("-001") for x in customs),
+                    sum(int(x.get("count") or 1) for x in customs),
+                )
+            )
         has_001, existing_cnt = next(
             (opt for opt in options if opt[0] == self._pending_customized),
             options[0] if options else (False, 0),
@@ -973,7 +1109,9 @@ class TopsPlay:
         if not self._pending_custom_card or tries >= 2:
             self._pending_custom_card = None
             self._custom_menu_tries = 0
-            logger.info("TOPS S%d カスタマイズメニュー：当前卡已完成定制或无需再点 → 点「一覧に戻る」", self.state.section)
+            logger.info(
+                "TOPS S%d カスタマイズメニュー：当前卡已完成定制或无需再点 → 点「一覧に戻る」", self.state.section
+            )
             rt.device.tap(*back_pos)
             rt.sleep(0.45)
             return DONE
@@ -987,9 +1125,9 @@ class TopsPlay:
             base, _ = split_card_name(self._pending_custom_card)
             self._pending_customized = True
             if not any(
-                dc.get("name") == base and any(
-                    str(x.get("id", "")).endswith("-001") for x in dc.get("customizations") or []
-                ) for dc in self.state.deck
+                dc.get("name") == base
+                and any(str(x.get("id", "")).endswith("-001") for x in dc.get("customizations") or [])
+                for dc in self.state.deck
             ):
                 self.state.add_custom_to_card(self._pending_custom_card, "p_card_custom-refine_plan1-001")
                 self.state.save(self.state_path)
@@ -1026,7 +1164,11 @@ class TopsPlay:
                 if matched:
                     break
                 if swipe_round == 0:
-                    logger.info("TOPS S%d カスタマイズメニュー：首屏3列未见『%s』，左滑定制栏扫描右侧列", self.state.section, want_kw)
+                    logger.info(
+                        "TOPS S%d カスタマイズメニュー：首屏3列未见『%s』，左滑定制栏扫描右侧列",
+                        self.state.section,
+                        want_kw,
+                    )
                     rt.device.swipe(580, 935, 140, 935, duration=0.35)
                     rt.sleep(0.45)
             if not matched:
@@ -1043,7 +1185,13 @@ class TopsPlay:
             rt.sleep(0.35)
 
         self._custom_menu_tries = tries + 1
-        logger.info("TOPS S%d カスタマイズメニュー：为『%s』选列 %d (%s) → 点「実行する」", self.state.section, self._pending_custom_card, picked_col, target_cid.rsplit("-", 1)[-1])
+        logger.info(
+            "TOPS S%d カスタマイズメニュー：为『%s』选列 %d (%s) → 点「実行する」",
+            self.state.section,
+            self._pending_custom_card,
+            picked_col,
+            target_cid.rsplit("-", 1)[-1],
+        )
         rt.device.tap(*(hit.fields.get("execute") or (521, 1158)))
         rt.sleep(0.5)
         return DONE
@@ -1057,7 +1205,9 @@ class TopsPlay:
             self.state.add_custom_to_card(self._pending_custom_card, cid)
             self.state.p_points = max(0, self.state.p_points - cost)
             self.state.save(self.state_path)
-            self._append_run_log(f"S{self.state.section} カスタム：『{self._pending_custom_card}』附加 {cid.rsplit('-', 1)[-1]} (-{cost}P)")
+            self._append_run_log(
+                f"S{self.state.section} カスタム：『{self._pending_custom_card}』附加 {cid.rsplit('-', 1)[-1]} (-{cost}P)"
+            )
             self._pending_custom_card = None
             self._custom_menu_tries = 0
             self._setup_tried_cards.clear()
@@ -1070,26 +1220,38 @@ class TopsPlay:
     def on_setup_action_confirm(self, rt, f, hit):
         if self._just_acted(rt, "TOPS_SETUP_ACTION_CONFIRM", 1.5):
             return STAY
-        if not any(getattr(self, key, None) for key in (
-            "_pending_enhance_card", "_pending_bought_drink_text",
-            "_pending_bought_card_text", "_setup_pending_delete", "_pending_delete_card",
-        )):
+        if not any(
+            getattr(self, key, None)
+            for key in (
+                "_pending_enhance_card",
+                "_pending_bought_drink_text",
+                "_pending_bought_card_text",
+                "_setup_pending_delete",
+                "_pending_delete_card",
+            )
+        ):
             raise ResumeBlocked("准备页没有待确认操作，停止以免误触货架")
         required = getattr(self, "_budget_target", None)
         if required:
             from hiro.vision.ocr import screen_texts
 
-            if (not hit.fields.get("is_delete") or self._pending_delete_card != required
-                    or (required == "飛躍" and self._plain_loop_leap() is None)
-                    or not any(t.text.strip().replace("＋", "+") == ("飛躍++" if required == "飛躍" else required)
-                               and 800 <= t.rect.center.y <= 870
-                               for t in screen_texts(f.img))):
+            if (
+                not hit.fields.get("is_delete")
+                or self._pending_delete_card != required
+                or (required == "飛躍" and self._plain_loop_leap() is None)
+                or not any(
+                    t.text.strip().replace("＋", "+") == ("飛躍++" if required == "飛躍" else required)
+                    and 800 <= t.rect.center.y <= 870
+                    for t in screen_texts(f.img)
+                )
+            ):
                 raise ResumeBlocked("删卡确认框与预算指定目标不符")
             self._budget_target = None
         enh_card = self._pending_enhance_card
-        if enh_card or hit.fields.get("is_enhance"):
-            if not (enh_card and hit.fields.get("is_enhance") and self._enhance_price):
-                raise ResumeBlocked("强化确认与选卡或价格不一致")
+        if (enh_card or hit.fields.get("is_enhance")) and not (
+            enh_card and hit.fields.get("is_enhance") and self._enhance_price
+        ):
+            raise ResumeBlocked("强化确认与选卡或价格不一致")
         rt.device.tap(*(hit.fields.get("confirm") or (523, 1159)))
         if enh_card:
             base, _ = split_card_name(enh_card)
@@ -1099,7 +1261,9 @@ class TopsPlay:
                     break
             self.state.p_points = max(0, self.state.p_points - self._enhance_price)
             self.state.save(self.state_path)
-            self._append_run_log(f"S{self.state.section} 強化：『{base}』→ **`{base}+`** (-{self._enhance_price}P，解锁定制)")
+            self._append_run_log(
+                f"S{self.state.section} 強化：『{base}』→ **`{base}+`** (-{self._enhance_price}P，解锁定制)"
+            )
             self._pending_enhance_card = None
             # 刚强化出 + 核心卡：重新开放カスタム以便剩余 >=25P 立即补打 001！
             self._setup_custom_exhausted = False
@@ -1186,7 +1350,10 @@ class TopsPlay:
 
     def on_exam(self, rt, f, hit):
         if self.state.in_lesson_phase:
-            logger.info("TOPS S%d 当前处于レッスン阶段（in_lesson_phase=True），拦截 on_exam 重定向至 on_lesson", self.state.section)
+            logger.info(
+                "TOPS S%d 当前处于レッスン阶段（in_lesson_phase=True），拦截 on_exam 重定向至 on_lesson",
+                self.state.section,
+            )
             return self.on_lesson(rt, f, hit)
         from hiro.bench_bridge import tops
         from hiro.devices.active import device
@@ -1251,7 +1418,13 @@ class TopsPlay:
                 shot = self.runs_dir / f"run{self.state.run_no}_s10_pass.png"
                 if getattr(f, "img", None) is not None:
                     cv2.imwrite(str(shot), f.img)
-                logger.info("🎉 Run %d Section 10 試験突破！（我方 %s vs 对手 %s），截图已存 %s", self.state.run_no, my_score, rival_score, shot)
+                logger.info(
+                    "🎉 Run %d Section 10 試験突破！（我方 %s vs 对手 %s），截图已存 %s",
+                    self.state.run_no,
+                    my_score,
+                    rival_score,
+                    shot,
+                )
                 self._sync_state_md(f"🎉 Section 10 試験突破！我方 {my_score} vs 对手 {rival_score}，进入 1 級结算！")
             rt.device.tap(*(hit.fields.get("next_pos") or (380, 1133)))
             self._mark_acted(rt, "TOPS_EXAM_RESULT")
@@ -1269,7 +1442,13 @@ class TopsPlay:
             )
         )
         if self.allow_retry and retry_left > 0 and self.state.exam_retry_left > 0 and worth_retry:
-            logger.warning("TOPS Run %d S%d 試験惜败（%s vs %s）→ 进入再挑战确认，等待核对消耗", self.state.run_no, self.state.section, my_score, rival_score)
+            logger.warning(
+                "TOPS Run %d S%d 試験惜败（%s vs %s）→ 进入再挑战确认，等待核对消耗",
+                self.state.run_no,
+                self.state.section,
+                my_score,
+                rival_score,
+            )
             self.state.exam_retry_left = 0
             if getattr(self, "_exam_entry_hp", None) is not None:
                 self.state.hp = int(self._exam_entry_hp)
@@ -1277,7 +1456,9 @@ class TopsPlay:
                 self.state.drinks = list(self._exam_entry_drinks)
             self.state.save(self.state_path)
             self._pending_exam_retry = True
-            self._append_run_log(f"S{self.state.section} 試験申请再挑战，消耗待确认（原分 {my_score} vs {rival_score}）")
+            self._append_run_log(
+                f"S{self.state.section} 試験申请再挑战，消耗待确认（原分 {my_score} vs {rival_score}）"
+            )
             rt.device.tap(*(hit.fields.get("retry_pos") or (128, 1132)))
             self._mark_acted(rt, "TOPS_EXAM_RESULT")
             return DONE
@@ -1293,12 +1474,18 @@ class TopsPlay:
         has_free = bool(hit.fields.get("has_free_retry")) and not bool(hit.fields.get("uses_jewel"))
         should_retry = (self._pending_exam_retry or self._pending_lesson_retry or self.state.section >= 2) and has_free
         if self.allow_retry and should_retry:
-            logger.info("TOPS S%d 再挑戦確認(1级)：未检测到付费，继续核对 → 点「再挑戦」%s", self.state.section, hit.fields.get("retry_pos"))
+            logger.info(
+                "TOPS S%d 再挑戦確認(1级)：未检测到付费，继续核对 → 点「再挑戦」%s",
+                self.state.section,
+                hit.fields.get("retry_pos"),
+            )
             rt.device.tap(*(hit.fields.get("retry_pos") or (522, 1159)))
         else:
             self._pending_exam_retry = False
             self._pending_lesson_retry = False
-            logger.info("TOPS S%d 再挑戦確認(1级)：放弃再挑戦 → 点「TOPS終了」%s", self.state.section, hit.fields.get("end_pos"))
+            logger.info(
+                "TOPS S%d 再挑戦確認(1级)：放弃再挑戦 → 点「TOPS終了」%s", self.state.section, hit.fields.get("end_pos")
+            )
             rt.device.tap(*(hit.fields.get("end_pos") or (237, 1160)))
         self._mark_acted(rt, "TOPS_RETRY_CONFIRM")
         return DONE
@@ -1312,7 +1499,11 @@ class TopsPlay:
             self._pending_lesson_retry = False
             rt.device.tap(*(hit.fields.get("cancel") or (211, 1159)))
         else:
-            logger.info("TOPS S%d 再挑戦チケット確認(2级)：使用再挑戦チケット → 点「決定」%s", self.state.section, hit.fields.get("confirm"))
+            logger.info(
+                "TOPS S%d 再挑戦チケット確認(2级)：使用再挑戦チケット → 点「決定」%s",
+                self.state.section,
+                hit.fields.get("confirm"),
+            )
             self._pending_exam_retry = False
             self._pending_lesson_retry = False
             rt.device.tap(*(hit.fields.get("confirm") or (500, 1159)))
@@ -1346,7 +1537,9 @@ class TopsPlay:
             sc = score_breakthrough(info, self.state)
             infos.append({**info, "raw": det["text"]})
             scores.append(sc)
-            logger.info("TOPS S%d 突破ボーナス[%d]：%s (%s) → %.0f 分", self.state.section, idx, info["code"], info["label"], sc)
+            logger.info(
+                "TOPS S%d 突破ボーナス[%d]：%s (%s) → %.0f 分", self.state.section, idx, info["code"], info["label"], sc
+            )
 
         reroll_idx = should_reroll_breakthrough(scores, self._bt_rerolls, self.state)
         if reroll_idx is not None:
@@ -1399,7 +1592,9 @@ class TopsPlay:
             self.state.max_hp += d_hp
             self.state.hp = self.state.max_hp
         self.state.save(self.state_path)
-        self._append_run_log(f"S{self.state.section} 突破ボーナス：选 `{code}` **{chosen['label']}**（重抽 {self._bt_rerolls} 次，剩 {self.state.tickets} 券）")
+        self._append_run_log(
+            f"S{self.state.section} 突破ボーナス：选 `{code}` **{chosen['label']}**（重抽 {self._bt_rerolls} 次，剩 {self.state.tickets} 券）"
+        )
         self._bt_rerolls = 0
         rt.sleep(0.7)
         return DONE
@@ -1411,24 +1606,37 @@ class TopsPlay:
         dlg = deck.read_card_dialog(f.img, deck.REMOVAL_GRID)
         cards = dlg.get("cards") or []
         idx = choose_card_to_delete(cards, state=self.state)
-        picked_base = split_card_name(cards[idx].get("name") or "")[0] if (idx is not None and 0 <= idx < len(cards)) else ""
+        picked_base = (
+            split_card_name(cards[idx].get("name") or "")[0] if (idx is not None and 0 <= idx < len(cards)) else ""
+        )
         scrolled_recently = _now(rt) - getattr(self, "_removal_scroll_ts", -99.0) < 4.5
         required = getattr(self, "_budget_target", None) if self._setup_pending_delete else None
         if required:
             if required == "飛躍":
                 idx = self._plain_leap_index(f.img, cards)
             else:
-                idx = next((i for i, c in enumerate(cards) if c.get("name") == required
-                            and not c.get("dimmed") and c.get("customized") is False
-                            and not c.get("upgrade")), None)
+                idx = next(
+                    (
+                        i
+                        for i, c in enumerate(cards)
+                        if c.get("name") == required
+                        and not c.get("dimmed")
+                        and c.get("customized") is False
+                        and not c.get("upgrade")
+                    ),
+                    None,
+                )
             if idx is None:
                 if not scrolled_recently and len(cards) >= 8:
                     self._removal_scroll_ts = _now(rt)
                     rt.device.swipe(360, 860, 360, 380, duration=0.35)
                     rt.sleep(0.55)
                     return DONE
-                cancel = [t.rect.center for t in screen_texts(f.img) if "キャンセル" in t.text
-                          and 145 <= t.rect.center.x <= 275 and 1110 <= t.rect.center.y <= 1200]
+                cancel = [
+                    t.rect.center
+                    for t in screen_texts(f.img)
+                    if "キャンセル" in t.text and 145 <= t.rect.center.x <= 275 and 1110 <= t.rect.center.y <= 1200
+                ]
                 if len(cancel) != 1:
                     raise ResumeBlocked("未找到指定删除目标，取消按钮不明确")
                 self._setup_pending_delete = False
@@ -1475,9 +1683,13 @@ class TopsPlay:
             check = deck.read_card_dialog(cur, deck.REMOVAL_GRID)
             detail = check.get("detail") or {}
             selected = check.get("selected")
-            if (selected != idx or detail.get("name") != required or detail.get("upgrade") != 2
-                    or check["cards"][selected].get("name") != required
-                    or self._plain_leap_index(cur, check["cards"]) != idx):
+            if (
+                selected != idx
+                or detail.get("name") != required
+                or detail.get("upgrade") != 2
+                or check["cards"][selected].get("name") != required
+                or self._plain_leap_index(cur, check["cards"]) != idx
+            ):
                 raise ResumeBlocked("无法核对未定制飞跃副本，未提交删除")
         texts = screen_texts(cur, (120, 1080, 500, 140))
         has_back = any(("もどる" in t.text or "キャンセル" in t.text) for t in texts)
@@ -1507,7 +1719,9 @@ class TopsPlay:
             logger.info("TOPS S%d 無料カスタマイズ误触スキップ確認 → 点「対象選択画面に戻る」重选", self.state.section)
             rt.device.tap(*(fields.get("back_to_select") or (210, 1160)))
         else:
-            logger.info("TOPS S%d 無料カスタマイズ可选不足上限 → 点「選択せず次へ」（不提前推进节号）", self.state.section)
+            logger.info(
+                "TOPS S%d 無料カスタマイズ可选不足上限 → 点「選択せず次へ」（不提前推进节号）", self.state.section
+            )
             self.state.pending_free_custom = None
             self._free_cust_tried_once = False
             self._free_cust_page_phase = 0
@@ -1527,13 +1741,20 @@ class TopsPlay:
             if not (dlg.get("cards") or []):
                 dlg = deck.read_card_dialog(f.img, deck.REMOVAL_GRID)
             cards = dlg.get("cards") or []
-            visible_bases = {split_card_name(c.get("name") or "")[0] for c in cards if c.get("name") and not c.get("dimmed")}
+            visible_bases = {
+                split_card_name(c.get("name") or "")[0] for c in cards if c.get("name") and not c.get("dimmed")
+            }
             scrolled_recently = _now(rt) - getattr(self, "_free_cust_scroll_ts", -99.0) < 4.5
             page_phase = int(getattr(self, "_free_cust_page_phase", 0))
             # Run35 41135：动画首屏12格仅识别1格，直接滑动会错过飞跃。
-            if (code == "018" and not picked and page_phase == 0 and len(cards) >= 8
-                    and sum(bool(c.get("name")) for c in cards) * 2 < len(cards)
-                    and _now(rt) - getattr(self, "_free_cust_retry_ts", -99.0) > 8):
+            if (
+                code == "018"
+                and not picked
+                and page_phase == 0
+                and len(cards) >= 8
+                and sum(bool(c.get("name")) for c in cards) * 2 < len(cards)
+                and _now(rt) - getattr(self, "_free_cust_retry_ts", -99.0) > 8
+            ):
                 self._free_cust_retry_ts = _now(rt)
                 rt.sleep(0.55)
                 return STAY
@@ -1551,14 +1772,26 @@ class TopsPlay:
                     if want_idol and not any(b in visible_bases for b in want_idol):
                         need_page2 = True
                 elif code == "027":
-                    sup_names = ("ほぐれるひととき", "勝たしてもらうで！", "紅葉ランニング", "夏夜に咲く思い出", "ティーパーティ", "勝利をつかめ！", "練習再開！", "光のステージ", "なりきりデビル")
+                    sup_names = (
+                        "ほぐれるひととき",
+                        "勝たしてもらうで！",
+                        "紅葉ランニング",
+                        "夏夜に咲く思い出",
+                        "ティーパーティ",
+                        "勝利をつかめ！",
+                        "練習再開！",
+                        "光のステージ",
+                        "なりきりデビル",
+                    )
                     want_sup = [b for b in sup_names if self.state.has_card(b)]
                     if want_sup and not any(b in visible_bases for b in want_sup):
                         need_page2 = True
             if need_page2:
                 self._free_cust_scroll_ts = _now(rt)
                 self._free_cust_page_phase = 1
-                logger.info("TOPS S%d 無料カスタマイズ(%s)：首屏未见核心目标卡，上滑扫描下半屏", self.state.section, code)
+                logger.info(
+                    "TOPS S%d 無料カスタマイズ(%s)：首屏未见核心目标卡，上滑扫描下半屏", self.state.section, code
+                )
                 rt.device.swipe(360, 1020, 360, 700, duration=0.35)
                 rt.sleep(0.55)
                 return DONE
@@ -1577,8 +1810,14 @@ class TopsPlay:
                 self.state.pending_free_custom = None
                 self._free_cust_page_phase = 0
                 return DONE
-            logger.info("TOPS S%d 免费定制 %s：上限%d，已选%d，本次拟选%s", self.state.section,
-                        code, quota, picked, [cards[i].get("name") for i in targets[picked:quota]])
+            logger.info(
+                "TOPS S%d 免费定制 %s：上限%d，已选%d，本次拟选%s",
+                self.state.section,
+                code,
+                quota,
+                picked,
+                [cards[i].get("name") for i in targets[picked:quota]],
+            )
             for idx in targets[picked:quota]:
                 pos = cards[idx]["center"]
                 # 第一次点击预览，第二次同格点击确认勾选（0/2 → 1/2 → 2/2）
@@ -1626,9 +1865,7 @@ class TopsPlay:
             for k in ("out_name", "out_desc", "in_name", "in_desc", "cancel", "confirm"):
                 if fresh_info.get(k):
                     info[k] = fresh_info[k]
-        info["out_name"], info["in_name"] = resolve_swap_names(
-            info.get("out_name") or "", info.get("in_name") or ""
-        )
+        info["out_name"], info["in_name"] = resolve_swap_names(info.get("out_name") or "", info.get("in_name") or "")
         pending = self._pending_swap_pair
         if pending is not None and not pending[2]:
             if not info.get("out_name"):
@@ -1665,17 +1902,29 @@ class TopsPlay:
         if ok:
             if is_same_base and out_base:
                 self._swapped_same_base.add(out_base)
-            logger.info("TOPS S%d スキルカード入れ替え確認：『%s』→『%s』收益显著 → 点「決定」", self.state.section, info.get("out_name"), info.get("in_name"))
+            logger.info(
+                "TOPS S%d スキルカード入れ替え確認：『%s』→『%s』收益显著 → 点「決定」",
+                self.state.section,
+                info.get("out_name"),
+                info.get("in_name"),
+            )
             rt.device.tap(*info["confirm"])
             if info.get("out_name"):
                 self.state.remove_card_by_name(info["out_name"])
             if info.get("in_name"):
                 self.state.add_card_by_name(info["in_name"], desc=info.get("in_desc") or "")
-            self._append_run_log(f"S{self.state.section} 考后换卡：`{info.get('out_name')}` → **`{info.get('in_name')}`**")
+            self._append_run_log(
+                f"S{self.state.section} 考后换卡：`{info.get('out_name')}` → **`{info.get('in_name')}`**"
+            )
             self._advance_section_after_swap()
             self._sync_state_md(f"完成考后换卡，进入 Section {self.state.section}")
         else:
-            logger.info("TOPS S%d スキルカード入れ替え確認：『%s』→『%s』不换 → 点「キャンセル」", self.state.section, info.get("out_name"), info.get("in_name"))
+            logger.info(
+                "TOPS S%d スキルカード入れ替え確認：『%s』→『%s』不换 → 点「キャンセル」",
+                self.state.section,
+                info.get("out_name"),
+                info.get("in_name"),
+            )
             # 同名升阶探测未通过时不封死本节换卡，返回后继续将废卡换成サブ高价值卡！
             if not is_same_base:
                 self._swap_skipped_section = getattr(self, "_swap_entry_section", None) or self.state.section
@@ -1749,7 +1998,11 @@ class TopsPlay:
         allow_same_base_upgrade = not (missing_essential_sub and has_replaceable_low_card)
 
         need_scroll_for_same_base = False
-        for prio_sb in (("魅惑の視線", "願いの力", "静かな意志", "わたしだけの思い出", "仕切り直し") if allow_same_base_upgrade else ()):
+        for prio_sb in (
+            ("魅惑の視線", "願いの力", "静かな意志", "わたしだけの思い出", "仕切り直し")
+            if allow_same_base_upgrade
+            else ()
+        ):
             if prio_sb in self._swapped_same_base or prio_sb not in owned_by_base:
                 continue
             deck_up = max(
@@ -1840,7 +2093,9 @@ class TopsPlay:
                 base in NON_EXILE_POISON_NAMES or base in JUNK_CARD_NAMES
             ):
                 continue
-            if self.state.has_card(base) and (worst_owned is None or split_card_name(worst_owned[1]["name"])[0] != base):
+            if self.state.has_card(base) and (
+                worst_owned is None or split_card_name(worst_owned[1]["name"])[0] != base
+            ):
                 continue
             est_up = int(c["upgrade"]) if c.get("upgrade") is not None else 1
             v = card_swap_value(
@@ -1869,7 +2124,9 @@ class TopsPlay:
             )
             if want_deeper and worst_owned is not None:
                 self._swap_sub_scroll_step = 1
-                logger.info("TOPS S%d スキルカード入れ替え：右半屏上滑至第 2 页搜『演出計画+』等核心卡 (step 1/2)", cur_sec)
+                logger.info(
+                    "TOPS S%d スキルカード入れ替え：右半屏上滑至第 2 页搜『演出計画+』等核心卡 (step 1/2)", cur_sec
+                )
                 rt.device.swipe(535, 840, 535, 430, duration=0.58)
                 rt.sleep(1.0)
                 return DONE
@@ -1887,7 +2144,10 @@ class TopsPlay:
                 pass  # 直接落入下方执行换入『演出計画+』！
             else:
                 self._swap_sub_scroll_step = 2
-                logger.info("TOPS S%d スキルカード入れ替え：右半屏上滑至第 3 页搜『紅葉ランニング+』/『国民的アイドル++』(step 2/2)", cur_sec)
+                logger.info(
+                    "TOPS S%d スキルカード入れ替え：右半屏上滑至第 3 页搜『紅葉ランニング+』/『国民的アイドル++』(step 2/2)",
+                    cur_sec,
+                )
                 rt.device.swipe(535, 840, 535, 430, duration=0.58)
                 rt.sleep(1.0)
                 return DONE
@@ -1954,9 +2214,11 @@ class TopsPlay:
 
             if getattr(self, "_unexpected_change_section", None) == self.state.section:
                 raise ResumeBlocked("同关再次误入换卡，停止重复取消")
-            cancel = [t.rect.center for t in screen_texts(f.img)
-                      if "キャンセル" in t.text and 145 <= t.rect.center.x <= 275
-                      and 1110 <= t.rect.center.y <= 1200]
+            cancel = [
+                t.rect.center
+                for t in screen_texts(f.img)
+                if "キャンセル" in t.text and 145 <= t.rect.center.x <= 275 and 1110 <= t.rect.center.y <= 1200
+            ]
             if len(cancel) != 1:
                 raise ResumeBlocked("换卡页未核实取消按钮")
             self._unexpected_change_section = self.state.section
@@ -1983,7 +2245,9 @@ class TopsPlay:
             rt.sleep(0.55)
             return DONE
         if idx is None:
-            logger.info("TOPS S%d 商店换卡『%s』：未找到可换出废卡（保护核心卡）→ 点「キャンセル」", self.state.section, card_nm)
+            logger.info(
+                "TOPS S%d 商店换卡『%s』：未找到可换出废卡（保护核心卡）→ 点「キャンセル」", self.state.section, card_nm
+            )
             self._pending_bought_card_text = None
             self._pending_change_out_card = None
             rt.device.tap(212, 1159)
@@ -2009,7 +2273,13 @@ class TopsPlay:
             (521, 1159),
         )
         self._pending_change_out_card = out_name
-        logger.info("TOPS S%d 商店换卡：选中『%s』换入『%s』(-%sP) → 点「チェンジ」", self.state.section, out_name, card_nm, pr_str)
+        logger.info(
+            "TOPS S%d 商店换卡：选中『%s』换入『%s』(-%sP) → 点「チェンジ」",
+            self.state.section,
+            out_name,
+            card_nm,
+            pr_str,
+        )
         rt.device.tap(*chg_btn)
         rt.sleep(0.45)
         self._mark_acted(rt, "SKILL_CARD_CHANGE")
@@ -2050,11 +2320,17 @@ class TopsPlay:
             hy = next((int(t.rect.center.y) for t in texts_all if "手持ち" in t.text), 500)
             new_checked = any(on for y, on in cbs if y < hy)
             keep_btn = next(
-                ((int(t.rect.center.x), int(t.rect.center.y)) for t in texts_all if "残す" in t.text and t.rect.center.y > hy),
+                (
+                    (int(t.rect.center.x), int(t.rect.center.y))
+                    for t in texts_all
+                    if "残す" in t.text and t.rect.center.y > hy
+                ),
                 None,
             )
             if not new_checked and keep_btn is not None:
-                logger.info("TOPS PDRINK_MAX：新饮料评分更低（%.0f < %.0f），保留原有 3 瓶点「残す」", inc_score, worst_sc)
+                logger.info(
+                    "TOPS PDRINK_MAX：新饮料评分更低（%.0f < %.0f），保留原有 3 瓶点「残す」", inc_score, worst_sc
+                )
                 rt.device.tap(*keep_btn)
                 rt.sleep(0.5)
                 return DONE
@@ -2127,8 +2403,12 @@ class TopsPlay:
             if total_score is not None:
                 result += f" · {total_score:,} 分"
             progress.report(result, page="TOPS_FINAL_RESULT")
-            self._append_run_log(f"本局最终结算：**{grade or '?'} 級**，合計 TOPS スコア：`{total_score}`（截图 `{shot}`）")
-            self._sync_state_md(f"Run {self.state.run_no} 结算：{grade or '?'} 級（合計 {total_score} Pt，截图 {shot}）")
+            self._append_run_log(
+                f"本局最终结算：**{grade or '?'} 級**，合計 TOPS スコア：`{total_score}`（截图 `{shot}`）"
+            )
+            self._sync_state_md(
+                f"Run {self.state.run_no} 结算：{grade or '?'} 級（合計 {total_score} Pt，截图 {shot}）"
+            )
 
         is_true_victory = self._s10_passed or (
             self.state.section >= 10
@@ -2142,7 +2422,12 @@ class TopsPlay:
             if getattr(f, "img", None) is not None:
                 cv2.imwrite(str(victory_shot), f.img)
             self.state.save(self.runs_dir / "victory_1kyu_state.json")
-            logger.info("🏆 达成目标！Run %d 实机通关 TOPS 第 10 关取得 %s 級！（合計 %s Pt）", self.state.run_no, self.achieved_grade, total_score)
+            logger.info(
+                "🏆 达成目标！Run %d 实机通关 TOPS 第 10 关取得 %s 級！（合計 %s Pt）",
+                self.state.run_no,
+                self.achieved_grade,
+                total_score,
+            )
             self.finished = True
             return END
 
@@ -2151,8 +2436,15 @@ class TopsPlay:
             self.finished = True
             return END
 
-        logger.info("Run %d 止步 %s 級（合計 %s Pt）→ 点「次へ」自动开启 Run %d 继续冲刺 1 級！", self.state.run_no, grade, total_score, self.next_run_no)
-        self._verified_formation = False
+        logger.info(
+            "Run %d 止步 %s 級（合計 %s Pt）→ 点「次へ」自动开启 Run %d 继续冲刺 1 級！",
+            self.state.run_no,
+            grade,
+            total_score,
+            self.next_run_no,
+        )
+        self._selected_idol = None
+        self._formation = None
         self._started = False
         # 重置 state_path 以免重启时误读上一局残局
         if self.state_path.is_file():
@@ -2164,8 +2456,16 @@ class TopsPlay:
     def _desktop_page(self, page: str) -> None:
         """桌面新任务不接管未知存档。仅在页面或关卡变化时更新进度。"""
         if not self._started and page not in {
-            "home", "TOPS_CONTEST", "TOPS_TOP", "TOPS_SPLASH", "TOPS_RESUME", "TOPS_DATA_DISCARD",
-            "TOPS_PREP_1", "TOPS_PREP_2", "TOPS_PREP_3", "TOPS_FINAL_RESULT",
+            "home",
+            "TOPS_CONTEST",
+            "TOPS_TOP",
+            "TOPS_SPLASH",
+            "TOPS_RESUME",
+            "TOPS_DATA_DISCARD",
+            "TOPS_PREP_1",
+            "TOPS_PREP_2",
+            "TOPS_PREP_3",
+            "TOPS_FINAL_RESULT",
         }:
             raise ResumeBlocked("检测到进行中的 TOPS 对局，请手动完成后从首页重新开始")
         if page == "TOPS_FINAL_RESULT" and not self._started and not self.runs_done:
@@ -2257,7 +2557,9 @@ def _wrap_space_occlusion_guard(device, tp: TopsPlay) -> None:
     def _wait_visible() -> None:
         if not _is_game_space_occluded():
             return
-        logger.warning("检测到学マス所在桌面空间未显示（其他全屏空间正在使用，onscreen=False），原地暂停等待切回桌面空间（不抢焦点）...")
+        logger.warning(
+            "检测到学マス所在桌面空间未显示（其他全屏空间正在使用，onscreen=False），原地暂停等待切回桌面空间（不抢焦点）..."
+        )
         tp._sync_state_md("等待桌面空间恢复可见（检测到全屏空间占用，onscreen=False，自动待机中）")
         waited = 0
         while _is_game_space_occluded():
@@ -2292,9 +2594,9 @@ def run(args) -> int:
     from hiro.runtime.loop import Runtime
 
     session = Session(TraceWriter(name=args.trace or "tops-play"))
-    session.state.produce = dict(session.state.produce or {}, mode="tops", max_stamina=33)
+    session.state.produce = dict(session.state.produce or {}, mode="tops")
     HifCore.session, HifCore.use_llm, HifCore.llm_spec = session, False, None
-    core = HifCore(scenario="qualify", idol="shro")
+    core = HifCore(scenario="qualify", idol="")
 
     tp = TopsPlay(
         core,
@@ -2312,7 +2614,8 @@ def run(args) -> int:
     tops_interrupts = tuple(
         fn
         for fn in _interrupts.DEFAULT
-        if getattr(fn, "__name__", "") not in ("retry_end_confirm", "customize_confirm", "reroll_confirm", "decision_confirm")
+        if getattr(fn, "__name__", "")
+        not in ("retry_end_confirm", "customize_confirm", "reroll_confirm", "decision_confirm")
     )
 
     rt = Runtime(

@@ -1,8 +1,10 @@
-from hiro.brain.tops import TopsRunState, score_reward_single
+from hiro.brain.tops import score_reward_single
+
+import tops_samples
 
 
 def test_record_priority_requires_late_alpha_deck():
-    state = TopsRunState.from_formation_2()
+    state = tops_samples.from_formation_2()
     state.section = 7
     state.deck = [{"id": "p_card-01-ref-1_096"} for _ in range(5)]
     record = {"name": "レッスンの記録"}
@@ -18,7 +20,7 @@ def test_record_priority_requires_late_alpha_deck():
 
 
 def test_s6_hiyaku_reward_with_loop_scorer():
-    state = TopsRunState.from_formation_2()
+    state = tops_samples.from_formation_2()
     state.section = 6
     state.deck = []
     card = {"name": "飛躍++", "desc": "好調2ターン"}
@@ -32,7 +34,7 @@ def test_s6_hiyaku_reward_with_loop_scorer():
 
 def test_s4_prioritizes_removing_fansa_without_touching_core():
     from hiro.brain.tops import choose_card_to_delete
-    state = TopsRunState.from_formation_2()
+    state = tops_samples.from_formation_2()
     cards = [{"name": n} for n in ("あなたがくれた夢+", "応用力α", "成就", "ファンサ")]
     state.section = 4
     assert choose_card_to_delete(cards, state) == 3
@@ -43,7 +45,7 @@ def test_s4_prioritizes_removing_fansa_without_touching_core():
 
 def test_s5_reroll_preserves_best_and_reserve():
     from hiro.brain.tops import should_reroll_breakthrough
-    st = TopsRunState.from_formation_2()
+    st = tops_samples.from_formation_2()
     st.section = 5
     st.tickets = 16
     scores = [1030, 940, 1080]
@@ -75,7 +77,7 @@ def test_run28_s3_keep_gold_dragon_while_seeking_purple_pen():
 def test_run36_seek_dream_when_three_purple_items_already_present():
     from hiro.brain.tops import should_reroll_breakthrough
 
-    st = TopsRunState.from_formation_2()
+    st = tops_samples.from_formation_2()
     st.section = 5
     st.tickets = 16
     for name in ("プロデュース専門書（紫）", "ガラスペン（紫）", "龍の置物（紫）"):

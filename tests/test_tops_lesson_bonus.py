@@ -1,8 +1,9 @@
-from hiro.brain.tops import TopsRunState
+
+import tops_samples
 
 
 def test_lesson_bonus_window_and_duplicate_result():
-    state = TopsRunState.from_formation_2()
+    state = tops_samples.from_formation_2()
     state.breakthroughs = ["S1:016(全属性)", "S3:013(Vo)"]
     state.bonus_pct = [477, 282, 250]
     for sec, expected in [(2, [627,332,300]), (3, [777,382,350]), (4, [1052,432,400]),

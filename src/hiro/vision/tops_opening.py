@@ -149,3 +149,21 @@ def read_opening(top: np.ndarray, bottom: np.ndarray, minimum: int) -> tuple[lis
     if len(cards) < minimum:
         raise UnreadableOpening(f"仅识别出 {len(cards)} 张初始技能卡，至少需要 {minimum} 张")
     return cards, read_items(top)
+
+
+def selected_idol(header: str) -> str | None:
+    """同一曲名有多张偶像卡。姓名与曲名同时唯一匹配才可用。"""
+    import unicodedata
+
+    def clean(value: str) -> str:
+        return "".join(unicodedata.normalize("NFKC", value).split())
+
+    text = clean(header)
+    matches = [
+        cid
+        for cid, title, name in master.rows(
+            "SELECT i.id,i.name,c.lastName || c.firstName FROM IdolCard i JOIN Character c ON i.characterId=c.id"
+        )
+        if title and name and clean(title) in text and clean(name) in text
+    ]
+    return str(matches[0]) if len(matches) == 1 else None

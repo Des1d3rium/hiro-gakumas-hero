@@ -274,8 +274,10 @@ def resolve_swap_names(out_name: str, in_name: str) -> tuple[str, str]:
 
 
 # 12/17 S4 回放 f02→f03。回忆定制与 TOPS 付费定制分别计数。
-STEP_MEMORY_ID = ("p_card_custom-040_040_070-g_effect-parameter_buff_turn_add-1"
-                  "-g_effect-parameter_buff_turn_add-2-g_effect-parameter_buff_turn_add-4")
+STEP_MEMORY_ID = (
+    "p_card_custom-040_040_070-g_effect-parameter_buff_turn_add-1"
+    "-g_effect-parameter_buff_turn_add-2-g_effect-parameter_buff_turn_add-4"
+)
 
 
 LEAP_BUFF_ID = "p_card_custom-070-g_effect-effect_add-e_effect-exam_parameter_buff-02"
@@ -288,36 +290,42 @@ def _leap_reward_effects(name: str, desc: str) -> list[str]:
     if split_card_name(name) != ("飛躍", 2) or not re.search(r"(?<!絶)好調2ターン", text):
         return []
     ids = [LEAP_BUFF_ID]
-    if ("パラメータ+13" in text and "集中が6以上の場合、パラメータ+15" in text
-            and "レッスン" not in text and "1回" not in text and "１回" not in text):
+    if (
+        "パラメータ+13" in text
+        and "集中が6以上の場合、パラメータ+15" in text
+        and "レッスン" not in text
+        and "1回" not in text
+        and "１回" not in text
+    ):
         ids.append(LEAP_GRAVE_ID)
     return ids
 
 
 def _duplicate_loop_leap(state: "TopsRunState", name: str, desc: str) -> bool:
-    return (LEAP_GRAVE_ID in _leap_reward_effects(name, desc)
-            and any(c.get("id") == "p_card-01-act-2_033"
-                    and LEAP_GRAVE_ID in (c.get("reward_memory_ids") or []) for c in state.deck))
+    return LEAP_GRAVE_ID in _leap_reward_effects(name, desc) and any(
+        c.get("id") == "p_card-01-act-2_033" and LEAP_GRAVE_ID in (c.get("reward_memory_ids") or []) for c in state.deck
+    )
 
 
 def seven_turn_step(name: str, desc: str) -> bool:
     text = re.sub(r"\s+", "", desc or "")
-    return (split_card_name(name) == ("軽い足取り", 3)
-            and re.search(r"(?<!絶)好調[7７]ターン", text) is not None)
+    return split_card_name(name) == ("軽い足取り", 3) and re.search(r"(?<!絶)好調[7７]ターン", text) is not None
 
 
 def has_single_memory_leap(state: "TopsRunState | None") -> bool:
     if state is None:
         return False
     leaps = [c for c in state.deck if c.get("id") == "p_card-01-act-2_033"]
-    return (len(leaps) == 1 and leaps[0].get("upgrade") == 2
-            and {LEAP_BUFF_ID, LEAP_GRAVE_ID}.issubset(leaps[0].get("reward_memory_ids") or []))
+    return (
+        len(leaps) == 1
+        and leaps[0].get("upgrade") == 2
+        and {LEAP_BUFF_ID, LEAP_GRAVE_ID}.issubset(leaps[0].get("reward_memory_ids") or [])
+    )
 
 
 def has_memory_step(state: "TopsRunState | None") -> bool:
     return state is not None and any(
-        c.get("name") == "軽い足取り" and c.get("memory_custom_id") == STEP_MEMORY_ID
-        for c in state.deck
+        c.get("name") == "軽い足取り" and c.get("memory_custom_id") == STEP_MEMORY_ID for c in state.deck
     )
 
 
@@ -344,7 +352,8 @@ def is_protected_fallback_scorer(base_name: str, state: "TopsRunState | None") -
     base = split_card_name(base_name)[0]
     # Run30 S3：回忆飞跃++能循环，保留它即可放开准备运动。仅加好调的版本仍会除外。
     if state.section >= 3 and any(
-        c.get("id") == "p_card-01-act-2_033" and c.get("upgrade") == 2
+        c.get("id") == "p_card-01-act-2_033"
+        and c.get("upgrade") == 2
         and {LEAP_BUFF_ID, LEAP_GRAVE_ID}.issubset(c.get("reward_memory_ids") or [])
         for c in state.deck
     ):
@@ -361,11 +370,11 @@ def is_protected_fallback_scorer(base_name: str, state: "TopsRunState | None") -
 
 @dataclass
 class TopsRunState:
-    run_no: int = 5
-    section: int = 3
-    bonus_pct: list[float] = field(default_factory=lambda: [376.8, 281.3, 249.3])
-    hp: int = 33
-    max_hp: int = 33
+    run_no: int = 0
+    section: int = 1
+    bonus_pct: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    hp: int = 0
+    max_hp: int = 0
     p_points: int = 0
     tickets: int = 0
     deck: list[dict[str, Any]] = field(default_factory=list)
@@ -379,128 +388,9 @@ class TopsRunState:
     in_lesson_phase: bool = True
     pending_free_custom: str | None = None
     section_log: dict[str, Any] = field(default_factory=dict)
-
-    @classmethod
-    def from_formation_2(cls, run_no: int = 6) -> "TopsRunState":
-        """篠澤広 [ガラクタロード] (主回忆 20388 + メモリー編成 2) 新开一局的初始账本。"""
-        return cls(
-            run_no=run_no,
-            section=1,
-            bonus_pct=[376.8, 281.3, 249.3],
-            hp=33,
-            max_hp=33,
-            p_points=0,
-            tickets=0,
-            deck=[
-                {"id": "p_card-01-ido-3_215", "name": "あなたがくれた夢", "upgrade": 1, "customizations": []},
-                {"id": "p_card-00-sup-3_152", "name": "夏夜に咲く思い出", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-act-1_074", "name": "ペース配分", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-act-3_029", "name": "成就", "upgrade": 1, "customizations": []},
-                {"id": "p_card-01-men-3_036", "name": "魅惑の視線", "upgrade": 1, "customizations": []},
-                {"id": "p_card-01-men-3_034", "name": "天賦の才", "upgrade": 0, "customizations": []},
-            ],
-            items=["pitem_01-3-313-0", "pitem_00-3-059-0", "pitem_01-3-056-0"],
-            item_names=["すべてを賭けた輝き", "とろけた時間", "オーバーパワーボール"],
-            drinks=[],
-            lesson_retry_left=1,
-            exam_retry_left=1,
-        )
-
-    @classmethod
-    def seed_run5_s2_swap(cls) -> "TopsRunState":
-        """当前实机断点：Run 5 第 2 节末「スキルカード入れ替え確認」（勢い任せ → 天真爛漫++）精确账本。"""
-        return cls(
-            run_no=5,
-            section=2,
-            bonus_pct=[577.0, 282.0, 250.0],
-            hp=17,
-            max_hp=33,
-            p_points=50,
-            tickets=21,
-            deck=[
-                {
-                    "id": "p_card-01-men-2_035",
-                    "name": "静かな意志",
-                    "upgrade": 1,
-                    "customizations": [
-                        {"id": "p_card_custom-refine_plan1-001", "count": 1},
-                        {"id": "p_card_custom-refine_plan1-027", "count": 1},
-                    ],
-                },
-                {
-                    "id": "p_card-00-sup-3_093",
-                    "name": "紅葉ランニング",
-                    "upgrade": 1,
-                    "customizations": [
-                        {"id": "p_card_custom-refine_plan1-001", "count": 1},
-                        {"id": "p_card_custom-refine_plan1-027", "count": 1},
-                    ],
-                },
-                {
-                    "id": "p_card-01-ido-3_215",
-                    "name": "あなたがくれた夢",
-                    "upgrade": 1,
-                    "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}],
-                },
-                {
-                    "id": "p_card-01-men-3_036",
-                    "name": "魅惑の視線",
-                    "upgrade": 1,
-                    "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}],
-                },
-                {
-                    "id": "p_card-01-men-2_038",
-                    "name": "願いの力",
-                    "upgrade": 3,
-                    "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}],
-                },
-                {
-                    "id": "p_card-00-sup-3_046",
-                    "name": "光のステージ",
-                    "upgrade": 1,
-                    "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}],
-                },
-                {"id": "p_card-01-act-1_020", "name": "ハイタッチ", "upgrade": 1, "customizations": []},
-                {
-                    "id": "p_card-01-ref-2_123",
-                    "name": "洗練度α",
-                    "upgrade": 1,
-                    "customizations": [{"id": "p_card_custom-refine_plan1-045", "count": 1}],
-                },
-                {"id": "p_card-01-ref-1_098", "name": "応用力α", "upgrade": 0, "customizations": []},
-                {"id": "p_card-00-sup-3_152", "name": "夏夜に咲く思い出", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-men-3_034", "name": "天賦の才", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-act-1_022", "name": "準備運動", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-act-1_023", "name": "勢い任せ", "upgrade": 0, "customizations": []},
-                {"id": "p_card-01-act-1_023", "name": "勢い任せ", "upgrade": 0, "customizations": []},
-            ],
-            items=[
-                "pitem_01-3-313-0",
-                "pitem_00-3-059-0",
-                "pitem_01-3-056-0",
-                "pitem_01-1-096-refine",
-                "pitem_00-3-010-0",
-                "pitem_01-1-094-refine",
-                "pitem_00-3-014-0",
-                "pitem_01-2-141-refine",
-                "pitem_01-2-143-refine",
-            ],
-            item_names=[
-                "すべてを賭けた輝き",
-                "とろけた時間",
-                "オーバーパワーボール",
-                "お守り",
-                "天川ラーメン巡り",
-                "TOPS用ファイル",
-                "スカウト遮り帽",
-                "絵馬（紫）",
-                "TOPS辞典（紫）",
-            ],
-            drinks=[],
-            breakthroughs=["S1:079(洗練度α套装)", "S2:023(適応力α集中+3×2)"],
-            lesson_retry_left=1,
-            exam_retry_left=1,
-        )
+    idol_id: str = ""
+    formation_no: int | None = None
+    plan: int = 1
 
     def apply_vo_lesson_result(self, *, cleared: bool, perfect: bool) -> None:
         """按本次课程结束时的加成更新进考倍率。突破奖励从下一节起生效三次。"""
@@ -580,7 +470,9 @@ class TopsRunState:
         if effects and len(self.deck) > before:
             self.deck[-1]["reward_memory_ids"] = effects
 
-    def add_card_by_name(self, name: str, customizations: list[dict[str, Any]] | None = None, *, desc: str = "") -> None:
+    def add_card_by_name(
+        self, name: str, customizations: list[dict[str, Any]] | None = None, *, desc: str = ""
+    ) -> None:
         cid, up = resolve_card_id(name)
         if not cid:
             return
@@ -616,7 +508,8 @@ class TopsRunState:
             (
                 c
                 for c in matches
-                if int(c.get("upgrade", 0)) > 0 and not any(x.get("id") == custom_id for x in (c.get("customizations") or []))
+                if int(c.get("upgrade", 0)) > 0
+                and not any(x.get("id") == custom_id for x in (c.get("customizations") or []))
             ),
             next(
                 (c for c in matches if not any(x.get("id") == custom_id for x in (c.get("customizations") or []))),
@@ -646,7 +539,7 @@ class TopsRunState:
         drinks: list[str] | None = None,
     ) -> dict[str, Any]:
         return {
-            "plan": 1,
+            "plan": self.plan,
             "section": self.section,
             # 实机核验：TOPS レッスン不吃試験スコアボーナス（577% 等仅作用于試験），レッスン恒按基础 100%（1000‰）计分！
             "bonus_pct": [100.0, 100.0, 100.0] if is_lesson else list(self.bonus_pct),
@@ -656,11 +549,13 @@ class TopsRunState:
                 {
                     "id": c["id"],
                     "upgrade": int(c.get("upgrade", 0)),
-                    "customizations": list(c.get("customizations") or []) + (
-                        [{"id": STEP_MEMORY_ID, "count": 3}] if c.get("memory_custom_id") == STEP_MEMORY_ID else []
-                    ) + [
-                        {"id": cid, "count": 1} for cid in c.get("reward_memory_ids", [])
-                        if cid in (LEAP_BUFF_ID, LEAP_GRAVE_ID) and c["id"] == "p_card-01-act-2_033"
+                    "customizations": list(c.get("customizations") or [])
+                    + ([{"id": STEP_MEMORY_ID, "count": 3}] if c.get("memory_custom_id") == STEP_MEMORY_ID else [])
+                    + [
+                        {"id": cid, "count": 1}
+                        for cid in c.get("reward_memory_ids", [])
+                        if cid in (LEAP_BUFF_ID, LEAP_GRAVE_ID)
+                        and c["id"] == "p_card-01-act-2_033"
                         and not any(a.get("id") == cid for a in c.get("customizations") or [])
                     ],
                 }
@@ -807,7 +702,9 @@ def score_breakthrough(info: dict[str, Any], state: TopsRunState) -> float:
 
     if code == "062":  # プロデュース専門書（紫）：前 6 名 6/6 全员必拿！配合全卡 001 生成手牌 α + 使用数+1 ×4T
         return 50.0 if state.has_item("プロデュース専門書（紫）") else 1160.0
-    if code == "018":  # 3枚 集中3倍打分（不加除外！第一优先贴『あなたがくれた夢+』变身回血+1.5x集中+3倍集中打分永动核弹，T0 1145 分！）
+    if (
+        code == "018"
+    ):  # 3枚 集中3倍打分（不加除外！第一优先贴『あなたがくれた夢+』变身回血+1.5x集中+3倍集中打分永动核弹，T0 1145 分！）
         return 1145.0
     if code == "064":  # 龍の置物（紫）：每 5 次 α 捞『あなたがくれた夢+』回手连打 1.5x 集中
         return 50.0 if state.has_item("龍の置物（紫）") else 1100.0
@@ -829,7 +726,9 @@ def score_breakthrough(info: dict[str, Any], state: TopsRunState) -> float:
         return 1030.0 if sec <= 5 else (1050.0 if has_seiju else 820.0)
     if code == "027":  # サポート固有 2枚 使用数+1 & 2枚引く
         return 885.0 if need_core_engine else 980.0
-    if code == "024":  # アイドル固有 2枚 使用数+1 & 1枚引く（只贴『わたしだけの思い出』/『正確無比な看板づくり』，严禁贴夢+！）
+    if (
+        code == "024"
+    ):  # アイドル固有 2枚 使用数+1 & 1枚引く（只贴『わたしだけの思い出』/『正確無比な看板づくり』，严禁贴夢+！）
         has_second_idol = state.has_card("わたしだけの思い出") or state.has_card("正確無比な看板づくり")
         if not has_second_idol:
             return 180.0
@@ -844,7 +743,9 @@ def score_breakthrough(info: dict[str, Any], state: TopsRunState) -> float:
         )
         already_024 = any(":024(" in b for b in state.breakthroughs)
         return 1090.0 if (exodia_ready and not already_024) else 940.0
-    if code == "009":  # Vo +300%（高分倍率保底 950/930，但低于五大引擎 1030~1160，以便券足时无风险重抽最低分废槽搜 062/018/064！）
+    if (
+        code == "009"
+    ):  # Vo +300%（高分倍率保底 950/930，但低于五大引擎 1030~1160，以便券足时无风险重抽最低分废槽搜 062/018/064！）
         if need_core_engine:
             return 840.0
         return 950.0 if (sec <= 3 or state.bonus_pct[0] < 920.0) else 930.0
@@ -875,9 +776,7 @@ def score_breakthrough(info: dict[str, Any], state: TopsRunState) -> float:
         return 600.0 if rem_lessons >= 3 else 250.0
     if code == "006":  # 删 2 张废卡/不消失毒瘤卡
         junks = sum(
-            1
-            for c in state.deck
-            if c.get("name") in JUNK_CARD_NAMES or c.get("name") in NON_EXILE_POISON_NAMES
+            1 for c in state.deck if c.get("name") in JUNK_CARD_NAMES or c.get("name") in NON_EXILE_POISON_NAMES
         )
         return 630.0 if junks >= 2 else 340.0
     if code == "002":  # +300P
@@ -918,26 +817,46 @@ def should_reroll_breakthrough(
     has_064 = state.has_item("龍の置物（紫）")
     lack_exodia = not (has_018 and has_062 and has_063 and has_064)
     # Run28 S3 第二组已有 009、079、018。留住金龙，只重抽低分槽找紫笔等，至少留 12 券。
-    if (state.section == 3 and best == 1080.0 and has_018 and not has_063
-            and all(any(f":{code}(" in b for b in state.breakthroughs) for code in ("009", "079"))
-            and len(scores) == 3 and min_sc < 900 and state.tickets > 12 and reroll_used_on_page < 3):
+    if (
+        state.section == 3
+        and best == 1080.0
+        and has_018
+        and not has_063
+        and all(any(f":{code}(" in b for b in state.breakthroughs) for code in ("009", "079"))
+        and len(scores) == 3
+        and min_sc < 900
+        and state.tickets > 12
+        and reroll_used_on_page < 3
+    ):
         return min_idx
     # Run27 S5 留了16券却缺062和018。保留当前最优槽，优先争取在S6前补齐得分手段。
     # Run36：已有紫书、笔、龙时，给梦加018优于直接拿009。保留最高槽和8券。
-    seek_dream = (has_062 and has_063 and has_064 and state.has_card("あなたがくれた夢")
-                  and not any(str(a.get("id", "")).endswith("-022")
-                              for c in state.deck if c.get("id") == "p_card-01-ido-3_215"
-                              for a in c.get("customizations") or []))
-    if (state.section == 5 and best >= 925 and (not has_062 or seek_dream) and not has_018 and len(scores) == 3
-            and min_sc < best and state.tickets > 8 and reroll_used_on_page < 8):
+    seek_dream = (
+        has_062
+        and has_063
+        and has_064
+        and state.has_card("あなたがくれた夢")
+        and not any(
+            str(a.get("id", "")).endswith("-022")
+            for c in state.deck
+            if c.get("id") == "p_card-01-ido-3_215"
+            for a in c.get("customizations") or []
+        )
+    )
+    if (
+        state.section == 5
+        and best >= 925
+        and (not has_062 or seek_dream)
+        and not has_018
+        and len(scores) == 3
+        and min_sc < best
+        and state.tickets > 8
+        and reroll_used_on_page < 8
+    ):
         return min_idx
     if best >= 1030.0:
         if not (
-            state.section >= 4
-            and lack_exodia
-            and state.tickets >= 14
-            and reroll_used_on_page < 4
-            and min_sc < 900.0
+            state.section >= 4 and lack_exodia and state.tickets >= 14 and reroll_used_on_page < 4 and min_sc < 900.0
         ):
             return None
         return min_idx
@@ -982,7 +901,15 @@ def choose_free_customize_targets(
         if (is_yume or is_step or is_leap or base == "アドリブ") and adds_exile:
             continue  # 铁律：绝不把『あなたがくれた夢+』改成レッスン中1回！
         if custom_code == "027":  # サポート固有：使用数+1 & 2枚引く
-            if base in ("ほぐれるひととき", "勝たしてもらうで！", "紅葉ランニング", "夏夜に咲く思い出", "ティーパーティ", "勝利をつかめ！", "練習再開！"):
+            if base in (
+                "ほぐれるひととき",
+                "勝たしてもらうで！",
+                "紅葉ランニング",
+                "夏夜に咲く思い出",
+                "ティーパーティ",
+                "勝利をつかめ！",
+                "練習再開！",
+            ):
                 val = 120.0
             elif base in ("光のステージ", "なりきりデビル"):
                 val = 95.0
@@ -990,7 +917,9 @@ def choose_free_customize_targets(
                 val = 50.0
         elif custom_code == "024":  # アイドル固有（夢+已在上方被 ADDS_EXILE_CUSTOMS 严格拦截）
             val = 130.0 if base in ("わたしだけの思い出", "正確無比な看板づくり") else 50.0
-        elif custom_code == "018":  # 集中3倍打分：模拟器验证必须贴在可循环卡（夢+/アドリブ+）与再演卡（思い出+）上（支持叠2~3层！）
+        elif (
+            custom_code == "018"
+        ):  # 集中3倍打分：模拟器验证必须贴在可循环卡（夢+/アドリブ+）与再演卡（思い出+）上（支持叠2~3层！）
             if is_yume:
                 val = 150.0
             elif base == "アドリブ" or is_step or is_leap:
@@ -1004,7 +933,17 @@ def choose_free_customize_targets(
             else:
                 val = 45.0
         else:  # 023 / 019 / 022 等：优先本来就是レッスン中1回且必打的核心支援/Buff卡
-            if base in ("演出計画", "静かな意志", "紅葉ランニング", "魅惑の視線", "願いの力", "天真爛漫", "天賦の才", "夏夜に咲く思い出", "ほぐれるひととき"):
+            if base in (
+                "演出計画",
+                "静かな意志",
+                "紅葉ランニング",
+                "魅惑の視線",
+                "願いの力",
+                "天真爛漫",
+                "天賦の才",
+                "夏夜に咲く思い出",
+                "ほぐれるひととき",
+            ):
                 val = 105.0 if base == "演出計画" else 100.0
             elif base and base not in JUNK_CARD_NAMES and base not in NON_EXILE_POISON_NAMES:
                 val = 70.0
@@ -1024,68 +963,68 @@ def choose_free_customize_targets(
 REWARD_ITEM_SCORES: list[tuple[str, float]] = [
     # 紫 P 道具（道中最高价值，注意（紫）必须在同名金银道具之前以防子串抢匹配！）
     # Run 18 S6 24 种子消融实证：TOPS辞典(紫) 单件 +50% 中位 / +93% 上沿 / 过关率 21%→63%，絵馬(紫) 单件 +14% 中位 / 21%→33%！
-    ("TOPS辞典（紫）", 780.0),          # 9/11：每4次α给好調6T！即使搭档『準備運動』(-110) 也稳压一切常规道具并避免无谓重抽！
+    ("TOPS辞典（紫）", 780.0),  # 9/11：每4次α给好調6T！即使搭档『準備運動』(-110) 也稳压一切常规道具并避免无谓重抽！
     ("TOPS辞典(紫)", 780.0),
-    ("絵馬（紫）", 620.0),              # 每3次α打2倍集中！24种子消融过关率 5/24→8/24
+    ("絵馬（紫）", 620.0),  # 每3次α打2倍集中！24种子消融过关率 5/24→8/24
     ("絵馬(紫)", 620.0),
     ("月替りカレンダー（紫）", 620.0),  # 10/11：生成卡给好调2T（补丁后消融实证 1.48×！）
     ("月替りカレンダー(紫)", 620.0),
     ("TOPS公式テキスト（紫）", 380.0),  # 7/11
     ("TOPS公式テキスト(紫)", 380.0),
-    ("TOPS用ファイル（紫）", 365.0),    # 6/11
+    ("TOPS用ファイル（紫）", 365.0),  # 6/11
     ("TOPS用ファイル(紫)", 365.0),
-    ("お守り（紫）", 360.0),            # 3/11
+    ("お守り（紫）", 360.0),  # 3/11
     ("お守り(紫)", 360.0),
     # 前 11 名人手一套的核心金/银/支援 P 道具（全面高于普通技能卡，压倒性优先抓 P 道具！）
     ("包まれるやさしさ", 390.0),
-    ("TOPS調査レポ", 375.0),            # 10/11：メンタル卡每10次 +1使用数
-    ("ミニホワイトボード", 370.0),      # 10/11：开局弃3换3防鬼抽
-    ("レッスンの記録", 360.0),          # 7/11：アクティブ卡每10次 +1使用数
-    ("スケジュール帳", 355.0),          # 9/11：skip回合后下回合 +1使用数
-    ("TOPS計画表", 345.0),              # 9/11：回合开始挑1张放牌顶
+    ("TOPS調査レポ", 375.0),  # 10/11：メンタル卡每10次 +1使用数
+    ("ミニホワイトボード", 370.0),  # 10/11：开局弃3换3防鬼抽
+    ("レッスンの記録", 360.0),  # 7/11：アクティブ卡每10次 +1使用数
+    ("スケジュール帳", 355.0),  # 9/11：skip回合后下回合 +1使用数
+    ("TOPS計画表", 345.0),  # 9/11：回合开始挑1张放牌顶
     ("想定外のチケット", 340.0),
-    ("月替りカレンダー", 330.0),        # 8/11：开回合 +1使用数
-    ("TOPS辞典", 320.0),                # 8/11：开回合抽2×3
+    ("月替りカレンダー", 330.0),  # 8/11：开回合 +1使用数
+    ("TOPS辞典", 320.0),  # 8/11：开回合抽2×3
     ("天川ラーメン巡り", 315.0),
-    ("絵馬", 310.0),                    # 8/11
+    ("絵馬", 310.0),  # 8/11
     ("夢にあふれた大荷物", 305.0),
     ("仲直りのきっかけ", 300.0),
     ("悔しさの象徴", 295.0),
     ("得体のしれないモノ", 295.0),
     ("スカウト遮り帽", 290.0),
-    ("お守り", 288.0),                  # 8/11
-    ("TOPS公式テキスト", 285.0),        # 7/11
-    ("TOPSの冊子", 280.0),              # 6/11
+    ("お守り", 288.0),  # 8/11
+    ("TOPS公式テキスト", 285.0),  # 7/11
+    ("TOPSの冊子", 280.0),  # 6/11
     ("TOPS用ファイル", 275.0),
     # 顶级技能卡（仅保留『あなたがくれた夢+』与『アドリブ+』2张可循环卡，其余全为『レッスン中1回』！）
-    ("アドリブ", 385.0),                # 尚缺循环打分卡时的抓位，已有梦卡022时见下方调整。
-    ("演出計画", 325.0),                # T0 核心：絶好調4~6T + 永续Active每次固定元気+2（免掉適応力α耗血锁死≥80%血线！）
+    ("アドリブ", 385.0),  # 尚缺循环打分卡时的抓位，已有梦卡022时见下方调整。
+    ("演出計画", 325.0),  # T0 核心：絶好調4~6T + 永续Active每次固定元気+2（免掉適応力α耗血锁死≥80%血线！）
     ("ほぐれるひととき", 325.0),
-    ("天真爛漫", 310.0),                # 7/11 永续回合末集中成长核心（++/+3 极强，レッスン中1回）
+    ("天真爛漫", 310.0),  # 7/11 永续回合末集中成长核心（++/+3 极强，レッスン中1回）
     ("紅葉ランニング", 295.0),
-    ("国民的アイドル", 292.0),          # 11/11
-    ("仕切り直し", 285.0),              # 11/11
-    ("練習再開！", 285.0),              # 11/11
-    ("アイドル宣言", 280.0),            # 11/11
-    ("願いの力", 275.0),                # 11/11
-    ("魅惑の視線", 272.0),              # 10/11
+    ("国民的アイドル", 292.0),  # 11/11
+    ("仕切り直し", 285.0),  # 11/11
+    ("練習再開！", 285.0),  # 11/11
+    ("アイドル宣言", 280.0),  # 11/11
+    ("願いの力", 275.0),  # 11/11
+    ("魅惑の視線", 272.0),  # 10/11
     ("勝たしてもらうで！", 268.0),
     ("わたしだけの思い出", 265.0),
-    ("正確無比な看板づくり", 258.0),    # 7/11
-    ("スリリング", 255.0),              # 9/11
-    ("静かな意志", 252.0),              # 9/11
-    ("ティーパーティ", 250.0),          # 8/11
+    ("正確無比な看板づくり", 258.0),  # 7/11
+    ("スリリング", 255.0),  # 9/11
+    ("静かな意志", 252.0),  # 9/11
+    ("ティーパーティ", 250.0),  # 8/11
     ("勝利をつかめ！", 248.0),
-    ("一発勝負", 242.0),                # 8/11
-    ("洗練度α", 238.0),                 # 9/11
-    ("飛躍", 236.0),                    # レッスン中1回 集中爆发
-    ("元気な挨拶", 234.0),              # 7/11 レッスン中1回 高持有率收尾刀
-    ("なりきりデビル", 230.0),          # 5/11
-    ("魅惑のパフォーマンス", 230.0),    # レッスン中1回 絶好調补位卡
-    ("破竹の勢い", 225.0),              # レッスン中1回
-    ("応用力α", 215.0),                 # 9/11
-    ("エキサイト", 210.0),              # レッスン中1回 Active 絶好調3~4T补位卡（打完除外不污染循环）
-    ("アイドル魂", 240.0),              # レッスン開始時手札 + 元気+6 + 使用数+1 + 次T手牌全强化 + レッスン中1回！
+    ("一発勝負", 242.0),  # 8/11
+    ("洗練度α", 238.0),  # 9/11
+    ("飛躍", 236.0),  # レッスン中1回 集中爆发
+    ("元気な挨拶", 234.0),  # 7/11 レッスン中1回 高持有率收尾刀
+    ("なりきりデビル", 230.0),  # 5/11
+    ("魅惑のパフォーマンス", 230.0),  # レッスン中1回 絶好調补位卡
+    ("破竹の勢い", 225.0),  # レッスン中1回
+    ("応用力α", 215.0),  # 9/11
+    ("エキサイト", 210.0),  # レッスン中1回 Active 絶好調3~4T补位卡（打完除外不污染循环）
+    ("アイドル魂", 240.0),  # レッスン開始時手札 + 元気+6 + 使用数+1 + 次T手牌全强化 + レッスン中1回！
     ("心のアルバム", 205.0),
     ("完成度α", 190.0),
     ("判断力α", 185.0),
@@ -1205,8 +1144,10 @@ def score_setup_shop_card(preview_text: str, state: TopsRunState) -> tuple[float
             if _low_value_adlib(state, s):
                 return 240.0 + min(up, 1) * 20.0, full_nm
             return base_sc + up * 25.0, full_nm
-        if canon == "スリリング" and not has_core_recyclable_scorer(state) and not (
-            state.has_item("プロデュース専門書（紫）") or state.has_item("龍の置物（紫）")
+        if (
+            canon == "スリリング"
+            and not has_core_recyclable_scorer(state)
+            and not (state.has_item("プロデュース専門書（紫）") or state.has_item("龍の置物（紫）"))
         ):
             return 0.0, full_nm
         if unique_only and state.has_card(canon):
@@ -1303,9 +1244,21 @@ def _is_master_non_exile_card(base_name: str) -> bool | None:
         from hiro import master
 
         if cid:
-            row = next(iter(master.rows("SELECT playMovePositionType FROM ProduceCard WHERE id = ? AND upgradeCount = 0", cid)), None)
+            row = next(
+                iter(
+                    master.rows("SELECT playMovePositionType FROM ProduceCard WHERE id = ? AND upgradeCount = 0", cid)
+                ),
+                None,
+            )
         else:
-            row = next(iter(master.rows("SELECT playMovePositionType FROM ProduceCard WHERE name = ? AND upgradeCount = 0", base_name)), None)
+            row = next(
+                iter(
+                    master.rows(
+                        "SELECT playMovePositionType FROM ProduceCard WHERE name = ? AND upgradeCount = 0", base_name
+                    )
+                ),
+                None,
+            )
         if row and row[0]:
             return "Lost" not in str(row[0])
     except Exception:  # noqa: BLE001
@@ -1340,7 +1293,9 @@ def score_reward_single(item: dict[str, str], state: TopsRunState) -> float:
         if k in name or (not name and k in raw):
             norm_key = key.replace("(", "（").replace(")", "）")
             # 已持有的唯一 P 道具不重复高估
-            if norm_key in PITEM_NAME_TO_ID and (state.has_item(norm_key) or state.has_item(PITEM_NAME_TO_ID[norm_key])):
+            if norm_key in PITEM_NAME_TO_ID and (
+                state.has_item(norm_key) or state.has_item(PITEM_NAME_TO_ID[norm_key])
+            ):
                 return 30.0
             # Run 23 S7，64 个相同种子中，原牌组过线 6 次，加记录 16 次，加紫绘马 9 次。
             # 只在后期已能反复生成适应力的牌组提高记录的优先级。
@@ -1359,15 +1314,28 @@ def score_reward_single(item: dict[str, str], state: TopsRunState) -> float:
                 return 220.0 + min(up, 1) * 20.0
             # Run26 S6 帧 27174、27211：飛躍++ 打出后再次回手。
             # 有循环主力时按重复打分卡估值，保留明确标注单次使用的版本。
-            if (norm_key == "飛躍" and up == 2 and state.section >= 6
-                    and "レッスン中1回" not in desc and has_core_recyclable_scorer(state)):
+            if (
+                norm_key == "飛躍"
+                and up == 2
+                and state.section >= 6
+                and "レッスン中1回" not in desc
+                and has_core_recyclable_scorer(state)
+            ):
                 return 130.0 + up * 20.0
             if norm_key == "スリリング":
                 # スリリング会往循环牌库塞不消失诅咒牌『眠気』：在尚未持有アドリブ/夢+[018]或062/064前降权至 160，避免极简牌库只剩夢++眠気占死手牌槽位！
                 has_purple_engine = state.has_item("プロデュース専門書（紫）") or state.has_item("龍の置物（紫）")
                 if not has_core_recyclable_scorer(state) and not has_purple_engine:
                     return 160.0
-            if norm_key in ("演出計画", "魅惑の視線", "魅惑のパフォーマンス", "願いの力", "静かな意志", "天真爛漫", "国民的アイドル") and state.has_card(norm_key):
+            if norm_key in (
+                "演出計画",
+                "魅惑の視線",
+                "魅惑のパフォーマンス",
+                "願いの力",
+                "静かな意志",
+                "天真爛漫",
+                "国民的アイドル",
+            ) and state.has_card(norm_key):
                 return 65.0 + up * 15.0  # 重複不可卡已有时降权
             if norm_key in ("エキサイト", "魅惑のパフォーマンス") and zekko_count >= 3:
                 return 80.0 + up * 15.0  # 絶好調覆盖已够 3 张时不再多抓补位卡
@@ -1385,7 +1353,10 @@ def score_reward_single(item: dict[str, str], state: TopsRunState) -> float:
     # 区分非卡资源（Pポイント/チケット/ドリンク/Pアイテム：0 卡组膨胀）与未上榜技能卡
     if "Pポイント" in raw or "チケット" in raw:
         return 135.0
-    if any(w in raw for w in ("ドリンク", "ラテ", "ティー", "茶", "ソーダ", "エナジー", "マキアート", "スムージー", "黒酢", "青汁")):
+    if any(
+        w in raw
+        for w in ("ドリンク", "ラテ", "ティー", "茶", "ソーダ", "エナジー", "マキアート", "スムージー", "黒酢", "青汁")
+    ):
         return score_drink(raw)
     pitem_id = _is_master_pitem(base_name)
     if pitem_id or ("レッスン内" in desc and ("ターン" in desc or "とき" in desc or "時" in desc)):
@@ -1499,15 +1470,20 @@ def choose_card_to_enhance(
             best = cand
     return -best[1] if best is not None else None
 
+
 # 已打过 1 次 001 后、P点充裕时值得追加第 2 次 Setup 定制（75P；若已带突破免费定制共2项则为150P）的核心卡及目标定制码
 SETUP_SECOND_CUSTOM_TARGETS: dict[str, tuple[str, str, float]] = {
-    "アドリブ": ("p_card_custom-refine_plan1-007", "回数", 165.0),             # 打分次数+1 -> 2段×(1+3)=8倍集中！
-    "あなたがくれた夢": ("p_card_custom-refine_plan1-002", "集中+3", 150.0),   # [盾]元気+3、集中+3（UI中元気为盾图标，匹配集中+3）
-    "軽い足取り": ("p_card_custom-refine_plan1-007", "回数", 148.0),           # 保底打分载体追加打分次数+1
-    "ほぐれるひととき": ("p_card_custom-refine_plan1-004", "捨札", 145.0),     # 双产適応力α
-    "わたしだけの思い出": ("p_card_custom-refine_plan1-004", "捨札", 142.0),   # 再演×双产適応力α = 6张α！
-    "天真爛漫": ("p_card_custom-refine_plan1-004", "捨札", 135.0),             # 双产適応力α
-    "勝たしてもらうで！": ("p_card_custom-refine_plan1-004", "捨札", 132.0),   # 双产適応力α
+    "アドリブ": ("p_card_custom-refine_plan1-007", "回数", 165.0),  # 打分次数+1 -> 2段×(1+3)=8倍集中！
+    "あなたがくれた夢": (
+        "p_card_custom-refine_plan1-002",
+        "集中+3",
+        150.0,
+    ),  # [盾]元気+3、集中+3（UI中元気为盾图标，匹配集中+3）
+    "軽い足取り": ("p_card_custom-refine_plan1-007", "回数", 148.0),  # 保底打分载体追加打分次数+1
+    "ほぐれるひととき": ("p_card_custom-refine_plan1-004", "捨札", 145.0),  # 双产適応力α
+    "わたしだけの思い出": ("p_card_custom-refine_plan1-004", "捨札", 142.0),  # 再演×双产適応力α = 6张α！
+    "天真爛漫": ("p_card_custom-refine_plan1-004", "捨札", 135.0),  # 双产適応力α
+    "勝たしてもらうで！": ("p_card_custom-refine_plan1-004", "捨札", 132.0),  # 双产適応力α
 }
 
 
@@ -1801,8 +1777,11 @@ def should_confirm_card_swap(info: dict[str, Any], state: TopsRunState) -> bool:
         return False
     if in_base == "アドリブ" and (has_memory_step(state) or state.has_card("アドリブ")):
         return False
-    allow_fallback_karui = (seven_turn_step(in_name, info.get("in_desc") or "")
-                            and not state.has_card("アドリブ") and not state.has_card("軽い足取り"))
+    allow_fallback_karui = (
+        seven_turn_step(in_name, info.get("in_desc") or "")
+        and not state.has_card("アドリブ")
+        and not state.has_card("軽い足取り")
+    )
     # 保底可循环打分载体保护：拿到アドリブ或夢+[018]前，不把仅存的準備運動换成普通一次性卡（允许直接升格为アドリブ/演出計画）
     if not allow_fallback_karui and is_protected_fallback_scorer(out_base, state):
         if out_base == "飛躍" and in_base != "アドリブ":

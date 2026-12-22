@@ -605,7 +605,7 @@ KINDS: dict[str, Kind] = {
         ],
         lambda p: (
             f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
-            " · 篠泽广，主回忆 20388，回忆编成 2 · " + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
+            " · 沿用游戏中选好的偶像和回忆编成 · " + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
         ),
         env={"HIRO_RUNTIME": "own"},
     ),

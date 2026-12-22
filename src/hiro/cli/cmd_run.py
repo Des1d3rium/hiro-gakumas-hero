@@ -91,7 +91,7 @@ def _precheck(a: dict) -> None:
         if limit is not None and not 1 <= limit <= 10:
             raise CliError("bad_args", "TOPS 局数超出范围", "请选择 1 至 10 局", exit_code=2)
         if any(a.get(k) for k in ("command", "idol", "mode", "memory_set", "support_set")):
-            raise CliError("bad_args", "TOPS 仅支持从首页新开", "请先选好篠泽广和回忆编成 2", exit_code=2)
+            raise CliError("bad_args", "TOPS 仅支持从首页新开", "请先在游戏中选择偶像和回忆编成", exit_code=2)
     elif a.get("max_runs") is not None or a.get("tops_retry"):
         raise CliError("bad_args", "局数和再挑战选项仅用于 TOPS", "请移除 --max-runs 和 --tops-retry", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":

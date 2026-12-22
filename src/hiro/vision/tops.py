@@ -1,6 +1,6 @@
 """TOPS（初星プロデューサー等級試験，主数据内部名 Refine）全流程画面识别（零 LLM，SIMD OCR + 像素判据 + 卡格图库）。
 
-覆盖入口、编成确认（强制校验メモリー編成 2）、开局与课后報酬受取（含再抽選）、レッスン选课与局内/结算、
+覆盖入口、编成确认、开局与课后報酬受取（含再抽選）、レッスン选课与局内/结算、
 セットアップ（100P 商店：体力回復、001 定制、删卡、强化、买饮料/卡）、試験局内（2 列 1st/2nd 名次条）与结算/再挑戦、
 突破ボーナス（含再抽選及删卡/免费多卡定制子弹窗）、スキルカード入れ替え（含确认框）、通关最终等级结算页，
 以及「TOPSデータの破棄」硬红线弹窗识别。
@@ -128,9 +128,13 @@ def read_tops_ranking(img: MatLike) -> dict[str, Any] | None:
 def _enhance_price(texts, *, grid=False):
     # 只读强化按钮的价签，避免读到相邻的删除价或剩余次数。
     x, y = (514, 1200) if grid else (110, 956)
-    prices = {int(_clean(t.text)) for t in texts
-              if abs(t.rect.center.x - x) <= 48 and abs(t.rect.center.y - y) <= 16
-              and re.fullmatch(r"(?:50|100|150|200)", _clean(t.text))}
+    prices = {
+        int(_clean(t.text))
+        for t in texts
+        if abs(t.rect.center.x - x) <= 48
+        and abs(t.rect.center.y - y) <= 16
+        and re.fullmatch(r"(?:50|100|150|200)", _clean(t.text))
+    }
     return prices.pop() if len(prices) == 1 else None
 
 
@@ -241,10 +245,7 @@ def lesson_ended(img: MatLike) -> bool:
     if img is None:
         return False
     bot = screen_texts(img, (0, 1060, 720, 170))
-    if any(
-        any(w in _clean(t.text) for w in ("次へ", "受け取る", "再挑戦", "TOPS終了"))
-        for t in bot
-    ):
+    if any(any(w in _clean(t.text) for w in ("次へ", "受け取る", "再挑戦", "TOPS終了")) for t in bot):
         return True
     top = screen_texts(img, (0, 80, 360, 160))
     return any(any(w in _clean(t.text) for w in ("報酬受取", "セットアップ", "合計TOPSスコア")) for t in top)
@@ -398,6 +399,12 @@ def read_card_swap_confirm(img: MatLike, texts: list[Text] | None = None) -> dic
     }
 
 
+def _selected_idol(texts: list[Text]) -> str | None:
+    from hiro.vision.tops_opening import selected_idol
+
+    return selected_idol("".join(t.text for t in texts if 72 <= t.rect.center.y <= 170 and t.rect.center.x >= 365))
+
+
 def tops_classify(img: MatLike) -> PageHit:
     """TOPS 专用判页：先用像素/局部模板识别高速战斗帧，再对非战斗帧用 SIMD OCR 精确识别所有 TOPS 页面，
     彻底避免報酬受取 / 突破ボーナス被误判成 SELECT_DRINK、换卡提示被误判成 commu、試験結果被误判成 unknown。"""
@@ -455,7 +462,9 @@ def tops_classify(img: MatLike) -> PageHit:
         )
 
     # ---- 再抽選確認弹窗
-    if "再抽選確認" in joined or ("再抽選チケット" in joined and "決定" in joined and "キャンセル" in joined and "次回以降表示しない" in joined):
+    if "再抽選確認" in joined or (
+        "再抽選チケット" in joined and "決定" in joined and "キャンセル" in joined and "次回以降表示しない" in joined
+    ):
         return PageHit(
             "TOPS_REROLL_CONFIRM",
             "ocr",
@@ -474,7 +483,8 @@ def tops_classify(img: MatLike) -> PageHit:
             "ocr",
             fields={
                 "uses_jewel": uses_jewel,
-                "has_free_retry": (not uses_jewel) and ("1/1" in joined or "1/2" in joined or "2/2" in joined or "再挑戦チケット" in joined),
+                "has_free_retry": (not uses_jewel)
+                and ("1/1" in joined or "1/2" in joined or "2/2" in joined or "再挑戦チケット" in joined),
                 "cancel": _find_btn(texts, "キャンセル", min_y=1080) or (211, 1159),
                 "confirm": _find_btn(texts, "決定", min_y=1080) or (500, 1159),
             },
@@ -495,7 +505,11 @@ def tops_classify(img: MatLike) -> PageHit:
         )
 
     # ---- 無料多卡定制「選択せずスキップ確認」弹窗（対象選択画面に戻る | 選択せず次へ，严禁与换卡スキップ混淆提前+1节号！）
-    if "対象選択画面" in joined or "選択せず次へ" in joined or ("選択せずスキップ" in joined and "カスタマイズ" in joined):
+    if (
+        "対象選択画面" in joined
+        or "選択せず次へ" in joined
+        or ("選択せずスキップ" in joined and "カスタマイズ" in joined)
+    ):
         return PageHit(
             "TOPS_FREE_CUSTOMIZE_SKIP_CONFIRM",
             "ocr",
@@ -572,13 +586,19 @@ def tops_classify(img: MatLike) -> PageHit:
     # ---- セットアップ内：单卡カスタマイズメニュー页
     if "カスタマイズメニュー" in joined and ("一覧に戻る" in joined or "実行する" in joined):
         card_text = " ".join(
-            t.text.strip() for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1)) if 150 <= t.rect.center.y <= 460
+            t.text.strip()
+            for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1))
+            if 150 <= t.rect.center.y <= 460
         )
         preview = " ".join(
-            t.text.strip() for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1)) if 560 <= t.rect.center.y <= 750
+            t.text.strip()
+            for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1))
+            if 560 <= t.rect.center.y <= 750
         )
         menu_text = " ".join(
-            t.text.strip() for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1)) if 850 <= t.rect.center.y <= 1020
+            t.text.strip()
+            for t in sorted(texts, key=lambda x: (x.rect.center.y, x.rect.x1))
+            if 850 <= t.rect.center.y <= 1020
         )
         return PageHit(
             "TOPS_SETUP_CUSTOMIZE_MENU",
@@ -635,8 +655,13 @@ def tops_classify(img: MatLike) -> PageHit:
 
     # ---- セットアップ内：50P 強化选卡网格页（顶部「スキルカード強化」或选中卡预览后底部仍有「強化可能スキルカードあとN枚」+「もどる」+「強化」）
     has_enhance_top = any("スキルカード強化" in _clean(t.text) and t.rect.center.y < 110 for t in texts)
-    has_enhance_bottom = "強化可能スキルカード" in joined or "強化するスキルカード" in joined or (
-        "もどる" in joined and any(_clean(t.text) in ("強化", "強化する") and t.rect.center.y >= 1080 for t in texts)
+    has_enhance_bottom = (
+        "強化可能スキルカード" in joined
+        or "強化するスキルカード" in joined
+        or (
+            "もどる" in joined
+            and any(_clean(t.text) in ("強化", "強化する") and t.rect.center.y >= 1080 for t in texts)
+        )
     )
     if (
         (has_enhance_top or has_enhance_bottom)
@@ -692,7 +717,15 @@ def tops_classify(img: MatLike) -> PageHit:
             # Run30 S5：货架卡片的强化预览与底部换卡按钮同时可见，不能拼成确认框。
             _find_btn(texts, "キャンセル", min_y=1000)
             and ("交換確認" in joined or "削除確認" in joined or "強化確認" in joined or "チェンジ確認" in joined)
-            and ("交換する" in joined or "交換" in joined or "削除する" in joined or "強化する" in joined or "チェンジする" in joined or "チェンジ" in joined or "決定" in joined)
+            and (
+                "交換する" in joined
+                or "交換" in joined
+                or "削除する" in joined
+                or "強化する" in joined
+                or "チェンジする" in joined
+                or "チェンジ" in joined
+                or "決定" in joined
+            )
         )
     ):
         btn = (
@@ -953,9 +986,8 @@ def tops_classify(img: MatLike) -> PageHit:
             "TOPS_PREP_1",
             "ocr",
             fields={
-                "has_hiro": "篠澤広" in joined or "ガラクタロード" in joined,
-                "has_garakuta": "ガラクタロード" in joined,
-                "next_pos": _find_btn(texts, "次へ", min_y=1000) or (379, 1089),
+                "idol_id": _selected_idol(texts),
+                "next_pos": _find_btn(texts, "次へ", min_y=1000),
             },
         )
     if "サブメモリー選択" in joined or "サプメモリー選択" in joined:
@@ -968,7 +1000,8 @@ def tops_classify(img: MatLike) -> PageHit:
             "ocr",
             fields={
                 "formation_no": form_no,
-                "next_pos": _find_btn(texts, "次へ", min_y=1000) or (379, 1089),
+                "idol_id": _selected_idol(texts),
+                "next_pos": _find_btn(texts, "次へ", min_y=1000),
             },
         )
     if "3.開始確認" in joined or ("開始確認" in joined and "挑戦する" in joined):
@@ -986,16 +1019,17 @@ def tops_classify(img: MatLike) -> PageHit:
             "TOPS_PREP_3",
             "ocr",
             fields={
-                "has_garakuta": "ガラクタロード" in joined,
-                "has_20388": "20388" in joined or "20,388" in joined,
+                "idol_id": _selected_idol(texts),
                 "bonus_pct": [v for _, v in pcts_p3[:3]] if len(pcts_p3) >= 3 else None,
                 "max_hp": max_hp_p3,
-                "start_pos": _find_btn(texts, "挑戦する", min_y=1000) or (359, 1089),
+                "start_pos": _find_btn(texts, "挑戦する", min_y=1000),
             },
         )
 
     # ---- TOPS 首页
-    if "初星プロデューサー等級試験" in joined or ("マイベスト等級" in joined and ("センス" in joined or "ロジック" in joined)):
+    if "初星プロデューサー等級試験" in joined or (
+        "マイベスト等級" in joined and ("センス" in joined or "ロジック" in joined)
+    ):
         sense_btn = _find_btn(texts, "センス", min_y=650, max_y=950) or (360, 825)
         return PageHit("TOPS_TOP", "ocr", fields={"sense_pos": sense_btn})
 

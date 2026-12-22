@@ -345,7 +345,7 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	switch {
 	case r.Kind == "tops":
 		e.Title = "开始 TOPS 等级考试（实验）"
-		e.Subtitle = "篠泽广【ガラクタロード】 · 主回忆 20388 · 回忆编成 2"
+		e.Subtitle = "沿用游戏中选好的偶像和回忆编成"
 		e.Rows = append(e.Rows, [2]string{"局数上限", or(r.Flags["max-runs"], "1") + " 局，达到 1 级提前结束"})
 		e.Cost = "不再挑战，不使用钻石"
 		if r.Flags["tops-retry"] == "true" {
@@ -644,7 +644,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	kit.Note(c, m.desc)
 	if m.id == "tops" {
 		kit.Section(c, "开局准备")
-		kit.Note(c, "仅支持篠泽广【ガラクタロード】、主回忆评分 20388 和回忆编成 2。请先在游戏里选好，再回到首页。已有对局请先手动完成。")
+		kit.Note(c, "先在游戏里选好偶像和回忆编成，再回到首页。助手会读取初始牌组和道具，不会改写编成。")
 		kit.Section(c, "最多挑战")
 		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
 		ui.Checkbox(c, &s.topsRetry, "允许免费重试和使用再挑战券")

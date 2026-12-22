@@ -3,6 +3,7 @@
 from hiro.bench_bridge import tops as T
 
 import pytest
+import tops_samples
 
 BC = "p_exam_battle_config-refine_plan1-section_06"
 SC = "p_exam_battle_score_config-refine_plan1"
@@ -232,19 +233,18 @@ def test_real_rust_matches_python_on_tops_cards():
 def test_align_rx_ignores_single_frame_rem1_noise_and_self_heals():
     """回归：T1(rem=12) -> 单帧 OCR 截断噪点(rem=1) -> T2(rem=11) 绝不把 advisor.rx.current_turn 快进锁死在 T12，且超前回合可自愈重建。"""
     _real()
-    import json
+
     from gakumas_exam import native
 
     if not native.available():
         pytest.skip("没装 Rust 后端 gakumas_exam_rs")
 
-    from hiro.brain import tops as brain_tops
     from hiro.brain.cards import CardView
     from hiro.brain.state import BattleState, ExamMemory
     from hiro.contracts import Action
     from hiro.search.tops import TopsExamAdvisor, TopsExamStateSource
 
-    st = brain_tops.TopsRunState.from_formation_2(run_no=9)
+    st = tops_samples.from_formation_2(run_no=9)
     st.section = 3
     src = TopsExamStateSource(st)
     adv = TopsExamAdvisor(st, src)
@@ -296,13 +296,12 @@ def test_align_rx_ignores_single_frame_rem1_noise_and_self_heals():
 
 
 def test_focus_truncation_guard_and_homogeneous_alpha_fast_path():
-    from hiro.brain import tops as brain_tops
     from hiro.brain.cards import CardView
     from hiro.brain.state import BattleState, ExamMemory
     from hiro.contracts import Action
     from hiro.search.tops import CID_ALPHA, TopsExamAdvisor, TopsExamStateSource
 
-    st = brain_tops.TopsRunState.from_formation_2(run_no=16)
+    st = tops_samples.from_formation_2(run_no=16)
     st.section = 6
     src = TopsExamStateSource(st)
     adv = TopsExamAdvisor(st, src)
@@ -342,6 +341,7 @@ def test_exam_card_add_trigger_parity_py_and_rs():
     """回归：ExamCardAdd (8) 必须在 Python 与 Rust 双引擎触发『062 プロデュース専門書（紫）』与『月替りカレンダー（紫）』。"""
     _real()
     import json
+
     from gakumas_exam import native
 
     if not native.available():

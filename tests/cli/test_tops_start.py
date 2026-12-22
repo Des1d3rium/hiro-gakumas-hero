@@ -44,7 +44,32 @@ def test_tops_invalid_settings(run_cli, flags):
     assert code == 2 and env["error"]["code"] == "bad_args"
 
 
-def test_tops_desktop_guard_and_limit(tmp_path):
+def prepare(game, rt, monkeypatch, idol, formation):
+    from hiro.bench_bridge import tops
+    from hiro.vision import tops_opening
+
+    rt.device.swipe = lambda *a, **kw: None
+    rt.sleep = lambda _: None
+    rt.device.screenshot = lambda: "bottom"
+    header = {"idol_id": idol, "next_pos": (100, 990)}
+    fields = {"idol_id": idol, "bonus_pct": [181, 211, 158], "max_hp": 39, "start_pos": (350, 1089)}
+    monkeypatch.setattr(tops_play, "tops_classify", lambda _: NS(name="TOPS_PREP_3", fields=fields))
+    monkeypatch.setattr(tops, "master", lambda: NS(setting=lambda: {"minInitialProduceCardCount": 6}))
+    cards = [{"id": f"card-{i}", "name": f"card-{i}", "upgrade": 0} for i in range(6)]
+    monkeypatch.setattr(tops_opening, "read_opening", lambda *a: (cards, [("item", "测试道具")]))
+    handlers = game.handlers()
+    handlers["TOPS_PREP_1"](rt, None, NS(fields=header))
+    handlers["TOPS_PREP_2"](rt, None, NS(fields={**header, "formation_no": formation}))
+    with pytest.raises(ResumeBlocked):
+        handlers["TOPS_PREP_3"](rt, None, NS(fields={**fields, "idol_id": "wrong"}))
+    handlers["TOPS_PREP_3"](rt, NS(img="top"), NS(fields=fields))
+    assert (game.state.idol_id, game.state.formation_no) == (idol, formation)
+    assert game.state.hp == game.state.max_hp == 39
+    assert game.state.bonus_pct == [181, 211, 158]
+    assert game.state.items == ["item"] and game.state.deck == cards
+
+
+def test_tops_desktop_guard_and_limit(tmp_path, monkeypatch):
     game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, allow_retry=False, max_runs=1)
     taps = []
     rt = NS(device=NS(tap=lambda *xy: taps.append(xy)))
@@ -56,15 +81,12 @@ def test_tops_desktop_guard_and_limit(tmp_path):
     with pytest.raises(ResumeBlocked):
         game.handlers()["TOPS_EXAM"](rt, None, hit)
     assert not taps
-    game.on_prep_2(rt, None, NS(fields={"formation_no": 2}))
-    with pytest.raises(ResumeBlocked):
-        game.on_prep_3(rt, None, NS(fields={"has_garakuta": True}))
-    game.on_prep_3(rt, None, NS(fields={"has_garakuta": True, "has_20388": True}))
+    prepare(game, rt, monkeypatch, "i_card-hski-3-018", 5)
     assert game.state.run_no == 1
     game.on_retry_ticket_confirm(rt, None, NS(fields={"has_free_retry": True, "cancel": (3, 5)}))
     assert taps[-1] == (3, 5)
     assert game.on_final_result(rt, None, NS(fields={"grade": 10})) == tops_play.END
-    assert game.finished and game.runs_done == 1 and len(taps) == 3
+    assert game.finished and game.runs_done == 1 and len(taps) == 4
 
 
 def test_tops_multiple_runs_and_progress(tmp_path, monkeypatch):
@@ -74,8 +96,7 @@ def test_tops_multiple_runs_and_progress(tmp_path, monkeypatch):
     handlers = game.handlers()
     rt = NS(device=NS(tap=lambda *xy: None))
     for n in (1, 2):
-        handlers["TOPS_PREP_2"](rt, None, NS(fields={"formation_no": 2}))
-        handlers["TOPS_PREP_3"](rt, None, NS(fields={"has_garakuta": True, "has_20388": True}))
+        prepare(game, rt, monkeypatch, "i_card-ttmr-3-018", n)
         assert game.state.run_no == n
         game.state.section = 6
         handlers["TOPS_EXAM_BRIEFING"](rt, None, NS(fields={}))

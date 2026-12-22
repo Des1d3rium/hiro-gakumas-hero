@@ -1,8 +1,10 @@
-from hiro.brain.tops import TopsRunState, score_reward_single
+from hiro.brain.tops import score_reward_single
+
+import tops_samples
 
 
 def test_reward_ocr_and_grid_names_match():
-    state = TopsRunState.from_formation_2()
+    state = tops_samples.from_formation_2()
     state.deck = []
     for spelling in ("練習再開!+", "練習再開！+", "練習再開!＋"):
         assert score_reward_single({"name": spelling}, state) == 310

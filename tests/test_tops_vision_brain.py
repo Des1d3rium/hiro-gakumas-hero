@@ -5,15 +5,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import cv2
-import pytest
-
 from hiro.bench_bridge import tops as bridge_tops
 from hiro.brain import tops as brain_tops
 from hiro.contracts import Action, GameState
 from hiro.search.tops import TopsDeciders
 from hiro.vision import card_move
 from hiro.vision.tops import read_tops_ranking, tops_classify
+
+import cv2
+import pytest
+import tops_samples
 
 SHOTS_DIR = Path(os.getenv("HIRO_TOPS_SHOTS", Path(__file__).parent / "fixtures/tops/shots")).resolve()
 
@@ -31,7 +32,7 @@ def test_card_move_spec_from_title_and_text():
 def test_tops_bridge_new_lesson_and_permils_from_pct():
     assert bridge_tops.permils_from_pct([376.8, 281.3, 249.3]) == [3768, 2813, 2493]
     assert bridge_tops.normalize_custom_id("001") == "p_card_custom-refine_plan1-001"
-    st = brain_tops.TopsRunState.seed_run5_s2_swap()
+    st = tops_samples.seed_run5_s2_swap()
     ex = bridge_tops.new_lesson(st.to_loadout(is_lesson=True, attr=1, turns=9), seed=7)
     assert ex.limit_turn == 9
     assert ex.turn_types == [1] * 9
@@ -59,7 +60,7 @@ def test_tops_brain_protects_yume_from_exile_custom_and_loves_focus3x():
 
 
 def test_tops_brain_breakthrough_and_swap_rules():
-    st = brain_tops.TopsRunState.seed_run5_s2_swap()
+    st = tops_samples.seed_run5_s2_swap()
     senmon = brain_tops.parse_breakthrough("プロデュース専門書（紫）を獲得")
     ryu = brain_tops.parse_breakthrough("龍の置物（紫）を獲得")
     ryu_gold = brain_tops.parse_breakthrough("龍の置物を獲得")
@@ -83,7 +84,7 @@ def test_tops_brain_breakthrough_and_swap_rules():
     assert brain_tops.score_reward_single({"name": "月替りカレンダー（紫）", "desc": ""}, st) == 620.0
     assert brain_tops.score_reward_single({"name": "TOPS調査レポ", "desc": ""}, st) == 375.0
     # 道中抓到白板洗練度α(3T好調)时绝不阻碍突破 079 洗練度α+[045](18T好調+删卡) 评为 1030 分！
-    st_raw_senren = brain_tops.TopsRunState.from_formation_2(run_no=16)
+    st_raw_senren = tops_samples.from_formation_2(run_no=16)
     assert brain_tops.score_reward_single({"name": "TOPS辞典（紫）", "desc": ""}, st_raw_senren) == 780.0
     st_raw_senren.section = 3
     st_raw_senren.add_card_by_name("洗練度α")
@@ -115,7 +116,12 @@ def test_tops_brain_breakthrough_and_swap_rules():
 
     # 当前 Run 5 S2 实机弹窗：勢い任せ → 天真爛漫++ 应判定为换入（True）
     assert brain_tops.should_confirm_card_swap(
-        {"out_name": "勢い任せ", "out_desc": "パラメータ+6", "in_name": "天真爛漫++", "in_desc": "集中+1 重複不可レッスン中1回"},
+        {
+            "out_name": "勢い任せ",
+            "out_desc": "パラメータ+6",
+            "in_name": "天真爛漫++",
+            "in_desc": "集中+1 重複不可レッスン中1回",
+        },
         st,
     )
     # 核心卡『あなたがくれた夢+』绝不换出
@@ -221,7 +227,9 @@ def test_build_deck_expands_stacked_refine_customizations():
     rx.advance()
     rx.step(("play", 0))
     rx.advance()
-    alphas = [g for z in ("hand", "deck", "grave", "lost") for g in rx.zone(z) if rx.card_info(g)[0] == "p_card-01-ref-1_099"]
+    alphas = [
+        g for z in ("hand", "deck", "grave", "lost") for g in rx.zone(z) if rx.card_info(g)[0] == "p_card-01-ref-1_099"
+    ]
     assert len(alphas) == 2
 
 
@@ -263,13 +271,23 @@ def test_probe_live_save_syncs_snapshot_and_unsupported_raw_save(monkeypatch):
                         {
                             "_guid": "g-1",
                             "_baseUpgradeCount": 1,
-                            "_cardData": {"_id": "p_card-01-ido-3_215", "_upgradeCount": 1, "_customizeCountList": [1, 1]},
-                            "_affectGrowEffectIdList": ["g_effect-effect_add-e_effect-exam_multiple_lesson_buff_lesson-0015-2000-01"],
+                            "_cardData": {
+                                "_id": "p_card-01-ido-3_215",
+                                "_upgradeCount": 1,
+                                "_customizeCountList": [1, 1],
+                            },
+                            "_affectGrowEffectIdList": [
+                                "g_effect-effect_add-e_effect-exam_multiple_lesson_buff_lesson-0015-2000-01"
+                            ],
                         },
                         {
                             "_guid": "g-2",
                             "_baseUpgradeCount": 1,
-                            "_cardData": {"_id": "p_card-01-act-2_030", "_upgradeCount": 1, "_customizeCountList": [1, 0, 1]},
+                            "_cardData": {
+                                "_id": "p_card-01-act-2_030",
+                                "_upgradeCount": 1,
+                                "_customizeCountList": [1, 0, 1],
+                            },
                             "_affectGrowEffectIdList": [],
                         },
                     ],
@@ -277,7 +295,11 @@ def test_probe_live_save_syncs_snapshot_and_unsupported_raw_save(monkeypatch):
                         {
                             "_guid": f"g-{i}",
                             "_baseUpgradeCount": 1,
-                            "_cardData": {"_id": "p_card-00-sup-3_093", "_upgradeCount": 1, "_customizeCountList": [1, 0]},
+                            "_cardData": {
+                                "_id": "p_card-00-sup-3_093",
+                                "_upgradeCount": 1,
+                                "_customizeCountList": [1, 0],
+                            },
                             "_affectGrowEffectIdList": ["g_effect-effect_add-e_effect-exam_card_draw-0002"],
                         }
                         for i in range(3, 8)
@@ -296,7 +318,7 @@ def test_probe_live_save_syncs_snapshot_and_unsupported_raw_save(monkeypatch):
     fake_mod = types.SimpleNamespace(LiveExam=FakeLiveUnsupported)
     monkeypatch.setitem(sys.modules, "hiro_private.live", fake_mod)
 
-    rs_state = brain_tops.TopsRunState.from_formation_2(run_no=6)
+    rs_state = tops_samples.from_formation_2(run_no=6)
     src = TopsExamStateSource(rs_state)
     sentinel_profile = object()
     src.begin({"exam": "tops-s8-exam", "profile": sentinel_profile})
@@ -333,13 +355,20 @@ def test_probe_live_save_syncs_snapshot_and_unsupported_raw_save(monkeypatch):
             obs = {
                 "scalars": {"vocalBonusPermil": 12000, "danceBonusPermil": 3000, "visualBonusPermil": 2800},
                 "cards": cards,
-                "zones": {"hand": ["c-0", "c-1"], "deck": ["c-2", "c-3", "c-4", "c-5"], "grave": [], "lost": [], "hold": [], "playing": []},
+                "zones": {
+                    "hand": ["c-0", "c-1"],
+                    "deck": ["c-2", "c-3", "c-4", "c-5"],
+                    "grave": [],
+                    "lost": [],
+                    "hold": [],
+                    "playing": [],
+                },
                 "items": [{"_id": "pitem_01-3-313-0"}],
             }
             return FakeSnap(observation=obs, mtime_ns=fresh_ns, label="main")
 
     monkeypatch.setitem(sys.modules, "hiro_private.live", types.SimpleNamespace(LiveExam=FakeLiveSnap))
-    rs2 = brain_tops.TopsRunState.from_formation_2(run_no=7)
+    rs2 = tops_samples.from_formation_2(run_no=7)
     src2 = TopsExamStateSource(rs2)
     src2.begin({"exam": "tops-s5-exam", "profile": None})
     src2.started_wall_t = now_t
@@ -350,46 +379,63 @@ def test_probe_live_save_syncs_snapshot_and_unsupported_raw_save(monkeypatch):
 
 
 def test_tops_deciders_card_move_hp_and_phase_awareness():
-    run_st = brain_tops.TopsRunState.from_formation_2(run_no=6)
+    run_st = tops_samples.from_formation_2(run_no=6)
     run_st.max_hp = 33
     run_st.drinks = []
     td = TopsDeciders(run_state=run_st)
 
     cands = [
-        {"index": 0, "card_id": None, "upgrade": None},                     # 適応力α
-        {"index": 1, "card_id": "p_card-01-ido-3_215", "upgrade": 1},       # あなたがくれた夢+
-        {"index": 2, "card_id": "p_card-01-act-2_030", "upgrade": 1},       # アドリブ+
-        {"index": 3, "card_id": "p_card-00-sup-3_093", "upgrade": 1},       # 紅葉ランニング+ (+1使用数)
+        {"index": 0, "card_id": None, "upgrade": None},  # 適応力α
+        {"index": 1, "card_id": "p_card-01-ido-3_215", "upgrade": 1},  # あなたがくれた夢+
+        {"index": 2, "card_id": "p_card-01-act-2_030", "upgrade": 1},  # アドリブ+
+        {"index": 3, "card_id": "p_card-00-sup-3_093", "upgrade": 1},  # 紅葉ランニング+ (+1使用数)
     ]
 
     # 1) HP=30/33 (>=80%), T5 蓄爆期 (rem=8) -> 选『あなたがくれた夢+』(index 1)
     run_st.hp = 30
-    d1 = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 8, "candidates": cands}))
+    d1 = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 8, "candidates": cands}),
+    )
     assert d1.action.args == {"pick_indexes": [1]}
 
     # 2) HP=30/33 (>=80%), T12 终局 Vo 爆发 (rem=1)：基准实测満血下『夢+』(+1使用数+产α+集中3倍) 仍优于耗行动的アドリブ+；若候选无夢+则选『アドリブ+』
-    d2 = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 1, "candidates": cands}))
+    d2 = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 1, "candidates": cands}),
+    )
     assert d2.action.args == {"pick_indexes": [1]}
     cands_no_yume = [c for c in cands if c["card_id"] != "p_card-01-ido-3_215"]
-    d2b = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 1, "candidates": cands_no_yume}))
+    d2b = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 1, "candidates": cands_no_yume}),
+    )
     assert d2b.action.args == {"pick_indexes": [2]}
 
     # 3) HP=18/33 (<80%) 且无回血饮料, T9 Vo 爆发 (rem=4) -> 严禁选断回合的『夢+』(index 1)，改选 +1使用数续连卡『紅葉ランニング+』(index 3)！
     run_st.hp = 18
     run_st.drinks = []
-    d3 = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 4, "candidates": cands}))
+    d3 = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 4, "candidates": cands}),
+    )
     assert d3.action.args["pick_indexes"][0] != 1
     assert d3.action.args == {"pick_indexes": [3]}
 
     # 4) HP=18/33 但包里有真回血饮料『初星水』(pdrink_00-1-001) -> 仍可捞『夢+』(index 1)
     run_st.drinks = ["pdrink_00-1-001"]
-    d4 = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 8, "candidates": cands}))
+    d4 = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 8, "candidates": cands}),
+    )
     assert d4.action.args == {"pick_indexes": [1]}
 
 
 def test_setup_second_customization_and_024_second_idol():
-    st = brain_tops.TopsRunState.from_formation_2(run_no=6)
-    p024 = brain_tops.parse_breakthrough("アイドル固有スキルカードを2枚まで選択して以下のカスタマイズを付与 スキルカード使用数追加+1")
+    st = tops_samples.from_formation_2(run_no=6)
+    p024 = brain_tops.parse_breakthrough(
+        "アイドル固有スキルカードを2枚まで選択して以下のカスタマイズを付与 スキルカード使用数追加+1"
+    )
     assert p024["code"] == "024"
     # 只有夢+时低分；加入『わたしだけの思い出+』后升至高优先级，且定制目标严禁选夢+
     assert brain_tops.score_breakthrough(p024, st) < 300.0
@@ -407,8 +453,21 @@ def test_setup_second_customization_and_024_second_idol():
 
     # Setup 第 2 次定制 (75P)：全部已强化卡已有 001 后，P>=75 时应选中『アドリブ+』追加 007
     ledger = [
-        {"id": "p_card-01-ido-3_215", "name": "あなたがくれた夢", "upgrade": 1, "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}, {"id": "p_card_custom-refine_plan1-002", "count": 1}]},
-        {"id": "p_card-01-act-2_030", "name": "アドリブ", "upgrade": 1, "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}]},
+        {
+            "id": "p_card-01-ido-3_215",
+            "name": "あなたがくれた夢",
+            "upgrade": 1,
+            "customizations": [
+                {"id": "p_card_custom-refine_plan1-001", "count": 1},
+                {"id": "p_card_custom-refine_plan1-002", "count": 1},
+            ],
+        },
+        {
+            "id": "p_card-01-act-2_030",
+            "name": "アドリブ",
+            "upgrade": 1,
+            "customizations": [{"id": "p_card_custom-refine_plan1-001", "count": 1}],
+        },
     ]
     grid = [
         {"name": "あなたがくれた夢+", "upgrade": 1, "customized": True, "dimmed": False},
@@ -423,7 +482,7 @@ def test_advisor_joint_evaluation_macro_and_gnrpa():
     from hiro.brain.state import BattleState, ExamMemory
     from hiro.search.tops import TopsExamAdvisor, TopsExamStateSource
 
-    st = brain_tops.TopsRunState.seed_run5_s2_swap()
+    st = tops_samples.seed_run5_s2_swap()
     st.section = 8
     st.hp = 33
     src = TopsExamStateSource(st)
@@ -447,7 +506,12 @@ def test_advisor_joint_evaluation_macro_and_gnrpa():
         ],
         drinks=[],
     )
-    legal = [Action.from_legal("play:0"), Action.from_legal("play:1"), Action.from_legal("play:2"), Action.from_legal("skip")]
+    legal = [
+        Action.from_legal("play:0"),
+        Action.from_legal("play:1"),
+        Action.from_legal("play:2"),
+        Action.from_legal("skip"),
+    ]
     dec = adv.decide(bstate, ExamMemory("tops-s8-exam"), [], legal)
     assert dec.source == "sim"
     assert "TOPS " in dec.reason
@@ -464,12 +528,13 @@ def test_exam_continues_scoring_and_lesson_survival(monkeypatch):
     import gakumas_exam_rs as rs
 
     calls = []
+
     def search(*args, **kwargs):
         calls.append(kwargs)
         return {"best": ("play", 0), "scores": [10000] * 8}
 
     monkeypatch.setattr(rs, "search", search)
-    st = brain_tops.TopsRunState.from_formation_2(run_no=7)
+    st = tops_samples.from_formation_2(run_no=7)
     st.section = 1
     st.hp = 24
     src = TopsExamStateSource(st)
@@ -506,7 +571,9 @@ def test_exam_continues_scoring_and_lesson_survival(monkeypatch):
         hand=[CardView(0, "勢い任せ", "p_card-01-act-1_023", 0, True, "active", 3, 0, None, "")],
         drinks=[],
     )
-    d_full = adv.decide(bs_full, ExamMemory("tops-s1-exam"), [], [Action.from_legal("play:0"), Action.from_legal("skip")])
+    d_full = adv.decide(
+        bs_full, ExamMemory("tops-s1-exam"), [], [Action.from_legal("play:0"), Action.from_legal("skip")]
+    )
     assert d_full.source == "sim"
     assert d_full.action.legal_key() == "play:0"
     assert len(calls) == 2
@@ -525,7 +592,9 @@ def test_exam_continues_scoring_and_lesson_survival(monkeypatch):
         hand=[],
         drinks=[DrinkView(0, "初星水", "pdrink_00-1-001", "体力回復")],
     )
-    d_drink = adv.decide(bs_low_lesson, ExamMemory("tops-s2-lesson"), [], [Action.from_legal("drink:0"), Action.from_legal("skip")])
+    d_drink = adv.decide(
+        bs_low_lesson, ExamMemory("tops-s2-lesson"), [], [Action.from_legal("drink:0"), Action.from_legal("skip")]
+    )
     assert d_drink.action.legal_key() == "drink:0"
 
     # 3) 奖励评分：『準備運動 + 天真爛漫++』必须大幅压过『深呼吸 + 覚醒』（负面「好調消費」不加分）
@@ -545,7 +614,7 @@ def test_exam_continues_scoring_and_lesson_survival(monkeypatch):
 
 
 def test_run7_postmortem_fixes_swap_bloat_and_duplicate_customize():
-    st = brain_tops.TopsRunState.from_formation_2(run_no=8)
+    st = tops_samples.from_formation_2(run_no=8)
 
     # 1) 考后サブ换卡：魅惑の視線+ -> 魅惑の視線+++ 与 願いの力+ -> 願いの力++ 均应确认换入
     assert brain_tops.should_confirm_card_swap({"out_name": "魅惑の視線+", "in_name": "魅惑の視線+++"}, st) is True
@@ -586,7 +655,7 @@ def test_run7_postmortem_fixes_swap_bloat_and_duplicate_customize():
     from hiro.brain.state import BattleState, ExamMemory
     from hiro.search.tops import TopsExamAdvisor, TopsExamStateSource
 
-    st3 = brain_tops.TopsRunState.from_formation_2(run_no=9)
+    st3 = tops_samples.from_formation_2(run_no=9)
     st3.section = 3
     src3 = TopsExamStateSource(st3)
     src3.last_ranking = {"my_rank": 2, "my_score": 191217, "rival_score": 114130}
@@ -604,13 +673,16 @@ def test_run7_postmortem_fixes_swap_bloat_and_duplicate_customize():
         hand=[CardView(0, "適応力α", "p_card-01-ref-1_099", 0, True, "active", 2, 0, None, "")],
         drinks=[],
     )
-    dec_r2 = adv3.decide(bs_rank2, ExamMemory("tops-s3-exam"), [], [Action.from_legal("play:0"), Action.from_legal("skip")])
+    dec_r2 = adv3.decide(
+        bs_rank2, ExamMemory("tops-s3-exam"), [], [Action.from_legal("play:0"), Action.from_legal("skip")]
+    )
     assert dec_r2.action.legal_key() == "play:0"
 
 
 def test_run9_rescue_fixes_lesson_hud_chain_cards_and_non_vo_alpha_hold():
-    from gakumas_exam import native
     from hiro.search.tops import CID_ALPHA, CID_SHISEN, FREE_ACTION_CHAIN_CARDS, macro_policy_action
+
+    from gakumas_exam import native
 
     # 1) FREE_ACTION_CHAIN_CARDS 主数据校准：移除无 +1使用数 的『ひと呼吸』，加入『適応力α』与『魅惑の視線』
     assert "p_card-01-men-1_034" not in FREE_ACTION_CHAIN_CARDS
@@ -618,7 +690,7 @@ def test_run9_rescue_fixes_lesson_hud_chain_cards_and_non_vo_alpha_hold():
     assert CID_SHISEN in FREE_ACTION_CHAIN_CARDS
 
     # 低血量（<80% HP）龍の置物（紫）检索：『適応力α』必须严格压过『ひと呼吸』与『あなたがくれた夢+』，绝不断回合！
-    run_st = brain_tops.TopsRunState.from_formation_2(run_no=9)
+    run_st = tops_samples.from_formation_2(run_no=9)
     run_st.hp = 16
     run_st.max_hp = 33
     td = TopsDeciders(run_state=run_st)
@@ -627,7 +699,10 @@ def test_run9_rescue_fixes_lesson_hud_chain_cards_and_non_vo_alpha_hold():
         {"index": 1, "card_id": "p_card-01-ref-1_099", "upgrade": 0},  # 適応力α（+1使用数+1抽）
         {"index": 2, "card_id": "p_card-01-ido-3_215", "upgrade": 1},  # あなたがくれた夢+（<80%无+1）
     ]
-    d_move = td.decide("EXAM_CARD_MOVE", GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 4, "candidates": cands}))
+    d_move = td.decide(
+        "EXAM_CARD_MOVE",
+        GameState(page_fields={"destination": "hand", "count": 1, "remaining_turns": 4, "candidates": cands}),
+    )
     assert d_move.action.args == {"pick_indexes": [1]}
 
     # 2) 試験非 Vo 回合（T8 Da，rem_turns=5 紧邻 T9 Vo 爆发前）且山札已有 >=2 张『適応力α』待抽时：
@@ -659,12 +734,13 @@ def test_run9_rescue_fixes_lesson_hud_chain_cards_and_non_vo_alpha_hold():
 
 
 def test_top11_deck_architecture_and_node_completeness_upgrades():
-    import numpy as np
-    from gakumas_exam import native
     from hiro.search.tops import macro_policy_action
     from hiro.vision.tops import read_breakthrough_slot_detail
 
-    st = brain_tops.TopsRunState.from_formation_2(run_no=14)
+    import numpy as np
+    from gakumas_exam import native
+
+    st = tops_samples.from_formation_2(run_no=14)
     # Run 20 S6 补丁后消融实证：单张『軽い足取り++』把 p50 从 38.79M 砍到 19.90M（-49%），无论何时都严禁抓入或从サブ换入！
     assert brain_tops.score_reward_single({"name": "軽い足取り++", "desc": "パラメータ+8"}, st) == -120.0
     assert brain_tops.should_confirm_card_swap({"out_name": "準備運動", "in_name": "軽い足取り++"}, st) is False
@@ -673,11 +749,19 @@ def test_top11_deck_architecture_and_node_completeness_upgrades():
     # 1) 『演出計画』T0 置顶 + P 道具压倒性优先 + 持有アドリブ后不消失毒瘤卡重罚负分 + 禁从サブ换入『軽い足取り++』
     assert "演出計画" in brain_tops.CORE_KEEP_NAMES
     assert "軽い足取り" not in brain_tops.CORE_KEEP_NAMES
-    assert brain_tops.score_reward_single({"name": "演出計画+", "desc": "絶好調4ターン 固定元気+2 レッスン中1回"}, st) == 350.0
-    assert brain_tops.score_reward_single({"name": "エキサイト+", "desc": "パラメータ+10 絶好調4ターン レッスン中1回"}, st) == 235.0
+    assert (
+        brain_tops.score_reward_single({"name": "演出計画+", "desc": "絶好調4ターン 固定元気+2 レッスン中1回"}, st)
+        == 350.0
+    )
+    assert (
+        brain_tops.score_reward_single({"name": "エキサイト+", "desc": "パラメータ+10 絶好調4ターン レッスン中1回"}, st)
+        == 235.0
+    )
     for poison in ("軽い足取り++", "存在感+", "覚醒+", "スタンドプレー+", "シュプレヒコール+", "楽観的+", "準備運動"):
         assert brain_tops.score_reward_single({"name": poison, "desc": "パラメータ+8"}, st) < -85.0
-    assert brain_tops.card_swap_value("演出計画+", is_sub=True) > brain_tops.card_swap_value("紅葉ランニング+", is_sub=True)
+    assert brain_tops.card_swap_value("演出計画+", is_sub=True) > brain_tops.card_swap_value(
+        "紅葉ランニング+", is_sub=True
+    )
     assert brain_tops.should_confirm_card_swap({"out_name": "軽い足取り++", "in_name": "演出計画+"}, st) is True
     assert brain_tops.should_confirm_card_swap({"out_name": "準備運動", "in_name": "軽い足取り++"}, st) is False
 
@@ -702,18 +786,28 @@ def test_top11_deck_architecture_and_node_completeness_upgrades():
     assert brain_tops.choose_card_to_enhance(enh_grid) == 3  # 白板アドリブ (300) > 演出計画 (288) > 天賦の才 (172)
 
     # 3) 饮料评分：SSR / バニララテ > 初星水 > ピーチラテ
-    assert brain_tops.score_drink("pdrink_01-3-015") > brain_tops.score_drink("pdrink_00-1-001") > brain_tops.score_drink("pdrink_01-1-013")
+    assert (
+        brain_tops.score_drink("pdrink_01-3-015")
+        > brain_tops.score_drink("pdrink_00-1-001")
+        > brain_tops.score_drink("pdrink_01-1-013")
+    )
 
     # 4) 突破ボーナス详情裁切框扩至 y=360..825：确保 y=775 处的「集中効果を3倍適用」不再被 y=750 截断成 unknown！
     canvas = np.full((1280, 720, 3), 245, dtype=np.uint8)
     cv2.putText(canvas, "3x", (100, 780), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 2)
     det_box = read_breakthrough_slot_detail(canvas)
     assert isinstance(det_box["text"], str)
-    p018 = brain_tops.parse_breakthrough("スキルカードを3枚まで選択して以下のカスタマイズを付与 パラメータ上昇量に集中效果を3倍適用")
+    p018 = brain_tops.parse_breakthrough(
+        "スキルカードを3枚まで選択して以下のカスタマイズを付与 パラメータ上昇量に集中效果を3倍適用"
+    )
     assert p018["code"] == "018"
-    p019 = brain_tops.parse_breakthrough("突破ボーナス 中 スキルカードを3枚まで選択して以下のカスタマイズを付与 効果值成長:集中值增加+6")
+    p019 = brain_tops.parse_breakthrough(
+        "突破ボーナス 中 スキルカードを3枚まで選択して以下のカスタマイズを付与 効果值成長:集中值增加+6"
+    )
     assert p019["code"] == "019"
-    p023 = brain_tops.parse_breakthrough("スキルカードを2枚まで選択して以下のカスタマイズを付与 効果追加:適応力αの集中值增加+3")
+    p023 = brain_tops.parse_breakthrough(
+        "スキルカードを2枚まで選択して以下のカスタマイズを付与 効果追加:適応力αの集中值增加+3"
+    )
     assert p023["code"] == "023"
 
     # 5) 搜索引擎：a) T8 (rem_turns=5 <= zekko_window) 已有残余絶好調（演出計画+余1T）时，绝不封锁『魅惑の視線+』，允许立即累加絶好調！
@@ -721,8 +815,8 @@ def test_top11_deck_architecture_and_node_completeness_upgrades():
     lo = st.to_loadout(is_lesson=False, turns=12)
     rx = native.to_native(bridge_tops.new_exam(lo, 4, seed=11))
     rx.advance()
-    g_junbi = rx.new_card("p_card-01-act-1_022", 0)    # 準備運動 (Grave)
-    g_excite = rx.new_card("p_card-01-act-1_036", 1)   # エキサイト+ (Lost, 絶好調4T)
+    g_junbi = rx.new_card("p_card-01-act-1_022", 0)  # 準備運動 (Grave)
+    g_excite = rx.new_card("p_card-01-act-1_036", 1)  # エキサイト+ (Lost, 絶好調4T)
     rx.set_zone("hand", [g_junbi, g_excite])
     act_t1 = macro_policy_action(rx, section=4, is_lesson=False)
     assert act_t1 == ("play", 1)  # 优先打掉除外型 エキサイト+ 而不是不消失的 準備運動！
@@ -755,7 +849,7 @@ def test_run14_s3_replay_four_fixes():
         assert cid in ONE_TIME_FINISHER_CARDS
 
     # Fix 2: 突破 018 (1145.0) 高于 064 龍紫 (1100.0) 与 013 金龍 (1080.0)，仅次于 062 専門書紫 (1160.0)，且第一优先贴『あなたがくれた夢+』
-    st = brain_tops.TopsRunState.from_formation_2(run_no=14)
+    st = tops_samples.from_formation_2(run_no=14)
     sc_062 = brain_tops.score_breakthrough({"code": "062"}, st)
     sc_018 = brain_tops.score_breakthrough({"code": "018"}, st)
     sc_064 = brain_tops.score_breakthrough({"code": "064"}, st)
@@ -777,7 +871,7 @@ def test_run14_s3_replay_four_fixes():
     assert brain_tops.choose_card_to_delete(del_grid_sole, state=st) == 0
 
     # Fix 1A & 1C: T2 Da (rem=11) 在 HP=8 时 GNRPA 严禁越权早交『魅惑の視線+』；HP=18 无甲时严禁裸打『成就+』砸穿 <14
-    st_s3 = brain_tops.TopsRunState.from_formation_2(run_no=14)
+    st_s3 = tops_samples.from_formation_2(run_no=14)
     st_s3.section = 3
     src = TopsExamStateSource(st_s3)
     adv = TopsExamAdvisor(st_s3, src)
@@ -799,11 +893,13 @@ def test_run14_s3_replay_four_fixes():
         ],
         drinks=[],
     )
-    dec_t2 = adv.decide(bs_t2, mem_t2, [], [Action.from_legal("play:0"), Action.from_legal("play:1"), Action.from_legal("skip")])
+    dec_t2 = adv.decide(
+        bs_t2, mem_t2, [], [Action.from_legal("play:0"), Action.from_legal("play:1"), Action.from_legal("skip")]
+    )
     assert dec_t2.action.legal_key() == "skip"  # 既不早开魅惑の視線+，也不在 T2 Da 白烧バスに揺られて+！
 
     # Fix 4: S2 試験封锁 SSR バニララテ，且最多只允许喝 1 瓶 R アップルラテ
-    st_s2 = brain_tops.TopsRunState.from_formation_2(run_no=14)
+    st_s2 = tops_samples.from_formation_2(run_no=14)
     st_s2.section = 2
     st_s2.drinks = ["pdrink_01-3-015", "pdrink_01-1-012", "pdrink_01-1-012"]
     src2 = TopsExamStateSource(st_s2)
@@ -884,7 +980,7 @@ def test_setup_custom_cost_with_free_custom_and_failed_guard():
 
 
 def test_risk_free_bt_reroll_for_t0_and_setup_shop_adlib():
-    st = brain_tops.TopsRunState.from_formation_2(run_no=17)
+    st = tops_samples.from_formation_2(run_no=17)
     st.section = 3
     st.tickets = 20
     # 槽位 0 已有 009 Vo+300% (950 分保底)，槽位 1/2 为 380/520 废槽，且尚缺 018 与 062：
@@ -895,7 +991,7 @@ def test_risk_free_bt_reroll_for_t0_and_setup_shop_adlib():
     # 达到当页 T0 追猎上限 (4 次) 后稳收 950 保底，绝不烧光券
     assert brain_tops.should_reroll_breakthrough([950.0, 380.0, 520.0], 4, st) is None
     # 即使已有 062+018，只要仍缺 064 龍の置物（紫）或 063 ガラスペン（紫）且券足，面对 027(980)/079(1030) 仍无风险洗最低废槽追四神器！
-    st5 = brain_tops.TopsRunState.from_formation_2(run_no=19)
+    st5 = tops_samples.from_formation_2(run_no=19)
     st5.section = 5
     st5.tickets = 25
     st5.breakthroughs = ["S3:018(3枚集中効果3倍打分)"]
@@ -920,13 +1016,6 @@ def test_risk_free_bt_reroll_for_t0_and_setup_shop_adlib():
     assert sc2 == 0.0
 
 
-
-
-
-
-
-
-
 @pytest.mark.parametrize("frame", [1, 2])
 def test_local_tops_shop_preview_is_not_confirmation(frame):
     path = SHOTS_DIR.parent / "runs" / f"run30_s5_cancel_loop{frame}.png"
@@ -940,6 +1029,7 @@ def test_local_tops_shop_preview_is_not_confirmation(frame):
 def test_local_tops_distinguish_memory_only_leap():
     from hiro.runtime.tops_play import TopsPlay
     from hiro.vision import deck
+
     path = Path(__file__).resolve().parents[1] / "traces/tops-play/frames/36598.jpg"
     if not path.exists():
         pytest.skip("Run32 S6 removal screen unavailable")
@@ -948,14 +1038,16 @@ def test_local_tops_distinguish_memory_only_leap():
     i = TopsPlay._plain_leap_index(img, cards)
     assert i is not None and cards[i]["center"] == (287, 604)
     assert TopsPlay._plain_leap_index(img, [cards[i]]) is None
-    assert TopsPlay._plain_leap_index(img, list(reversed(cards))) == len(cards)-1-i
+    assert TopsPlay._plain_leap_index(img, list(reversed(cards))) == len(cards) - 1 - i
     img[615:648, 110:170] = 0
     assert TopsPlay._plain_leap_index(img, cards) is None
 
 
 def test_local_tops_pink_animation_in_multi_card_hand():
-    from hiro.exec import exam
     from types import SimpleNamespace
+
+    from hiro.exec import exam
+
     state = SimpleNamespace(hand=[None] * 4)
     for n, want in [(37196, False), (37197, True), (37198, False), (35957, True), (34680, False)]:
         path = Path(__file__).resolve().parents[1] / f"traces/tops-play/frames/{n}.jpg"
@@ -970,9 +1062,10 @@ def test_local_tops_purple_book_once_per_turn_four_total():
     import json
 
     import hiro.sim  # noqa: F401
+
     from gakumas_exam import native
 
-    lo = brain_tops.TopsRunState.seed_run5_s2_swap().to_loadout()
+    lo = tops_samples.seed_run5_s2_swap().to_loadout()
     book = "pitem_01-3-363-refine"
     lo["items"] = [book]
     lo["stamina"] = lo["max_stamina"] = 50
@@ -1005,8 +1098,16 @@ def test_desktop_tops_opening_replay(tmp_path):
 
     from hiro.runtime.tops_play import TopsPlay
 
+    # 确认页没有拍到下滑后的截图，用首排的另外两张牌模拟第二行。
+    bottom = cv2.imread(str(SHOTS_DIR / "03213.png"))
+    bottom[400:587] = bottom[442:629].copy()
+    bottom[565:631, 405:680] = (118, 117, 70)
+    bottom[565:631, 405:540] = bottom[495:561, 405:540]
     taps = []
-    rt = SimpleNamespace(device=SimpleNamespace(tap=lambda *xy: taps.append(xy)))
+    rt = SimpleNamespace(
+        device=SimpleNamespace(tap=lambda *xy: taps.append(xy), swipe=lambda *a, **kw: None, screenshot=lambda: bottom),
+        sleep=lambda _: None,
+    )
     game = TopsPlay(None, scratch_dir=tmp_path, desktop=True, allow_retry=False, max_runs=1)
     handlers = game.handlers()
     for n in (1695, 1, 3209, 3212, 3213):
@@ -1015,6 +1116,8 @@ def test_desktop_tops_opening_replay(tmp_path):
         handlers[hit.name](rt, SimpleNamespace(img=img), hit)
     assert len(taps) == 5 and taps[-1] == (359, 1089)
     assert game.state.run_no == 1 and game.state.section == 1
+    assert len(game.state.deck) == 6 and game.state.deck[-2:] == game.state.deck[:2]
+    assert len(game.state.items) == 3 and game.state.idol_id == "i_card-shro-3-018"
 
 
 def test_local_tops_enhancement_prices():

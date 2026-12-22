@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
-import pytest
-
 from hiro.brain.state import ExamMemory
-from hiro.brain.tops import TopsRunState
 from hiro.search import tops
 from hiro.vision.tops import read_lesson_hud
+
+import pytest
+import tops_samples
 
 
 def label(x, y, text):
@@ -21,7 +21,7 @@ def test_lesson_fields_reach_decision_state(monkeypatch, hp, expected):
     assert hud["perfect_remain"] == 65
     monkeypatch.setattr(tops, "read_lesson_hud", lambda img: hud)
     monkeypatch.setattr(tops, "read_screen", lambda img: {"hand": [], "drinks": []})
-    src = tops.TopsExamStateSource(TopsRunState.from_formation_2())
+    src = tops.TopsExamStateSource(tops_samples.from_formation_2())
     src.begin({"exam": "tops-s1-lesson"})
     monkeypatch.setattr(src, "_probe_live_save", lambda: None)
     frame = SimpleNamespace(img=None, cards=[], drinks=[], hp=None, genki=None, remaining=None)
@@ -34,7 +34,7 @@ def test_perfect_banner_does_not_overwrite_hp(monkeypatch):
     assert hud["perfect_done"] and "hp" not in hud
     monkeypatch.setattr(tops, "read_lesson_hud", lambda img: hud)
     monkeypatch.setattr(tops, "read_screen", lambda img: {"hand": [], "drinks": [], "hp": 1})
-    run = TopsRunState.from_formation_2()
+    run = tops_samples.from_formation_2()
     run.hp = 31
     src = tops.TopsExamStateSource(run)
     src.begin({"exam": "tops-s2-lesson"})

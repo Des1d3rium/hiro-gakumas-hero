@@ -48,7 +48,7 @@ func TestTopsStart(t *testing.T) {
 				t.Fatalf("%v", h.RunArgs_)
 			}
 			e, ok := p.Explain(h, hiroapi.Pending{Command: tc.want})
-			if !ok || !strings.Contains(e.Title, "TOPS") || !strings.Contains(e.Subtitle, "编成 2") || strings.Contains(e.Cost, "再挑战券") != (tc.name == "wide") {
+			if !ok || !strings.Contains(e.Title, "TOPS") || !strings.Contains(e.Subtitle, "回忆编成") || strings.Contains(e.Cost, "再挑战券") != (tc.name == "wide") {
 				t.Fatalf("%+v", e)
 			}
 			h.Live = "busy"
