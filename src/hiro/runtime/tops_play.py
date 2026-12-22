@@ -81,7 +81,8 @@ IDLE_STOP_S = 90.0
 
 def _now(rt) -> float:
     clock = getattr(rt, "clock", None)
-    return clock() if callable(clock) else time.monotonic()
+    value = clock() if callable(clock) else time.monotonic()
+    return float(value) if isinstance(value, (int, float)) else time.monotonic()
 
 
 def _ts() -> str:
@@ -712,9 +713,8 @@ class TopsPlay:
                 self._pending_bought_card_text = None
                 self._pending_change_out_card = None
 
-        if getattr(self, "_pending_change_out_card", None) and self._pending_bought_card_text:
+        if (out_card := getattr(self, "_pending_change_out_card", None)) and self._pending_bought_card_text:
             pr_str, _, card_nm = self._pending_bought_card_text.partition(":")
-            out_card = self._pending_change_out_card
             self.state.remove_card_by_name(out_card)
             if card_nm:
                 self.state.add_card_by_name(card_nm)
@@ -810,7 +810,7 @@ class TopsPlay:
             and has_unup_core
             and not self._setup_enhance_exhausted
         )
-        if can_enhance and p >= price + 25:
+        if price is not None and can_enhance and p >= price + 25:
             self._enhance_price = price
             logger.info("TOPS S%d 剩余 %dP，打开 %dP 强化并预留定制", self.state.section, p, price)
             rt.device.tap(*SETUP_ENHANCE_BTN)
@@ -829,7 +829,7 @@ class TopsPlay:
             rt.sleep(0.6)
             return DONE
 
-        if can_enhance and p >= price:
+        if price is not None and can_enhance and p >= price:
             self._enhance_price = price
             logger.info("TOPS S%d 定制后剩余 %dP，打开 %dP 强化", self.state.section, p, price)
             rt.device.tap(*SETUP_ENHANCE_BTN)
@@ -1232,13 +1232,14 @@ class TopsPlay:
         ):
             raise ResumeBlocked("准备页没有待确认操作，停止以免误触货架")
         required = getattr(self, "_budget_target", None)
+        leap = self._plain_loop_leap() if required == "飛躍" else None
         if required:
             from hiro.vision.ocr import screen_texts
 
             if (
                 not hit.fields.get("is_delete")
                 or self._pending_delete_card != required
-                or (required == "飛躍" and self._plain_loop_leap() is None)
+                or (required == "飛躍" and leap is None)
                 or not any(
                     t.text.strip().replace("＋", "+") == ("飛躍++" if required == "飛躍" else required)
                     and 800 <= t.rect.center.y <= 870
@@ -1253,7 +1254,7 @@ class TopsPlay:
         ):
             raise ResumeBlocked("强化确认与选卡或价格不一致")
         rt.device.tap(*(hit.fields.get("confirm") or (523, 1159)))
-        if enh_card:
+        if enh_card and self._enhance_price is not None:
             base, _ = split_card_name(enh_card)
             for dc in self.state.deck:
                 if dc.get("name") == base and int(dc.get("upgrade") or 0) == 0:
@@ -1312,11 +1313,11 @@ class TopsPlay:
             self._pending_change_out_card = None
         elif self._setup_pending_delete or (hit.fields or {}).get("is_delete"):
             self.state.p_points = max(0, self.state.p_points - 100)
-            if getattr(self, "_pending_delete_card", None):
-                if required == "飛躍":
-                    self.state.deck.remove(self._plain_loop_leap())
+            if pending_delete := getattr(self, "_pending_delete_card", None):
+                if leap is not None:
+                    self.state.deck.remove(leap)
                 else:
-                    self.state.remove_card_by_name(self._pending_delete_card)
+                    self.state.remove_card_by_name(pending_delete)
                 self._append_run_log(f"S{self.state.section} 削除確認：移除『{self._pending_delete_card}』(-100P)")
                 self._pending_delete_card = None
             self.state.save(self.state_path)

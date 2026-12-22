@@ -298,7 +298,9 @@ def _bright_behind(img: MatLike, k: int, above: bool = False) -> bool:
     return box.size > 0 and cv2.inRange(cv2.cvtColor(box, cv2.COLOR_BGR2HSV), *WHITE).mean() / 255 >= BRIGHT_BG_MIN
 
 
-def _value(img: MatLike, k: int, kind: str, card_id: str | None = None, *, status_key: str | None = None) -> tuple[int | None, str | None]:
+def _value(
+    img: MatLike, k: int, kind: str, card_id: str | None = None, *, status_key: str | None = None
+) -> tuple[int | None, str | None]:
     """数值用游戏字体比对，「%」由紧跟数字的小圈认出；卡牌效果槽的「ターン / 回」按卡缓存，首次用 Apple Vision 读。
     字体比对没把握时（数字被特效遮住、状态槽数字后跟着认不出的字）退回 ddddocr + Apple Vision。"""
     cy = _slot_y(k)

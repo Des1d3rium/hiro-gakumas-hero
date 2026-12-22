@@ -267,7 +267,15 @@ def test_align_rx_ignores_single_frame_rem1_noise_and_self_heals():
     # 2) 单帧 OCR 把 "11"/"10" 截断误读成 rem=1：advisor.rx.current_turn 必须保持在 1~2，绝不能连跑 11 次 end 跳到 12！
     mem.observe_turn(1)  # 即使 memory.turn 被推进了 +1（T1 -> T2）
     bs_noise = BattleState(
-        exam="tops-s3-exam", turn=mem.turn, remaining_turns=1, hp=29, max_hp=33, genki=0, score=1200, hand=hand, drinks=[]
+        exam="tops-s3-exam",
+        turn=mem.turn,
+        remaining_turns=1,
+        hp=29,
+        max_hp=33,
+        genki=0,
+        score=1200,
+        hand=hand,
+        drinks=[],
     )
     assert adv._align_rx(bs_noise, mem) is True
     assert 1 <= int(adv.rx.current_turn) <= 2
@@ -310,16 +318,21 @@ def test_focus_truncation_guard_and_homogeneous_alpha_fast_path():
 
     mem = ExamMemory("tops-s6-exam")
     mem.observe_turn(7)
-    alpha_hand = [
-        CardView(i, "適応力α", CID_ALPHA, 0, True, "active", 3, 0, None, "")
-        for i in range(4)
-    ]
+    alpha_hand = [CardView(i, "適応力α", CID_ALPHA, 0, True, "active", 3, 0, None, "") for i in range(4)]
     legal = [Action.from_legal(f"play:{i}") for i in range(4)] + [Action.from_legal("skip")]
 
     # 1) 正常同步集中=382，好調=24
     src.last_raw = {"status": {"examlessonbuff": 382, "examparameterbuff": 24}}
     bs = BattleState(
-        exam="tops-s6-exam", turn=6, remaining_turns=7, hp=33, max_hp=33, genki=30, score=775997, hand=alpha_hand, drinks=[]
+        exam="tops-s6-exam",
+        turn=6,
+        remaining_turns=7,
+        hp=33,
+        max_hp=33,
+        genki=30,
+        score=775997,
+        hand=alpha_hand,
+        drinks=[],
     )
     assert adv._align_rx(bs, mem) is True
     assert int(adv.rx.lesson_buff) == 382
@@ -373,7 +386,9 @@ def test_exam_card_add_trigger_parity_py_and_rs():
         rx.step(act)
         rx.advance()
         snap_py = native.export_state(ex)
-        py_alphas = sum(1 for z in ("hand", "deck", "grave", "lost") for c in ex.zones[z] if c.card_id == "p_card-01-ref-1_099")
+        py_alphas = sum(
+            1 for z in ("hand", "deck", "grave", "lost") for c in ex.zones[z] if c.card_id == "p_card-01-ref-1_099"
+        )
         rs_snap = json.loads(rx.export_json())
         diffs = native.diff(snap_py, rs_snap, limit=5)
         return py_alphas, diffs

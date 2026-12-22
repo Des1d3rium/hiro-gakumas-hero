@@ -11,13 +11,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
-import cv2
-import numpy as np
-from cv2.typing import MatLike
-
 from hiro.vision.classify import PageHit, classify
 from hiro.vision.digits import read_number
 from hiro.vision.ocr import Text, screen_texts
+
+import cv2
+import numpy as np
+from cv2.typing import MatLike
 
 # ---- TOPS 試験顶部 2 列名次条（左对齐 LEFT=215，1st 与 2nd 之间有 13px 分隔白线）
 RANK_LEFT = 215
@@ -239,10 +239,10 @@ def read_lesson_hud(img: MatLike, texts: list[Text] | None = None) -> dict[str, 
     return out
 
 
-def lesson_ended(img: MatLike) -> bool:
+def lesson_ended(img: object) -> bool:
     """TOPS レッスン是否结束：出现底部「次へ / 再挑戦 / TOPS終了 / 受け取る」(y>1060)，或已进入報酬受取 / セットアップ / 最终结算。
     注意：选中手牌预览效果时 CLEARまで / PERFECTまで 会被遮挡，绝不能仅凭没有 CLEARまで 判结束！"""
-    if img is None:
+    if not isinstance(img, np.ndarray):
         return False
     bot = screen_texts(img, (0, 1060, 720, 170))
     if any(any(w in _clean(t.text) for w in ("次へ", "受け取る", "再挑戦", "TOPS終了")) for t in bot):
@@ -251,9 +251,9 @@ def lesson_ended(img: MatLike) -> bool:
     return any(any(w in _clean(t.text) for w in ("報酬受取", "セットアップ", "合計TOPSスコア")) for t in top)
 
 
-def exam_ended(img: MatLike) -> bool:
+def exam_ended(img: object) -> bool:
     """TOPS 試験是否结束：进入試験結果页（突破 / TOPS終了 + 次へ/再挑戦）、突破ボーナス页或最终等级结算页。"""
-    if img is None:
+    if not isinstance(img, np.ndarray):
         return False
     from hiro.vision import hif
     from hiro.vision.tower import TURNS_MIN
@@ -405,7 +405,7 @@ def _selected_idol(texts: list[Text]) -> str | None:
     return selected_idol("".join(t.text for t in texts if 72 <= t.rect.center.y <= 170 and t.rect.center.x >= 365))
 
 
-def tops_classify(img: MatLike) -> PageHit:
+def tops_classify(img: object) -> PageHit:
     """TOPS 专用判页：先用像素/局部模板识别高速战斗帧，再对非战斗帧用 SIMD OCR 精确识别所有 TOPS 页面，
     彻底避免報酬受取 / 突破ボーナス被误判成 SELECT_DRINK、换卡提示被误判成 commu、試験結果被误判成 unknown。"""
     from hiro.vision import card_move, hif
@@ -780,7 +780,7 @@ def tops_classify(img: MatLike) -> PageHit:
                 else:
                     custom_left = n
         card_prices: list[tuple[int, tuple[int, int]]] = []
-        for idx, pos in enumerate(SETUP_CARD_SLOTS):
+        for pos in SETUP_CARD_SLOTS:
             p_txt = next(
                 (
                     int(_clean(t.text))
@@ -794,7 +794,7 @@ def tops_classify(img: MatLike) -> PageHit:
             if p_txt is not None:
                 card_prices.append((p_txt, pos))
         drink_prices: list[tuple[int, tuple[int, int]]] = []
-        for idx, pos in enumerate(SETUP_DRINK_SLOTS):
+        for pos in SETUP_DRINK_SLOTS:
             p_txt = next(
                 (
                     int(_clean(t.text))

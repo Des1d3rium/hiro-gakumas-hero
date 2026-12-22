@@ -34,6 +34,7 @@ def test_s6_hiyaku_reward_with_loop_scorer():
 
 def test_s4_prioritizes_removing_fansa_without_touching_core():
     from hiro.brain.tops import choose_card_to_delete
+
     state = tops_samples.from_formation_2()
     cards = [{"name": n} for n in ("あなたがくれた夢+", "応用力α", "成就", "ファンサ")]
     state.section = 4
@@ -45,6 +46,7 @@ def test_s4_prioritizes_removing_fansa_without_touching_core():
 
 def test_s5_reroll_preserves_best_and_reserve():
     from hiro.brain.tops import should_reroll_breakthrough
+
     st = tops_samples.from_formation_2()
     st.section = 5
     st.tickets = 16
@@ -62,6 +64,7 @@ def test_s5_reroll_preserves_best_and_reserve():
 
 def test_run28_s3_keep_gold_dragon_while_seeking_purple_pen():
     from hiro.brain.tops import TopsRunState, should_reroll_breakthrough
+
     st = TopsRunState(section=3, tickets=15, breakthroughs=["S1:018(x)", "S2:009(x)", "S3:079(x)"])
     scores = [250, 980, 1080]
     assert should_reroll_breakthrough(scores, 0, st) == 0

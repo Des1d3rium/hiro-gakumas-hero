@@ -41,6 +41,8 @@ def _catalyst_touch_scale(raw_size: tuple[int, int] | None = None) -> float:
     except Exception:  # noqa: BLE001
         pass
     return CATALYST_IDIOM_SCALE
+
+
 # 断线（游戏重启、PlayTools 服务重开）后按间隔重连，直到超时；游戏冷启动到 MaaTools 开端口约需十几秒
 RECONNECT_TIMEOUT = 60.0
 RECONNECT_INTERVAL = 1.0

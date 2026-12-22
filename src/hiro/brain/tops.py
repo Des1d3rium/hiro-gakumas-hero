@@ -301,7 +301,7 @@ def _leap_reward_effects(name: str, desc: str) -> list[str]:
     return ids
 
 
-def _duplicate_loop_leap(state: "TopsRunState", name: str, desc: str) -> bool:
+def _duplicate_loop_leap(state: TopsRunState, name: str, desc: str) -> bool:
     return LEAP_GRAVE_ID in _leap_reward_effects(name, desc) and any(
         c.get("id") == "p_card-01-act-2_033" and LEAP_GRAVE_ID in (c.get("reward_memory_ids") or []) for c in state.deck
     )
@@ -312,7 +312,7 @@ def seven_turn_step(name: str, desc: str) -> bool:
     return split_card_name(name) == ("軽い足取り", 3) and re.search(r"(?<!絶)好調[7７]ターン", text) is not None
 
 
-def has_single_memory_leap(state: "TopsRunState | None") -> bool:
+def has_single_memory_leap(state: TopsRunState | None) -> bool:
     if state is None:
         return False
     leaps = [c for c in state.deck if c.get("id") == "p_card-01-act-2_033"]
@@ -323,13 +323,13 @@ def has_single_memory_leap(state: "TopsRunState | None") -> bool:
     )
 
 
-def has_memory_step(state: "TopsRunState | None") -> bool:
+def has_memory_step(state: TopsRunState | None) -> bool:
     return state is not None and any(
         c.get("name") == "軽い足取り" and c.get("memory_custom_id") == STEP_MEMORY_ID for c in state.deck
     )
 
 
-def has_core_recyclable_scorer(state: "TopsRunState | None") -> bool:
+def has_core_recyclable_scorer(state: TopsRunState | None) -> bool:
     """是否已拥有核心可循环终局打分载体：『アドリブ』，或已贴上突破 018（custom-022 集中3倍打分）的『あなたがくれた夢』。"""
     if state is None:
         return False
@@ -337,13 +337,14 @@ def has_core_recyclable_scorer(state: "TopsRunState | None") -> bool:
         return True
     for c in state.deck:
         base, _ = split_card_name(str(c.get("name") or ""))
-        if base == "あなたがくれた夢" or c.get("id") == "p_card-01-ido-3_215":
-            if any(str(x.get("id", "")).endswith("-022") for x in (c.get("customizations") or [])):
-                return True
+        if (base == "あなたがくれた夢" or c.get("id") == "p_card-01-ido-3_215") and (
+            any(str(x.get("id", "")).endswith("-022") for x in (c.get("customizations") or []))
+        ):
+            return True
     return False
 
 
-def is_protected_fallback_scorer(base_name: str, state: "TopsRunState | None") -> bool:
+def is_protected_fallback_scorer(base_name: str, state: TopsRunState | None) -> bool:
     """没有主分卡时，保留一张可循环的保底输出。"""
     if split_card_name(base_name)[0] == "軽い足取り" and has_memory_step(state):
         return True
@@ -351,14 +352,16 @@ def is_protected_fallback_scorer(base_name: str, state: "TopsRunState | None") -
         return False
     base = split_card_name(base_name)[0]
     # Run30 S3：回忆飞跃++能循环，保留它即可放开准备运动。仅加好调的版本仍会除外。
-    if state.section >= 3 and any(
-        c.get("id") == "p_card-01-act-2_033"
-        and c.get("upgrade") == 2
-        and {LEAP_BUFF_ID, LEAP_GRAVE_ID}.issubset(c.get("reward_memory_ids") or [])
-        for c in state.deck
-    ):
-        if base in ("飛躍", "準備運動"):
-            return base == "飛躍"
+    if (
+        state.section >= 3
+        and any(
+            c.get("id") == "p_card-01-act-2_033"
+            and c.get("upgrade") == 2
+            and {LEAP_BUFF_ID, LEAP_GRAVE_ID}.issubset(c.get("reward_memory_ids") or [])
+            for c in state.deck
+        )
+    ) and (base in ("飛躍", "準備運動")):
+        return base == "飛躍"
     if base not in ("軽い足取り", "準備運動"):
         return False
     k_cnt = sum(1 for dc in state.deck if split_card_name(str(dc.get("name") or ""))[0] == "軽い足取り")
@@ -576,7 +579,7 @@ class TopsRunState:
         path.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=2), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: Path) -> "TopsRunState":
+    def load(cls, path: Path) -> TopsRunState:
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
@@ -1686,13 +1689,15 @@ def card_swap_value(
         return 130.0
     if base == "軽い足取り" and not is_sub and has_memory_step(state):
         return 1000.0
-    if base == "軽い足取り" and is_sub and state and not state.has_card("アドリブ") and not state.has_card(base):
-        if seven_turn_step(name, d) or (up == 3 and customized and not d):
-            return 365.0  # 缩略图只能用于探测，确认页须核验好调
-    if state is not None and not has_core_recyclable_scorer(state):
-        # Run20 S6 实证：从サブメモリー换入『軽い足取り++』反而挤掉除外 α 卡并把 S6 p50 砍半（38.79M → 19.90M），严禁换入！
-        if base == "準備運動" and not is_sub and is_protected_fallback_scorer(base, state):
-            return 245.0 + (35.0 if customized else 0.0)
+    if (base == "軽い足取り" and is_sub and state and not state.has_card("アドリブ") and not state.has_card(base)) and (
+        seven_turn_step(name, d) or (up == 3 and customized and not d)
+    ):
+        return 365.0  # 缩略图只能用于探测，确认页须核验好调
+    # Run20 S6 实证：从サブメモリー换入『軽い足取り++』反而挤掉除外 α 卡并把 S6 p50 砍半（38.79M → 19.90M），严禁换入！
+    if (state is not None and not has_core_recyclable_scorer(state)) and (
+        base == "準備運動" and not is_sub and is_protected_fallback_scorer(base, state)
+    ):
+        return 245.0 + (35.0 if customized else 0.0)
     if base in NON_EXILE_POISON_NAMES:
         # 一旦已有アドリブ或夢+[018]（或多余副本），不消失毒瘤卡压至全牌组最低分（10~18），优先换成除外核心卡！
         return 10.0 + up * 3.0 + (35.0 if (customized and not is_sub) else 0.0)

@@ -20,8 +20,10 @@ def test_setup_duplicate_custom_cost_and_target():
 
 def test_free_custom_counts_towards_first_paid_custom():
     from hiro.brain.tops import choose_setup_customize_card
-    ledger = [{"name": "静かな意志", "upgrade": 2,
-               "customizations": [{"id": "p_card_custom-refine_plan1-022", "count": 1}]}]
+
+    ledger = [
+        {"name": "静かな意志", "upgrade": 2, "customizations": [{"id": "p_card_custom-refine_plan1-022", "count": 1}]}
+    ]
     grid = [{"name": "静かな意志++", "customized": True}]
     for points in (55, 74):
         assert choose_setup_customize_card(grid, set(), p_points=points, deck_ledger=ledger) is None
@@ -30,6 +32,7 @@ def test_free_custom_counts_towards_first_paid_custom():
 
 def test_setup_ignores_old_balance_immediately_after_confirmation():
     from hiro.runtime.tops_play import STAY
+
     tp = TopsPlay.__new__(TopsPlay)
     tp._acted = ("TOPS_SETUP_CUSTOMIZE_CONFIRM", 10)
     tp.state = SimpleNamespace(p_points=80)
@@ -39,6 +42,7 @@ def test_setup_ignores_old_balance_immediately_after_confirmation():
 
 def test_plain_adlib_with_existing_dream_scorer():
     from hiro.brain.tops import TopsRunState, score_reward_single, score_setup_shop_card
+
     st = TopsRunState()
     st.deck = [{"name": "あなたがくれた夢", "customizations": []}]
     plain = {"name": "アドリブ+", "desc": "好調4ターン"}
@@ -56,10 +60,11 @@ def test_plain_adlib_with_existing_dream_scorer():
 
 def test_verified_seven_turn_step_is_a_single_scorer():
     from hiro.brain import tops as b
+
     st = b.TopsRunState()
     name = "軽い足取り+++"
     desc = "パラメータ+9 好調 7ターン"
-    swap = dict(out_name="準備運動", in_name=name, in_desc=desc)
+    swap = {"out_name": "準備運動", "in_name": name, "in_desc": desc}
     for bad in ("", "好調3ターン", "絶好調7ターン", "好調17ターン"):
         assert not b.should_confirm_card_swap(dict(swap, in_desc=bad), st)
     assert not b.should_confirm_card_swap(dict(swap, in_name="軽い足取り++"), st)
@@ -70,7 +75,7 @@ def test_verified_seven_turn_step_is_a_single_scorer():
     assert st.to_loadout()["deck"][-1]["customizations"] == [{"id": b.STEP_MEMORY_ID, "count": 3}]
     assert b.choose_card_to_delete([{"name": name}], st) is None
     assert b.score_setup_shop_card("アドリブ+", st)[0] == 0
-    assert b.score_reward_single({"name":"アドリブ+"}, st) < 0
+    assert b.score_reward_single({"name": "アドリブ+"}, st) < 0
     assert not b.should_confirm_card_swap(dict(swap, in_name="アドリブ+"), st)
     st = b.TopsRunState()
     st.add_card_by_name("アドリブ+")
@@ -79,6 +84,7 @@ def test_verified_seven_turn_step_is_a_single_scorer():
 
 def test_custom_balance_guard_survives_page_change():
     from hiro.runtime.tops_play import STAY
+
     calls = []
     tp = TopsPlay.__new__(TopsPlay)
     tp._acted = None
@@ -95,18 +101,18 @@ def test_custom_balance_guard_survives_page_change():
 
 def test_heal_does_not_restore_old_balance_during_transition():
     from hiro.runtime.tops_play import STAY
+
     tp = TopsPlay.__new__(TopsPlay)
     tp._acted = None
     tp.state_path = None
     seen = []
-    tp.state = SimpleNamespace(section=4, hp=26, max_hp=33, p_points=105,
-                               save=lambda _: None, sync_header=seen.append)
+    tp.state = SimpleNamespace(section=4, hp=26, max_hp=33, p_points=105, save=lambda _: None, sync_header=seen.append)
     rt = SimpleNamespace(clock=lambda: 10, sleep=lambda _: None, device=SimpleNamespace(tap=lambda *args: None))
     handlers = tp.handlers()
-    heal = dict(target_hp=28, target_max=33, plus_btn=(580, 950), confirm=(521, 1158))
+    heal = {"target_hp": 28, "target_max": 33, "plus_btn": (580, 950), "confirm": (521, 1158)}
     handlers["TOPS_SETUP_HEAL_CONFIRM"](rt, None, SimpleNamespace(fields=heal))
     rt.clock = lambda: 11.1
-    old = SimpleNamespace(fields=dict(hp=31, p_points=105))
+    old = SimpleNamespace(fields={"hp": 31, "p_points": 105})
     assert handlers["TOPS_SETUP"](rt, None, old) == STAY
     assert not seen and tp.state.hp == 32 and tp.state.p_points == 90
     assert tp._setup_settle_until == 12
@@ -114,10 +120,13 @@ def test_heal_does_not_restore_old_balance_during_transition():
 
 def test_s4_reward_prefers_exhaust_pair_over_deep_breath():
     from hiro.brain import tops as b
+
     state = b.TopsRunState()
     state.section = 4
+
     def pair(*names):
         return b.score_reward_pair({"items": [{"name": n} for n in names]}, state)
+
     assert pair("軌道修正", "仕切り直し") > pair("深呼吸", "国民的アイドル++")
     assert b.choose_card_to_delete([{"name": "軌道修正"}, {"name": "深呼吸"}], state) == 1
     assert b.card_swap_value("深呼吸", "", state=state) < b.card_swap_value("判断力α", "", state=state)
@@ -125,6 +134,7 @@ def test_s4_reward_prefers_exhaust_pair_over_deep_breath():
 
 def test_run29_leap_reward_memory():
     from hiro.brain import tops as b
+
     desc = "パラメータ+13 13 集中が6以上の場合、パラメータ +15 好調2ターン"
     for name, text, expected in [
         ("飛躍++", desc, [b.LEAP_BUFF_ID, b.LEAP_GRAVE_ID]),
@@ -143,8 +153,8 @@ def test_run29_leap_reward_memory():
 def test_run30_only_recycling_leap_replaces_warmup():
     from hiro.brain import tops as b
 
-    leap = dict(id="p_card-01-act-2_033", name="飛躍", upgrade=2)
-    warmup = dict(name="準備運動")
+    leap = {"id": "p_card-01-act-2_033", "name": "飛躍", "upgrade": 2}
+    warmup = {"name": "準備運動"}
     state = b.TopsRunState(section=3, deck=[leap, warmup])
     for ids in ([], [b.LEAP_BUFF_ID], [b.LEAP_GRAVE_ID]):
         leap["reward_memory_ids"] = ids
@@ -154,15 +164,16 @@ def test_run30_only_recycling_leap_replaces_warmup():
     assert b.choose_card_to_delete(state.deck, state) == 1
     assert b.card_swap_value("準備運動", state=state) == 10
     assert b.is_protected_fallback_scorer("飛躍++", state)
-    assert not b.should_confirm_card_swap(dict(out_name="飛躍++", in_name="演出計画+"), state)
-    state.deck.append(dict(name="アドリブ", upgrade=1))
+    assert not b.should_confirm_card_swap({"out_name": "飛躍++", "in_name": "演出計画+"}, state)
+    state.deck.append({"name": "アドリブ", "upgrade": 1})
     assert not b.is_protected_fallback_scorer("飛躍++", state)
 
 
 def test_run30_unrequested_setup_confirmation_and_cancel_loop(monkeypatch):
-    import pytest
     from hiro.runtime.tops_play import ResumeBlocked
     from hiro.vision import ocr
+
+    import pytest
 
     tp = TopsPlay.__new__(TopsPlay)
     tp.state = SimpleNamespace(section=5)
@@ -218,7 +229,7 @@ def test_setup_wait_after_delete(tmp_path):
 
 def test_budget_removal_only_unmodified_card_with_drink():
     tp = TopsPlay.__new__(TopsPlay)
-    c = dict(name="勢い任せ", upgrade=0)
+    c = {"name": "勢い任せ", "upgrade": 0}
     tp.state = SimpleNamespace(section=6, deck=[c], drinks=["pdrink_01-2-011"])
     for p in (100, 120, 149):
         assert tp._budget_removal_target(p) == c["name"]
@@ -233,9 +244,10 @@ def test_budget_removal_only_unmodified_card_with_drink():
 
 
 def test_budget_delete_checks_modal_name(monkeypatch):
-    import pytest
     from hiro.runtime.tops_play import ResumeBlocked
     from hiro.vision import ocr
+
+    import pytest
 
     tp = TopsPlay.__new__(TopsPlay)
     tp._acted = None
@@ -249,10 +261,11 @@ def test_budget_delete_checks_modal_name(monkeypatch):
 
 def test_run31_score_alignment_on_repeated_second_place():
     from hiro.search.tops import TopsExamAdvisor
+
     advisor = TopsExamAdvisor.__new__(TopsExamAdvisor)
     advisor.exam_label = "s2"
     advisor.is_lesson = False
-    rank = dict(my_score=18099, my_rank=2, rival_score=19159)
+    rank = {"my_score": 18099, "my_rank": 2, "rival_score": 19159}
     advisor.source = SimpleNamespace(last_ranking=rank, npc_cap=lambda: 23048)
     rx = SimpleNamespace(score=49025)
     for v in (18099, None, 18099, 107, 18099):
@@ -270,9 +283,10 @@ def test_run31_score_alignment_on_repeated_second_place():
 
 def test_run31_plain_adlib_with_existing_high_touch():
     from hiro.brain import tops as b
-    st = b.TopsRunState(deck=[dict(name="ハイタッチ", upgrade=2)])
+
+    st = b.TopsRunState(deck=[{"name": "ハイタッチ", "upgrade": 2}])
     for desc in ("好調3ターン", "好調 4ターン"):
-        assert b.score_reward_single(dict(name="アドリブ+", desc=desc), st) < 280
+        assert b.score_reward_single({"name": "アドリブ+", "desc": desc}, st) < 280
         assert b.score_setup_shop_card("アドリブ+ " + desc, st)[0] < 280
         assert b.card_swap_value("アドリブ+", desc, is_sub=True, state=st) == 130
     for desc in ("好調7ターン", "好調4ターン 集中効果を3倍"):
@@ -281,6 +295,7 @@ def test_run31_plain_adlib_with_existing_high_touch():
 
 def test_run32_tied_final_play_preserves_drink():
     from hiro.search.tops import _prefer_play_over_tied_drink
+
     tied = (1.0, 34027, 34027)
     args = [2, False, 1, "drink:1", "play:1", tied, tied, 23048]
     assert _prefer_play_over_tied_drink(*args)
@@ -292,13 +307,20 @@ def test_run32_tied_final_play_preserves_drink():
 
 def test_run32_duplicate_recycling_leap_not_worth_latte():
     from hiro.brain import tops as b
+
     st = b.TopsRunState(section=4, deck=[])
-    leap = dict(name="飛躍++", desc="パラメータ+13 集中が6以上の場合、パラメータ +15 好調2ターン")
-    choice = dict(items=[leap, dict(name="キャラメルラテ")])
-    other = dict(items=[dict(name="完成度α"), dict(name="アーモンドラテ")])
+    leap = {"name": "飛躍++", "desc": "パラメータ+13 集中が6以上の場合、パラメータ +15 好調2ターン"}
+    choice = {"items": [leap, {"name": "キャラメルラテ"}]}
+    other = {"items": [{"name": "完成度α"}, {"name": "アーモンドラテ"}]}
     assert b.score_reward_single(leap, st) > 0
-    st.deck.append(dict(name="飛躍", id="p_card-01-act-2_033", upgrade=2,
-                        reward_memory_ids=[b.LEAP_BUFF_ID, b.LEAP_GRAVE_ID]))
+    st.deck.append(
+        {
+            "name": "飛躍",
+            "id": "p_card-01-act-2_033",
+            "upgrade": 2,
+            "reward_memory_ids": [b.LEAP_BUFF_ID, b.LEAP_GRAVE_ID],
+        }
+    )
     assert b.score_reward_single(leap, st) < 0
     assert b.score_reward_pair(choice, st) < b.score_reward_pair(other, st)
     assert b.score_reward_single(dict(leap, desc=leap["desc"] + "レッスン中1回"), st) > 0
@@ -306,10 +328,11 @@ def test_run32_duplicate_recycling_leap_not_worth_latte():
 
 def test_run32_same_score_during_animation_cannot_erase_points():
     from hiro.search.tops import TopsExamAdvisor
+
     advisor = TopsExamAdvisor.__new__(TopsExamAdvisor)
     advisor.exam_label = "s4"
     advisor.is_lesson = False
-    rank = dict(my_score=15243, my_rank=2, rival_score=82019)
+    rank = {"my_score": 15243, "my_rank": 2, "rival_score": 82019}
     advisor.source = SimpleNamespace(last_ranking=rank, npc_cap=lambda: 512070)
     rx = SimpleNamespace(score=33068)
     for _ in range(2):
@@ -325,9 +348,10 @@ def test_run32_same_score_during_animation_cannot_erase_points():
 def test_run32_two_leaps_only_remove_plain_copy(tmp_path, monkeypatch):
     from hiro.brain.tops import LEAP_GRAVE_ID, TopsRunState
     from hiro.vision import ocr
+
     tp = TopsPlay.__new__(TopsPlay)
-    plain = dict(name="飛躍", upgrade=2, reward_memory_ids=[LEAP_GRAVE_ID], customizations=[])
-    custom = dict(plain, customizations=[{"id":"p_card_custom-refine_plan1-001"}])
+    plain = {"name": "飛躍", "upgrade": 2, "reward_memory_ids": [LEAP_GRAVE_ID], "customizations": []}
+    custom = dict(plain, customizations=[{"id": "p_card_custom-refine_plan1-001"}])
     tp.state = TopsRunState(section=6, p_points=130, deck=[custom, plain])
     assert tp._budget_removal_target(130) == "飛躍"
     assert tp._plain_loop_leap() is plain
@@ -339,22 +363,29 @@ def test_run32_two_leaps_only_remove_plain_copy(tmp_path, monkeypatch):
     text = SimpleNamespace(text="飛躍++", rect=SimpleNamespace(center=SimpleNamespace(y=844)))
     monkeypatch.setattr(ocr, "screen_texts", lambda img: [text])
     rt = SimpleNamespace(device=SimpleNamespace(tap=lambda *xy: None))
-    tp.on_setup_action_confirm(rt, SimpleNamespace(img=None), SimpleNamespace(fields={"is_delete":True}))
+    tp.on_setup_action_confirm(rt, SimpleNamespace(img=None), SimpleNamespace(fields={"is_delete": True}))
     assert tp.state.deck == [custom] and tp.state.p_points == 30
     assert tp._plain_loop_leap() is None
 
 
 def test_run33_lead_requires_two_rising_stable_scores_over_cap():
     from hiro.search.tops import TopsExamAdvisor
+
     advisor = TopsExamAdvisor.__new__(TopsExamAdvisor)
     advisor.exam_label = "s4"
     advisor.is_lesson = False
-    rank = dict(my_rank=1, rival_score=260)
+    rank = {"my_rank": 1, "rival_score": 260}
     advisor.source = SimpleNamespace(last_ranking=rank, npc_cap=lambda: 512070)
     rx = SimpleNamespace(score=1999579)
-    for score, anim in [(7, False), (501100, False), (1134984, False),
-                        (1142059, True), (1163804, False), (1163804, False),
-                        (1134984, False)]:
+    for score, anim in [
+        (7, False),
+        (501100, False),
+        (1134984, False),
+        (1142059, True),
+        (1163804, False),
+        (1163804, False),
+        (1134984, False),
+    ]:
         rank["my_score"] = score
         advisor.source.score_in_animation = anim
         advisor._align_live_score(rx, score)
@@ -367,14 +398,15 @@ def test_run33_lead_requires_two_rising_stable_scores_over_cap():
 def test_run33_exam_single_recycling_leap():
     from hiro.brain.tops import LEAP_BUFF_ID, LEAP_GRAVE_ID, TopsRunState
     from hiro.search.tops import CID_ADLIB, loop_scorer_id
-    leap = dict(name="飛躍", id="p_card-01-act-2_033", upgrade=2)
+
+    leap = {"name": "飛躍", "id": "p_card-01-act-2_033", "upgrade": 2}
     state = TopsRunState(section=6, deck=[leap], in_lesson_phase=False)
     for ids in ([], [LEAP_BUFF_ID], [LEAP_GRAVE_ID]):
         leap["reward_memory_ids"] = ids
         assert loop_scorer_id(state) == CID_ADLIB
     leap["reward_memory_ids"] = [LEAP_BUFF_ID, LEAP_GRAVE_ID]
     assert loop_scorer_id(state) == leap["id"]
-    for extra in (dict(leap), dict(name="アドリブ", id=CID_ADLIB)):
+    for extra in (dict(leap), {"name": "アドリブ", "id": CID_ADLIB}):
         state.deck.append(extra)
         assert loop_scorer_id(state) == CID_ADLIB
         state.deck.pop()
@@ -385,14 +417,15 @@ def test_run33_exam_single_recycling_leap():
 def test_run34_heal_balance_lags_behind_hp(tmp_path):
     from hiro.brain.tops import TopsRunState
     from hiro.runtime.tops_play import STAY
+
     tp = TopsPlay.__new__(TopsPlay)
     tp._acted = None
     tp.state_path = tmp_path / "test.json"
     tp.state = TopsRunState(section=3, hp=21, max_hp=33, p_points=140)
-    rt = SimpleNamespace(clock=lambda: 10, device=SimpleNamespace(tap=lambda *xy: None),
-                         sleep=lambda seconds: None)
-    tp.on_setup_heal_confirm(rt, None, SimpleNamespace(fields={
-        "target_hp": 23, "target_max": 33, "plus_btn": (0, 0), "confirm": (0, 0)}))
+    rt = SimpleNamespace(clock=lambda: 10, device=SimpleNamespace(tap=lambda *xy: None), sleep=lambda seconds: None)
+    tp.on_setup_heal_confirm(
+        rt, None, SimpleNamespace(fields={"target_hp": 23, "target_max": 33, "plus_btn": (0, 0), "confirm": (0, 0)})
+    )
     rt.clock = lambda: 12.3
     assert tp.on_setup(rt, None, SimpleNamespace(fields={"hp": 33, "p_points": 140})) == STAY
     assert tp.state.p_points == 110
@@ -403,26 +436,34 @@ def test_run35_memory_leap_free_customize(monkeypatch):
     from hiro.brain import tops as b
     from hiro.runtime.tops_play import STAY
     from hiro.vision import deck
-    leap = dict(name="飛躍", id="p_card-01-act-2_033", upgrade=2,
-                reward_memory_ids=[b.LEAP_BUFF_ID, b.LEAP_GRAVE_ID])
+
+    leap = {
+        "name": "飛躍",
+        "id": "p_card-01-act-2_033",
+        "upgrade": 2,
+        "reward_memory_ids": [b.LEAP_BUFF_ID, b.LEAP_GRAVE_ID],
+    }
     state = b.TopsRunState(deck=[leap], pending_free_custom="018")
-    cards = [dict(name=n) for n in ("魅惑の視線", "飛躍", "あなたがくれた夢", "わたしだけの思い出")]
+    cards = [{"name": n} for n in ("魅惑の視線", "飛躍", "あなたがくれた夢", "わたしだけの思い出")]
     assert b.choose_free_customize_targets(cards, "018", 3, state) == [2, 1, 3]
     for code in b.ADDS_EXILE_CUSTOMS:
         assert 1 not in b.choose_free_customize_targets(cards, code, 3, state)
     tp = TopsPlay.__new__(TopsPlay)
     tp.state = state
-    monkeypatch.setattr(deck, "read_card_dialog", lambda *_: {"cards": [{}]*11 + [cards[0]]})
+    monkeypatch.setattr(deck, "read_card_dialog", lambda *_: {"cards": [{}] * 11 + [cards[0]]})
     rt = SimpleNamespace(clock=lambda: 10, sleep=lambda _: None)
     assert tp.on_free_customize(rt, SimpleNamespace(img=None), SimpleNamespace(fields={})) == STAY
 
 
 def test_run35_solo_leap_vs_noisy_skip():
     from hiro.search.tops import _prefer_solo_leap
+
     leap = SimpleNamespace(slot=0, card_id="p_card-01-act-2_033", available=True, badge_score=119565)
     state = SimpleNamespace(remaining_turns=4, hand=[leap], hp=33, max_hp=33, genki=70)
+
     def check(g=(0, 3559727, 3293432), scorer=leap.card_id):
         return _prefer_solo_leap(state, scorer, "play:0", "skip", (0, 3494180, 3494180), g)
+
     assert check()
     assert not check((0.125, 3559727, 3293432))
     assert not check((0, 3759727, 3293432))
@@ -437,6 +478,7 @@ def test_run35_solo_leap_vs_noisy_skip():
 
 def test_run35_focus_truncation_breaks_drop_streak():
     from hiro.search.tops import TopsExamAdvisor
+
     a = TopsExamAdvisor.__new__(TopsExamAdvisor)
     a._suspect_focus_drop_hits = 2
     assert not any(a._accept_focus(642, n) for n in (6, 6, 63, 6))

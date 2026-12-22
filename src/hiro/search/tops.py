@@ -21,11 +21,14 @@
 from __future__ import annotations
 
 import collections
+import contextlib
+import importlib
 import json
 import logging
 import math
 import random
 import time
+from pathlib import Path
 from typing import Any
 
 from hiro.brain.state import BattleState, ExamMemory
@@ -42,126 +45,142 @@ WARM = 2.0  # 跨步热启动先验权重
 # ================================================================
 # 核心卡牌与饮料常量（供 1-Step Probe 固定套路宏策略与龍の置物检索共用）
 # ================================================================
-CID_YUME = "p_card-01-ido-3_215"       # あなたがくれた夢+ (HP>=80%: +1使用数, +20%回血, 集中増加量追加+2(2T))
-CID_OMOIDE = "p_card-01-ido-3_202"     # わたしだけの思い出+ (再演×2 at HP>=80%, 集中強化+5%)
-CID_KANBAN = "p_card-01-ido-3_080"     # 正確無比な看板づくり+ (+1使用数, 好調)
-CID_ADLIB = "p_card-01-act-2_030"      # アドリブ+ (可循环捨札! 通常+为好調4T，额外打分取决于定制)
-CID_ALPHA = "p_card-01-ref-1_099"      # 適応力α (+1使用数, +1抽, 自動除外! Active卡触发願いの力!)
-CID_SHUTAI = "p_card-01-ref-3_256"     # 主体性α (+10张適応力α进山札, 耗1行动, αコスト+3)
-CID_JUUNAN = "p_card-01-ref-3_257"     # 柔軟性α (所有α集中+5, +1使用数)
-CID_SEKKYOKU = "p_card-01-ref-3_258"   # 積極性α (所有α打分次数+2, +1使用数)
-CID_SENREN = "p_card-01-ref-2_123"     # 洗練度α (好調+18T with 079, 耗1行动, 捨札产1α)
-CID_SHISEN = "p_card-01-men-3_036"     # 魅惑の視線 (絶好調 + 消費体力減少 + +1使用数)
-CID_SHIKIRI = "p_card-00-men-3_005"    # 仕切り直し (全换手牌+2抽 + 消費体力減少 + +1使用数)
-CID_RENSHUU = "p_card-01-sup-3_109"    # 練習再開！ (全换手牌 + 好調 + +1使用数)
-CID_KOUYOU = "p_card-00-sup-3_093"     # 紅葉ランニング (+1使用数, 2抽, 元気+4)
-CID_KOKUMIN = "p_card-01-men-3_006"    # 国民的アイドル (+1使用数, 下一张卡双发)
-CID_NEGAI = "p_card-01-men-2_038"      # 願いの力 (永久：每次打Active卡[含適応力α!]集中+1)
-CID_HOGURERU = "p_card-01-sup-3_157"   # ほぐれるひととき (T3+: 集中増加量増加+50%(3T))
+CID_YUME = "p_card-01-ido-3_215"  # あなたがくれた夢+ (HP>=80%: +1使用数, +20%回血, 集中増加量追加+2(2T))
+CID_OMOIDE = "p_card-01-ido-3_202"  # わたしだけの思い出+ (再演×2 at HP>=80%, 集中強化+5%)
+CID_KANBAN = "p_card-01-ido-3_080"  # 正確無比な看板づくり+ (+1使用数, 好調)
+CID_ADLIB = "p_card-01-act-2_030"  # アドリブ+ (可循环捨札! 通常+为好調4T，额外打分取决于定制)
+CID_ALPHA = "p_card-01-ref-1_099"  # 適応力α (+1使用数, +1抽, 自動除外! Active卡触发願いの力!)
+CID_SHUTAI = "p_card-01-ref-3_256"  # 主体性α (+10张適応力α进山札, 耗1行动, αコスト+3)
+CID_JUUNAN = "p_card-01-ref-3_257"  # 柔軟性α (所有α集中+5, +1使用数)
+CID_SEKKYOKU = "p_card-01-ref-3_258"  # 積極性α (所有α打分次数+2, +1使用数)
+CID_SENREN = "p_card-01-ref-2_123"  # 洗練度α (好調+18T with 079, 耗1行动, 捨札产1α)
+CID_SHISEN = "p_card-01-men-3_036"  # 魅惑の視線 (絶好調 + 消費体力減少 + +1使用数)
+CID_SHIKIRI = "p_card-00-men-3_005"  # 仕切り直し (全换手牌+2抽 + 消費体力減少 + +1使用数)
+CID_RENSHUU = "p_card-01-sup-3_109"  # 練習再開！ (全换手牌 + 好調 + +1使用数)
+CID_KOUYOU = "p_card-00-sup-3_093"  # 紅葉ランニング (+1使用数, 2抽, 元気+4)
+CID_KOKUMIN = "p_card-01-men-3_006"  # 国民的アイドル (+1使用数, 下一张卡双发)
+CID_NEGAI = "p_card-01-men-2_038"  # 願いの力 (永久：每次打Active卡[含適応力α!]集中+1)
+CID_HOGURERU = "p_card-01-sup-3_157"  # ほぐれるひととき (T3+: 集中増加量増加+50%(3T))
 CID_KATASHITE = "p_card-01-sup-3_254"  # 勝たしてもらうで！ (集中強化10%×3)
-CID_SHIZUKA = "p_card-01-men-2_035"    # 静かな意志
-CID_TENSHIN = "p_card-01-men-3_035"    # 天真爛漫
-CID_TENPU = "p_card-01-men-3_034"      # 天賦の才
-CID_NATSUYO = "p_card-00-sup-3_152"    # 夏夜に咲く思い出
-CID_SLEEP = "p_card-00-acc-0_002"      # 眠気
+CID_SHIZUKA = "p_card-01-men-2_035"  # 静かな意志
+CID_TENSHIN = "p_card-01-men-3_035"  # 天真爛漫
+CID_TENPU = "p_card-01-men-3_034"  # 天賦の才
+CID_NATSUYO = "p_card-00-sup-3_152"  # 夏夜に咲く思い出
+CID_SLEEP = "p_card-00-acc-0_002"  # 眠気
 
-ONE_TIME_GROWTH_CARDS = frozenset({
-    CID_NEGAI,
-    CID_HOGURERU,
-    CID_OMOIDE,
-    CID_KATASHITE,
-    CID_SENREN,
-    CID_TENSHIN,
-    CID_SHIZUKA,
-    CID_TENPU,
-    CID_NATSUYO,
-    "p_card-01-ref-1_098",  # 応用力α
-    "p_card-01-ref-1_097",  # 判断力α
-    "p_card-01-ref-1_096",  # 表現力α
-    "p_card-01-ref-2_121",  # 完成度α
-    "p_card-01-ref-2_122",  # 習熟度α
-    "p_card-01-men-2_099",  # 一発勝負
-    "p_card-01-men-2_036",  # 始まりの合図
-    "p_card-00-men-3_003",  # アイドル魂
-    "p_card-01-sup-3_111",  # なりきりデビル
-    "p_card-01-act-2_033",  # 飛躍
-})
+ONE_TIME_GROWTH_CARDS = frozenset(
+    {
+        CID_NEGAI,
+        CID_HOGURERU,
+        CID_OMOIDE,
+        CID_KATASHITE,
+        CID_SENREN,
+        CID_TENSHIN,
+        CID_SHIZUKA,
+        CID_TENPU,
+        CID_NATSUYO,
+        "p_card-01-ref-1_098",  # 応用力α
+        "p_card-01-ref-1_097",  # 判断力α
+        "p_card-01-ref-1_096",  # 表現力α
+        "p_card-01-ref-2_121",  # 完成度α
+        "p_card-01-ref-2_122",  # 習熟度α
+        "p_card-01-men-2_099",  # 一発勝負
+        "p_card-01-men-2_036",  # 始まりの合図
+        "p_card-00-men-3_003",  # アイドル魂
+        "p_card-01-sup-3_111",  # なりきりデビル
+        "p_card-01-act-2_033",  # 飛躍
+    }
+)
 
-FREE_ACTION_CHAIN_CARDS = frozenset({
-    CID_ALPHA,
-    CID_SHISEN,
-    CID_JUUNAN,
-    CID_SEKKYOKU,
-    CID_KOUYOU,
-    CID_KOKUMIN,
-    CID_SHIKIRI,
-    CID_RENSHUU,
-    CID_KANBAN,
-    "p_card-00-men-2_012",  # アイドル宣言
-    "p_card-01-men-2_098",  # スリリング
-    "p_card-01-men-2_099",  # 一発勝負
-    "p_card-00-sup-3_027",  # ティーパーティ
-    "p_card-00-sup-3_158",  # 勝利をつかめ！
-    "p_card-00-men-3_003",  # アイドル魂（開局手札 + 元気+6 + 使用数+1 + レッスン中1回）
-})
+FREE_ACTION_CHAIN_CARDS = frozenset(
+    {
+        CID_ALPHA,
+        CID_SHISEN,
+        CID_JUUNAN,
+        CID_SEKKYOKU,
+        CID_KOUYOU,
+        CID_KOKUMIN,
+        CID_SHIKIRI,
+        CID_RENSHUU,
+        CID_KANBAN,
+        "p_card-00-men-2_012",  # アイドル宣言
+        "p_card-01-men-2_098",  # スリリング
+        "p_card-01-men-2_099",  # 一発勝負
+        "p_card-00-sup-3_027",  # ティーパーティ
+        "p_card-00-sup-3_158",  # 勝利をつかめ！
+        "p_card-00-men-3_003",  # アイドル魂（開局手札 + 元気+6 + 使用数+1 + レッスン中1回）
+    }
+)
 
-NON_EXILE_FILLER_CIDS = frozenset({
-    "p_card-01-act-1_022",  # 準備運動
-    "p_card-01-men-1_025",  # 楽観的
-    "p_card-01-act-1_002",  # 軽い足取り
-    "p_card-01-act-2_032",  # スタンドプレー
-    "p_card-01-act-3_032",  # 覚醒
-    "p_card-01-men-2_037",  # 存在感
-    "p_card-01-act-2_001",  # シュプレヒコール
-    "p_card-01-act-2_031",  # 情熱ターン
-    "p_card-01-act-1_023",  # 勢い任せ
-    "p_card-01-men-1_008",  # 深呼吸
-})
+NON_EXILE_FILLER_CIDS = frozenset(
+    {
+        "p_card-01-act-1_022",  # 準備運動
+        "p_card-01-men-1_025",  # 楽観的
+        "p_card-01-act-1_002",  # 軽い足取り
+        "p_card-01-act-2_032",  # スタンドプレー
+        "p_card-01-act-3_032",  # 覚醒
+        "p_card-01-men-2_037",  # 存在感
+        "p_card-01-act-2_001",  # シュプレヒコール
+        "p_card-01-act-2_031",  # 情熱ターン
+        "p_card-01-act-1_023",  # 勢い任せ
+        "p_card-01-men-1_008",  # 深呼吸
+    }
+)
 
-HEAL_DRINK_IDS = frozenset({
-    "pdrink_00-1-004",  # 烏龍茶
-    "pdrink_02-1-006",  # ルイボスティー
-    "pdrink_00-2-001",  # ミックススムージー
-    "pdrink_00-2-003",  # リカバリドリンク
-    "pdrink_00-1-001",  # 初星水
-})
+HEAL_DRINK_IDS = frozenset(
+    {
+        "pdrink_00-1-004",  # 烏龍茶
+        "pdrink_02-1-006",  # ルイボスティー
+        "pdrink_00-2-001",  # ミックススムージー
+        "pdrink_00-2-003",  # リカバリドリンク
+        "pdrink_00-1-001",  # 初星水
+    }
+)
 
-TRUE_HP_HEAL_DRINK_IDS = frozenset({
-    "pdrink_02-1-006",  # ルイボスティー（回血）
-    "pdrink_00-2-001",  # ミックススムージー
-    "pdrink_00-2-003",  # リカバリドリンク
-    "pdrink_00-1-001",  # 初星水
-})
+TRUE_HP_HEAL_DRINK_IDS = frozenset(
+    {
+        "pdrink_02-1-006",  # ルイボスティー（回血）
+        "pdrink_00-2-001",  # ミックススムージー
+        "pdrink_00-2-003",  # リカバリドリンク
+        "pdrink_00-1-001",  # 初星水
+    }
+)
 
-ZEKKO_DRINK_IDS = frozenset({
-    "pdrink_02-3-007",  # 厳選初星ブレンド (絶好調)
-})
+ZEKKO_DRINK_IDS = frozenset(
+    {
+        "pdrink_02-3-007",  # 厳選初星ブレンド (絶好調)
+    }
+)
 
 # S1~S2 試験严格封存给 S3+ 的高价值 SSR / T0 饮料（所有 pdrink_XX-3-YYY 均为 SSR，外加センブリソーダ）
-SSR_HOLD_EARLY_DRINK_IDS = frozenset({
-    "pdrink_01-3-015",  # バニララテ (SSR)
-    "pdrink_01-3-014",  # キャラメルラテ (SSR)
-    "pdrink_01-3-012",  # 初星黒酢 (SSR)
-    "pdrink_02-3-007",  # 厳選初星ブレンド (SSR)
-    "pdrink_01-3-002",  # 厳選初星マキアート (SSR)
-    "pdrink_00-3-005",  # 初星スペシャル青汁 (SSR)
-    "pdrink_00-3-013",  # 初星スペシャル青汁X (SSR)
-    "pdrink_00-3-001",  # 初星ホエイプロテイン (SSR)
-    "pdrink_01-3-004",  # 初星ブーストエナジー (SSR)
-    "pdrink_00-2-010",  # センブリソーダ (SR T0)
-})
+SSR_HOLD_EARLY_DRINK_IDS = frozenset(
+    {
+        "pdrink_01-3-015",  # バニララテ (SSR)
+        "pdrink_01-3-014",  # キャラメルラテ (SSR)
+        "pdrink_01-3-012",  # 初星黒酢 (SSR)
+        "pdrink_02-3-007",  # 厳選初星ブレンド (SSR)
+        "pdrink_01-3-002",  # 厳選初星マキアート (SSR)
+        "pdrink_00-3-005",  # 初星スペシャル青汁 (SSR)
+        "pdrink_00-3-013",  # 初星スペシャル青汁X (SSR)
+        "pdrink_00-3-001",  # 初星ホエイプロテイン (SSR)
+        "pdrink_01-3-004",  # 初星ブーストエナジー (SSR)
+        "pdrink_00-2-010",  # センブリソーダ (SR T0)
+    }
+)
 
-ONE_TIME_FINISHER_CARDS = frozenset({
-    "p_card-01-act-2_033",  # 飛躍（レッスン中1回大刀）
-    "p_card-01-act-1_020",  # ハイタッチ+/++（レッスン中1回2倍集中大刀）
-    "p_card-02-act-1_004",  # 元気な挨拶+
-    "p_card-01-act-2_062",  # 大声援+
-    "p_card-01-ido-3_071",  # バスに揺られて（レッスン中1回 2×集中大刀，带[028]双发严禁在Vi/Da白烧！）
-    "p_card-01-ido-1_063",  # 初めてのたのしみ（レッスン中1回固有打分卡）
-    "p_card-01-ido-2_026",  # 初めてのたのしみ（异编号兼容）
-    "p_card-01-act-1_069",  # パンプアップ（レッスン中1回打分卡）
-    "p_card-01-act-2_061",  # 破竹の勢い（レッスン中1回高倍率打分卡）
-})
+ONE_TIME_FINISHER_CARDS = frozenset(
+    {
+        "p_card-01-act-2_033",  # 飛躍（レッスン中1回大刀）
+        "p_card-01-act-1_020",  # ハイタッチ+/++（レッスン中1回2倍集中大刀）
+        "p_card-02-act-1_004",  # 元気な挨拶+
+        "p_card-01-act-2_062",  # 大声援+
+        "p_card-01-ido-3_071",  # バスに揺られて（レッスン中1回 2×集中大刀，带[028]双发严禁在Vi/Da白烧！）
+        "p_card-01-ido-1_063",  # 初めてのたのしみ（レッスン中1回固有打分卡）
+        "p_card-01-ido-2_026",  # 初めてのたのしみ（异编号兼容）
+        "p_card-01-act-1_069",  # パンプアップ（レッスン中1回打分卡）
+        "p_card-01-act-2_061",  # 破竹の勢い（レッスン中1回高倍率打分卡）
+    }
+)
 
 _EXILE_CID_CACHE: dict[str, bool] = {}
 _CARD_MASTER_NAME_CACHE: dict[str, str] = {}
@@ -182,7 +201,10 @@ def _is_exile_cid(cid: str) -> bool:
     try:
         from hiro import master
 
-        row = next(iter(master.rows("SELECT playMovePositionType FROM ProduceCard WHERE id = ? AND upgradeCount = 0", cid)), None)
+        row = next(
+            iter(master.rows("SELECT playMovePositionType FROM ProduceCard WHERE id = ? AND upgradeCount = 0", cid)),
+            None,
+        )
         if row and row[0]:
             res = "Lost" in str(row[0])
     except Exception:  # noqa: BLE001
@@ -252,6 +274,7 @@ def _load_custom_lookup_tables() -> tuple[dict[str, list[str]], dict[str, list[s
     grow_to_custom: dict[str, str] = {}
     try:
         import hiro.sim  # noqa: F401
+
         from gakumas_exam.master import load as load_master  # pyright: ignore[reportMissingImports]
 
         em = load_master()
@@ -371,8 +394,13 @@ def loop_scorer_id(state: TopsRunState | None) -> str:
         return "p_card-01-act-1_002"
     # Run33 S6 T7、T8 仅余回忆飞跃却按一次性牌跳过。仅对确认可循环的
     # 单张飞跃启用，避免把同名普通卡当作可循环牌。
-    if (state is not None and state.section >= 5 and not state.in_lesson_phase
-            and not state.has_card("アドリブ") and has_single_memory_leap(state)):
+    if (
+        state is not None
+        and state.section >= 5
+        and not state.in_lesson_phase
+        and not state.has_card("アドリブ")
+        and has_single_memory_leap(state)
+    ):
         return "p_card-01-act-2_033"
     return CID_ADLIB
 
@@ -425,9 +453,10 @@ def _order_dragon_before_5th_alpha(rx, scorer_id: str = CID_ADLIB) -> None:
     z_reach = _total_zekko_reach(rx, all_guids)
 
     prio: list[str] = []
-    if (hp >= need80) or (rem >= 2 and (not is_vo or hp + (max_hp * 20 // 100) >= need80)):
-        if CID_YUME not in hand_cids and natural_draw != CID_YUME:
-            prio.append(CID_YUME)
+    if ((hp >= need80) or (rem >= 2 and (not is_vo or hp + (max_hp * 20 // 100) >= need80))) and (
+        CID_YUME not in hand_cids and natural_draw != CID_YUME
+    ):
+        prio.append(CID_YUME)
     if "p_card-01-men-2_034" not in hand_cids and natural_draw != "p_card-01-men-2_034":
         prio.append("p_card-01-men-2_034")
     if CID_NEGAI not in hand_cids and natural_draw != CID_NEGAI and (hp >= 18 or int(rx.block) >= 6):
@@ -467,7 +496,7 @@ def _order_dragon_before_5th_alpha(rx, scorer_id: str = CID_ADLIB) -> None:
 
 def _free_sleep_action(rx, action, key, sleep_keys, unblocked):
     # Run36 44348：有追加行动时，套路选眠气却被过滤，后续搜索提前用了视线和三杯苹果。
-    if (not action or action[0] != "play" or key not in sleep_keys or key not in unblocked):
+    if not action or action[0] != "play" or key not in sleep_keys or key not in unblocked:
         return False
     hand = list(rx.zone("hand"))
     idx = int(action[1])
@@ -476,8 +505,12 @@ def _free_sleep_action(rx, action, key, sleep_keys, unblocked):
     probe = rx.clone()
     probe.step(action)
     probe.advance()
-    return (not probe.ended and probe.current_turn == rx.current_turn
-            and probe.remaining_actions >= 1 and probe.stamina >= rx.stamina)
+    return (
+        not probe.ended
+        and probe.current_turn == rx.current_turn
+        and probe.remaining_actions >= 1
+        and probe.stamina >= rx.stamina
+    )
 
 
 def _lone_sleep_key(state, available_keys: set[str], max_hp: int) -> str | None:
@@ -495,8 +528,13 @@ def _lone_sleep_key(state, available_keys: set[str], max_hp: int) -> str | None:
 
 def _safe_vo_chain(state: BattleState, chosen: str, legal: set[str], scorer: str, max_hp: int) -> list[str]:
     """Run28 S6 30801：末两次 Vo 不先用即兴收尾，优先无损追加行动。"""
-    if (state.remaining_turns not in (1, 4) or not max_hp or state.hp is None
-            or state.hp * 5 < max_hp * 4 or int(state.genki or 0) < 5):
+    if (
+        state.remaining_turns not in (1, 4)
+        or not max_hp
+        or state.hp is None
+        or state.hp * 5 < max_hp * 4
+        or int(state.genki or 0) < 5
+    ):
         return []
     plays = {f"play:{c.slot}": c for c in state.hand if c.available and f"play:{c.slot}" in legal}
     if chosen not in plays or plays[chosen].card_id != scorer:
@@ -506,21 +544,40 @@ def _safe_vo_chain(state: BattleState, chosen: str, legal: set[str], scorer: str
 
 def _prefer_solo_leap(state, scorer, macro_key, search_key, m_eval, g_eval):
     # Run35 42174：两边都没过线，跳过的中位优势小于飞跃首段分，且低分尾部更差。
-    if (scorer != "p_card-01-act-2_033" or search_key != "skip"
-            or state.remaining_turns not in (1, 4) or len(state.hand or []) != 1
-            or not state.max_hp or state.hp != state.max_hp or (state.genki or 0) < 5):
+    if (
+        scorer != "p_card-01-act-2_033"
+        or search_key != "skip"
+        or state.remaining_turns not in (1, 4)
+        or len(state.hand or []) != 1
+        or not state.max_hp
+        or state.hp != state.max_hp
+        or (state.genki or 0) < 5
+    ):
         return False
     c = state.hand[0]
-    return bool(c.available and c.card_id == scorer and macro_key == f"play:{c.slot}"
-                and m_eval[0] == g_eval[0] == 0 and m_eval[2] >= g_eval[2]
-                and 0 < g_eval[1] - m_eval[1] <= (c.badge_score or 0))
+    return bool(
+        c.available
+        and c.card_id == scorer
+        and macro_key == f"play:{c.slot}"
+        and m_eval[0] == g_eval[0] == 0
+        and m_eval[2] >= g_eval[2]
+        and 0 < g_eval[1] - m_eval[1] <= (c.badge_score or 0)
+    )
 
 
 def _prefer_play_over_tied_drink(section, is_lesson, remaining, macro_key, search_key, m_eval, g_eval, border):
     # Run32 S2 35439：末回合两种打法都得34027，保留苹果拿铁。
-    return (not is_lesson and section < 10 and remaining == 1 and border > 0
-            and macro_key.startswith("drink:") and search_key.startswith("play:")
-            and m_eval == g_eval and g_eval[0] == 1 and g_eval[2] > border)
+    return (
+        not is_lesson
+        and section < 10
+        and remaining == 1
+        and border > 0
+        and macro_key.startswith("drink:")
+        and search_key.startswith("play:")
+        and m_eval == g_eval
+        and g_eval[0] == 1
+        and g_eval[2] > border
+    )
 
 
 def _prefer_final_chain(state: BattleState, macro_key: str, search_key: str) -> bool:
@@ -530,7 +587,8 @@ def _prefer_final_chain(state: BattleState, macro_key: str, search_key: str) -> 
     cards = {f"play:{c.slot}": c for c in state.hand if c.available}
     chain, other = cards.get(macro_key), cards.get(search_key)
     return bool(
-        chain and other
+        chain
+        and other
         and other.card_id == "p_card-01-men-1_008"
         and not other.badge_score
         and chain.card_id in (CID_YUME, CID_ALPHA)
@@ -619,20 +677,39 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
         if not has_priority_buff_card:
             for a in drink_acts:
                 did = drinks[int(a[1])] if int(a[1]) < len(drinks) else ""
-                if did in ("pdrink_01-1-012", "pdrink_01-2-011"):  # アップルラテ / ヘーゼルナッツラテ：留到 T9/T12 高集中 Vo 爆发！
+                if did in (
+                    "pdrink_01-1-012",
+                    "pdrink_01-2-011",
+                ):  # アップルラテ / ヘーゼルナッツラテ：留到 T9/T12 高集中 Vo 爆发！
                     if vo_alpha_drink_ready:
                         return a
-                elif did == "pdrink_01-1-013":  # ピーチラテ（全手牌弃换）：仅手牌既无夢+也无適応力α且手牌>=2张卡手时换牌，绝不在有α时误丢手牌α！
-                    if len(hand_guids) >= 2 and CID_YUME not in hand_cids and CID_ALPHA not in hand_cids and len(rx.zone("deck")) + len(rx.zone("grave")) > 0:
+                elif (
+                    did == "pdrink_01-1-013"
+                ):  # ピーチラテ（全手牌弃换）：仅手牌既无夢+也无適応力α且手牌>=2张卡手时换牌，绝不在有α时误丢手牌α！
+                    if (
+                        len(hand_guids) >= 2
+                        and CID_YUME not in hand_cids
+                        and CID_ALPHA not in hand_cids
+                        and len(rx.zone("deck")) + len(rx.zone("grave")) > 0
+                    ):
                         return a
-                elif did == "pdrink_01-3-012":  # 初星黒酢：山札/捨札检索 1 张回手 + 下 2 张 0 耗血（手牌满5张时禁喝防吞牌！）
+                elif (
+                    did == "pdrink_01-3-012"
+                ):  # 初星黒酢：山札/捨札检索 1 张回手 + 下 2 张 0 耗血（手牌满5张时禁喝防吞牌！）
                     if len(hand_guids) < 5 and hp >= need_hp80 and CID_YUME not in hand_cids:
                         return a
-                elif did in ("pdrink_01-3-014", "pdrink_01-2-012"):  # キャラメルラテ(次数+1) / アーモンドラテ(集中+3)：仅高集中 Vo 回合手牌有 α 时喝！
+                elif did in (
+                    "pdrink_01-3-014",
+                    "pdrink_01-2-012",
+                ):  # キャラメルラテ(次数+1) / アーモンドラテ(集中+3)：仅高集中 Vo 回合手牌有 α 时喝！
                     if vo_alpha_drink_ready and CID_ALPHA in hand_cids:
                         return a
                 elif did == "pdrink_01-3-015":  # バニララテ：手牌未满(<5张)时从除外区捞 1 张適応力α回手续连！
-                    if len(hand_guids) < 5 and vo_alpha_drink_ready and any(rx.card_info(g)[0] == CID_ALPHA for g in rx.zone("lost")):
+                    if (
+                        len(hand_guids) < 5
+                        and vo_alpha_drink_ready
+                        and any(rx.card_info(g)[0] == CID_ALPHA for g in rx.zone("lost"))
+                    ):
                         return a
                 elif did == "pdrink_01-3-002":  # 厳選初星マキアート：永续每回合末集中+1，尽早喝满12回合收益！
                     return a
@@ -649,25 +726,12 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
                     return a
 
     alpha_in_hand = sum(1 for _, cid, _, _ in hand_cards if cid == CID_ALPHA)
-    turn_plays = int(rx.turn_card_play_count)
-    deck_alphas = (
-        sum(1 for g in rx.zone("deck") if rx.card_info(g)[0] == CID_ALPHA)
-        if (not is_lesson and not is_vo)
-        else 0
-    )
-    rem_actions_now = int(rx.remaining_actions)
     has_negai_in_hand = CID_NEGAI in hand_cids
-    has_top_double_target = any(
-        cid in (CID_NEGAI, CID_HOGURERU)
-        or (turn >= 5 and cid in (CID_OMOIDE, CID_KATASHITE))
-        or (is_late_vo and cid == scorer_id)
-        for _, cid, _, _ in hand_cards
-    )
 
     best_score = -1e12
     best_act: tuple = ("end",) if ("end",) in acts else acts[0]
 
-    for idx, cid, up, act in hand_cards:
+    for _, cid, up, act in hand_cards:
         probe = rx.clone()
         probe.step(act)
         probe.advance()
@@ -707,11 +771,16 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
                     s = 1925.0
                 else:
                     s = -50.0
-            elif cid == "p_card-01-men-2_034":  # 演出計画+（永续アクティブ出牌固定元気+2 & 絶好調4T，先开才能让后续每张Active白嫖+2甲！）
+            elif (
+                cid == "p_card-01-men-2_034"
+            ):  # 演出計画+（永续アクティブ出牌固定元気+2 & 絶好調4T，先开才能让后续每张Active白嫖+2甲！）
                 s = 2090.0
             elif cid == CID_NEGAI:
                 s = 2050.0
-            elif cid in (CID_KANBAN, "p_card-01-ido-3_075"):  # 正確無比な看板づくり（開幕手札 + 好調5T + 使用数+1 + 触发輝き！）
+            elif cid in (
+                CID_KANBAN,
+                "p_card-01-ido-3_075",
+            ):  # 正確無比な看板づくり（開幕手札 + 好調5T + 使用数+1 + 触发輝き！）
                 s = 1990.0
             elif cid == CID_HOGURERU:
                 s = 1980.0
@@ -740,8 +809,11 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
             elif cid == CID_SHUTAI:
                 if is_lesson and turn >= 3 and (hp >= 16 or genki >= 5):
                     s = 1850.0
-                elif rem_turns <= 5 and (is_vo or next_is_vo) and (alpha_in_hand == 0 or is_vo) and (
-                    hp >= 18 or genki >= 5 or is_final_vo
+                elif (
+                    rem_turns <= 5
+                    and (is_vo or next_is_vo)
+                    and (alpha_in_hand == 0 or is_vo)
+                    and (hp >= 18 or genki >= 5 or is_final_vo)
                 ):
                     s = 1890.0
                 else:
@@ -812,10 +884,23 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
                     s = 920.0
                 elif cid == CID_YUME and after_hp > hp:
                     s = 910.0
-                elif hp <= 12 and hp_spent > 0 and after_hp < 4 and rem_turns > 2 and score_gain < 220 and focus_gain <= 0:
+                elif (
+                    hp <= 12
+                    and hp_spent > 0
+                    and after_hp < 4
+                    and rem_turns > 2
+                    and score_gain < 220
+                    and focus_gain <= 0
+                ):
                     s = 95.0
                 else:
-                    s = 650.0 + score_gain * 2.0 + focus_gain * 28.0 + genki_gain * (22.0 if hp <= 18 else 10.0) - hp_spent * (18.0 if hp <= 14 else 4.0)
+                    s = (
+                        650.0
+                        + score_gain * 2.0
+                        + focus_gain * 28.0
+                        + genki_gain * (22.0 if hp <= 18 else 10.0)
+                        - hp_spent * (18.0 if hp <= 14 else 4.0)
+                    )
             else:
                 # 低血量（HP<80%）第一优先打『あなたがくれた夢+』回血重返 ≥80% 永动线！
                 if cid == CID_YUME and hp < need_hp80 and after_hp > hp:
@@ -853,16 +938,27 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
                     else:
                         s = 70.0
                 else:
-                    if not is_vo and after_hp < 12 and after_hp < hp and focus_gain <= 4:
-                        s = 80.0
-                    elif not is_vo and after_hp < 7 and after_hp < hp:
+                    if (not is_vo and after_hp < 12 and after_hp < hp and focus_gain <= 4) or (
+                        not is_vo and after_hp < 7 and after_hp < hp
+                    ):
                         s = 80.0
                     else:
-                        s = 600.0 + (score_gain * 1e-2 if is_vo else 0.0) if (is_vo or keeps_hp80 or genki >= 3 or after_hp >= 12) else 90.0
+                        s = (
+                            600.0 + (score_gain * 1e-2 if is_vo else 0.0)
+                            if (is_vo or keeps_hp80 or genki >= 3 or after_hp >= 12)
+                            else 90.0
+                        )
 
         # T1~T11 全程快速出清滤牌铁律：守住夢+ 80% 血线的前提下，优先把『レッスン中1回』过渡/功能牌打掉进除外区（顺手产[001]α抽空牌库成2卡永动）；
         # 非 Vo 回合严禁为了打不消失杂牌（準備運動等）跌破 80%（27/33）血线或抢占未除外功能牌的出清回合！
-        if not is_lesson and not is_vo and cid != scorer_id and cid in NON_EXILE_FILLER_CIDS and not keeps_hp80 and after_hp < hp:
+        if (
+            not is_lesson
+            and not is_vo
+            and cid != scorer_id
+            and cid in NON_EXILE_FILLER_CIDS
+            and not keeps_hp80
+            and after_hp < hp
+        ):
             s = min(s, 75.0)
         elif (not is_lesson and rem_turns >= 2) or turn <= 6:
             if cid != scorer_id and cid in NON_EXILE_FILLER_CIDS:
@@ -881,19 +977,31 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
         if not is_lesson and cid != CID_YUME and (CID_YUME in hand_cids) and (hp >= need_hp80) and (not keeps_hp80):
             s -= 850.0
         # 非 Vo 回合绝不把体力打穿至 <7（留足 Vo 回合爆发与夢+回血启动血量），而 Vo 回合全力放行爆发！
-        if not is_lesson and not is_vo and after_hp < 7 and after_hp < hp and cid not in (
-            CID_YUME,
-            CID_SHISEN,
-            CID_NEGAI,
-            "p_card-01-men-2_034",
+        if (
+            not is_lesson
+            and not is_vo
+            and after_hp < 7
+            and after_hp < hp
+            and cid
+            not in (
+                CID_YUME,
+                CID_SHISEN,
+                CID_NEGAI,
+                "p_card-01-men-2_034",
+            )
         ):
             s = min(s, 75.0)
 
         # S7 实机 T6：飞跃结算后回合已结束，剩余两张适应力没能打出。
         # 高血量且有护盾时先用可追加行动的 α，保留飞跃收尾。
         if (
-            not is_lesson and is_vo and section >= 6 and cid == "p_card-01-act-2_033"
-            and alpha_in_hand and hp >= need_hp80 and genki >= 5
+            not is_lesson
+            and is_vo
+            and section >= 6
+            and cid == "p_card-01-act-2_033"
+            and alpha_in_hand
+            and hp >= need_hp80
+            and genki >= 5
         ):
             s = min(s, 1100.0)
 
@@ -906,7 +1014,9 @@ def macro_policy_action(rx, *, section: int = 10, is_lesson: bool = False, score
     return best_act
 
 
-def rollout_macro(rx, *, section: int, is_lesson: bool = False, max_steps: int = 380, scorer_id: str = CID_ADLIB) -> int:
+def rollout_macro(
+    rx, *, section: int, is_lesson: bool = False, max_steps: int = 380, scorer_id: str = CID_ADLIB
+) -> int:
     """推演至终局，所有关卡都按实际模拟得分比较，过线后继续计分。"""
     sim = rx.clone()
     steps = 0
@@ -915,10 +1025,7 @@ def rollout_macro(rx, *, section: int, is_lesson: bool = False, max_steps: int =
     has_dragon = False
     try:
         items_raw = json.loads(sim.export_json()).get("items") or []
-        has_dragon = any(
-            (x[0] if isinstance(x, (list, tuple)) else x) == "pitem_01-3-365-refine"
-            for x in items_raw
-        )
+        has_dragon = any((x[0] if isinstance(x, (list, tuple)) else x) == "pitem_01-3-365-refine" for x in items_raw)
     except Exception:
         has_dragon = False
     while not sim.ended and steps < max_steps:
@@ -959,7 +1066,7 @@ def _sample_worlds(rx, n: int = 8, base_seed: int = 42, scorer_id: str = CID_ADL
 # ================================================================
 # TopsExamStateSource（含修复后的 _probe_live_save 实时存档精确同步）
 # ================================================================
-def _apply_tops_ranking(raw: dict, rk: dict, target_score: int, *, npc_cap: int | None = None) -> None:
+def _apply_tops_ranking(raw: dict, rk: dict, target_score: int | None, *, npc_cap: int | None = None) -> None:
     # BattleState 与 rank_consistency 均从 1 开始。两人榜不沿用常规考试的多列对手。
     if rk.get("my_score") is not None:
         raw["my_score"] = rk["my_score"]
@@ -984,6 +1091,7 @@ class TopsExamStateSource:
     def __init__(self, run_state: TopsRunState):
         self.run_state = run_state
         self.profile = None
+        self.state_save_path: Path | None = None
         self.target_score: int | None = None
         self.session = None
         self.exam_label = "tops-exam"
@@ -1120,7 +1228,9 @@ class TopsExamStateSource:
                     )
 
                 # 同步 P 道具、道具名、饮料与三属性倍率（千分比 -> 百分比）
-                raw_items = [str(it["_id"]) for it in (raw.get("itemList") or []) if isinstance(it, dict) and it.get("_id")]
+                raw_items = [
+                    str(it["_id"]) for it in (raw.get("itemList") or []) if isinstance(it, dict) and it.get("_id")
+                ]
                 if raw_items:
                     self.run_state.items = list(dict.fromkeys(raw_items))
                     self.run_state.item_names = [_resolve_master_item_name(it) for it in self.run_state.items]
@@ -1167,7 +1277,9 @@ class TopsExamStateSource:
                                 "customizations": custs,
                             }
                         )
-                obs_items = [str(it["_id"]) for it in (obs.get("items") or []) if isinstance(it, dict) and it.get("_id")]
+                obs_items = [
+                    str(it["_id"]) for it in (obs.get("items") or []) if isinstance(it, dict) and it.get("_id")
+                ]
                 if obs_items:
                     self.run_state.items = list(dict.fromkeys(obs_items))
                     self.run_state.item_names = [_resolve_master_item_name(it) for it in self.run_state.items]
@@ -1191,10 +1303,8 @@ class TopsExamStateSource:
                 self._live_save_synced = True
                 save_path = getattr(self, "state_save_path", None)
                 if save_path is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         self.run_state.save(save_path)
-                    except Exception:  # noqa: BLE001
-                        pass
                 n_cust = sum(len(c.get("customizations") or []) for c in cards)
                 logger.info(
                     "[%s] 从 PlayCover 实时存档同步精确牌组 %d 张（定制 %d 项，道具 %d 件）",
@@ -1224,9 +1334,9 @@ class TopsExamStateSource:
                 if value is not None and lower <= value <= upper:
                     raw[key] = value
             cr, pr = lh.get("clear_remain"), lh.get("perfect_remain")
-            if cr is not None and cr > 0 and self.lesson_clear_target is None:
-                self.lesson_clear_target = cr
-            elif cr is not None and self.lesson_clear_target is not None and cr > self.lesson_clear_target:
+            if (cr is not None and cr > 0 and self.lesson_clear_target is None) or (
+                cr is not None and self.lesson_clear_target is not None and cr > self.lesson_clear_target
+            ):
                 self.lesson_clear_target = cr
             if pr is not None and pr > 0:
                 est = (self.lesson_clear_target or 0) + pr
@@ -1308,7 +1418,7 @@ class TopsExamStateSource:
             state.hp = None
         elif state.hp is not None:
             self.run_state.hp = int(state.hp)
-        self.run_state.drinks = [d.drink_id for d in state.drinks if getattr(d, "drink_id", None)]
+        self.run_state.drinks = [did for d in state.drinks if (did := getattr(d, "drink_id", None))]
         return state, "tops_screen"
 
     def previews(self, state: BattleState) -> list:
@@ -1350,8 +1460,9 @@ class TopsExamAdvisor:
 
     def _rebuild_rx(self, *, lesson_turns: int | None = None) -> None:
         import hiro.sim  # noqa: F401
-        from gakumas_exam import native  # pyright: ignore[reportMissingImports]
         from hiro.bench_bridge import tops
+
+        from gakumas_exam import native  # pyright: ignore[reportMissingImports]
 
         turns = int(lesson_turns) if (self.is_lesson and lesson_turns) else 12
         lo = self.run_state.to_loadout(is_lesson=self.is_lesson, attr=1, turns=turns)
@@ -1408,11 +1519,14 @@ class TopsExamAdvisor:
         rank = self.source.last_ranking or {}
         # Run33 S4 37948–37950：领先后模拟分虚高。要求连续两次实分都超过对手
         # 上限、分数递增且未出现数量级跳变，避免动画、缺位或旧分触发回调。
-        if (rank.get("my_rank") == 1 and rank.get("my_score") == score
-                and not getattr(self.source, "score_in_animation", False)
-                and 0 < self.source.npc_cap() < score
-                and 0 < int(rank.get("rival_score") or 0) <= self.source.npc_cap()
-                and int(rx.score) * 4 > score * 5):
+        if (
+            rank.get("my_rank") == 1
+            and rank.get("my_score") == score
+            and not getattr(self.source, "score_in_animation", False)
+            and 0 < self.source.npc_cap() < score
+            and 0 < int(rank.get("rival_score") or 0) <= self.source.npc_cap()
+            and int(rx.score) * 4 > score * 5
+        ):
             self._verified_lead = score
             if previous_lead is not None and previous_lead < score <= previous_lead * 1.25:
                 logger.info("[%s] 超过对手上限后连续递增实分校准 %d → %d", self.exam_label, rx.score, score)
@@ -1425,8 +1539,12 @@ class TopsExamAdvisor:
             if score > cap or (rival is not None and score > int(rival)):
                 return
             # 35957 的出牌动画仍显示旧分。仅在引擎误判领先且两次均无出牌动画时纠偏。
-            if (rival is not None and rank.get("my_score") == score and score > 0
-                    and not getattr(self.source, "score_in_animation", False)):
+            if (
+                rival is not None
+                and rank.get("my_score") == score
+                and score > 0
+                and not getattr(self.source, "score_in_animation", False)
+            ):
                 self._verified_score = score
                 if previous == score and int(rx.score) > int(rival) >= score:
                     logger.info("[%s] 连续两帧第2名实分校准 %d → %d", self.exam_label, rx.score, score)
@@ -1483,7 +1601,13 @@ class TopsExamAdvisor:
         rem = state.remaining_turns
         need_rebuild = self.source.consume_live_save_sync()
         lesson_t: int | None = None
-        if self.is_lesson and int(memory.turn) <= 1 and rem is not None and 4 <= int(rem) <= 12 and int(rem) != self.limit_turn:
+        if (
+            self.is_lesson
+            and int(memory.turn) <= 1
+            and rem is not None
+            and 4 <= int(rem) <= 12
+            and int(rem) != self.limit_turn
+        ):
             need_rebuild = True
             lesson_t = int(rem)
         if need_rebuild:
@@ -1528,9 +1652,10 @@ class TopsExamAdvisor:
         else:
             cur_turn = max(rx_turn if self._aligned_once else 1, mem_turn)
 
-        if self.prev is not None and (rx.ended or int(rx.current_turn) > cur_turn):
-            if not self.prev.ended and int(self.prev.current_turn) <= cur_turn:
-                rx = self.rx = self.prev.clone()
+        if (self.prev is not None and (rx.ended or int(rx.current_turn) > cur_turn)) and (
+            not self.prev.ended and int(self.prev.current_turn) <= cur_turn
+        ):
+            rx = self.rx = self.prev.clone()
 
         if rx.ended or int(rx.current_turn) > cur_turn:
             logger.warning(
@@ -1560,7 +1685,9 @@ class TopsExamAdvisor:
         if rx.ended:
             return False
 
-        pools: dict[str, dict[str, list[str]]] = {z: collections.defaultdict(list) for z in ("hand", "deck", "grave", "lost")}
+        pools: dict[str, dict[str, list[str]]] = {
+            z: collections.defaultdict(list) for z in ("hand", "deck", "grave", "lost")
+        }
         for z in pools:
             for g in rx.zone(z):
                 cid = rx.card_info(g)[0]
@@ -1627,10 +1754,8 @@ class TopsExamAdvisor:
             accept_focus = self._accept_focus(cur_lb, val)
             if accept_focus and abs(cur_lb - val) >= 2:
                 self._suspect_focus_drop_hits = 0
-                try:
+                with contextlib.suppress(Exception):
                     rx.override_status("LessonBuffStatusEffect", False, val)
-                except Exception:  # noqa: BLE001
-                    pass
         if "examparameterbuff" in st_map and st_map["examparameterbuff"] is not None:
             p_val = int(st_map["examparameterbuff"])
             # 拦截好調图标数字尾随飙升噪点（如 24 -> 245）与特效遮挡截断暴跌（如 61 -> 6；正常好調每回合最多自然衰减 1）
@@ -1650,29 +1775,26 @@ class TopsExamAdvisor:
             if accept_p:
                 self._suspect_kouchou_drop_hits = 0
                 self._last_synced_kouchou = p_val
-                try:
+                with contextlib.suppress(Exception):
                     rx.override_status("ParameterBuffStatusEffect", True, p_val)
-                except Exception:  # noqa: BLE001
-                    pass
         if "examstaminaconsumptiondownfix" in st_map and st_map["examstaminaconsumptiondownfix"] is not None:
-            try:
-                rx.override_status("StaminaConsumptionDownFixStatusEffect", False, int(st_map["examstaminaconsumptiondownfix"]))
-            except Exception:  # noqa: BLE001
-                pass
+            with contextlib.suppress(Exception):
+                rx.override_status(
+                    "StaminaConsumptionDownFixStatusEffect", False, int(st_map["examstaminaconsumptiondownfix"])
+                )
         if "examparameterbuffmultipleperturn" in st_map and st_map["examparameterbuffmultipleperturn"] is not None:
             z_val = int(st_map["examparameterbuffmultipleperturn"])
             if 1 <= z_val <= 15:
-                try:
+                with contextlib.suppress(Exception):
                     rx.override_status("ParameterBuffMultiplePerTurnStatusEffect", True, z_val)
-                except Exception:  # noqa: BLE001
-                    pass
 
         rx_drinks: list[str] = []
         d_map: list[int] = []
         sec_no_align = max(1, min(10, int(self.run_state.section)))
-        if not self.is_lesson and state.drinks:
-            if self._initial_drink_count is None or len(state.drinks) > self._initial_drink_count:
-                self._initial_drink_count = len(state.drinks)
+        if (not self.is_lesson and state.drinks) and (
+            self._initial_drink_count is None or len(state.drinks) > self._initial_drink_count
+        ):
+            self._initial_drink_count = len(state.drinks)
         used_by_diff = (
             max(0, self._initial_drink_count - len(state.drinks))
             if (not self.is_lesson and self._initial_drink_count is not None)
@@ -1682,12 +1804,9 @@ class TopsExamAdvisor:
 
         cur_hp_align = int(state.hp) if state.hp is not None else 33
         # S1~S2 跨节省药铁律：S1 零喝药（除非 HP<=8 保命），S2 最多只准喝 1 瓶 R 饮料，且 S1~S2 全程封存 SSR 饮料留给 S3+！
-        early_drink_cap_hit = (
-            not self.is_lesson
-            and (
-                (sec_no_align == 1 and cur_hp_align > 8)
-                or (sec_no_align == 2 and drinks_used_so_far >= 1 and cur_hp_align > 6)
-            )
+        early_drink_cap_hit = not self.is_lesson and (
+            (sec_no_align == 1 and cur_hp_align > 8)
+            or (sec_no_align == 2 and drinks_used_so_far >= 1 and cur_hp_align > 6)
         )
         allow_drinks = not early_drink_cap_hit and (
             not self.is_lesson
@@ -1746,14 +1865,13 @@ class TopsExamAdvisor:
         t0 = time.monotonic()
         scorer_id = loop_scorer_id(self.run_state)
         sleep_keys = {
-            f"play:{v.slot}"
-            for v in (state.hand or [])
-            if v.card_id == CID_SLEEP or "眠気" in (v.name or "")
+            f"play:{v.slot}" for v in (state.hand or []) if v.card_id == CID_SLEEP or "眠気" in (v.name or "")
         }
-        unblocked = {a.legal_key() for a in legal if a.legal_key()} - set(memory.blocked)
+        action_keys = {key for a in legal if (key := a.legal_key())}
+        unblocked = action_keys - set(memory.blocked)
         legal_keys = unblocked - sleep_keys
         if not legal_keys:
-            legal_keys = ({a.legal_key() for a in legal if a.legal_key()} - sleep_keys) or {"skip"}
+            legal_keys = (action_keys - sleep_keys) or {"skip"}
 
         # ---- 规则 0a：レッスン开场极低体力（HP<=6 且元気<3）紧急喝 1 瓶回血/元気/减耗饮料破局，绝不连点 8 回合 SKIP 暴毙！
         if (
@@ -1767,7 +1885,20 @@ class TopsExamAdvisor:
                 dname = d.name or ""
                 if dk in legal_keys and (
                     getattr(d, "drink_id", None) in HEAL_DRINK_IDS
-                    or any(w in dname for w in ("初星水", "ルイボス", "スムージー", "烏龍茶", "プロテイン", "黒酢", "センブリ", "スペシャル", "エナジー"))
+                    or any(
+                        w in dname
+                        for w in (
+                            "初星水",
+                            "ルイボス",
+                            "スムージー",
+                            "烏龍茶",
+                            "プロテイン",
+                            "黒酢",
+                            "センブリ",
+                            "スペシャル",
+                            "エナジー",
+                        )
+                    )
                 ):
                     return DecisionContract(
                         action=Action.from_legal(dk),
@@ -1809,7 +1940,7 @@ class TopsExamAdvisor:
         # ---- 主路径：固定套路宏策略推演 (A) vs 热启动下 Rust GNRPA 搜索 (B) 同 8 世界联合盘算！
         if self.rx is not None:
             try:
-                import gakumas_exam_rs as rs
+                rs = importlib.import_module("gakumas_exam_rs")
 
                 if self._align_rx(state, memory):
                     self.prev = self.rx.clone()
@@ -1822,8 +1953,10 @@ class TopsExamAdvisor:
                                 return DecisionContract(
                                     action=Action.from_legal(sleep_key),
                                     reason="TOPS 满体力仅剩眠气，打出除外",
-                                    source="rule", confidence=1.0,
-                                    seconds=round(time.monotonic() - t0, 3), decider="battle",
+                                    source="rule",
+                                    confidence=1.0,
+                                    seconds=round(time.monotonic() - t0, 3),
+                                    decider="battle",
                                 )
                     sec_no = max(1, min(10, int(self.run_state.section)))
                     seed_now = int(time.time() * 1000) & 0xFFFFFFFF
@@ -1839,10 +1972,16 @@ class TopsExamAdvisor:
                         rival_border = max(self.source.npc_cap(), int(rk_rival))
 
                     # (A) 计算经离线模拟器验证的 1-Step Probe 固定套路首选动作
-                    macro_rx_act = macro_policy_action(self.rx, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id)
+                    macro_rx_act = macro_policy_action(
+                        self.rx, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id
+                    )
                     macro_key = self._map_rx_action(macro_rx_act)
-                    if (not self.is_lesson and state.remaining_turns == self.rx.limit_turn - self.rx.current_turn + 1
-                            and _free_sleep_action(self.rx, macro_rx_act, macro_key, sleep_keys, unblocked)):
+                    if (
+                        not self.is_lesson
+                        and macro_key is not None
+                        and state.remaining_turns == self.rx.limit_turn - self.rx.current_turn + 1
+                        and _free_sleep_action(self.rx, macro_rx_act, macro_key, sleep_keys, unblocked)
+                    ):
                         legal_keys.add(macro_key)
                     if not macro_key or macro_key not in legal_keys:
                         macro_rx_act = None
@@ -1850,18 +1989,12 @@ class TopsExamAdvisor:
 
                     # (A+) 同质『適応力α』极速通道：当全手牌可打牌 100% 均为同质適応力α且套路确认应继续打 α（无待喝饮料）时，
                     # 无需耗费 4.0~5.5s 在 5 张完全相同的適応力α之间跑多世界 GNRPA（既提速 10 倍，又彻底消除 4.5s 等待期延迟抽牌过时重试！）
-                    if (
-                        macro_rx_act is not None
-                        and macro_key is not None
-                        and macro_rx_act[0] == "play"
-                    ):
+                    if macro_rx_act is not None and macro_key is not None and macro_rx_act[0] == "play":
                         rx_acts_now = [tuple(a) for a in self.rx.legal_actions()]
                         rx_play_slots = [int(a[1]) for a in rx_acts_now if a[0] == "play"]
                         rx_hand_chk = list(self.rx.zone("hand"))
                         playable_cids_chk = {
-                            self.rx.card_info(rx_hand_chk[i])[0]
-                            for i in rx_play_slots
-                            if 0 <= i < len(rx_hand_chk)
+                            self.rx.card_info(rx_hand_chk[i])[0] for i in rx_play_slots if 0 <= i < len(rx_hand_chk)
                         }
                         has_drink_cand = any(a[0] == "drink" for a in rx_acts_now)
                         if playable_cids_chk == {CID_ALPHA} and not has_drink_cand:
@@ -1938,13 +2071,15 @@ class TopsExamAdvisor:
                         if not self.is_lesson:
                             if a_tup[0] == "play" and int(a_tup[1]) < len(rx_hand_now):
                                 g_cid, g_up, _ = self.rx.card_info(rx_hand_now[int(a_tup[1])])
-                                if g_cid in ONE_TIME_FINISHER_CARDS and (g_up >= 1 or g_cid != "p_card-01-act-1_020"):
-                                    if (not has_loop_scorer_now) and (not is_vo_now or rem_turns_now > 7):
-                                        continue
-                                if g_cid == CID_SHISEN:
-                                    # 精确累计絶好調覆盖回合：总覆盖 >= 剩余回合时允许 GNRPA 提前开出『魅惑の視線』 Seamless 覆盖至 T12 Vo！
-                                    if not shisen_ready_now and not (cur_hp_now <= 4 and int(self.rx.block) == 0):
-                                        continue
+                                if (
+                                    g_cid in ONE_TIME_FINISHER_CARDS and (g_up >= 1 or g_cid != "p_card-01-act-1_020")
+                                ) and ((not has_loop_scorer_now) and (not is_vo_now or rem_turns_now > 7)):
+                                    continue
+                                # 精确累计絶好調覆盖回合：总覆盖 >= 剩余回合时允许 GNRPA 提前开出『魅惑の視線』 Seamless 覆盖至 T12 Vo！
+                                if (g_cid == CID_SHISEN) and (
+                                    not shisen_ready_now and not (cur_hp_now <= 4 and int(self.rx.block) == 0)
+                                ):
+                                    continue
                                 if g_cid == "p_card-01-act-3_029":
                                     # 硬锁：拦截 GNRPA 在前期（T1~T5）或非 Vo 无护甲时裸打 9 费『成就+』把血量砸穿 <14 断掉『夢+』！
                                     probe_sj = self.rx.clone()
@@ -1954,7 +2089,12 @@ class TopsExamAdvisor:
                                         not is_vo_now and int(self.rx.block) < 3 and after_sj_hp < 14
                                     ):
                                         continue
-                                if g_cid == "p_card-01-act-1_036" and rem_turns_now > 8 and int(self.rx.remaining_actions) < 2 and _has_zekko_active(self.rx):
+                                if (
+                                    g_cid == "p_card-01-act-1_036"
+                                    and rem_turns_now > 8
+                                    and int(self.rx.remaining_actions) < 2
+                                    and _has_zekko_active(self.rx)
+                                ):
                                     continue
                                 if g_cid == CID_ALPHA and not is_vo_now:
                                     probe_al = self.rx.clone()
@@ -1962,7 +2102,9 @@ class TopsExamAdvisor:
                                     after_al_hp = int(probe_al.stamina)
                                     need_hp80_now = math.ceil(max(1, int(self.rx.max_stamina)) * 0.80)
                                     has_yume_now = any(self.rx.card_info(g)[0] == CID_YUME for g in rx_hand_now)
-                                    already_low_rec = (cur_hp_now < need_hp80_now) and (not has_yume_now) and (after_al_hp >= 15)
+                                    already_low_rec = (
+                                        (cur_hp_now < need_hp80_now) and (not has_yume_now) and (after_al_hp >= 15)
+                                    )
                                     if (
                                         after_al_hp < need_hp80_now
                                         and after_al_hp < cur_hp_now
@@ -1984,16 +2126,17 @@ class TopsExamAdvisor:
                                     not is_vo_now or (rem_turns_now > 4 and int(self.rx.lesson_buff) < 45)
                                 ):
                                     continue
-                            elif a_tup == ("end",) and macro_rx_act is not None and macro_rx_act != ("end",):
-                                # 严禁 GNRPA 在手牌有 0 体力损耗的可循环牌（如高元気下的準備運動+/アドリブ+/軽い足取り/满80%血夢+）时无故空过回合白丢分与集中！
-                                if macro_rx_act[0] == "play" and int(macro_rx_act[1]) < len(rx_hand_now):
-                                    m_cid = self.rx.card_info(rx_hand_now[int(macro_rx_act[1])])[0]
-                                    if not _is_exile_cid(m_cid):
-                                        probe_m = self.rx.clone()
-                                        probe_m.step(macro_rx_act)
-                                        need_hp80_m = math.ceil(max(1, int(self.rx.max_stamina)) * 0.80)
-                                        if int(probe_m.stamina) >= max(cur_hp_now, need_hp80_m):
-                                            continue
+                            # 严禁 GNRPA 在手牌有 0 体力损耗的可循环牌（如高元気下的準備運動+/アドリブ+/軽い足取り/满80%血夢+）时无故空过回合白丢分与集中！
+                            if (a_tup == ("end",) and macro_rx_act is not None and macro_rx_act != ("end",)) and (
+                                macro_rx_act[0] == "play" and int(macro_rx_act[1]) < len(rx_hand_now)
+                            ):
+                                m_cid = self.rx.card_info(rx_hand_now[int(macro_rx_act[1])])[0]
+                                if not _is_exile_cid(m_cid):
+                                    probe_m = self.rx.clone()
+                                    probe_m.step(macro_rx_act)
+                                    need_hp80_m = math.ceil(max(1, int(self.rx.max_stamina)) * 0.80)
+                                    if int(probe_m.stamina) >= max(cur_hp_now, need_hp80_m):
+                                        continue
                         mapped = self._map_rx_action(a_tup)
                         if mapped and mapped in legal_keys:
                             gnrpa_key = mapped
@@ -2022,7 +2165,9 @@ class TopsExamAdvisor:
                                 wm = w.clone()
                                 wm.step(macro_rx_act)
                                 wm.advance()
-                                m_scores.append(rollout_macro(wm, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id))
+                                m_scores.append(
+                                    rollout_macro(wm, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id)
+                                )
                             m_scores.sort()
                             chosen_key = macro_key
                             chosen_rx = macro_rx_act
@@ -2036,12 +2181,16 @@ class TopsExamAdvisor:
                                 wm = w.clone()
                                 wm.step(macro_rx_act)
                                 wm.advance()
-                                m_scores.append(rollout_macro(wm, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id))
+                                m_scores.append(
+                                    rollout_macro(wm, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id)
+                                )
 
                                 wg = w.clone()
                                 wg.step(gnrpa_rx_act)
                                 wg.advance()
-                                g_scores.append(rollout_macro(wg, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id))
+                                g_scores.append(
+                                    rollout_macro(wg, section=sec_no, is_lesson=self.is_lesson, scorer_id=scorer_id)
+                                )
                             m_scores.sort()
                             g_scores.sort()
                             m_p50, m_p25 = m_scores[len(m_scores) // 2], m_scores[len(m_scores) // 4]
@@ -2099,7 +2248,9 @@ class TopsExamAdvisor:
                             if early_noisy_drink and g_eval > m_eval:
                                 comparison += " 防早喝噪声"
                             keep_chain = (
-                                not self.is_lesson and g_eval[0] <= m_rate
+                                not self.is_lesson
+                                and g_eval[0] <= m_rate
+                                and gnrpa_key is not None
                                 and _prefer_final_chain(state, macro_key, gnrpa_key)
                             )
                             if keep_chain and g_eval > m_eval:
@@ -2109,11 +2260,20 @@ class TopsExamAdvisor:
                             )
                             if tied_play:
                                 comparison += " 同分留饮料"
-                            if (not self.is_lesson and is_vo_now and rem_turns_now == state.remaining_turns
-                                    and _prefer_solo_leap(state, scorer_id, macro_key, gnrpa_key, m_eval, g_eval)):
+                            if (
+                                not self.is_lesson
+                                and is_vo_now
+                                and rem_turns_now == state.remaining_turns
+                                and _prefer_solo_leap(state, scorer_id, macro_key, gnrpa_key, m_eval, g_eval)
+                            ):
                                 keep_chain = True
                                 comparison += " 单飞跃保底得分"
-                            if tied_play or (g_eval > m_eval and not save_carryover_drink and not early_noisy_drink and not keep_chain):
+                            if tied_play or (
+                                g_eval > m_eval
+                                and not save_carryover_drink
+                                and not early_noisy_drink
+                                and not keep_chain
+                            ):
                                 chosen_key = gnrpa_key
                                 chosen_rx = gnrpa_rx_act
                                 winner_tag = f"联合盘算→GNRPA胜({comparison})"
@@ -2127,8 +2287,12 @@ class TopsExamAdvisor:
                                 pred_hi = m_scores[-2]
 
                     if chosen_key is not None and chosen_rx is not None:
-                        if (not self.is_lesson and is_vo_now and rem_turns_now == state.remaining_turns
-                                and int(self.rx.remaining_actions) == 1):
+                        if (
+                            not self.is_lesson
+                            and is_vo_now
+                            and rem_turns_now == state.remaining_turns
+                            and int(self.rx.remaining_actions) == 1
+                        ):
                             chain = _safe_vo_chain(state, chosen_key, legal_keys, scorer_id, self.run_state.max_hp)
                             if chain:
                                 moves = {self._map_rx_action(a): a for a in self.rx.legal_actions() if a[0] == "play"}
@@ -2138,15 +2302,21 @@ class TopsExamAdvisor:
                                     probe = self.rx.clone()
                                     probe.step(moves[key])
                                     probe.advance()
-                                    if (probe.ended or int(probe.current_turn) != cur_t_now
-                                            or int(probe.stamina) < cur_hp_now or int(probe.remaining_actions) < 1):
+                                    if (
+                                        probe.ended
+                                        or int(probe.current_turn) != cur_t_now
+                                        or int(probe.stamina) < cur_hp_now
+                                        or int(probe.remaining_actions) < 1
+                                    ):
                                         continue
                                     self.rx = probe
                                     return DecisionContract(
                                         action=Action.from_legal(key),
                                         reason=f"TOPS Vo 先续连，保留收尾牌 {chosen_key}",
-                                        source="rule", confidence=0.98,
-                                        seconds=round(time.monotonic() - t0, 3), decider="battle",
+                                        source="rule",
+                                        confidence=0.98,
+                                        seconds=round(time.monotonic() - t0, 3),
+                                        decider="battle",
                                     )
                         if chosen_key.startswith("drink:"):
                             self._drinks_used_this_exam += 1
@@ -2181,7 +2351,9 @@ class TopsExamAdvisor:
         if not self.is_lesson and has_yume and hp < need_hp80:
             for d in state.drinks:
                 dk = f"drink:{d.slot}"
-                if dk in legal_keys and any(w in (d.name or "") for w in ("ルイボス", "スムージー", "初星水", "烏龍茶", "ラテ")):
+                if dk in legal_keys and any(
+                    w in (d.name or "") for w in ("ルイボス", "スムージー", "初星水", "烏龍茶", "ラテ")
+                ):
                     return DecisionContract(
                         action=Action.from_legal(dk),
                         reason=f"TOPS 规则：先喝『{d.name}』拉回 80% 体力线激活『夢+』使用数+1",
@@ -2216,7 +2388,15 @@ class TopsExamAdvisor:
                 s = 430.0
             elif base == "主体性α":
                 s = 420.0 if rem <= 5 else 130.0
-            elif base in ("願いの力", "ほぐれるひととき", "洗練度α", "わたしだけの思い出", "勝たしてもらうで！", "静かな意志", "天真爛漫"):
+            elif base in (
+                "願いの力",
+                "ほぐれるひととき",
+                "洗練度α",
+                "わたしだけの思い出",
+                "勝たしてもらうで！",
+                "静かな意志",
+                "天真爛漫",
+            ):
                 s = 395.0
             elif base in ("応用力α", "判断力α", "表現力α", "完成度α", "習熟度α", "天賦の才", "夏夜に咲く思い出"):
                 s = 370.0
@@ -2254,33 +2434,33 @@ class TopsExamAdvisor:
 # TopsDeciders（血量 80% 线 + 回合阶段感知的龍の置物 EXAM_CARD_MOVE 动态检索）
 # ================================================================
 MOVE_TO_HAND_BASE_PRIORITY: dict[str, float] = {
-    CID_JUUNAN: 1040.0,            # 柔軟性α (+1使用数, α集中+5)
-    CID_SEKKYOKU: 1035.0,          # 積極性α (+1使用数, α次数+2)
-    CID_NEGAI: 1015.0,             # 願いの力
-    CID_HOGURERU: 1010.0,          # ほぐれるひととき
-    CID_OMOIDE: 995.0,             # わたしだけの思い出
+    CID_JUUNAN: 1040.0,  # 柔軟性α (+1使用数, α集中+5)
+    CID_SEKKYOKU: 1035.0,  # 積極性α (+1使用数, α次数+2)
+    CID_NEGAI: 1015.0,  # 願いの力
+    CID_HOGURERU: 1010.0,  # ほぐれるひととき
+    CID_OMOIDE: 995.0,  # わたしだけの思い出
     "p_card-01-men-2_034": 975.0,  # 演出計画+ (絶好調4T & 永续アクティブ固定元気+2！)
-    CID_KOUYOU: 970.0,             # 紅葉ランニング (+1使用数, 2抽)
-    CID_KOKUMIN: 955.0,            # 国民的アイドル (+1使用数)
+    CID_KOUYOU: 970.0,  # 紅葉ランニング (+1使用数, 2抽)
+    CID_KOKUMIN: 955.0,  # 国民的アイドル (+1使用数)
     "p_card-00-men-2_012": 950.0,  # アイドル宣言 (+1使用数, 2抽)
     "p_card-01-men-2_098": 945.0,  # スリリング (+1使用数, 1抽)
     "p_card-00-sup-3_027": 940.0,  # ティーパーティ (+1使用数, 1抽, 手牌全强化)
-    CID_RENSHUU: 935.0,            # 練習再開！ (+1使用数)
-    CID_SHIKIRI: 930.0,            # 仕切り直し (+1使用数)
+    CID_RENSHUU: 935.0,  # 練習再開！ (+1使用数)
+    CID_SHIKIRI: 930.0,  # 仕切り直し (+1使用数)
     "p_card-01-men-2_099": 928.0,  # 一発勝負 (+1使用数, 1抽, 集中+8)
-    CID_KANBAN: 925.0,             # 正確無比な看板づくり (+1使用数)
-    CID_ALPHA: 910.0,              # 適応力α (+1使用数, 1抽)
-    CID_KATASHITE: 890.0,          # 勝たしてもらうで！
-    CID_ADLIB: 880.0,              # アドリブ+ (回收优先级，打分取决于定制)
-    CID_TENSHIN: 860.0,            # 天真爛漫
-    CID_SHIZUKA: 840.0,            # 静かな意志
-    CID_SENREN: 810.0,             # 洗練度α
+    CID_KANBAN: 925.0,  # 正確無比な看板づくり (+1使用数)
+    CID_ALPHA: 910.0,  # 適応力α (+1使用数, 1抽)
+    CID_KATASHITE: 890.0,  # 勝たしてもらうで！
+    CID_ADLIB: 880.0,  # アドリブ+ (回收优先级，打分取决于定制)
+    CID_TENSHIN: 860.0,  # 天真爛漫
+    CID_SHIZUKA: 840.0,  # 静かな意志
+    CID_SENREN: 810.0,  # 洗練度α
     "p_card-01-ref-1_098": 790.0,  # 応用力α
     "p_card-01-ref-2_121": 780.0,  # 完成度α
     "p_card-01-sup-3_253": 775.0,  # なりきりデビル
     "p_card-01-act-2_033": 770.0,  # 飛躍
-    CID_NATSUYO: 760.0,            # 夏夜に咲く思い出
-    CID_TENPU: 755.0,              # 天賦の才
+    CID_NATSUYO: 760.0,  # 夏夜に咲く思い出
+    CID_TENPU: 755.0,  # 天賦の才
     "p_card-00-sup-3_026": 750.0,  # 心のアルバム
     "p_card-01-men-1_025": 740.0,  # 楽観的
 }
@@ -2376,13 +2556,18 @@ class TopsDeciders:
         }
 
         # 计划表在首轮抽牌前置顶，梦卡本来就会进入起手。紫龙直接回手仍按原策略。
-        opening_top = (dest == "deck_top" and n == 1 and self.run_state is not None
-                       and self.run_state.has_item("TOPS計画表")
-                       and self.exam_source is not None and self.exam_source.last_remaining_turns is None
-                       and len(raw) >= 3
-                       # Run29 S5：22 张牌首屏只读到 20 格，未识别格仍占位。
-                       and len(raw) >= min(20, len(self.run_state.deck) - 1)
-                       and any(c.get("card_id") == CID_YUME for c in raw))
+        opening_top = (
+            dest == "deck_top"
+            and n == 1
+            and self.run_state is not None
+            and self.run_state.has_item("TOPS計画表")
+            and self.exam_source is not None
+            and self.exam_source.last_remaining_turns is None
+            and len(raw) >= 3
+            # Run29 S5：22 张牌首屏只读到 20 格，未识别格仍占位。
+            and len(raw) >= min(20, len(self.run_state.deck) - 1)
+            and any(c.get("card_id") == CID_YUME for c in raw)
+        )
 
         # Run29 S3：三张初始卡已经占满手牌，置顶影响后续抽牌。
         fixed_opening = opening_top and {CID_YUME, CID_OMOIDE, "p_card-01-men-2_035"}.issubset(

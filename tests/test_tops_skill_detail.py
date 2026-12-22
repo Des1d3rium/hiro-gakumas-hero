@@ -1,17 +1,20 @@
 from types import SimpleNamespace as NS
 
-import pytest
-
 from hiro.exec import exam
 
+import pytest
 
-@pytest.mark.parametrize("title,danger,x,expected", [
-    ("スキルカード詳細", False, 381, [(381, 1160)]),
-    ("スキルカード詳細", False, 400, []),
-    ("スキルカード詳細", True, 380, []),
-    ("スキルカード移動", False, 380, []),
-    ("スキルカード詳細", False, None, []),
-])
+
+@pytest.mark.parametrize(
+    "title,danger,x,expected",
+    [
+        ("スキルカード詳細", False, 381, [(381, 1160)]),
+        ("スキルカード詳細", False, 400, []),
+        ("スキルカード詳細", True, 380, []),
+        ("スキルカード移動", False, 380, []),
+        ("スキルカード詳細", False, None, []),
+    ],
+)
 def test_detail_double_check(monkeypatch, title, danger, x, expected):
     clicks = []
     first = {"title": "スキルカード詳細", "danger": False, "x": 380}
@@ -48,8 +51,9 @@ def test_effects_list_requires_cross_and_text(monkeypatch):
 
 
 def test_sleep_during_score_animation(monkeypatch):
-    from hiro.vision import hand_slots
     from hiro.search.tops import CID_SLEEP
+    from hiro.vision import hand_slots
+
     state = NS(hand=[NS(card_id=CID_SLEEP)])
     monkeypatch.setattr(hand_slots, "raised_card", lambda img: (360, 804) if img else None)
     assert exam._tops_sleep_transition("tops-s5-exam", state, True)

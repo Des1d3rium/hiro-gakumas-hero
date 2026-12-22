@@ -1,13 +1,14 @@
 from types import SimpleNamespace as NS
 
-import pytest
-
 from hiro.exec import exam
 from hiro.vision import card_move
 
+import pytest
 
-@pytest.mark.parametrize("counts,success", [([0, 1, 1, 2, 2], True), ([1, 2, 2], True),
-                                             ([0, 0], False), ([2], False), ([1, 2, 1], False)])
+
+@pytest.mark.parametrize(
+    "counts,success", [([0, 1, 1, 2, 2], True), ([1, 2, 2], True), ([0, 0], False), ([2], False), ([1, 2, 1], False)]
+)
 def test_alpha_pair_confirmation(monkeypatch, counts, success):
     clicks = []
     frames = iter([0, *counts, -1])

@@ -598,14 +598,22 @@ KINDS: dict[str, Kind] = {
         "tops",
         "TOPS 等级考试（实验）",
         lambda p, d: [
-            _PY, "-m", "hiro.runtime.tops_play", "--desktop",
-            "--scratch-dir", str(d / "tops"), "--trace", d.name,
-            "--max-runs", str(p.get("max_runs", 1)),
+            _PY,
+            "-m",
+            "hiro.runtime.tops_play",
+            "--desktop",
+            "--scratch-dir",
+            str(d / "tops"),
+            "--trace",
+            d.name,
+            "--max-runs",
+            str(p.get("max_runs", 1)),
             *(["--tops-retry"] if p.get("tops_retry") else []),
         ],
         lambda p: (
             f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
-            " · 沿用游戏中选好的偶像和回忆编成 · " + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
+            " · 沿用游戏中选好的偶像和回忆编成 · "
+            + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
         ),
         env={"HIRO_RUNTIME": "own"},
     ),

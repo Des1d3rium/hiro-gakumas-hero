@@ -889,8 +889,11 @@ def _tops_alpha_pair_page(img) -> bool:
         else:
             raise ResumeBlocked("TOPS 双α未勾选，停止")
     cur = device.screenshot()
-    if (card_move.title(cur) != "選択" or card_move.footer_meta(cur)[1] != 2
-            or card_move.footer_selected_count(cur) != 2):
+    if (
+        card_move.title(cur) != "選択"
+        or card_move.footer_meta(cur)[1] != 2
+        or card_move.footer_selected_count(cur) != 2
+    ):
         raise ResumeBlocked("TOPS 双α确认前未读到 2/2，停止")
     btn = find_text(cur, "決定", rect=Box(380, 1100, 660, 1210))
     if btn is None:
@@ -911,7 +914,7 @@ def _card_move_page(img) -> bool:
     决策给不出（候选没读出来）或点了不生效：停机交给人，不空点、不乱选。"""
     from hiro.contracts import GameState
     from hiro.vision import card_move
-    from hiro.vision.deck import REMOVAL_GRID, read_card_dialog, read_card_grid
+    from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
 
     if img is not None and str(_RUN.get("exam", "")).startswith("tops-s") and _tops_alpha_pair_page(img):
         return True
@@ -2197,8 +2200,11 @@ def run_exam(
             if stale_streak < STALE_MAX:
                 from hiro.vision.hand_slots import played_card_floating
 
-                if (played_card_floating(frame.img) or _tops_sleep_transition(exam, state, frame.img)
-                        or _tops_effect_transition(exam, state, frame.img)):
+                if (
+                    played_card_floating(frame.img)
+                    or _tops_sleep_transition(exam, state, frame.img)
+                    or _tops_effect_transition(exam, state, frame.img)
+                ):
                     stale_streak += 1
                     _count("stale_frame")
                     logger.debug("[%s] 决策前跳过过渡帧（刚打出的牌仍停在画面中间），等待动画结束", exam)

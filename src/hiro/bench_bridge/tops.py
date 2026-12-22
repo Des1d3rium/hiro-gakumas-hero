@@ -52,7 +52,7 @@ def permils_from_pct(bonus_pct) -> list[int]:
     """局内直接显示的スコアボーナス百分比（如 [577.0, 282.0, 250.0] 或 [376.8, 281.3, 249.3]）→ 千分比 [Vo, Da, Vi]。"""
     if len(bonus_pct) != 3:
         raise ValueError(f"bonus_pct 需要 3 项 [Vo, Da, Vi]，收到 {bonus_pct!r}")
-    return [int(round(float(x) * 10)) for x in bonus_pct]
+    return [round(float(x) * 10) for x in bonus_pct]
 
 
 class Master(tower.Master):
