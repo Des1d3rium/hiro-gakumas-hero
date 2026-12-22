@@ -2208,7 +2208,7 @@ def run_exam(
                     stale_streak += 1
                     _count("stale_frame")
                     logger.debug("[%s] 决策前跳过过渡帧（刚打出的牌仍停在画面中间），等待动画结束", exam)
-                    time.sleep(0.28)
+                    sleep(0.28)
                     _move_to_redo()
                     animating = True
                     continue
