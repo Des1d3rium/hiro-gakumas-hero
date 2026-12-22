@@ -172,6 +172,46 @@ def reward_skip_on_top(img: MatLike | None) -> bool:
     return d is not None and d.get("kind") == "reward_skip" and not d.get("danger")
 
 
+def daily_login_calendar(img: MatLike) -> bool:
+    """全屏登录日历（非弹窗）：双语页头、登录天数和剩余天数必须同时匹配。"""
+    import re
+    from hiro.loop.date_change import is_login_bonus
+    from hiro.vision.ocr import screen_texts
+    from hiro.vision.quick import has_purchase_words
+
+    texts = screen_texts(img)
+    header = [t.text.replace(" ", "") for t in texts if t.rect.center.y < 210]
+    lines = [t.text.replace(" ", "") for t in texts]
+    joined = "".join(lines)
+    return (
+        "LOGINBONUS" in header and any(is_login_bonus(t) for t in header)
+        and bool(re.search(r"[0-9]+日ログインまで", joined))
+        and bool(re.search(r"あと[0-9]+日", joined))
+        and not has_purchase_words(lines)
+        and not any(w in joined for w in ("消費", "有償", "課金", "ショップ", "交換", "確認", "決定",
+                                           "キャンセル", "破棄", "リタイア", "別の端末", "他の端末", "通信エラー", "データ連携"))
+    )
+
+
+def panel_mission_banner(img: MatLike) -> bool:
+    """面板任务宣传图底部橙色奖励说明并非弹窗标题。"""
+    from hiro.loop.date_change import banner_close_button
+    from hiro.vision.ocr import ocr_boxes
+    from hiro.vision.quick import has_purchase_words
+
+    boxes = ocr_boxes(img)
+    lines = [t.replace(" ", "") for t, _, _ in boxes]
+    text = "".join(lines)
+    return (
+        "パネルミッション" in lines and "イベントへ" in lines
+        and "パネル全クリアで" in text and "もらえる" in text
+        and not has_purchase_words(lines)
+        and not any(w in text for w in ("消費", "有償", "課金", "交換", "確認", "決定", "キャンセル",
+                                        "破棄", "リタイア", "別の端末", "他の端末", "通信エラー", "データ連携"))
+        and banner_close_button(img, boxes) is not None
+    )
+
+
 def read_dialog(img: MatLike) -> dict | None:
     """橙黄标题条的弹窗 → {kind, title, body, danger, y}（body：标题条下面的正文 OCR）。danger：リタイア / 培育数据破棄 这类绝不能确认的弹窗（标题或正文含关键字）。有多个（详情框上叠确认框）时取最下面那个（后弹出的在上层、位置靠下）。
     标题认不出关键字时 kind="other"、title 为 OCR 原文；没有标题条返回 None。"""
@@ -204,6 +244,13 @@ def read_dialog(img: MatLike) -> dict | None:
         danger = kind in DANGER_KINDS or (
             kind != "produce_resume" and any(contains(title, w) or contains(body, w) for w in DANGER_WORDS)
         )
+        # 日历的橙色页头也会匹配标题条。真正的弹窗和危险内容仍由原逻辑处理。
+        if (kind == "other" and not danger and y2 < 220 and ("インボーナ" in title or "LOGINBONUS" in title)
+                and daily_login_calendar(img)):
+            continue
+        if (kind == "other" and not danger and 800 < y1 < 940 and title.startswith("パネル全クリアで")
+                and panel_mission_banner(img)):
+            continue
         return {"kind": kind, "title": title, "body": body, "danger": danger, "y": int((y1 + y2) // 2)}
     return None
 

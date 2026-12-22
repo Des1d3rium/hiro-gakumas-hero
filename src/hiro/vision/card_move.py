@@ -12,21 +12,28 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 
-TITLE_BAND = (0, 25, 300, 90)  # 左上标题气泡（x1, y1, x2, y2）：「✦ 移動」
-BUTTON_BAND = (220, 1110, 640, 1210)  # 底部按钮「✔ 移動」（实机中心约 (360,1158)）
-BUBBLE_BOX = (100, 42, 260, 72)  # 气泡里文字右边的空白：浅色、低饱和
-BUBBLE_MIN = 0.7
+TITLE_BAND = (0, 25, 360, 90)  # 左上标题气泡（x1, y1, x2, y2）：「✦ 移動」/「山札の一番上へ移動」
+BUTTON_BAND = (220, 1110, 640, 1210)  # 底部按钮「✔ 移動」（居中 (360,1158) 或带キャンセル时右置 (522,1158)）
+FOOTER_BAND = (140, 1100, 660, 1220)  # 底部完整栏（含左侧「キャンセル」与「0/3」张数配额）
+BUBBLE_BOX = (100, 42, 260, 72)  # 气泡中部区域
+BUBBLE_TOP_BOX = (40, 32, 280, 42)  # 气泡上沿留白（长标题如「山札の一番上へ移動」占满中部时上沿仍 >0.90 浅色，考试/课程帧 <0.35）
+BUBBLE_MIN = 0.60
+BUBBLE_TOP_MIN = 0.78
 MOVE = "移動"
+
+
+def _light_ratio(img: MatLike, box: tuple[int, int, int, int]) -> float:
+    x1, y1, x2, y2 = box
+    hsv = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    light = (hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 215)
+    return float(np.mean(light))
 
 
 def bubble(img: MatLike) -> bool:
     """左上是浅色标题气泡（约 0.1 ms）。考试帧这里是名次条 / 分数，过不了。"""
     if not isinstance(img, np.ndarray) or img.ndim != 3 or img.shape[0] < 1280 * 0.9 or img.shape[0] < img.shape[1]:
         return False
-    x1, y1, x2, y2 = BUBBLE_BOX
-    hsv = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    light = (hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 215)
-    return float(np.mean(light)) >= BUBBLE_MIN
+    return _light_ratio(img, BUBBLE_BOX) >= BUBBLE_MIN or _light_ratio(img, BUBBLE_TOP_BOX) >= BUBBLE_TOP_MIN
 
 
 def _band_text(img: MatLike, band: tuple[int, int, int, int]) -> str:
@@ -54,7 +61,52 @@ def is_card_move(img: MatLike) -> bool:
 # （初星黒酢：…-deck_grave-hand-select-1_1）。只认要玩家选的（select），随机移动不出这一页。
 MOVE_RE = re.compile(r"exam_card_move-p_card_search-([\w-]*?)-select-(\d+)_(\d+)")
 DEST = {"hand": "hand", "hold": "hold", "deck_first": "deck_top", "grave": "grave", "lost": "lost"}
-TEXT_DEST = (("手札に移動", "hand"), ("保留に移動", "hold"), ("山札の一番上に移動", "deck_top"), ("除外", "lost"))
+TEXT_DEST = (
+    ("手札に移動", "hand"),
+    ("保留に移動", "hold"),
+    ("山札の一番上に移動", "deck_top"),
+    ("山札のランダムな位置に移動", "deck_top"),
+    ("捨札に移動", "grave"),
+    ("除外に移動", "lost"),
+    ("除外", "lost"),
+)
+TITLE_DEST = (
+    ("手札へ移動", "hand"),
+    ("保留へ移動", "hold"),
+    ("山札の一番上へ移動", "deck_top"),
+    ("ランダムな位置へ移動", "deck_top"),
+    ("山札へ移動", "deck_top"),
+    ("捨札へ移動", "grave"),
+    ("除外へ移動", "lost"),
+)
+
+
+def footer_meta(img: MatLike) -> tuple[bool, int | None]:
+    """读取移动页底部栏是否有『キャンセル』（可选 0..N 移动，如 TOPS計画表 / ミニホワイトボード）以及『0/N』配额上限。"""
+    txt = _band_text(img, FOOTER_BAND).replace(" ", "")
+    can_cancel = "キャンセル" in txt
+    m = re.search(r"(\d+)/(\d+)", txt)
+    quota = int(m.group(2)) if m else None
+    return can_cancel, quota
+
+
+def footer_selected_count(img: MatLike) -> int | None:
+    """读取多选移动页底部『k/N』（如『0/3』→ 0，再タップ勾选后『1/3』→ 1）中的已勾选张数 k。"""
+    txt = _band_text(img, FOOTER_BAND).replace(" ", "")
+    m = re.search(r"(\d+)/(\d+)", txt)
+    return int(m.group(1)) if m else None
+
+
+def spec_from_title(title_text: str | None) -> tuple[str | None, int] | None:
+    """移动页左上标题气泡（「手札へ移動」等，如 TOPS 龍の置物（紫）触发）→ (目的地, 张数)。"""
+    if not title_text:
+        return None
+    clean = title_text.replace(" ", "")
+    for key, dest in TITLE_DEST:
+        if key in clean:
+            m = re.search(r"(\d+)枚", clean)
+            return dest, int(m.group(1)) if m else 1
+    return None
 
 
 def spec_from_effects(effect_ids) -> tuple[str | None, int] | None:
@@ -78,3 +130,16 @@ def spec_from_text(text: str | None) -> tuple[str | None, int] | None:
             m = re.search(r"(\d+)枚", text)
             return dest, int(m.group(1)) if m else 1
     return None
+
+
+def tops_alpha_pair(img: MatLike) -> list[tuple[int, int]] | None:
+    """Run27 S5 完成度α+ 触发的选择页，仅处理两张同质适应力。"""
+    if title(img) != "選択" or footer_meta(img) != (True, 2) or footer_selected_count(img) != 0:
+        return None
+    from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
+
+    cards = read_card_dialog(img, REMOVAL_GRID, geometry="dialog")["cards"]
+    if len(cards) != 2 or any(c.get("dimmed") or c.get("card_id") != "p_card-01-ref-1_099" for c in cards):
+        return None
+    centers = [tuple(c["center"]) for c in cards]
+    return centers if len(set(centers)) == 2 else None

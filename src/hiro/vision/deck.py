@@ -701,7 +701,7 @@ def merge_deck_list(screens: list) -> dict:
 
 
 def read_card_dialog(img: MatLike, region: tuple[int, int, int, int] = REMOVAL_GRID, expect: str | None = None,
-                     detail_box: tuple[int, int, int, int] = DETAIL_BOX) -> dict:  # fmt: skip
+                     detail_box: tuple[int, int, int, int] = DETAIL_BOX, geometry: str | None = None) -> dict:  # fmt: skip
     """相談削除 / 强化、换卡第 2 步等「从牌组里选一张」的弹窗。
 
     返回 {cards, selected, selected_card, detail, agree}：
@@ -714,7 +714,7 @@ def read_card_dialog(img: MatLike, region: tuple[int, int, int, int] = REMOVAL_G
     """
     from hiro.vision.ocr import ocr_boxes
 
-    cards = read_card_grid(img, region)
+    cards = read_card_grid(img, region, geometry=geometry)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     px = [_cursor_px(hsv, c["rect"]) for c in cards]
     need = CURSOR_MIN_PX_118 * ((cards[0]["rect"][2] / 118) ** 2 if cards else 1)

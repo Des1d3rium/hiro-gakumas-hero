@@ -20,9 +20,27 @@ from .base import DeviceGone, DeviceUnavailable, LogicalScreen, settled_frame
 CLICK_HOLD_SECONDS = 0.06
 SWIPE_FPS = 60
 MAATOOLS_PORT = 1717
-# 游戏以 Catalyst「按 iPad 缩放」运行，UIKit 1pt = 0.77 Mac pt；MaaTools 只把触摸坐标除以 nativeScale(2)，
-# 所以截图物理像素（Mac pt × 2）要再除以 0.77 才是 UIKit 坐标 × 2。不除时点击整体偏向左上。
+# 游戏以 Catalyst「按 iPad 缩放」运行，2x Retina 下 UIKit 1pt = 0.77 Mac pt；MaaTools 只把触摸坐标除以 nativeScale(2)，
+# 1x 外接 / 虚拟显示器下 backingScaleFactor=1.0，实际触摸缩放随 backingScaleFactor / 2.0 变化（12-19 MBP 1x 屏实测）。
 CATALYST_IDIOM_SCALE = 0.77
+
+
+def _catalyst_touch_scale(raw_size: tuple[int, int] | None = None) -> float:
+    if raw_size is not None and min(raw_size) >= 750:
+        return 0.77  # 2x Retina 物理帧（如 1170x2080）恒用 0.77，不受 1x 屏 scalefix 影响
+    if abs(CATALYST_IDIOM_SCALE - 0.77) > 1e-6:
+        return CATALYST_IDIOM_SCALE  # 外部 sitecustomize（scalefix）已改过缩放时不再重复折半
+    try:
+        import AppKit  # pyright: ignore[reportMissingImports]
+
+        screen = AppKit.NSScreen.mainScreen()
+        if screen is not None:
+            backing = float(screen.backingScaleFactor())
+            if backing > 0:
+                return CATALYST_IDIOM_SCALE * backing / 2.0
+    except Exception:  # noqa: BLE001
+        pass
+    return CATALYST_IDIOM_SCALE
 # 断线（游戏重启、PlayTools 服务重开）后按间隔重连，直到超时；游戏冷启动到 MaaTools 开端口约需十几秒
 RECONNECT_TIMEOUT = 60.0
 RECONNECT_INTERVAL = 1.0
@@ -160,7 +178,8 @@ class MaaToolsImpl:
         return image
 
     def _touch(self, phase: int, x: int, y: int) -> None:
-        tx, ty = round(x / CATALYST_IDIOM_SCALE), round(y / CATALYST_IDIOM_SCALE)
+        scale = _catalyst_touch_scale(self._size)
+        tx, ty = round(x / scale), round(y / scale)
         self._call(b"TUCH", struct.pack(">BHHB", phase, tx, ty, 0))
         self._down = None if phase == self.TOUCH_ENDED else (tx, ty)
 

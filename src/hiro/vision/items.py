@@ -163,8 +163,10 @@ def _read_drink_slots(img: MatLike) -> list[dict]:
         entry = {"slot": slot, "state": "unknown", "drink_id": None, "asset": None, "name": None,
                  "rect": [cx - half, cy - half, DRINK_SIZE, DRINK_SIZE], "center": [cx, cy], "available": None,
                  "score": round(score, 3), "margin": round(score - second, 3), "confidence": None}  # fmt: skip
-        if (score >= MIN_SCORE and score - second >= MIN_MARGIN) or (
-            score >= LOW_SCORE and score - second >= LOW_MARGIN
+        if (
+            (score >= MIN_SCORE and score - second >= MIN_MARGIN)
+            or (score >= LOW_SCORE and score - second >= LOW_MARGIN)
+            or (score >= 0.63 and score - second >= 0.08)  # TOPS ラテ系饮料同杯型轮廓（如キャラメルラテ 0.692 vs 次佳 0.543）
         ):
             drink = master.drink_by_asset(asset)
             sat = float(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
