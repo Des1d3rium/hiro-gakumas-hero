@@ -403,3 +403,48 @@ def test_exam_card_add_trigger_parity_py_and_rs():
     py1, d1 = run_once(["pitem_01-3-363-refine", "pitem_01-2-142-refine"])
     assert py0 == 1 and d0 == []
     assert py1 == 2 and d1 == []  # 062 触发 ExamCardAdd 额外在手牌生成第 2 张 適応力α（Python 与 Rust 完全一致！）
+
+
+def test_configured_routes_play_with_each_idol_and_item_version():
+    """逐个验证有考试配置的偶像卡，混入实际固有卡和道具，检查对局能走完。"""
+    from importlib import import_module
+
+    from hiro import master
+    from hiro.state.tops_routes import ROUTES, configured, idol_plan
+    from hiro.vision.tops_opening import selected_idol
+
+    rm = _real()
+    native = import_module("gakumas_exam.native")
+    rng_module = import_module("gakumas_exam.rng")
+
+    if not native.available():
+        pytest.skip("没装 Rust 后端 gakumas_exam_rs")
+    routes = configured()
+    assert routes
+    for route in routes:
+        plan = ROUTES[route]
+        rows = master.rows(
+            "SELECT i.id, i.name, c.lastName || c.firstName, i.produceCardId, i.produceStamina, "
+            "i.beforeProduceItemId, i.afterProduceItemId, i.examEffectType "
+            "FROM IdolCard i JOIN Character c ON i.characterId=c.id WHERE i.planType=? ORDER BY i.id",
+            f"ProducePlanType_Plan{plan}",
+        )
+        assert rows
+        base = T.default_memory(plan, m=rm)
+        for i, (cid, title, name, card, hp, before, after, effect) in enumerate(rows):
+            assert selected_idol(title + name) == cid and idol_plan(cid) == plan
+            cards = T.fill_initial([card, *base["cards"][:4]], effect, plan, m=rm)
+            for upgrade, item in enumerate((before, after)):
+                deck = [{"id": c, "upgrade": upgrade if j == 0 else 0} for j, c in enumerate(cards)]
+                lo = {"plan": plan, "params": base["params"], "stamina": hp, "deck": deck, "items": [item]}
+                section = i % T.SECTIONS + 1
+                rx = native.to_native(T.new_exam(lo, section, seed=i, m=rm))
+                rng = rng_module.NativeRandom(i + 5)
+                for _ in range(500):
+                    rx.advance()
+                    if rx.ended:
+                        break
+                    actions = rx.legal_actions()
+                    assert actions, (cid, item, section)
+                    rx.step(actions[rng.integer(0, len(actions))])
+                assert rx.ended, (cid, item, section)
