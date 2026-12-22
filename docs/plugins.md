@@ -360,3 +360,44 @@ jobs:
 - **记录**：每步的理由写明用的是「GKMS 路线」还是「pickv」；trace 目录的 `gkms.jsonl` 记每步的输入摘要、GKMS 的输出和不管的原因；`plugins.json` 的 `mapping.defaults` 列出默认接管的决策点。
 - **离线对比**：`PYTHONPATH=src python tools/gkms_compare.py <trace 目录…> [--idol-default <偶像卡>]`，在记录过的局面上问 GKMS 插件、和当时的选择比，报告写到 `reports/gkms-compare/`。
 - **测试**：`tests/conftest.py` 默认设 `HIRO_GKMS=0`，免得本机装没装 GKMS 影响其余测试；`tests/test_gkms_*.py` 里要真 GKMS 的用例在没装时跳过（`HIRO_GKMS_HOME` 指过去就跑）。
+
+## TOPS 决策点
+
+桌面安装和六个节点的取值见 [TOPS 策略示例](../examples/tops-advisor/README.md)。外部插件在 `contributes.advisors` 里声明 `kind: "produce_advisor"` 和 `modes: ["tops"]`，用 `pages` 列出要接管的节点。省略 `pages` 会得到一个整组开关。旧插件的全部模式开关不包含 TOPS。当前清单需要单独声明 TOPS，不能把其他模式混在这一项里。
+
+### 只改优先级
+
+无需安装外部插件。把需要的键合并进 `HIRO_HOME/strategy.json`，保留原有的其他模式和插件配置。下面的设置优先选 Da，角色短码为 shro 时改选 Vi。两者都优先领取指定奖励组，其他步骤照旧。
+
+```json
+{
+  "version": 1,
+  "produce.tops": {
+    "TOPS_LESSON_SELECT": "tops_priority",
+    "TOPS_REWARD": "tops_priority"
+  },
+  "options.tops": {
+    "tops_priority": {
+      "TOPS_LESSON_SELECT": ["Da"],
+      "TOPS_REWARD": ["アドリブ", "TOPS辞典（紫）"]
+    }
+  },
+  "idols": {
+    "shro": {"options.tops": {"tops_priority": {"TOPS_LESSON_SELECT": ["Vi"]}}}
+  }
+}
+```
+
+内置的 `tops_priority` 按顺序精确匹配每个候选的 `keys`。没有匹配就交还内置策略。示例插件的动态规则 `lowest` 只在示例中提供。按角色或偶像卡覆盖时，可以把单个节点设为 `"builtin"`。
+
+### 接入自己的插件
+
+每次 `produce.decide` 收到 `page`、`state`、`n_options` 和 `kw.choices`。TOPS 的 `state` 是当前对局的快照，含 `idol_id`、`formation_no`、`plan`、`run_no`、`section`、`hp`、`max_hp`、`bonus_pct`（Vo、Da、Vi）、`p_points`、`tickets`、`deck`、`item_names`、`drinks`、`breakthroughs`、`lesson_attr` 和 `screen_only`。当 `screen_only` 为真时，牌组与道具记录可能不全。
+
+`choices` 每项都带匹配用的 `keys`。选课有 `attr`，商店有 `policy`，奖励有 `items` 和 `score`，突破有 `bonus` 和 `score`，强化和定制有 `name`、`upgrade`、`customized`。灰色或不符合条件的卡会先被过滤。返回的序号从 0 开始，指向本次列表。比如选第一项时返回以下 JSON-RPC result。
+
+```json
+{"action":{"kind":"EventSelect","args":{"select":0}},"source":"plugin","reason":"选第一项"}
+```
+
+进程内插件返回 `Decision(Action.event_select(i), source="plugin")`。返回 `null`（Python 的 `None`）、超时、异常、下标越界或附加坐标等参数都会交还内置策略。插件等待期间如果切页，助手会放弃旧选择，重新识别画面。调用统计写入任务的 `plugins.json`。这些节点没有开放考试出牌、点击、重试、支付或丢弃存档操作。

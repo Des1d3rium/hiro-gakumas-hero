@@ -5,6 +5,9 @@ on:
       - "src/hiro/**/tops*.py"
       - "app/plugins/start/**"
       - "tests/cli/test_tops_start.py"
+      - "tests/test_tops_hooks.py"
+      - "app/extplugin/tops_test.go"
+      - "examples/tops-advisor/**"
       - ".github/workflows/tops-windows.yml"
 
 permissions:
@@ -24,7 +27,7 @@ jobs:
           cache-dependency-path: app/go.sum
       - name: 在 Windows 上渲染和点击 TOPS 入口
         working-directory: app
-        run: go test ./plugins/start -run '^TestTopsStart$' -v
+        run: go test ./plugins/start ./extplugin -run '^TestTops(Start|Plugin)' -v
       - name: 下载与桌面安装包相同的 uv
         working-directory: app
         run: go run ./scripts/fetchuv windows-amd64
@@ -38,4 +41,4 @@ jobs:
           & $uv pip check --python .venv\Scripts\python.exe
           .\.venv\Scripts\python.exe -c "import cv2, faiss, onnxruntime, ddddocr, hiro.runtime.tops_play"
       - name: 模拟开局、续打、接管与结算
-        run: .\.venv\Scripts\python.exe -m pytest -q tests/cli/test_tops_start.py -m "not play" -rs
+        run: .\.venv\Scripts\python.exe -m pytest -q tests/cli/test_tops_start.py tests/test_tops_hooks.py -m "not play" -rs

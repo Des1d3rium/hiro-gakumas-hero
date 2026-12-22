@@ -16,5 +16,5 @@ def test_lesson_bonus_window_and_duplicate_result():
         state.section = sec
         state.in_lesson_phase = True
         for _ in range(2):
-            state.apply_vo_lesson_result(cleared=True, perfect=True)
+            state.apply_lesson_result(cleared=True, perfect=True)
             assert state.bonus_pct == expected

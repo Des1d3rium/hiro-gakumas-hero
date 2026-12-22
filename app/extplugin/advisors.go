@@ -20,6 +20,7 @@ var pluginRulesJSON []byte
 var pluginRules = func() (r struct {
 	Kinds        []string `json:"kinds"`
 	Modes        []string `json:"modes"`
+	TopsPages    []string `json:"tops_pages"`
 	ProducePages []string `json:"produce_pages"`
 	SourcePages  []string `json:"source_pages"`
 	Trust        []string `json:"trust"`
@@ -73,11 +74,18 @@ func validateAdvisors(m *Manifest) error {
 		}
 		seen[a.Kind] = true
 		for _, md := range a.Modes {
+			// TOPS 独立声明，避免旧插件的「全部模式」开关自动获得新增决策点。
+			if md == "tops" && a.Kind == "produce_advisor" && len(a.Modes) == 1 {
+				continue
+			}
 			if !slices.Contains(pluginRules.Modes, md) {
 				return fmt.Errorf("%s 的模式 %q 不认识", a.Kind, md)
 			}
 		}
 		pages := pluginRules.ProducePages
+		if slices.Contains(a.Modes, "tops") {
+			pages = pluginRules.TopsPages
+		}
 		if a.Kind == "observation_source" {
 			pages = pluginRules.SourcePages
 		}
@@ -107,6 +115,9 @@ func findAdvisor(list []AdvisorDecl, kind string) (AdvisorDecl, bool) {
 func advisorsCovered(have, want []AdvisorDecl) bool {
 	for _, w := range want {
 		h, ok := findAdvisor(have, w.Kind)
+		if slices.Contains(w.Modes, "tops") != slices.Contains(h.Modes, "tops") {
+			return false
+		}
 		if !ok || h.Trust != w.Trust || !subsetAll(h.Modes, w.Modes) || !subsetAll(h.Pages, w.Pages) {
 			return false
 		}

@@ -207,9 +207,9 @@ class ProduceProxy(_ExternalProxy):
     def __init__(self, entry: dict[str, Any], decl: dict[str, Any]) -> None:
         super().__init__(entry, decl)
         if self.pages is None:  # 不写 pages = 这个模式的全部育成页面（和初星助手的整模式开关一致）
-            from hiro.strategy import PRODUCE_PAGES
+            from hiro.strategy import PRODUCE_PAGES, TOPS_PAGES
 
-            self.pages = frozenset(PRODUCE_PAGES)
+            self.pages = frozenset(TOPS_PAGES if self.modes == {"tops"} else PRODUCE_PAGES)
 
     def begin(self, context: dict[str, Any]) -> None:
         self.process.reset_budget()

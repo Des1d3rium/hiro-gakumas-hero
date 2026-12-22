@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from hiro.contracts.observation import FIELD_CATALOG
-from hiro.strategy import EXAM_MODES, PRODUCE_PAGES
+from hiro.strategy import EXAM_MODES, PRODUCE_PAGES, TOPS_PAGES
 
 RULES = Path(__file__).resolve().parents[1] / "app" / "extplugin" / "plugin_rules.json"
 
@@ -15,6 +15,7 @@ RULES = Path(__file__).resolve().parents[1] / "app" / "extplugin" / "plugin_rule
 def test_plugin_rules_match_runtime() -> None:
     rules = json.loads(RULES.read_text(encoding="utf-8"))
     assert rules["modes"] == list(EXAM_MODES)
+    assert rules["tops_pages"] == list(TOPS_PAGES)
     assert rules["produce_pages"] == list(PRODUCE_PAGES)
     assert sorted(rules["source_pages"]) == sorted(FIELD_CATALOG)
     assert rules["kinds"] == ["exam_advisor", "produce_advisor", "observation_source"]

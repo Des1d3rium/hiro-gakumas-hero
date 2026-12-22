@@ -889,11 +889,11 @@ def tops_classify(img: object) -> PageHit:
                 pcts.append((int(t.rect.center.x), float(m.group(1))))
         pcts.sort(key=lambda x: x[0])
         bonus_pct = [v for _, v in pcts[:3]] if len(pcts) >= 3 else None
-        vo_select_btn = next(
+        select_btn = next(
             (
                 (int(t.rect.center.x), int(t.rect.center.y))
                 for t in texts
-                if "SELECT" in _clean(t.text).upper() and t.rect.center.y >= 1080 and t.rect.center.x <= 265
+                if "SELECT" in _clean(t.text).upper() and t.rect.center.y >= 1080
             ),
             None,
         )
@@ -906,7 +906,14 @@ def tops_classify(img: object) -> PageHit:
                 "vo_pos": LESSON_VO_POS,
                 "da_pos": LESSON_DA_POS,
                 "vi_pos": LESSON_VI_POS,
-                "vo_select_btn": vo_select_btn,
+                **{
+                    key: select_btn if select_btn and abs(select_btn[0] - pos[0]) < 80 else None
+                    for key, pos in (
+                        ("vo_select_btn", LESSON_VO_POS),
+                        ("da_select_btn", LESSON_DA_POS),
+                        ("vi_select_btn", LESSON_VI_POS),
+                    )
+                },
             },
         )
 

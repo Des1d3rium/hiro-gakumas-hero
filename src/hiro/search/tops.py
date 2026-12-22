@@ -1464,7 +1464,8 @@ class TopsExamAdvisor:
         from gakumas_exam import native  # pyright: ignore[reportMissingImports]
 
         turns = int(lesson_turns) if (self.is_lesson and lesson_turns) else 12
-        lo = self.run_state.to_loadout(is_lesson=self.is_lesson, attr=1, turns=turns)
+        attr = ("Vo", "Da", "Vi").index(self.run_state.lesson_attr) + 1 if self.is_lesson else 1
+        lo = self.run_state.to_loadout(is_lesson=self.is_lesson, attr=attr, turns=turns)
         sec_no = max(1, min(10, int(self.run_state.section)))
         ex = tops.new_lesson(lo, seed=100 + sec_no) if self.is_lesson else tops.new_exam(lo, sec_no, seed=200 + sec_no)
         if not self.is_lesson:

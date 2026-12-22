@@ -390,13 +390,14 @@ class TopsRunState:
     plan: int = 1
     settled: bool = False
     screen_only: bool = False
+    lesson_attr: str = "Vo"
 
-    def apply_vo_lesson_result(self, *, cleared: bool, perfect: bool) -> None:
+    def apply_lesson_result(self, *, cleared: bool, perfect: bool) -> None:
         """按本次课程结束时的加成更新进考倍率。突破奖励从下一节起生效三次。"""
         if not self.in_lesson_phase:
             return
         self.in_lesson_phase = False
-        self.bonus_pct[0] += 100.0 if perfect else (50.0 if cleared else 0.0)
+        self.bonus_pct[("Vo", "Da", "Vi").index(self.lesson_attr)] += 100.0 if perfect else (50.0 if cleared else 0.0)
         recent = range(max(1, self.section - 3), self.section)
         for code, delta in (("013", (125, 0, 0)), ("016", (50, 50, 50))):
             if any(entry.startswith(f"S{section}:{code}(") for section in recent for entry in self.breakthroughs):
@@ -1446,6 +1447,7 @@ SETUP_ENHANCE_PRIORITY: tuple[tuple[str, float], ...] = (
 def choose_card_to_enhance(
     cards: list[dict[str, Any]],
     deck_ledger: list[dict[str, Any]] | None = None,
+    eligible: list[int] | None = None,
 ) -> int | None:
     """セットアップ 50P『強化』选卡弹窗：只挑未强化（upgrade==0）的核心卡强化以解锁 001/007 定制！"""
     prio_map = dict(SETUP_ENHANCE_PRIORITY)
@@ -1463,6 +1465,8 @@ def choose_card_to_enhance(
             matches = [dc for dc in deck_ledger if dc.get("name") == base]
             if matches and all(int(dc.get("upgrade") or 0) > 0 for dc in matches):
                 continue
+        if eligible is not None:
+            eligible.append(idx)
         val = prio_map.get(base)
         if val is None:
             continue
@@ -1516,6 +1520,7 @@ def choose_setup_customize_card(
     *,
     p_points: int = 25,
     deck_ledger: list[dict[str, Any]] | None = None,
+    eligible: list[int] | None = None,
     allow_defer_for_scroll: bool = False,
     failed_second_custom_bases: set[str] | None = None,
 ) -> int | None:
@@ -1602,6 +1607,8 @@ def choose_setup_customize_card(
                 continue
             prio = sec_prio
 
+        if eligible is not None:
+            eligible.append(idx)
         cand = (prio, -idx)
         if best is None or cand > best:
             best = cand

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro import outcome, progress
+from hiro.brain import tops_hooks
 from hiro.brain.tops import (
     JUNK_CARD_NAMES,
     LEAP_GRAVE_ID,
@@ -505,6 +506,14 @@ class TopsPlay:
         self._mark_acted(rt, "TOPS_REROLL_CONFIRM")
         return DONE
 
+    def _hook_page_changed(self, rt, hit, page: str) -> bool:
+        # 外部策略可能在等模型或超时。切页后不使用旧的候选下标，连回退操作也等下一帧。
+        if not tops_hooks.enabled(page, self.state):
+            return False
+        fresh = tops_classify(rt.device.screenshot())
+        keys = ("section", "p_points", "tickets", "heal_popup", "remaining_cards", "enhance_price")
+        return fresh.name != page or any(hit.fields.get(k) != (fresh.fields or {}).get(k) for k in keys)
+
     def on_reward(self, rt, f, hit):
         self.state.sync_header(hit.fields)
         slots = hit.fields["slots"]
@@ -567,7 +576,16 @@ class TopsPlay:
             max_rw_rerolls = 2
             can_spend_ticket = self.state.tickets >= 6 or (self.state.section == 1 and self.state.tickets >= 1)
 
-        if can_spend_ticket and max(scores) < reroll_thresh and self._reward_rerolls < max_rw_rerolls and rerolls:
+        picked = tops_hooks.pick_reward(self.state, details, scores)
+        if self._hook_page_changed(rt, hit, "TOPS_REWARD"):
+            return STAY
+        if (
+            picked is None
+            and can_spend_ticket
+            and max(scores) < reroll_thresh
+            and self._reward_rerolls < max_rw_rerolls
+            and rerolls
+        ):
             worst = min(range(len(scores)), key=lambda i: scores[i])
             logger.info(
                 "TOPS S%d 報酬受取(%s)搜核心重抽（最高 %.0f < %.0f，券 %d，第 %d/%d 次）→ 重抽槽位 %d",
@@ -587,7 +605,7 @@ class TopsPlay:
             return DONE
 
         self._reward_rerolls = 0
-        best_idx = max(range(len(scores)), key=lambda i: scores[i])
+        best_idx = picked if picked is not None else max(range(len(scores)), key=lambda i: scores[i])
         chosen = details[best_idx]
         rt.device.tap(*slots[best_idx])
         rt.sleep(0.35)
@@ -614,27 +632,21 @@ class TopsPlay:
             return STAY
         self.state.in_lesson_phase = True
         self.state.sync_header(hit.fields)
+        attrs = [a for a in ("Vo", "Da", "Vi") if hit.fields.get(a.lower() + "_pos")]
+        choice = tops_hooks.choose("TOPS_LESSON_SELECT", self.state, [{"keys": [a], "attr": a} for a in attrs])
+        if self._hook_page_changed(rt, hit, "TOPS_LESSON_SELECT"):
+            return STAY
+        attr = attrs[choice] if choice is not None else "Vo"
+        pos = hit.fields.get(attr.lower() + "_pos")
+        if not pos:
+            return STAY
+        self.state.lesson_attr = attr
         self.state.save(self.state_path)
-        vo_pos = hit.fields.get("vo_pos") or (196, 1025)
-        vo_sel = hit.fields.get("vo_select_btn")
-        logger.info(
-            "TOPS S%d レッスン选课：Vo %.1f%% / Da %.1f%% / Vi %.1f%%（HP %d/%d）→ 点 Vo %s (sel=%s)",
-            self.state.section,
-            self.state.bonus_pct[0],
-            self.state.bonus_pct[1],
-            self.state.bonus_pct[2],
-            self.state.hp,
-            self.state.max_hp,
-            vo_pos,
-            vo_sel,
-        )
-        self._sync_state_md(f"进入 S{self.state.section} Vo レッスン")
-        if vo_sel is not None:
-            rt.device.tap(*vo_pos)
-        else:
-            rt.device.tap(*vo_pos)
+        self._sync_state_md(f"进入 S{self.state.section} {attr} レッスン")
+        if not hit.fields.get(attr.lower() + "_select_btn"):
+            rt.device.tap(*pos)
             rt.sleep(0.45)
-            rt.device.tap(*vo_pos)
+        rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_LESSON_SELECT")
         return DONE
 
@@ -694,11 +706,11 @@ class TopsPlay:
             self._mark_acted(rt, "TOPS_LESSON_RESULT")
             return DONE
 
-        self.state.apply_vo_lesson_result(cleared=cleared, perfect=perfect)
+        self.state.apply_lesson_result(cleared=cleared, perfect=perfect)
         self.state.save(self.state_path)
         verdict = "PERFECT" if perfect else ("CLEAR" if cleared else "MISS")
         self._append_run_log(
-            f"S{self.state.section} Vo レッスン结束：**{verdict}**（出课 HP {self.state.hp}/{self.state.max_hp}）"
+            f"S{self.state.section} {self.state.lesson_attr} レッスン结束：**{verdict}**（出课 HP {self.state.hp}/{self.state.max_hp}）"
         )
         rt.device.tap(*(hit.fields.get("next_pos") or (379, 1133)))
         self._mark_acted(rt, "TOPS_LESSON_RESULT")
@@ -856,11 +868,24 @@ class TopsPlay:
 
         if self.state.screen_only:
             return self._exit_setup(rt, hit)
+        # 恢复优先。插件只能收窄后续消费范围，不能改变价格、余额或确认步骤。
+        policies = ("default", "recover", "enhance", "customize")
+        choice = tops_hooks.choose("TOPS_SETUP", self.state, [{"keys": [k], "policy": k} for k in policies])
+        if self._hook_page_changed(rt, hit, "TOPS_SETUP"):
+            return STAY
+        policy = policies[choice] if choice is not None else "default"
+        if policy == "recover":
+            return self._exit_setup(rt, hit)
 
         # 1.5. 核心狙击：尚未持有 11/11 必带终局循环打分卡『アドリブ』（或余 P 充裕 >=115P 补 T0 除外展开卡）时，优先扫描货架 4 张技能卡！
         card_prices = hit.fields.get("card_prices") or []
         need_adlib = not self.state.has_card("アドリブ")
-        if card_prices and not self._setup_checked_cards and ((need_adlib and p >= 40) or p >= 115):
+        if (
+            policy == "default"
+            and card_prices
+            and not self._setup_checked_cards
+            and ((need_adlib and p >= 40) or p >= 115)
+        ):
             self._setup_checked_cards = True
             from hiro.vision.ocr import screen_texts
 
@@ -912,7 +937,8 @@ class TopsPlay:
         can_enhance = (
             price is not None
             and hit.fields.get("enhance_left") != 0
-            and has_unup_core
+            and policy != "customize"
+            and (has_unup_core or tops_hooks.enabled("TOPS_SETUP_ENHANCE", self.state))
             and not self._setup_enhance_exhausted
         )
         if price is not None and can_enhance and p >= price + 25:
@@ -923,7 +949,7 @@ class TopsPlay:
             return DONE
 
         # 2b. 第二优先级：25P 给已强化核心非 α 卡打 001（生成適応力α），或 75P 给アドリブ+打 007（回数+1）
-        if hit.fields.get("custom_left") != 0 and p >= 25 and not self._setup_custom_exhausted:
+        if policy != "enhance" and hit.fields.get("custom_left") != 0 and p >= 25 and not self._setup_custom_exhausted:
             logger.info(
                 "TOPS S%d セットアップ：剩余 %dP、可定制 %s 枚 → 打开「カスタム」",
                 self.state.section,
@@ -940,6 +966,9 @@ class TopsPlay:
             rt.device.tap(*SETUP_ENHANCE_BTN)
             rt.sleep(0.6)
             return DONE
+
+        if policy != "default":
+            return self._exit_setup(rt, hit)
 
         # 3. 第三优先级：100P 删不消失毒瘤卡（>=125P 即删）或普通废卡（>=150P）；严格排除受保底保护的唯一可循环打分载体！
         has_poison = any(
@@ -1093,7 +1122,11 @@ class TopsPlay:
             return STAY
         self._enhance_load_wait = 0
 
-        idx = choose_card_to_enhance(cards, self.state.deck)
+        eligible: list[int] = []
+        idx = choose_card_to_enhance(cards, self.state.deck, eligible=eligible)
+        idx = tops_hooks.pick_card("TOPS_SETUP_ENHANCE", self.state, cards, eligible, idx)
+        if self._hook_page_changed(rt, hit, "TOPS_SETUP_ENHANCE"):
+            return STAY
         if idx is None or not (0 <= idx < len(cards)):
             if not self._setup_enhance_scrolled and len(cards) >= 6 and self.state.p_points >= price:
                 logger.info("TOPS S%d 強化：首屏未见白板核心卡，上滑查看下半屏", self.state.section)
@@ -1144,6 +1177,7 @@ class TopsPlay:
             rt.sleep(0.45)
             return STAY
         self._custom_load_wait = 0
+        eligible: list[int] = []
         idx = choose_setup_customize_card(
             cards,
             self._setup_tried_cards,
@@ -1151,7 +1185,11 @@ class TopsPlay:
             deck_ledger=self.state.deck,
             allow_defer_for_scroll=not self._setup_scrolled,
             failed_second_custom_bases=self._setup_failed_second_custom,
+            eligible=eligible,
         )
+        idx = tops_hooks.pick_card("TOPS_SETUP_CUSTOMIZE", self.state, cards, eligible, idx)
+        if self._hook_page_changed(rt, hit, "TOPS_SETUP_CUSTOMIZE"):
+            return STAY
         if idx is None or not (0 <= idx < len(cards)):
             if (
                 not self._setup_scrolled
@@ -1649,7 +1687,10 @@ class TopsPlay:
                 "TOPS S%d 突破ボーナス[%d]：%s (%s) → %.0f 分", self.state.section, idx, info["code"], info["label"], sc
             )
 
-        reroll_idx = should_reroll_breakthrough(scores, self._bt_rerolls, self.state)
+        picked = tops_hooks.pick_breakthrough(self.state, infos, scores)
+        if self._hook_page_changed(rt, hit, "TOPS_BREAKTHROUGH"):
+            return STAY
+        reroll_idx = None if picked is not None else should_reroll_breakthrough(scores, self._bt_rerolls, self.state)
         if reroll_idx is not None:
             logger.info(
                 "TOPS S%d 突破ボーナス：最高 %.0f 分未达神器线，剩余 %d 券 → 重抽槽位 %d（本页第 %d 次）",
@@ -1666,7 +1707,7 @@ class TopsPlay:
             rt.sleep(0.6)
             return DONE
 
-        best_idx = max(range(len(scores)), key=lambda i: scores[i])
+        best_idx = picked if picked is not None else max(range(len(scores)), key=lambda i: scores[i])
         chosen = infos[best_idx]
         rt.device.tap(*slots[best_idx])
         rt.sleep(0.35)

@@ -99,6 +99,9 @@ func (d DecisionPoint) pages() []string {
 	if d.Page != "" {
 		return []string{d.Page}
 	}
+	if d.Mode == "tops" {
+		return pluginRules.TopsPages
+	}
 	return pluginRules.ProducePages
 }
 
