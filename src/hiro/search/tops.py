@@ -1804,7 +1804,7 @@ class TopsExamAdvisor:
         )
         drinks_used_so_far = max(self._drinks_used_this_exam, used_by_diff)
 
-        cur_hp_align = int(state.hp) if state.hp is not None else 33
+        cur_hp_align = int(state.hp) if state.hp is not None else self.run_state.hp
         # S1~S2 跨节省药铁律：S1 零喝药（除非 HP<=8 保命），S2 最多只准喝 1 瓶 R 饮料，且 S1~S2 全程封存 SSR 饮料留给 S3+！
         early_drink_cap_hit = not self.is_lesson and (
             (sec_no_align == 1 and cur_hp_align > 8)
@@ -1913,7 +1913,7 @@ class TopsExamAdvisor:
 
         # ---- 规则 0b：レッスン已达 PERFECT 时立即控血出课（有夢+且正收益回血先打夢+，否则直接 SKIP！）
         if self.is_lesson and self.source.last_lesson_hud.get("perfect_done"):
-            cur_hp = int(state.hp if state.hp is not None else 33)
+            cur_hp = int(state.hp if state.hp is not None else self.run_state.hp)
             max_hp = max(1, int(self.run_state.max_hp))
             cur_genki = int(state.genki or 0)
             net_yume_hp = min(max_hp, max(0, cur_hp - max(0, 4 - cur_genki)) + (max_hp * 20 // 100))
@@ -2502,7 +2502,8 @@ class TopsDeciders:
             pf.get("max_hp")
             or getattr(battle, "max_hp", None)
             or (self.run_state.max_hp if self.run_state is not None else None)
-            or 33
+            or last_raw.get("max_stamina")
+            or 0
         )
         hp_val = pf.get("hp")
         if hp_val is None and battle is not None:
@@ -2511,7 +2512,7 @@ class TopsDeciders:
             hp_val = last_raw.get("stamina")
         if hp_val is None and self.run_state is not None:
             hp_val = self.run_state.hp
-        hp = int(hp_val if hp_val is not None else max_hp)
+        hp = int(hp_val if hp_val is not None else 0)
 
         rem_val = pf.get("remaining_turns")
         if rem_val is None and battle is not None:
@@ -2528,7 +2529,7 @@ class TopsDeciders:
         if not drink_ids and self.run_state is not None:
             drink_ids = list(self.run_state.drinks or [])
         has_heal_drink = any(d in TRUE_HP_HEAL_DRINK_IDS for d in drink_ids)
-        return hp, max(1, max_hp), max(1, rem_turns), has_heal_drink
+        return hp, max_hp, max(1, rem_turns), has_heal_drink
 
     def _card_move(self, state) -> DecisionContract:
         pf = getattr(state, "page_fields", None) or {}
@@ -2547,7 +2548,8 @@ class TopsDeciders:
         can_cancel = bool(pf.get("can_cancel"))
         hp, max_hp, rem_turns, has_heal_drink = self._resolve_live_battle_context(state)
         need_hp80 = math.ceil(max_hp * 0.80)
-        can_activate_yume = (hp >= need_hp80) or has_heal_drink
+        # 只在已知体力不足且没有恢复手段时降低选牌优先级。
+        prefer_yume = not max_hp or hp >= need_hp80 or has_heal_drink
         is_vo_turn = rem_turns in (10, 7, 4, 1)
         is_final_vo = rem_turns == 1
 
@@ -2614,7 +2616,7 @@ class TopsDeciders:
                 return 905.0
 
             if cid == CID_YUME:
-                if can_activate_yume:
+                if prefer_yume:
                     # 离线基准证实：只要 HP >= 80%（或有回血饮料可拉回 80%），即使 T12 捞『夢+』（不耗行动+产α+叠集中+集中3倍）也全面优于耗行动的アドリブ+！
                     return 1160.0
                 # 关键护栏：HP < 80% 且无回血饮料时，打夢+没有+1使用数会直接结束回合（尤其断掉 T9/T12 Vo α无限连）！降权到所有续连卡之后！
@@ -2622,10 +2624,10 @@ class TopsDeciders:
 
             if cid == loop_scorer_id(self.run_state):
                 if is_final_vo:
-                    return 1090.0 if can_activate_yume else 895.0
+                    return 1090.0 if prefer_yume else 895.0
                 if is_vo_turn and rem_turns <= 4:
-                    return 900.0 if can_activate_yume else 620.0
-                return 860.0 if can_activate_yume else 520.0
+                    return 900.0 if prefer_yume else 620.0
+                return 860.0 if prefer_yume else 520.0
 
             if cid == CID_SHISEN:
                 return 990.0 if rem_turns <= 7 else 520.0
@@ -2633,7 +2635,7 @@ class TopsDeciders:
             if cid == CID_SHUTAI:
                 return 940.0 if (rem_turns <= 5 and hp >= 18) else 360.0
 
-            if not can_activate_yume and cid in FREE_ACTION_CHAIN_CARDS:
+            if not prefer_yume and cid in FREE_ACTION_CHAIN_CARDS:
                 # 低血量时，自带+1使用数的过牌/续连卡最高优先，保证爆发回合不断连！
                 return MOVE_TO_HAND_BASE_PRIORITY.get(cid, 930.0) + 40.0
 
@@ -2652,7 +2654,8 @@ class TopsDeciders:
             )
             for c in ordered[:4]
         ]
-        phase_tag = f"HP={hp}/{max_hp}({'≥80%' if can_activate_yume else '<80%禁断连'}),rem={rem_turns}"
+        hp_label = f"{hp}/{max_hp}" if max_hp else "未知"
+        phase_tag = f"HP={hp_label},rem={rem_turns}"
         return DecisionContract(
             action=act,
             reason=f"TOPS 技能卡移动（→{dest}, {phase_tag}）：选槽位 {picks}（{[c.get('card_id') or 'α' for c in ordered[:n]]}）",

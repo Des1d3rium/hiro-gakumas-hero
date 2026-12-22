@@ -484,3 +484,22 @@ def test_run35_focus_truncation_breaks_drop_streak():
     assert not any(a._accept_focus(642, n) for n in (6, 6, 63, 6))
     assert [a._accept_focus(642, n) for n in (634, 634, 634)] == [False, False, True]
     assert a._accept_focus(634, 655)
+
+
+def test_setup_heal_requires_consistent_max_hp(tmp_path):
+    from hiro.runtime.tops_play import STAY
+
+    game = TopsPlay(None, scratch_dir=tmp_path, desktop=True)
+    game.state.hp, game.state.p_points = 32, 100
+    taps = []
+    rt = SimpleNamespace(device=SimpleNamespace(tap=lambda *xy: taps.append(xy)), sleep=lambda _: None)
+    hit = SimpleNamespace(fields={"target_hp": 34, "plus_btn": (1, 1), "confirm": (2, 2)})
+    assert game.on_setup_heal_confirm(rt, None, hit) == STAY
+    game.state.max_hp = 40
+    hit.fields["target_max"] = 33
+    assert game.on_setup_heal_confirm(rt, None, hit) == STAY
+    assert not taps
+    hit.fields["target_max"] = 40
+    game.on_setup_heal_confirm(rt, None, hit)
+    assert taps == [(1, 1), (1, 1), (2, 2)]
+    assert (game.state.hp, game.state.p_points) == (38, 85)

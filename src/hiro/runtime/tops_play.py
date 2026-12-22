@@ -1033,10 +1033,12 @@ class TopsPlay:
 
     def on_setup_heal_confirm(self, rt, f, hit):
         hp = self.state.hp
-        max_hp = hit.fields.get("target_max") or self.state.max_hp or 33
+        max_hp = hit.fields.get("target_max") or self.state.max_hp
+        if not max_hp or (self.state.max_hp and max_hp != self.state.max_hp):
+            return STAY
         cur_target = hit.fields.get("target_hp") or min(max_hp, hp + 2)
         p = self.state.p_points
-        # 目标体力：至少 80%（27/33），P 点宽裕（≥85P）时补到 29/33 多留 2 点缓冲
+        # 按当前偶像的体力上限计算，P 点宽裕时多留 2 点。
         want = min(max_hp, target_exam_hp(max_hp) + (2 if p >= 85 else 0))
         extra_clicks = max(0, math.ceil((want - cur_target) / 2))
         max_affordable_extra = max(0, (p // 5) - 1)
