@@ -145,3 +145,27 @@ def test_tops_resume_account_and_settlement(run_cli, hiro_home, monkeypatch):
     assert not TopsRunState.load(path).settled
     game.state.save(path)
     assert jobs.tops_checkpoint(hiro_home) is None
+
+
+def test_tops_results_only_report_observed_grades(tmp_path, monkeypatch):
+    from hiro.cli import report
+
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, max_runs=2)
+    (game.runs_dir / "steps.jsonl").touch()
+    rt = NS(device=NS(tap=lambda *xy: None))
+    for grade in (1, None):
+        prepare(game, rt, monkeypatch, "i_card-ttmr-3-018", 2)
+        game.state.section = 4
+        game.on_final_result(rt, None, NS(fields={"grade": grade, "total_score": 40000}))
+    rows = report.tops_results("runs", tmp_path)
+    assert [row["grade"] for row in rows] == [None, None]
+    assert report.tops_line(rows) == "TOPS 完成 2 局 · 末局第 4 关 · 等级未识别 · 40,000 分"
+    assert game.finished and not game.achieved_grade
+
+
+def test_tops_route_and_resume_require_visible_buttons(tmp_path):
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True)
+    rt = NS(device=NS(tap=lambda *_: pytest.fail("不能盲点")))
+    assert game.on_tops_top(rt, None, NS(fields={})) == tops_play.STAY
+    game._started = True
+    assert game.on_resume(rt, None, NS(fields={})) == tops_play.STAY

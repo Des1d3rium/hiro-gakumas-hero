@@ -1,4 +1,4 @@
-"""TOPS（初星プロデューサー等級試験，Refine）端到端自动主循环：中途无缝接管 + 多局自动重开冲刺 1 級。
+"""TOPS（初星プロデューサー等級試験，Refine）端到端自动主循环：读取实际编成，按设定局数自动挑战。
 
 桌面任务走 hiro run start tops --max-runs 1，使用独立任务目录。
 独立运行可用 python -m hiro.runtime.tops_play --scratch-dir <目录>。
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import json
 import logging
 import math
 import re
@@ -287,7 +288,9 @@ class TopsPlay:
             raise ResumeBlocked("已有 TOPS 对局，请手动完成后从首页重新开始")
         if self._just_acted(rt, "TOPS_RESUME"):
             return STAY
-        pos = hit.fields.get("resume") or (500, 1160)
+        pos = hit.fields.get("resume")
+        if not pos:
+            return STAY
         logger.info("TOPS：中断データ再開 → 点「再開する」%s", pos)
         rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_RESUME")
@@ -298,7 +301,9 @@ class TopsPlay:
             return END
         if self._just_acted(rt, "TOPS_TOP"):
             return STAY
-        pos = hit.fields.get("sense_pos") or (360, 825)
+        pos = hit.fields.get("sense_pos")
+        if not pos:
+            return STAY
         logger.info("TOPS 首页 → 点「センス」入口 %s（准备开启 Run %d）", pos, self.next_run_no)
         rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_TOP")
@@ -2383,20 +2388,11 @@ class TopsPlay:
             return STAY
         grade = hit.fields.get("grade")
         total_score = hit.fields.get("total_score")
-        if grade is None and self._s10_passed:
+        if self._s10_passed:
             grade = 1
-        # 严格护栏：未到 Section 10 绝不可能是 1 級（防止结算页把「10 級」或杂字误读成 1~4 級提前退出！）
-        if not self._s10_passed and self.state.section < 10:
-            expected_fail_grade = 10 if self.state.section <= 2 else max(2, 12 - int(self.state.section))
-            if grade is None or grade <= 1 or abs(int(grade) - expected_fail_grade) >= 3:
-                logger.warning(
-                    "TOPS 结算等级校验：当前止步 S%d（合計 %s Pt），OCR grade=%s 修正为 %d 級",
-                    self.state.section,
-                    total_score,
-                    grade,
-                    expected_fail_grade,
-                )
-                grade = expected_fail_grade
+        elif grade is not None and (not 1 <= grade <= 10 or (grade == 1 and self.state.section < 10)):
+            logger.warning("TOPS 结算等级与关卡不符，保留未识别状态")
+            grade = None
 
         shot = self.runs_dir / f"run{self.state.run_no}_result_{grade or 'x'}kyu.png"
         if getattr(f, "img", None) is not None:
@@ -2404,6 +2400,23 @@ class TopsPlay:
 
         # 结算动画期间可能重复判页。允许再次点下一步，但同一局只能计数一次。
         if self._counted_final_run != self.state.run_no:
+            folder = self.core.s.trace.dir if self.core is not None else self.runs_dir
+            record = {
+                "run": self.state.run_no,
+                "section": self.state.section,
+                "grade": grade,
+                "score": total_score,
+                "idol_id": self.state.idol_id,
+                "formation": self.state.formation_no,
+                "plan": self.state.plan,
+            }
+            path = folder / f"tops-result-{self.state.run_no:04d}.json"
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(path)
+            except OSError as e:
+                outcome.degraded("TOPS 成绩记录", str(e))
             self.state.settled = True
             self.state.save(self.state_path)
             self._counted_final_run = self.state.run_no
@@ -2448,7 +2461,7 @@ class TopsPlay:
             return END
 
         logger.info(
-            "Run %d 止步 %s 級（合計 %s Pt）→ 点「次へ」自动开启 Run %d 继续冲刺 1 級！",
+            "Run %d 止步 %s 級（合計 %s Pt）→ 点「次へ」自动开启 Run %d 继续挑战",
             self.state.run_no,
             grade,
             total_score,

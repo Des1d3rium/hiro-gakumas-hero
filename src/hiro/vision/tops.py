@@ -447,7 +447,7 @@ def tops_classify(img: object) -> PageHit:
         return PageHit(
             "TOPS_RESUME",
             "ocr",
-            fields={"resume": _find_btn(texts, "再開する", min_y=950) or (500, 1160)},
+            fields={"resume": _find_btn(texts, "再開する", min_y=950)},
         )
 
     # ---- スキルカード選択確認弹窗（ミニホワイトボード等未选满 3 张时弹出：上限まで選択せず実行しますか？）
@@ -1030,7 +1030,7 @@ def tops_classify(img: object) -> PageHit:
     if "初星プロデューサー等級試験" in joined or (
         "マイベスト等級" in joined and ("センス" in joined or "ロジック" in joined)
     ):
-        sense_btn = _find_btn(texts, "センス", min_y=650, max_y=950) or (360, 825)
+        sense_btn = _find_btn(texts, "センス", min_y=650, max_y=950)
         return PageHit("TOPS_TOP", "ocr", fields={"sense_pos": sense_btn})
 
     # ---- コンテスト选择页（含 TOPS 入口卡片）

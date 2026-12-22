@@ -236,6 +236,8 @@ class Manager:
                 if segs:
                     exams = report.exam_scores(base, report.traces_dir())
                     line = report.score_line(exams) or ""
+                    if job.kind.name == "tops":
+                        line = report.tops_line(report.tops_results(base, report.traces_dir())) or line
                     hidden = report.uses_hidden(
                         report.traces_dir(), base
                     )  # 插件给过隐藏信息（含种子还原）：战绩单独统计
