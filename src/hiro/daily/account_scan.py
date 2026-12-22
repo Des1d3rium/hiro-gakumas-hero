@@ -15,6 +15,7 @@ import re
 
 from hiro import outcome
 from hiro.daily import common
+from hiro.loop.errors import DriveTimeoutError
 from hiro.runtime import nav
 from hiro.vision.home_values import read_home_values
 
@@ -105,13 +106,6 @@ def _why(e: Exception) -> str:
 
 
 def _run_once(rt) -> dict:
-    nav.goto_home(rt)
-    vals = read_home_values(common.frame(rt).img) or {}
-    if not vals:
-        logger.warning("首页数值没读出来（弹窗挡住？），只读プロデューサーID")
-    rt.device.tap(*MENU_TAP)
-    rt.sleep(1.5)
-
     def step(f):
         if (p := parse_profile(f.boxes)) is not None:
             return p
@@ -120,7 +114,20 @@ def _run_once(rt) -> dict:
             rt.sleep(1.5)
         return None
 
-    prof = rt.drive(step, TIMEOUT, "进プロフィール读プロデューサーID", every=0.5)
+    def read_profile() -> tuple[dict, dict]:
+        nav.goto_home(rt)
+        values = read_home_values(common.frame(rt).img) or {}
+        if not values:
+            logger.warning("首页数值没读出来（弹窗挡住？），只读プロデューサーID")
+        rt.device.tap(*MENU_TAP)
+        rt.sleep(1.5)
+        return values, rt.drive(step, TIMEOUT, "进プロフィール读プロデューサーID", every=0.5)
+
+    try:
+        vals, prof = read_profile()
+    except DriveTimeoutError:
+        logger.warning("读取账号超时，返回首页后再试一次")
+        vals, prof = read_profile()
     logger.info("账号：プロデューサーID %s（%s）", prof["producer_id"], prof["name"] or "?")
     from hiro.loop.date_change import DateChanged
 

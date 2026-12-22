@@ -1,6 +1,7 @@
 """开局导航（hiro.runtime.opening / nav）：假设备 + 假帧（每帧标出能看到哪些模板、在哪），不跑真识别。"""
 
 import os
+import re
 import subprocess
 import sys
 
@@ -335,6 +336,35 @@ def test_step2_stops_without_rental_or_set_or_on_mismatch(monkeypatch):
         opening.step2(rt, set_no=None)
     _step2(monkeypatch, mismatch=True)
     rt, _ = rig(monkeypatch, s2)
+    with pytest.raises(ResumeBlocked, match="对不上"):
+        opening.step2(rt, set_no=4)
+
+
+def test_step2_rental_failure_goes_home_before_stopping(monkeypatch):
+    """N103（G3r3）：租借没租上（还没消耗体力）停下时，原来游戏留在「2.サポート選択」。现在先回首页再停，停下原因照旧是租借那句；
+    回首页没成也照样按租借原因停（不拿回首页的原因盖掉）。"""
+    _step2(monkeypatch, picked=False, enabled_after_pick=False)
+    went = []
+    monkeypatch.setattr(nav, "goto_home", lambda rt, *a, **k: went.append("home"))
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
+    with pytest.raises(ResumeBlocked, match="租借") as e:
+        opening.step2(rt, set_no=4)
+    assert went == ["home"] and "回首页" not in str(e.value)
+
+    def stuck(rt, *a, **k):
+        raise ResumeBlocked("回首页没完成")
+
+    monkeypatch.setattr(nav, "goto_home", stuck)
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
+    with pytest.raises(ResumeBlocked, match="租借"):
+        opening.step2(rt, set_no=4)
+
+
+def test_step2_other_stops_stay_in_place(monkeypatch):
+    """编成对不上之类的停下照旧留在原地给人核对（只有租借没租上才回首页）。"""
+    _step2(monkeypatch, mismatch=True)
+    monkeypatch.setattr(nav, "goto_home", lambda rt, *a, **k: pytest.fail("不该回首页"))
+    rt, _ = rig(monkeypatch, [frame({"Produce.TextStepIndicator2": (1, 1)})])
     with pytest.raises(ResumeBlocked, match="对不上"):
         opening.step2(rt, set_no=4)
 
@@ -734,27 +764,138 @@ def test_prepare_main_idol_check_waits_for_carousel(monkeypatch):
     assert rt.raw_device.taps == [(360, 1150)]
 
 
-def test_prepare_main_wrong_idol_stops_with_clear_reason(monkeypatch):
-    """本战第 1 步选中的是别的偶像：不点次へ、不开局，也不去点本战一览（「一覧」按钮图标和选拔不同，模板认不出，会白等 20 秒），
-    停机说明写清选中的是谁、要手动选好哪张卡。"""
-    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: False)
+class _Carousel:
+    """本战第 1 步底部轮播（只显示活动对象偶像）：选中的固定在左数第 2 格，点右边那张 / 左边那张就选中它，轮播跟着挪。"""
+
+    def __init__(self, names, at):
+        self.names, self.at = list(names), at
+
+    def frame(self):
+        name = self.names[self.at]
+        f = frame({"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
+                  _texts(("1.アイドル選択", 90, 50), ("選抜試験メモリー", 560, 232), (f"[{name}]", 560, 140), (name, 600, 175)))  # fmt: skip
+        f.who = name
+        return f
+
+    def on_tap(self, taps):
+        x, y = taps[-1]
+        if (x, y) == opening.FINALS_CAROUSEL_NEXT:
+            self.at = min(self.at + 1, len(self.names) - 1)
+        elif (x, y) == opening.FINALS_CAROUSEL_PREV:
+            self.at = max(self.at - 1, 0)
+        elif (x, y) == (360, 1150):  # 次へ
+            return [frame({"Produce.TextStepIndicator4Or2": (65, 49)})]
+        return [self.frame()]
+
+
+def _carousel_rig(monkeypatch, names, at, target):
+    monkeypatch.setattr(opening, "idol_selected", lambda f, skin: getattr(f, "who", None) == target)
     monkeypatch.setattr(opening, "select_idol", lambda *a, **k: pytest.fail("本战不去偶像一览"))
-    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: pytest.fail("不该走到核对"))
-    s1 = frame(
-        {"Produce.TextStepIndicator1": (60, 50), "Produce.Step1.ButtonNext": (360, 1150)},
-        _texts(
-            ("口", 420, 140), ("[雨上がりのアイリス]", 560, 140), ("倉本千奈", 600, 175), ("1.アイドル選択", 90, 50)
-        ),
+    monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
+    monkeypatch.setattr(opening, "step4", lambda rt, **kw: None)
+    c = _Carousel(names, at)
+    rt, _ = rig(monkeypatch, [c.frame()], on_tap=c.on_tap)
+    return rt, c
+
+
+def test_prepare_main_switches_idol_in_carousel(monkeypatch):
+    """12-16：本战第 1 步默认选着上次的美鈴，原来直接停机请手动选。现在在底部轮播里点到目标（只换偶像，回忆用游戏默认的），再点次へ。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "倉本千奈"], 0, "倉本千奈")
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    nxt = opening.FINALS_CAROUSEL_NEXT
+    assert rt.raw_device.taps == [nxt, nxt, (360, 1150)] and c.names[c.at] == "倉本千奈"
+
+
+def test_prepare_main_carousel_walks_back_left(monkeypatch):
+    """目标在选中那张左边：先往右走到头（右上名字不再变），再往左找。"""
+    rt, c = _carousel_rig(monkeypatch, ["倉本千奈", "秦谷美鈴", "葛城リーリヤ"], 1, "倉本千奈")
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert c.names[c.at] == "倉本千奈" and rt.raw_device.taps[-1] == (360, 1150)
+    assert opening.FINALS_CAROUSEL_PREV in rt.raw_device.taps
+
+
+def test_prepare_main_idol_not_in_carousel_stops_with_clear_reason(monkeypatch):
+    """轮播里两头都找过了没有：不点次へ、不开局，停机说明写清选中的是谁、要手动选好哪张卡。"""
+    rt, _ = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ"], 0, "倉本千奈")
+    with pytest.raises(ResumeBlocked, match="i_card-kcna-3-019") as e:
+        opening.prepare(rt, "main", idol="i_card-kcna-3-019")
+    assert "手动选好" in str(e.value) and (360, 1150) not in rt.raw_device.taps
+    assert len(rt.raw_device.taps) <= 2 * (opening.FINALS_CAROUSEL_END_SAME + 2)
+
+
+def test_prepare_main_carousel_unreadable_names_are_not_end(monkeypatch):
+    """review #4：右上名字读不出的帧不算「没变」（不提前判到头、换方向）。"""
+    rt, c = _carousel_rig(
+        monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "花海咲季", "月村手毬", "篠澤広", "倉本千奈"], 0, "倉本千奈"
     )
-    rt, _ = rig(monkeypatch, [s1])
-    with pytest.raises(ResumeBlocked, match="i_card-shro-3-007") as e:
-        opening.prepare(rt, "main", idol="i_card-shro-3-007")
-    assert (
-        "倉本千奈" in str(e.value)
-        and "手动选好" in str(e.value)
-        and "口" not in str(e.value)
-        and rt.raw_device.taps == []
+    orig = c.frame
+
+    def frame_maybe_blind():  # 点过以后右上名字一直读不出（目标那张除外）
+        f = orig()
+        if f.who != "倉本千奈":
+            f.texts = [t for t in f.texts if t.rect.center[1] > 200 or t.rect.center[0] < 300]  # 右上名字读不出
+        return f
+
+    c.frame = frame_maybe_blind
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert opening.FINALS_CAROUSEL_PREV not in rt.raw_device.taps and c.names[c.at] == "倉本千奈"
+
+
+def test_prepare_main_carousel_mid_swipe_misread_is_rechecked(monkeypatch):
+    """review #6：滑动中途一帧按图认成目标，隔一会儿再核不是：接着找，不点次へ开局。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "葛城リーリヤ", "倉本千奈"], 0, "倉本千奈")
+    orig_tap, state = c.on_tap, {"taps": 0}
+
+    def on_tap(taps):
+        nxt = orig_tap(taps)
+        state["taps"] += 1
+        if state["taps"] == 1:  # 第一下点完：滑动中途一帧，后面几帧都是到位的美鈴旁边那张
+            glitch = c.frame()
+            glitch.glitch = True
+            return [glitch, *nxt]
+        return nxt
+
+    c.on_tap = on_tap
+    rt, _ = rig(monkeypatch, [c.frame()], on_tap=c.on_tap)
+    monkeypatch.setattr(
+        opening, "idol_selected", lambda f, skin: getattr(f, "glitch", False) or getattr(f, "who", None) == "倉本千奈"
     )
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert c.names[c.at] == "倉本千奈" and rt.raw_device.taps.count(opening.FINALS_CAROUSEL_NEXT) == 2
+
+
+def test_prepare_main_switched_idol_with_grey_next_stops(monkeypatch):
+    """review #7：换到的偶像「次へ」一直灰（本战用不了）：直接说明原因停下，不在次へ上等 20 秒。"""
+    rt, _ = _carousel_rig(monkeypatch, ["秦谷美鈴", "倉本千奈"], 0, "倉本千奈")
+    monkeypatch.setattr(opening, "step1_next_disabled", lambda img: True)
+    with pytest.raises(ResumeBlocked, match="灰"):
+        opening.prepare(rt, "main", idol="i_card-kcna-3-019")
+    assert (360, 1150) not in rt.raw_device.taps
+
+
+def test_prepare_main_switched_idol_brief_grey_next_is_fine(monkeypatch):
+    """review 2-#1：换卡后「次へ」短暂发灰（面板加载）不算卡锁着，亮了照常点次へ。"""
+    rt, c = _carousel_rig(monkeypatch, ["秦谷美鈴", "倉本千奈"], 0, "倉本千奈")
+    grey = {"n": 0}
+    monkeypatch.setattr(
+        opening, "step1_next_disabled", lambda img: (grey.__setitem__("n", grey["n"] + 1) or grey["n"]) <= 3
+    )
+    assert opening.prepare(rt, "main", idol="i_card-kcna-3-019") is False
+    assert rt.raw_device.taps[-1] == (360, 1150) and c.names[c.at] == "倉本千奈"
+
+
+def test_new_produce_main_on_finals_step1_does_not_go_home(monkeypatch):
+    """开局时已经停在本战第 1 步（玩家在游戏里选好了回忆）：不回首页重走，直接在这页找偶像、开始。选拔的第 1 步不算。"""
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: pytest.fail("不该回首页"))
+    called = []
+    monkeypatch.setattr(opening, "prepare", lambda rt, mode, **kw: called.append(mode) or True)
+    c = _Carousel(["倉本千奈"], 0)
+    rt, _ = rig(monkeypatch, [c.frame()])
+    assert opening.on_finals_page(c.frame())
+    opening.new_produce(rt, "main", idol="i_card-kcna-3-019")
+    assert called == ["main"]
+    qualify_step1 = frame({"Produce.TextStepIndicator1": (60, 50)}, _texts(("1.アイドル選択", 90, 50)))
+    assert not opening.on_finals_page(qualify_step1)
 
 
 @pytest.mark.synthetic  # 不读 tests/fixtures，由 FINALS_STEP1_FRAME 决定跑不跑
@@ -1196,6 +1337,7 @@ def test_sibling_titles_from_catalog():
 # ON 时右边橙底「ON」(433,751,475,776)，OFF 时深底「OFF」(447,752,498,776)。
 EV_LABEL = ("イベントモード", 340, 763)
 ORANGE_BGR = (40, 140, 245)  # 开关 ON 的橙底
+EVENT_NOTE_TEXT = "※プロデュースでのみ使用可能なメモリーが獲得できます"  # 开关开着时下面多出的说明行
 
 
 def ev_frame(state, *, seen=None, label=True, orange=None, dialog=False):
@@ -1419,3 +1561,147 @@ def test_new_produce_event_finals_keeps_other_stop_reasons(monkeypatch):
         with pytest.raises(type(exc)) as e:
             opening.new_produce(rt, "main", event=True)
         assert type(e.value) is type(exc) and "活动模式" not in str(e.value)
+
+
+# ---------------------------------------------------------------- 初 / N.I.A 剧本页「イベントモード」开关（12-14）
+# 位置、样式和 H.I.F 页一样（12-14 实机三页都读到 ON、点 (453,762)）；剧本页 logo 模板命中算在这一页（没读到开关时数「没有开关」）。
+def scen_frame(state, logo, **kw):
+    """初 / N.I.A 剧本页一帧（开关画法同 ev_frame，模板换成剧本 logo）。"""
+    return ev_frame(state, seen={logo: (360, 300)}, **kw)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_read_event_switch_on_scenario_page(monkeypatch, scenario, logo):
+    rig(monkeypatch, [frame({})])  # 假模板查找：帧上 seen 的模板算命中
+    assert opening.read_event_switch(scen_frame("ON", logo), scenario) == (True, (454, 763))
+    assert opening.read_event_switch(scen_frame("OFF", logo), scenario) == (False, (472, 764))
+    # 标签没读出：剧本页上截图位置是橙底、而且读到开着时才有的说明行 = 开着；不在剧本页（logo 没命中）不按位置看
+    f = scen_frame("ON", logo, label=False)
+    f.__dict__["texts"] = [*f.texts, *_texts((EVENT_NOTE_TEXT, 360, 800))]
+    assert opening.read_event_switch(f, scenario) == (True, opening.EVENT_TAP_FIXED)
+    assert opening.read_event_switch(ev_frame("ON", label=False, seen={}), scenario) is None
+    # 只有那块是橙色、没有标签也没有说明行：剧本页上没验证过活动期外那块是什么颜色（立绘 / 底色可能偏橙），
+    # 不能当成开着（会在没有开关的地方点），也不能当成没有开关（开关真开着时，要普通模式会悄悄开出活动模式）：状态不明
+    assert opening.read_event_switch(scen_frame("ON", logo, label=False), scenario) == (None, opening.EVENT_TAP_FIXED)
+    # 标签和状态读成一段：同 H.I.F 按截图位置取样、点
+    f = scen_frame(None, logo, orange=True)
+    f.__dict__["texts"] = [Text("イベントモードON", Box(272, 752, 480, 776))]
+    assert opening.read_event_switch(f, scenario) == (True, opening.EVENT_TAP_FIXED)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_set_event_mode_on_scenario_page(monkeypatch, scenario, logo):
+    rt, _ = rig(monkeypatch, [scen_frame("OFF", logo)], on_tap=lambda taps: [scen_frame("ON", logo)] * 2)
+    assert opening.set_event_mode(rt, True, scenario=scenario) is True
+    assert rt.raw_device.taps == [(472, 764)]
+    # 剧本页上没有开关：要开就停下（原因写哪个模式），要关照常开局
+    name = opening.EVENT_PAGES[scenario][0]
+    rt, _ = rig(monkeypatch, [scen_frame(None, logo, label=False)])
+    with pytest.raises(ResumeBlocked, match=f"{re.escape(name)} 页上没读到活动模式开关"):
+        opening.set_event_mode(rt, True, scenario=scenario)
+    rt, _ = rig(monkeypatch, [scen_frame(None, logo, label=False)])
+    assert opening.set_event_mode(rt, False, scenario=scenario) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_scenario_page_ignores_hif_buttons(monkeypatch):
+    """初的剧本页判据是 logo：只有 H.I.F 按钮模板（别的页）不算「在剧本页、没有开关」，接着等。"""
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)] * 4 + [scen_frame("ON", "Produce.LogoHajime")])
+    assert opening.set_event_mode(rt, True, scenario="hajime") is True
+
+
+@pytest.mark.parametrize("mod_name,scenario", [("hajime", "hajime"), ("nia_sample", "nia")])
+def test_scenario_new_produce_passes_event_to_difficulty(monkeypatch, mod_name, scenario):
+    """初 / N.I.A 开局：翻到剧本 → 选难度（里面认出难度按钮后、点之前切活动模式，见 test_hajime_legend_switch）→ 编成。"""
+    import importlib
+
+    mod = importlib.import_module(f"hiro.runtime.{mod_name}")
+    from hiro.runtime import nia_sample
+
+    calls = []
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_scenario", lambda rt, logo: calls.append("scenario"))
+    monkeypatch.setattr(
+        nia_sample,
+        "choose_difficulty",
+        lambda rt, d, **k: calls.append(("difficulty", d, k.get("mode", "nia"), k.get("event"), k.get("set_event"))),
+    )
+    monkeypatch.setattr(opening, "prepare", lambda *a, **k: calls.append("prepare"))
+    monkeypatch.setattr(opening, "start", lambda rt: calls.append("start"))
+    rt, _ = rig(monkeypatch, [frame({})])
+    mod.new_produce(rt, "pro", event=True, idol="i")
+    assert calls == ["scenario", ("difficulty", "pro", scenario, True, True), "prepare", "start"]
+    calls.clear()
+    mod.new_produce(rt, "pro", idol="i")
+    assert calls[1] == ("difficulty", "pro", scenario, None, True)  # 没给：只读不点（保持游戏现状）
+
+
+def test_start_kw_from_cli_args():
+    """初 / N.I.A run() 新开时给 new_produce 的参数：--event / --boost 都从 args 来。"""
+    from types import SimpleNamespace
+
+    assert opening.start_kw(SimpleNamespace(event="on", boost="on")) == {
+        "event": True,
+        "note_boost": True,
+        "pt_boost": True,
+    }
+    assert opening.start_kw(SimpleNamespace(event=None, boost=None))["event"] is None
+    assert opening.start_kw(SimpleNamespace())["event"] is None
+
+
+@pytest.mark.parametrize("mod_name", ["hajime", "nia_sample"])
+def test_scenario_cli_accepts_event(monkeypatch, mod_name):
+    """runtime 入口认 --event on / off，新开时传给 new_produce。"""
+    import importlib
+
+    mod = importlib.import_module(f"hiro.runtime.{mod_name}")
+    seen = {}
+
+    def fake_run(args):
+        seen["event"] = args.event
+        return 0
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    assert mod.main(["new", "--idol", "i_card-skin-shro-3-007", "--event", "on"]) == 0
+    assert seen["event"] == "on"
+    assert opening.event_kw("on") is True and opening.event_kw("off") is False and opening.event_kw(None) is None
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+@pytest.mark.parametrize("want", [True, False])
+def test_set_event_mode_scenario_orange_only_stops_without_tap(monkeypatch, scenario, logo, want):
+    """剧本页一直只有橙底、读不到开关字样：不点、不当「没有开关」按普通模式开局，超时停下并说明。"""
+    rt, _ = rig(monkeypatch, [scen_frame("ON", logo, label=False)])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, want, scenario=scenario, timeout=5.0)
+    assert rt.raw_device.taps == []
+    assert "没读到开关字样" in str(e.value)
+
+
+def test_set_event_mode_hif_text_colour_mismatch_timeout_reason(monkeypatch):
+    """H.I.F 页标签读到、字和底色一直对不上：超时停下，原因里不写「没读到开关字样」（那句只给剧本页只有橙底的情况）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("ON", orange=False)])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, False, timeout=5.0)
+    assert rt.raw_device.taps == [] and "没读到开关字样" not in str(e.value)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_set_event_mode_unclear_after_tap_does_not_say_not_tapped(monkeypatch, scenario, logo):
+    """#652 审查：先读到 OFF 点了开关，之后一直只读到橙底（状态不明）超时。原来说明里写「没点」，和已经点过一次对不上；
+    现在写明点过开关、之后读不清，开关可能已经切了。照样停下、不开局。"""
+    unclear = [scen_frame("ON", logo, label=False)]
+    rt, _ = rig(monkeypatch, [scen_frame("OFF", logo)], on_tap=lambda taps: unclear)
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, scenario=scenario, timeout=10.0)
+    assert len(rt.raw_device.taps) == 1
+    msg = str(e.value)
+    assert "没点" not in msg and "点过开关" in msg and "可能" in msg and "没开局" in msg
+
+
+def test_set_event_mode_timeout_after_tap_says_switch_may_have_changed(monkeypatch):
+    """点过开关、之后一直读不到开关（不是橙底读不清）超时：说明里补一句开关可能已经切了（停机不会撤回）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [frame({})])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, timeout=3.0)
+    msg = str(e.value)
+    assert len(rt.raw_device.taps) == 1 and "可能已经切了" in msg and "没点" not in msg and "没开局" in msg

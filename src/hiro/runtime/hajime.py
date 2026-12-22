@@ -58,14 +58,17 @@ def need_rank(label: str, pass_rank: int, final_rank: int | None) -> int:
     return pass_rank
 
 
-def new_produce(rt, difficulty: str, **prep) -> None:
-    """培育入口 → 初 → 难度 → 第 1–4 步（同 H.I.F 选拔）→ プロデュース開始（使用者放行开局后才跑）。"""
+def new_produce(rt, difficulty: str, *, event: bool | None = None, **prep) -> None:
+    """培育入口 → 初 →（按 event 切剧本页イベントモード）→ 难度 → 第 1–4 步（同 H.I.F 选拔）→ プロデュース開始（使用者放行开局后才跑）。"""
     from hiro.runtime import nia_sample
 
     if opening.enter_produce(rt, new=True) != "new":
         raise ResumeBlocked("没进到剧本选择页")
     opening.select_scenario(rt, "Produce.LogoHajime")
-    nia_sample.choose_difficulty(rt, difficulty, words=DIFFICULTY_WORDS[difficulty], mode="hajime")
+    # 剧本页「イベントモード」开关：到了对的那一种初（初 / 初 LEGEND）、点难度之前切（None = 保持游戏现状）
+    nia_sample.choose_difficulty(
+        rt, difficulty, words=DIFFICULTY_WORDS[difficulty], mode="hajime", event=event, set_event=True
+    )
     opening.prepare(rt, "qualify", scope=f"hajime:{difficulty}", **prep)
     opening.start(rt)
 
@@ -573,7 +576,7 @@ def run(args) -> int:
         rt.screen.shot = opening_shot
         finish.finish_produce_end(rt, go_home=True)
         new_produce(rt, args.difficulty, idol=args.idol, support_set=support_set, memory_set=memory_set, plan=formation_env.ACTIVE_PLAN,
-                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.boost_kw(getattr(args, "boost", None)))  # fmt: skip
+                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.start_kw(args))  # fmt: skip
 
     def resume():
         rt.screen.shot = opening_shot
@@ -609,6 +612,12 @@ def main(argv=None) -> int:
         choices=("on", "off"),
         default=None,
         help="开局用不用双倍券（獲得量上昇アイテム）；不给 = off（缺省不用券）",
+    )
+    ap.add_argument(
+        "--event",
+        choices=("on", "off"),
+        default=None,
+        help="new 时剧本页「イベントモード」开关：on = 活动模式、off = 普通模式；不给 = 保持游戏现状",
     )
     ap.add_argument("--support-set", type=int, default=None)
     ap.add_argument("--memory-set", type=int, default=None)

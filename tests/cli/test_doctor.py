@@ -264,6 +264,7 @@ def test_platform_says_need_accessibility_on_mac(monkeypatch, tmp_path):
     monkeypatch.setattr(mac_access, "trusted", lambda: False)
     it = cmd_doctor._platform(True)
     assert it["ok"] is False and it.get("need_accessibility") is True and "辅助功能" in it["detail"]
+    assert "已经开着还不行" in it["next"] and "删掉" in it["next"]  # N113：换版本后开关记在旧签名上，要删掉再加
     for t in (True, None):
         monkeypatch.setattr(mac_access, "trusted", lambda t=t: t)
         it = cmd_doctor._platform(True)

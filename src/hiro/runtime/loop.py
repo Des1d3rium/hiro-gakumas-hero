@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from hiro import outcome
 from hiro.loop import pause_flag
-from hiro.loop.errors import HandBack, ResumeBlocked
+from hiro.loop.errors import DriveTimeoutError, HandBack, ResumeBlocked
 from hiro.progress import report as report_progress
 from hiro.runtime import interrupts as _interrupts
 from hiro.runtime.frame import Frame, Screen
@@ -349,7 +349,7 @@ class Runtime:
         progress_text: str | None = None,
     ):
         """多步流程的一段：每拍过检查点和中断层后调 step(帧)（可以点），返回非 None 就结束并返回它；
-        超时抛 ResumeBlocked（what 写进原因）；progress_text 仅用于界面进度，省略时沿用 what。
+        超时抛 DriveTimeoutError（ResumeBlocked 子类）（what 写进原因）；progress_text 仅用于界面进度，省略时沿用 what。
         开局 / 续跑这类「看画面 → 点 → 等下一页」的步骤都用它。"""
         text = what if progress_text is None else progress_text
         report_progress(text)
@@ -368,7 +368,7 @@ class Runtime:
                 live = min(live + self.clock() - t1 + every, LIVE_MAX_S)
                 self.exec_progress()  # 演出在播：处理器里调 drive 时，执行层看门狗不算没进展
                 if self.clock() - t0 - paused - live - loading >= timeout:
-                    raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
+                    raise DriveTimeoutError(f"{what}：{timeout:.0f}s 没完成")
                 self.sleep(every)
                 continue
             if done is None and was_live:
@@ -399,7 +399,7 @@ class Runtime:
                     paused + self.clock() - t1 + every, timeout * INTERRUPT_EXTRA
                 )  # 处理中断的那拍不算这一段的时间
             if self.clock() - t0 - paused - live - loading >= timeout:
-                raise ResumeBlocked(f"{what}：{timeout:.0f}s 没完成")
+                raise DriveTimeoutError(f"{what}：{timeout:.0f}s 没完成")
             self.sleep(every)
 
     def _live_beat(self, f: Frame) -> bool:

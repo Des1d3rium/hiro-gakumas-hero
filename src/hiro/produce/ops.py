@@ -231,6 +231,7 @@ def button_text(t: str, text: str) -> bool:
     """按钮文字匹配：完全一致，或前面多了 1–2 个图标残字（按钮左边的 ✓ / ✕ 常被读成「く」「X」「メ」：
     第二十五局「ターン終了」的「はい」读成「くはい」没点上；「✕キャンセル」读成「メキャンセル」）。"""
     t = t.strip().replace(" ", "").replace("　", "")
+    text = text.replace(" ", "").replace("　", "")  # 要找的字带空格（「TAP TO START」）时原来永远对不上（12-17）
     return t == text or (t.endswith(text) and len(t) - len(text) <= 2)
 
 

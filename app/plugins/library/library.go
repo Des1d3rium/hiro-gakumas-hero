@@ -93,6 +93,7 @@ func New() *plugin.Plugin {
 		Panel:     func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route, false) },
 		SidePanel: func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route, true) },
 		Greeting:  s.greeting,
+		Checks:    s.checks,
 		Starters: func(plugin.Host) []plugin.Starter {
 			return []plugin.Starter{{Label: "查看 SSR 支援卡", Sub: "按属性、等级与突破汇总", Say: "我有哪些 SSR 支援卡？", Icon: kit.IcBook}}
 		},
@@ -940,6 +941,31 @@ func summaryContext(ctx context.Context, h plugin.Host) string {
 	}
 	b.WriteString(strings.Join(parts, "；"))
 	return b.String()
+}
+
+// checks 是报给首页的「库存」（N70，g1r7 23:40：第一次扫描失败后「再试一次」只在几秒的提示条上，首页没有「去扫描」，
+// 小白要自己找到 资料库 → 扫描）。有没扫过的类就写哪几类、给「去扫描」；可以先跳过（不挡开始），排在准备状态最后。
+// 三类都扫过、概况还没读回来、读不到时不报（不知道的事不说「没扫」）。
+func (s *state) checks(h plugin.Host) []plugin.Check {
+	s.loadSum(h)
+	if s.sum == nil {
+		return nil
+	}
+	var missing []string
+	for _, k := range []string{"supports", "memories", "idols"} {
+		if info, ok := s.sum.Kinds[k]; !ok || info.ScannedAt == nil {
+			missing = append(missing, kindName[k])
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	value := strings.Join(missing, "、") + "还没扫过"
+	if len(missing) == 3 {
+		value = "还没扫过，助手还不知道你有哪些卡"
+	}
+	return []plugin.Check{{Name: "库存", Value: value, Option: true, Last: true, Fix: "去扫描",
+		Run: func(h plugin.Host) { h.OpenPanel("library", "scan") }}}
 }
 
 // greeting 是新对话页问候语下面的「PLv 52 · AP 120/150」（一分钟读一次首页数值）。

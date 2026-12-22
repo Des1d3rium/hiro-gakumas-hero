@@ -17,15 +17,18 @@ import re
 import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hiro.cli.home import ensure_home
-from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, jobs_dir
+from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, chain_main_params, game_members, game_of, jobs_dir
+from hiro.devices.base import DeviceError
 
 logger = logging.getLogger(__name__)
 
 RECENT = 10
+CHAIN_WAIT_S = 30  # 选拔任务收尾（写结束事件 / 状态）最多等这么久再开本战
 PRODUCE_KINDS = ("hif", "hajime", "nia", "tower", "tops")
 
 
@@ -71,10 +74,15 @@ class Manager:
     def __init__(self, home: Path):
         self.home = home
         self.lock = threading.Lock()
+        from hiro.devices.selection import apply_selected
+
+        apply_selected(home)
         self.current: Job | None = None
         self.preview_manual = False
         self.preview_session_file: Path | None = None
         self.jobs: dict[str, Job] = {}
+        # 任务编号 → game_of（N126）；任务的 trace 开局后不变，读过就不再读
+        self._game_cache: dict[str, tuple[str, int] | None] = {}
         self._mark_lost()
 
     def _mark_lost(self) -> None:
@@ -120,11 +128,40 @@ class Manager:
 
     def status(self) -> dict:
         cur = self.current if self.current and self.current.state in LIVE + ("stopping",) else None
-        return {
+        out = {
             "current": cur.describe() if cur else None,
             "recent": self._recent(),
             "preview_manual": self.preview_manual,
         }
+        self._mark_games([r for r in (out["current"], *out["recent"]) if r])
+        return out
+
+    def _mark_games(self, recs: list[dict]) -> None:
+        """N126：一局培育停了再续打会拆成几个任务。给培育任务记录加上 game（这一局的 trace 基名）、segments（这一局按顺序的
+        任务编号）、segment（自己是第几段，从 1 数）。第一段可能早掉出「最近 10 个」，见 jobs.game_members。"""
+        keys = {r["id"]: k for r in recs if (k := game_of(r))}
+        if not keys:
+            return
+        members = game_members(jobs_dir(self.home), keys, self._game_key)
+        for r in recs:
+            if (k := keys.get(r["id"])) is not None:
+                segs = members[k[0]]
+                r.update(game=k[0], segments=segs, segment=segs.index(r["id"]) + 1)
+
+    def _game_key(self, d: Path) -> tuple[str, int] | None:
+        if d.name in self._game_cache:
+            return self._game_cache[d.name]
+        job = self.jobs.get(d.name)
+        if job is not None:
+            key = game_of({"id": job.id, "kind": job.kind.name, "params": job.params})
+        else:
+            try:
+                rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None  # 还没写好 / 写到一半：不记缓存，下次再读
+            key = game_of(rec) if isinstance(rec, dict) else None
+        self._game_cache[d.name] = key
+        return key
 
     def start(self, kind: str, params: dict, llm_env: dict | None = None) -> dict:
         if kind not in KINDS:
@@ -140,8 +177,6 @@ class Manager:
             job = Job(self.home, KINDS[kind], params, on_exit=self._exited, llm_env=llm_env)
             self.jobs[job.id] = job
             self.current = job
-            from hiro.devices.base import DeviceError
-
             try:
                 job.start()
                 if job.scrcpy_session_file is not None:
@@ -157,6 +192,9 @@ class Manager:
 
     def _exited(self, job: Job) -> None:
         self._exited_report(job)
+        if (nxt := chain_main_params(job.kind.name, job.params, job.exit_code, job.state)) is not None:
+            job.emit("log", "选拔打完了：接着开本战任务（回忆用这局打出的）")
+            threading.Thread(target=self._chain_main, args=(job, nxt), daemon=True).start()
         # 设置「存储空间」：不保存截图时正常结束的删光，再按保留天数 / 自动清理上限清理（用户 11-28）。
         # 放到后台线程：清理要遍历整个 HIRO_HOME、可能删几个 GB，同步跑会卡住结束事件和状态，这期间开不了下一个任务（#215 review）
         ok = job.exit_code == 0 and job.state != "stopping"  # 状态这时还没改
@@ -171,6 +209,21 @@ class Manager:
                 job.emit("log", f"清理截图没做完：{e}")
 
         threading.Thread(target=clean, daemon=True).start()
+
+    def _chain_main(self, job: Job, params: dict) -> None:
+        """选拔任务写完结束状态后（start 要求没有在跑的任务）开本战任务。等不到或开不了只记日志：游戏停在本战开始页，人可以手动开。"""
+        for _ in range(CHAIN_WAIT_S * 10):
+            if job.state not in LIVE + ("stopping",):
+                break
+            time.sleep(0.1)
+        if job.state != "done":  # 收尾那几秒里点了停止（stopped）/ 等不到结束：不开
+            job.emit("log", f"选拔任务没有正常结束（{job.state}），不接着开本战")
+            return
+        res = self.start("hif", params, llm_env=job._llm_env)
+        if not res.get("ok"):
+            why = (res.get("error") or {}).get("message") or str(res)
+            logger.warning("选拔后接着开本战没开成：%s", why)
+            job.emit("log", f"接着开本战没开成：{why}（游戏停在本战开始页，可以手动开本战）")
 
     def _exited_report(self, job: Job) -> None:
         if job.kind.name in PRODUCE_KINDS:  # 对局结束：成绩摘要 + 本局模型用量（在结束事件之前）
@@ -326,6 +379,28 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 res = {"ok": True, "data": {"pid": os.getpid()}}
             elif path == "status":
                 res = {"ok": True, "data": mgr.status()}
+            elif path in ("device/list", "device/select", "device/prepare"):
+                from hiro.devices import selection
+
+                try:
+                    with mgr.lock:
+                        if path == "device/list":
+                            data = selection.discover()
+                        elif path == "device/select":
+                            data = selection.select(mgr, body)
+                            mgr.preview_session_file = None
+                            mgr.preview_manual = False
+                        else:
+                            if mgr.current is not None and mgr.current.state in (*LIVE, "stopping"):
+                                raise ValueError("有任务正在使用设备，请先结束任务再连接游戏")
+                            confirm = body.get("confirm_restart") is True
+                            data = selection.prepare(confirm_restart=confirm)
+                            if confirm and data.get("prepared"):
+                                mgr.preview_session_file = None
+                                mgr.preview_manual = False
+                    res = {"ok": True, "data": data}
+                except (ValueError, DeviceError, OSError) as exc:
+                    res = _err("device", str(exc))
             elif path == "start":
                 res = mgr.start(body.get("kind", ""), body.get("params") or {}, body.get("llm_env") or {})
             elif path == "run/prepare-start":
@@ -368,7 +443,6 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 res = {"ok": True, "data": uinet.decide(generation, obs)}
             elif path in ("preview/input", "preview/control"):
                 from hiro.cli.preview import control, manual_input
-                from hiro.devices.base import DeviceError
 
                 try:
                     with mgr.lock:
@@ -376,8 +450,6 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 except (KeyError, TypeError, ValueError, DeviceError, OSError, EOFError) as exc:
                     res = _err("preview_input", str(exc))
             elif path in ("pause", "takeover", "resume", "stop"):
-                from hiro.devices.base import DeviceError
-
                 try:
                     with mgr.lock:
                         res = mgr.control(path, body.get("job"))

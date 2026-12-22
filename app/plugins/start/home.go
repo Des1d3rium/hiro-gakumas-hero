@@ -478,6 +478,10 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	}
 	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
 		func() {
+			if kit.Secondary(c, "选择育成设备").Key("home-device-picker").Clicked() {
+				s.produceOpen = false
+				h.OpenPanel("settings", "game")
+			}
 			ui.Column(c).Gap(kit.S3).Children(func() {
 				for _, o := range opts {
 					s.produceRow(c, o)
@@ -591,6 +595,9 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 			break
 		}
 		id, _ := j.Params["idol"].(string)
+		if j.Params["chained"] == true {
+			continue // 选拔后接着开的本战：再打一把落到前面那条选拔记录上（选拔 → 本战），不单开本战
+		}
 		if id == "" || (j.Kind != "hajime" && j.Kind != "nia" && j.Kind != "hif" && j.Kind != "tower") || seen[id+j.Kind] {
 			continue
 		}
@@ -608,8 +615,11 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		if j.Kind != "tower" { // 新开的培育按现在的「使用双倍券」选择开（旧记录没有这一项）
 			s.search.load(h)
 			rj.Params = s.search.withBoost(j.Params)
-			if j.Kind == "hif" { // H.I.F 也按现在的「活动模式」选择开
-				rj.Params = s.search.withEvent(rj.Params)
+			if eventKind(j.Kind) { // H.I.F / 初 / N.I.A 也按现在的「活动模式」选择开；H.I.F 还按「打完选拔接着打本战」
+				rj.Params = s.search.withEvent(j.Kind, rj.Params)
+				if j.Kind == "hif" {
+					rj.Params = s.search.withThenMain(rj.Params)
+				}
 			}
 		}
 		run := replay(rj, name, mode)
@@ -624,8 +634,11 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
 		if j.Kind != "tower" {
 			it.boost = s.search.boostLabel()
-			if j.Kind == "hif" && s.search.useEvent() {
+			if eventKind(j.Kind) && s.search.useEvent() {
 				it.boost += " · 活动模式"
+			}
+			if j.Kind == "hif" && rj.Params["then_main"] == true {
+				it.boost += " · 接着打本战"
 			}
 		}
 		if e != nil {

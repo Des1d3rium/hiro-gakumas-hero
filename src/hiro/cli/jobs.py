@@ -319,7 +319,9 @@ def _hif_argv(p: dict, d: Path) -> list[str]:
     if p.get("boost"):
         argv += ["--boost", p["boost"]]
     if p.get("event") and (p.get("command") or "new") == "new":
-        argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（只有 H.I.F 有）
+        argv += ["--event", p["event"]]  # H.I.F 页「イベントモード」开关（初 / N.I.A 在剧本页，见 _produce_argv）
+    if p.get("chained") and p.get("mode") == "main" and (p.get("command") or "new") == "new":
+        argv.append("--chained")  # 选拔任务带 then_main 打完后服务接着开的本战（service.Service._chain_main）
     if p.get("no_llm"):
         argv.append("--no-llm")
     return argv
@@ -454,6 +456,8 @@ def _produce_argv(module: str, default_level: str):
                 argv += [flag, str(p[key])]
         if p.get("no_llm"):
             argv.append("--no-llm")
+        if p.get("event") and (p.get("command") or "new") == "new":
+            argv += ["--event", p["event"]]  # 剧本页「イベントモード」开关（新开才有；接着打跟着游戏里那一局）
         if p.get("final_rank") and module.endswith(".hajime"):
             argv += ["--final-rank", str(p["final_rank"])]  # 只有初支持：期末没到这个名次就用再挑戦
         return argv
@@ -513,6 +517,7 @@ def _produce_summary(name: str, default_level: str):
             return f"继续 {name}" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + farm + _search_suffix(p)
         return (
             f"{name} {level}"
+            + (" · 活动模式" if p.get("event") == "on" else "")
             + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
             + farm
             + _search_suffix(p)
@@ -547,9 +552,10 @@ def _hif_summary(p: dict) -> str:
         return "继续 H.I.F 培育" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p)
     event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
-        return "H.I.F 本战" + event + _search_suffix(p)
+        return "H.I.F 本战" + ("（接选拔）" if p.get("chained") else "") + event + _search_suffix(p)
     return (
         "H.I.F 选拔"
+        + (" → 本战" if p.get("then_main") else "")
         + event
         + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
         + _search_suffix(p)
@@ -781,6 +787,10 @@ def _refresh_before_start(kind: Kind) -> Kind:
     def on(p: dict) -> bool:
         from hiro.memory_refresh import enabled
 
+        if kind.name == "hif" and p.get("mode") == "main":
+            return (
+                False  # 本战不走编成（只核对选拔回忆）：补扫回忆没用，还会把停着的本战第 1 步 / 开始确认页带走（12-17）
+            )
         return enabled() and (p.get("command") or "new") == "new" and bool(p.get("idol"))
 
     def argv(p: dict, d: Path) -> list[str]:
@@ -810,9 +820,9 @@ def _account_guard(kind: Kind) -> Kind:
         from hiro.account_guard import enabled
 
         orig = kind.argv(p, d)
-        if (
-            not enabled() or p.get("command") == "resume"
-        ):  # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）
+        # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）；
+        # 选拔后接着开的本战（chained）：选拔任务几分钟前刚核过、同一局，读账号会把「H.I.F本戦へ」开始页带走（12-17）
+        if not enabled() or p.get("command") == "resume" or p.get("chained"):
             return orig
         return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
 
@@ -906,6 +916,69 @@ def resume_chain(
         if not params.get(key) and pp.get(key):
             out[key] = pp[key]
     return out
+
+
+CHAIN_MAIN_KEEP = (
+    "idol",
+    "no_llm",
+    "main_attr",
+    "exam_search",
+    "plugins",
+    "sources",
+)  # 接着开的本战沿用选拔任务的这几项
+
+
+def chain_main_params(kind: str, params: dict, exit_code: int | None, state: str) -> dict | None:
+    """H.I.F 选拔任务带 then_main、正常打完（退出码 0、不是用户停的）时，接着开的本战任务的参数；不接时 None（12-16 用户）。
+    本战是单独的任务：自己的编号、trace、续打链、成绩和「接着打」的模式都按本战算（不在选拔任务里换段，审查 12-17）。"""
+    if kind != "hif" or not params.get("then_main") or (params.get("mode") or "qualify") != "qualify":
+        return None
+    if exit_code != 0 or state == "stopping":
+        return None
+    out = {k: params[k] for k in CHAIN_MAIN_KEEP if params.get(k) not in (None, "")}
+    return {**out, "command": "new", "mode": "main", "chained": True}
+
+
+def game_of(rec: dict) -> tuple[str, int] | None:
+    """任务记录属于哪一局、是第几次续打：(trace 基名, N)，第一段 N = 0（N126）。续打任务的 trace 是 <基名>-rN（resume_chain），
+    第一段的 trace 就是它自己的任务编号。不是能续打的培育（RESUME_CHAIN 以外）返回 None。"""
+    if rec.get("kind") not in RESUME_CHAIN or not rec.get("id"):
+        return None
+    trace = str((rec.get("params") or {}).get("trace") or rec["id"])
+    m = re.fullmatch(r"(.+)-r(\d+)", trace)
+    return (m.group(1), int(m.group(2))) if m else (trace, 0)
+
+
+JOB_STAMP = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")  # Job.__init__ 起的任务编号（按开局时刻，字符串顺序就是时间顺序）
+
+
+def read_game_key(d: Path) -> tuple[str, int] | None:
+    """任务目录 d 的 game_of；job.json 读不了为 None。"""
+    try:
+        rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return game_of(rec) if isinstance(rec, dict) else None
+
+
+def game_members(
+    jobs: Path, keys: dict[str, tuple[str, int]], key_of: Callable[[Path], tuple[str, int] | None] = read_game_key
+) -> dict[str, list[str]]:
+    """keys（任务编号 → game_of）里这几局各自按续打顺序的全部任务编号（N126）。第一段可能很早，从最早那一局的第一段往后翻
+    任务目录；任务编号按开局时刻起名，比它早的目录不用读。基名不是任务编号（开局时手动给了 --trace）的局，只从 keys 里
+    最早那段往后找。keys 里的任务自己的 job.json 没读到也算上。"""
+    games = {g for g, _ in keys.values()}
+    found: dict[str, set[tuple[int, str]]] = {g: set() for g in games}
+    for jid, (g, n) in keys.items():
+        found[g].add((n, jid))
+    if keys:
+        lower = min(g if JOB_STAMP.fullmatch(g) else jid for jid, (g, _) in keys.items())
+        for d in sorted(jobs.iterdir()) if jobs.is_dir() else ():
+            if d.name < lower or not d.is_dir():
+                continue
+            if (k := key_of(d)) and k[0] in games:
+                found[k[0]].add((k[1], d.name))
+    return {g: [jid for _, jid in sorted(v)] for g, v in found.items()}
 
 
 def jobs_dir(home: Path) -> Path:

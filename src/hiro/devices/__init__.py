@@ -25,6 +25,10 @@ def device_name(name: str | None = None, env=None) -> str | None:
     Windows 是 dmm（DMM 版）；别的系统认不出返回 None。
     G3（11-26 Windows 小白验收）：原来 auto 只认 macOS，桌面版在 Windows 上不设 HIRO_DEVICE 时试连显示「已连上」（doctor 把 auto 当 dmm），
     扫描、开局却抛「这台机器不是 macOS」，小白绕不过去。各处判断「是不是 DMM」都用这里。"""
+    if env is None and (name is None or name.strip().lower() == "auto"):
+        from .selection import apply_selected
+
+        apply_selected()
     env = env if env is not None else os.environ
     key = (name or env.get("HIRO_DEVICE") or "auto").strip().lower()
     if key == "auto":

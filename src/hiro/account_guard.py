@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
@@ -55,6 +56,44 @@ def _similar(a: str, b: str) -> bool:
         return sum(x != y for x, y in zip(a, b, strict=True)) == 1
     short, long_ = sorted((a, b), key=len)
     return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+FINALS_LOOKS = 3  # 看本战开局页最多几帧（隔 FINALS_LOOK_S 秒）：选拔结算刚点完时开始页可能还在淡入
+FINALS_LOOK_S = 1.0
+
+
+def _is_hif_main(argv: list[str]) -> bool:
+    """开局命令是 H.I.F 本战新开一局（run_hif new --mode main）。"""
+    if "hiro.run_hif" not in argv or "new" not in argv or "--mode" not in argv:
+        return False
+    return argv[argv.index("--mode") + 1 :][:1] == ["main"]
+
+
+def _finals_page_open() -> bool:
+    """游戏停在本战开局走到一半的页（开始确认页 / 第 1 步，opening.on_finals_page）。看不了（设备没连上等）当不是。"""
+    import time
+
+    from hiro.daily import Popup, make_runtime
+    from hiro.devices import open_device
+    from hiro.runtime.opening import on_finals_page
+
+    dev = None
+    try:
+        dev = open_device()
+        dev.connect()
+        rt = make_runtime(dev, popup=Popup())
+        for i in range(FINALS_LOOKS):
+            if on_finals_page(rt.screen.shot()):
+                return True
+            if i + 1 < FINALS_LOOKS:
+                time.sleep(FINALS_LOOK_S)
+    except Exception as e:  # noqa: BLE001  看不了就照常读账号
+        logger.info("开局前看本战开局页没看成（%s），照常读账号", e)  # 不算降级
+    finally:
+        if dev is not None:
+            with contextlib.suppress(Exception):  # 只是收尾
+                dev.close()
+    return False
 
 
 def _exec(argv: list[str]) -> int:
@@ -98,6 +137,15 @@ def main(argv: list[str] | None = None) -> int:
     from hiro.loop.errors import ResumeBlocked
 
     before = open_store().current_account()
+    if _is_hif_main(inner) and _finals_page_open():
+        # 12-17：游戏停在本战第 1 步（玩家选好了回忆）/ 开始确认页（选拔刚打完接着开本战）。读账号要回首页进プロフィール，
+        # 这页一走 run_hif 就只能从首页重开。这一局本来就在这个账号的游戏里接着走，不读账号直接开
+        logger.warning(
+            "开局前核对账号：游戏停在本战开局页，不为读账号回首页，这一局没核对账号，直接开（信息库账号 %s）",
+            before or "未识别",
+        )
+        outcome.degraded("开局前账号核对", "游戏停在本战开局页，读账号要回首页", fallback="这一局没核对账号，直接开")
+        return _exec(inner)
     try:
         got = _try_read()
     except ResumeBlocked as e:  # 要人接手的停机：不能放行去开局

@@ -136,11 +136,14 @@ def _in_produce(rt, f) -> bool:
     return rt.classify(f.img).name in IN_PRODUCE_PAGES
 
 
-# ---------------------------------------------------------------- H.I.F 页「イベントモード」开关
+# ---------------------------------------------------------------- H.I.F 页 / 初・N.I.A 剧本页「イベントモード」开关
 # 活动期间 H.I.F 页「選抜試験 / 本戦」上方多一个开关（用户 12-09 截图，720x1280）：「イベントモード」标签 (272,752,409,774)，
 # 右边 ON 橙底白字「ON」(433,751,475,776)、OFF 深底白字「OFF」(447,752,498,776)。ON 时开关下多一行
 # 「※プロデュースでのみ使用可能なメモリーが獲得できます」；没有活动模式回忆时「本戦」按钮是灰的（活动模式本战只能用活动模式的选拔回忆）。
+# 初 / N.I.A 的剧本页活动期间也有这个开关（用户 12-14：三个模式都能打活动模式），位置、样式和 H.I.F 页一模一样
+# （12-14 实机：三页都读到 ON、点 (453,762)），读法、截图位置兜底都共用；看起来三个模式是同一个开关状态。
 EVENT_LABEL = "イベントモード"  # 按 textnorm.contains 容错比（7 个字允许读错 1 个）
+EVENT_ON_NOTE = "プロデュースでのみ使用可能"  # 开关开着时下面多出的那行说明（「※プロデュースでのみ使用可能なメモリーが獲得できます」）
 EVENT_STATE_DY = 20  # 状态字和标签同一行：中心 y 差不超过这么多
 EVENT_STATE_DX = 160  # 状态字在标签右边这么远以内（ON 中心离标签右边 45、OFF 63）
 EVENT_SWITCH_DX = (5, 110)  # 开关底色取样：标签右边这一段（x 偏移），上下各宽 4 像素
@@ -152,8 +155,14 @@ EVENT_ORANGE_OFF = 0.05
 EVENT_TIMEOUT = 20.0
 EVENT_TAP_WAIT_S = 3.0  # 点了开关等它变过来（同双倍券勾：动画约 1 秒）；不到时间不重点，免得点回去
 EVENT_TAPS = 2  # 最多点几次
-EVENT_ABSENT_FRAMES = 3  # H.I.F 按钮在、连着这么多帧都没有开关 = 这一期没有活动模式
+EVENT_ABSENT_FRAMES = 3  # 这一页的模板（H.I.F 按钮 / 剧本 logo）在、连着这么多帧都没有开关 = 这一期没有活动模式
 _EVENT_TAIL = re.compile(r"(OFF|OFE|OF|ON|OM)$")  # 标签和状态读成一段时结尾的状态字（已 fold、0 换成 O）
+# 哪个模式的页：(日志里的名字, 在这一页的模板（任一命中）)
+EVENT_PAGES = {
+    "hif": ("H.I.F", ("Produce.ButtonHifQualify", "Produce.ButtonHifMain")),
+    "hajime": ("初", ("Produce.LogoHajime",)),
+    "nia": ("N.I.A", ("Produce.LogoNia",)),
+}
 
 
 def _event_orange(img, x1: int, y1: int, x2: int, y2: int) -> bool | None:
@@ -174,22 +183,26 @@ def _event_word(s: str) -> bool | None:
     return False if s in ("OFF", "OF", "OFE") else True if s in ("ON", "OM") else None
 
 
-def _on_hif_page(f) -> bool:
-    """H.I.F 页：「選抜試験 / 本戦」按钮模板命中。"""
-    return any(nav.find(f, n) is not None for n in ("Produce.ButtonHifQualify", "Produce.ButtonHifMain"))
+def _on_event_page(f, scenario: str = "hif") -> bool:
+    """在放活动模式开关的那一页：H.I.F 页「選抜試験 / 本戦」按钮、初 / N.I.A 剧本页的 logo 模板命中。"""
+    return any(nav.find(f, n) is not None for n in EVENT_PAGES[scenario][1])
 
 
-def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
-    """读 H.I.F 页的活动模式开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
+def read_event_switch(f, scenario: str = "hif") -> tuple[bool | None, tuple[int, int]] | None:
+    """读活动模式开关（scenario：hif / hajime / nia 哪一页）：(开着没有, 点哪里)；画面上没有这个开关返回 None。
     状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。
-    标签没读出、但 H.I.F 页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
+    标签没读出、但这一页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
     texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
     label = next(((s, r) for s, r in texts if textnorm.contains(s, EVENT_LABEL)), None)
     if label is None:
-        # 只在 H.I.F 页上（按钮模板命中）才按位置看底色：读取画面等整片橙黄的画面不算
-        if _on_hif_page(f) and _event_orange(f.img, *EVENT_SWITCH_FIXED) is True:
+        # 只在开关那页上（这一页的模板命中）才按位置看底色：读取画面等整片橙黄的画面不算。
+        if not (_on_event_page(f, scenario) and _event_orange(f.img, *EVENT_SWITCH_FIXED) is True):
+            return None
+        # 初 / N.I.A 剧本页没验证过活动期外那块是什么颜色（立绘、底色可能偏橙）：还要读到开着时才有的说明行才算开着；
+        # 没读到算状态不明（不点，也不当没有开关：开关真开着时要普通模式会悄悄开出活动模式）
+        if scenario == "hif" or any(textnorm.contains(s, EVENT_ON_NOTE) for s, _ in texts):
             return True, EVENT_TAP_FIXED
-        return None
+        return None, EVENT_TAP_FIXED
     s, lr = label
     word, tap = None, None
     folded = textnorm.fold(s).replace("0", "O")
@@ -213,40 +226,48 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
     return (word if orange is word else None), tap
 
 
-def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> bool | None:
-    """在 H.I.F 页把活动模式开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
+def set_event_mode(rt, want: bool | None, *, scenario: str = "hif", timeout: float = EVENT_TIMEOUT) -> bool | None:
+    """把活动模式开关切到 want（True 开 / False 关）。H.I.F 在点「選抜試験 / 本戦」之前、初 / N.I.A 在剧本页点难度之前调
+    （scenario：hif / hajime / nia）。返回读到的开关状态，没有开关 None。
     want=None（没给 --event）：保持游戏现状，只读当前一帧记日志，不点。
     点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮不点；
     通信错误框照常由中断层点「リトライ」重发，之后接着读开关）、
     要开活动模式但这一期没有开关：停下写原因，不开局。"""
+    name = EVENT_PAGES[scenario][0]
     if want is None:
-        sw = read_event_switch(rt.screen.shot())
+        sw = read_event_switch(rt.screen.shot(), scenario)
         state = sw[0] if sw is not None else None
         logger.info(
-            "H.I.F 活动模式：没指定，保持游戏现状（%s）",
+            "%s 活动模式：没指定，保持游戏现状（%s）",
+            name,
             {True: "开", False: "关", None: "没读出 / 没有开关"}[state],
         )
         return state
     word = "开" if want else "关"
-    st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0}
+    st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0, "unclear": False}
 
     def step(f):
         if f.has_dialog:
             if st["tapped_at"] is None:
-                return None  # H.I.F 页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
+                return None  # 开关那页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
             title = (f.dialog or {}).get("title") or "认不出标题"
             raise ResumeBlocked(f"点了活动模式开关后弹了框（{title}），框里的按钮没点，停下，没开局")
-        sw = read_event_switch(f)
+        sw = read_event_switch(f, scenario)
         if sw is None:
+            st["unclear"] = False
             st["same"] = 0  # 连着两帧才算切好：中间夹一帧没读到开关就重新数
-            st["absent"] = st["absent"] + 1 if _on_hif_page(f) else 0
+            st["absent"] = st["absent"] + 1 if _on_event_page(f, scenario) else 0
             if st["absent"] >= EVENT_ABSENT_FRAMES:
                 if st["tapped_at"] is not None:
-                    raise ResumeBlocked("点了活动模式开关后 H.I.F 页上的开关不见了，停下，没开局")
+                    raise ResumeBlocked(f"点了活动模式开关后 {name} 页上的开关不见了，停下，没开局")
                 return "absent"
             return None
         st["absent"] = 0
         state, (x, y) = sw
+        # 只有「标签没读出、按位置兜底、状态不明」（剧本页只有橙底）才在超时原因里补那句；字和底色对不上不算
+        st["unclear"] = state is None and not any(
+            textnorm.contains(t.text.replace(" ", ""), EVENT_LABEL) for t in f.texts
+        )
         if state is None:
             st["same"] = 0
             return None  # 切换动画中 / 字和底色对不上：下一拍再看（连着两帧要重新数）
@@ -260,19 +281,33 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             raise ResumeBlocked(
                 f"活动模式开关点了 {st['taps']} 次还是{'关' if want else '开'}着，切不到{word}，停下，没开局"
             )
-        logger.info("H.I.F 活动模式：现在%s，点开关切到%s", "开" if state else "关", word)
+        logger.info("%s 活动模式：现在%s，点开关切到%s", name, "开" if state else "关", word)
         rt.device.tap(x, y)
         st["taps"] += 1
         st["tapped_at"] = rt.clock()
         return None
 
-    r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
+    try:
+        r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
+    except ResumeBlocked as e:
+        if "没完成" in str(e):  # 只补超时
+            tapped = (
+                st["tapped_at"] is not None
+            )  # 点过开关：游戏里的开关可能已经切了（停机不会撤回），不能写「没点」（#652 审查）
+            if st["unclear"]:
+                did = "点过开关后读不清现在开着没有，没再点；开关可能已经切了" if tapped else "分不清开着没有，没点"
+                e.args = (f"{e}；{name} 页上开关那块是橙色但没读到开关字样，{did}，停下，没开局",)
+            elif tapped:
+                e.args = (f"{e}；点过活动模式开关，游戏里开关可能已经切了，停下，没开局",)
+        raise
     if r == "absent":
         if want:
-            raise ResumeBlocked("H.I.F 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局")
-        logger.info("H.I.F 活动模式：页上没有开关（不在活动期间），按普通模式开局")
+            raise ResumeBlocked(
+                f"{name} 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
+            )
+        logger.info("%s 活动模式：页上没有开关（不在活动期间），按普通模式开局", name)
         return None
-    logger.info("H.I.F 活动模式：已%s", word)
+    logger.info("%s 活动模式：已%s", name, word)
     return r
 
 
@@ -474,28 +509,106 @@ def _selected_label(f) -> str:
     top = [t.text for t in (getattr(f, "texts", None) or []) if t.rect.center[1] < 200 and t.rect.center[0] > 300]
     # 单字是图标（「口」）；一个都没读到多半是弹窗挡住了（这段核对不经过中断层）
     names = [t for t in top if len(t) > 1 and ("[" in t or "【" in t or len(t) <= 6)]
-    return " ".join(names) or "读不出（可能被弹窗挡住）"
+    return " ".join(names) or UNREADABLE
 
 
-def pick_idol(rt, f, skin_id: str, *, overview: bool = True) -> None:
-    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
-    overview=False（本战）：不去一览，选中的不是就停——本战第 1 步的「一覧」按钮图标和选拔不一样（模板 0.46 认不出），
-    本战一览的布局也还没有实机帧，硬去点只会在「打开偶像一览」上等 20 秒停机（12-08 审查）。"""
-    if not overview:
-        # 本战读错就停机（选拔读错只是多开一次一览）：轮播入场时右上名字还没换过来，多看一会儿，有一帧对上就算选中；这里不点任何东西
-        t0 = rt.clock()
-        while not idol_selected(f, skin_id):
-            if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
-                break
-            rt.sleep(FINALS_SELECTED_EVERY_S)
+# 本战第 1 步底部轮播（只显示活动对象偶像，12-16 用户实机图 1125×2000 换算到 720×1280）：选中的那张放大、固定在左数第 2 格
+# （x≈234），点它右边 / 左边那张就选中那张，轮播跟着挪。点的是卡面上半（下半是回忆缩略图）
+FINALS_CAROUSEL_NEXT = (380, 860)
+FINALS_CAROUSEL_PREV = (86, 860)
+FINALS_CAROUSEL_MAX = 12  # 一个方向最多点这么多下
+FINALS_CAROUSEL_END_SAME = 3  # 点了这么多下右上名字都没变 = 到头了（读不出名字的帧不算；后台点击偶尔丢一两下）
+FINALS_CAROUSEL_SETTLE_S = 1.0
+FINALS_CONFIRM_WAIT_S = 0.8  # 轮播里对上目标后隔这么久再核一帧（滑动中途的帧可能按图误认）
+FINALS_DIALOG_TRIES = 3  # 第 1 步的提示框最多关这么多次，还在就停
+UNREADABLE = "读不出（可能被弹窗挡住）"
+
+
+def _on_step1(f) -> bool:
+    """还在第 1 步：步骤指示器模板，认不出时用 OCR 左上「1.アイドル選択」兜底（DMM 小窗口模板分数偏低）。"""
+    if nav.find(f, "Produce.TextStepIndicator1") is not None:
+        return True
+    return any(
+        t.text.replace(" ", "").startswith("1.アイドル") and t.rect.center[1] < 110
+        for t in (getattr(f, "texts", None) or [])
+    )
+
+
+def _finals_picked(rt, skin_id: str) -> bool:
+    """轮播里看到目标后隔一会儿再核一帧（防滑动中途按图误认，12-08 那类用错回忆开本战）。"""
+    rt.sleep(FINALS_CONFIRM_WAIT_S)
+    return idol_selected(rt.screen.shot(), skin_id)
+
+
+def _finals_next_locked(rt) -> bool:
+    """换完偶像「次へ」持续灰 STEP1_LOCKED_S 秒（同选拔第 1 步，过渡中短暂发灰不算）：这张卡在本战里用不了（没有它的选拔回忆 / 卡锁着）。"""
+    t0 = rt.clock()
+    while step1_next_disabled(rt.screen.shot().img):
+        if rt.clock() - t0 >= STEP1_LOCKED_S:
+            return True
+        rt.sleep(FINALS_SELECTED_EVERY_S)
+    return False
+
+
+def pick_finals_idol(rt, f, skin_id: str) -> None:
+    """本战第 1 步（f 是这页的帧）：选中的不是 skin_id 就在底部轮播里找——先往右点到头，再往左点到头，每点一下核对右上选中的偶像。
+    只换偶像，不碰回忆（用户 12-16：选拔回忆用游戏给这个偶像默认的那份，要换就自己在游戏里选好再让助手开局）。
+    不去「一覧」：本战一览的按钮图标和选拔不一样（模板认不出），布局也没有实机帧（12-08 审查）。找不到就停。"""
+    # 轮播入场时右上名字还没换过来：先多看一会儿，有一帧对上就算选中
+    t0 = rt.clock()
+    while not idol_selected(f, skin_id):
+        if rt.clock() - t0 >= FINALS_SELECTED_WAIT_S:
+            break
+        rt.sleep(FINALS_SELECTED_EVERY_S)
+        f = rt.screen.shot()
+    else:
+        return
+    first = _selected_label(f)
+    logger.info("本战第 1 步：选中的是 %s，不是 %s，在底部轮播里找", first, skin_id)
+    dialogs = 0
+    for pos, side in ((FINALS_CAROUSEL_NEXT, "右"), (FINALS_CAROUSEL_PREV, "左")):
+        last, same = _selected_label(f), 0
+        for _ in range(FINALS_CAROUSEL_MAX):
+            if nav.find(f, "Produce.TextAnotherIdolAvailableDialog") is not None or (
+                nav.find(f, "Common.ButtonIconClose") is not None
+                and nav.find(f, "Common.ButtonConfirmNoIcon") is not None
+            ):
+                dialogs += 1
+                if dialogs > FINALS_DIALOG_TRIES:
+                    raise ResumeBlocked(
+                        f"本战第 1 步有个提示框关了 {FINALS_DIALOG_TRIES} 次还在，不开局，请手动关掉再开始"
+                    )
+                _close_dialog(rt, f)  # 第 1 步的提示框（有新的アナザー偶像可选等）：关掉再点轮播
+                rt.sleep(FINALS_CAROUSEL_SETTLE_S)
+                f = rt.screen.shot()
+                continue
+            if not _on_step1(f):
+                raise ResumeBlocked(f"本战第 1 步在轮播里找 {skin_id} 时画面离开了第 1 步（可能弹了框），不开局")
+            rt.device.tap(*pos)
+            rt.sleep(FINALS_CAROUSEL_SETTLE_S)
             f = rt.screen.shot()
-        else:
-            return
-        got = _selected_label(rt.screen.frame if getattr(rt.screen, "frame", None) is not None else f)
-        raise ResumeBlocked(
-            f"本战第 1 步选中的不是 {skin_id}（右上：{got}）。本战的偶像一览还没适配，请在游戏里本战第 1 步手动选好这张卡"
-            "（游戏会记住，之后默认就是它）再开始"
-        )
+            if _selected_settled(rt, f, skin_id) and _finals_picked(rt, skin_id):
+                logger.info("本战第 1 步：轮播往%s点到了 %s（回忆用游戏默认的）", side, skin_id)
+                if _finals_next_locked(rt):
+                    raise ResumeBlocked(
+                        f"本战第 1 步换到 {skin_id} 后「次へ」是灰的：这张卡在本战里用不了（没有它的选拔回忆，或卡锁着），不开局"
+                    )
+                return
+            got = _selected_label(f)
+            if got != UNREADABLE:  # 读不出名字的帧不算「没变」
+                same = same + 1 if got == last else 0
+                last = got
+            if same >= FINALS_CAROUSEL_END_SAME:
+                break
+    raise ResumeBlocked(
+        f"本战第 1 步底部轮播（只显示活动对象偶像）里没找到 {skin_id}（一开始选中的是：{first}；也可能是点击没生效）。"
+        "请在游戏里本战第 1 步手动选好这张卡（游戏会记住，之后默认就是它）再开始"
+    )
+
+
+def pick_idol(rt, f, skin_id: str) -> None:
+    """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
+    本战用 pick_finals_idol。"""
     for n in range(IDOL_TRIES):
         if _selected_settled(rt, f, skin_id):
             return
@@ -621,7 +734,8 @@ def _rental_blocked_reason(set_no: int, plan: dict | None, rental_attr: str | No
             "未消耗体力已停下，可重试"
         )
     target = ((plan or {}).get("support") or {}).get("rental") or {}
-    want = target.get("name") or target.get("attr") or rental_attr or main_attr or "合适属性"
+    name = _rental_target_name(target)
+    want = f"「{name}」" if name else target.get("attr") or rental_attr or main_attr or "合适属性"
     tried = int(info.get("refreshes") or 0)
     if tried > 0:
         return (
@@ -631,6 +745,14 @@ def _rental_blocked_reason(set_no: int, plan: dict | None, rental_attr: str | No
     return (
         f"租借列表中未找到可用支援卡（目标：{want}），未消耗体力已停下。是否先去游戏里关注带目标支援卡的好友后再重试？"
     )
+
+
+def _rental_target_name(target: dict) -> str | None:
+    """方案里的租借目标卡名：按卡号查中文名（N104：方案里记的是日文原名，界面其余地方都用中文卡名），查不到用方案里的名字。"""
+    from hiro.cli import reason_text
+
+    cid = target.get("support_card_id")
+    return (reason_text.card_name(str(cid)) if cid else None) or target.get("name") or None
 
 
 def step2(
@@ -661,7 +783,9 @@ def step2(
         # 租借（hiro.produce.rental）走「当前设备」门面 hiro.devices.active（平台模块 feat_matto_handlers）：run_hif 在新主循环里
         # active.use(rt) 后它点的就是带拦截的 rt.device
         if not formation_steps.rental_pick(plan, rental_attr, main_attr):
-            raise ResumeBlocked(_rental_blocked_reason(set_no, plan, rental_attr, main_attr))
+            reason = _rental_blocked_reason(set_no, plan, rental_attr, main_attr)
+            _home_after_rental_failure(rt)
+            raise ResumeBlocked(reason)
 
     def next_step(f):
         if nav.find(f, "Produce.TextStepIndicator3") is not None:
@@ -680,6 +804,15 @@ def step2(
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ", progress_text="支援卡确认后进入回忆编成")
+
+
+def _home_after_rental_failure(rt) -> None:
+    """租借没租上（还没消耗体力）停下前先回首页（N103，G3r3：原来游戏留在「2.サポート選択」，用户要自己退出去关注好友再重试）。
+    重试本来就从首页开局。回首页没成（卡住 / 接手）只记一行，照样按租借的原因停：那句才是要用户做的事。"""
+    try:
+        nav.goto_home(rt)
+    except (ResumeBlocked, TakeoverInterrupted) as e:
+        logger.warning("租借没租上，回首页没完成（%s）：游戏可能还停在第 2 步", e)
 
 
 def _rent_tip_is_memory(f) -> bool:
@@ -827,6 +960,16 @@ def _set_checkbox(rt, name: str, want: bool | None) -> None:
     )
 
 
+def event_kw(event: str | None) -> bool | None:
+    """--event on / off → set_event_mode 的 want（True / False）；没给 None（保持游戏现状）。"""
+    return {"on": True, "off": False}.get(event or "")
+
+
+def start_kw(args) -> dict:
+    """初 / N.I.A 新开时 new_produce 的 event + 双倍券参数（从命令行 args 的 --event / --boost 来）。"""
+    return {"event": event_kw(getattr(args, "event", None)), **boost_kw(getattr(args, "boost", None))}
+
+
 def boost_kw(boost: str | None) -> dict:
     """--boost on / off →「獲得量上昇アイテム」两项（ノート数 / 支援強化Pt，玩家叫「双倍券」）的勾法；
     不给 = 空（走 prepare / step4 的缺省：两项都不勾，取消画面上事先勾着的，缺省不消耗券，12-06 用户定）。
@@ -878,7 +1021,7 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
             note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
-    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就停、请手动选）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
+    """编成第 1–4 步。选拔：选偶像 → 支援卡 + 租借 → 回忆 → 加成；本战：第 1 步核对选中的偶像（决定用哪份选拔回忆，不对就在底部轮播里换，回忆用游戏默认的）→ 次へ到「2.開始確認」→ 核对选拔回忆 → 加成
     （同 KAA prepare / prepare_hif_main）。返回 True：本战已经开始了（开始确认页点了「H.I.F本戦へ」，或者本来就在培育里），
     调用方不用再点プロデュース開始。"""
 
@@ -914,10 +1057,10 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     if first_step <= 1 and idol:
                         # 本战第 1 步也是「1.アイドル選択」：选中的偶像决定用哪份选拔回忆（右上「選抜試験メモリー」，游戏取这张卡的），
                         # 游戏默认选着上次用的偶像。12-08：界面选了広，原来直接点次へ，用千奈的回忆开了本战。核对选中的是它才点次へ，
-                        # 不是就停、请手动选（本战一览还没适配：一覧按钮图标和选拔不同，一览布局没有实机帧）
+                        # 不是就在底部轮播里换（12-16），回忆不动
                         f1 = rt.drive(finals_step1, STEP_TIMEOUT, "等本战第 1 步", progress_text="核对本战选中的偶像")
                         if f1 is not True:
-                            pick_idol(rt, f1, idol, overview=False)
+                            pick_finals_idol(rt, f1, idol)
                     r = rt.drive(to_confirm, STEP_TIMEOUT, "本战第 1 步点次へ", progress_text="进入本战开局确认")
                     if r == "started":
                         logger.warning("本战已经开始了（没经过开始确认页的选拔回忆核对）：交给主循环")
@@ -1006,6 +1149,36 @@ def _tap_step1_next(rt, f) -> bool:
     return True
 
 
+def on_finals_step1(f) -> bool:
+    """画面是从首页进本战的第 1 步「1.アイドル選択」：步骤指示器 1 + 右上「選抜試験メモリー」（选拔的第 1 步没有）。"""
+    if nav.find(f, "Produce.TextStepIndicator1") is None:
+        return False
+    return any("選抜試験メモリ" in t.text.replace(" ", "") for t in (getattr(f, "texts", None) or []))
+
+
+FINALS_PAGE_WAIT_S = 6.0  # --chained：选拔结算刚点完，开始页可能还在淡入（成就提示条盖着页头等）：多看一会儿
+
+
+class NotOnFinalsPage(ResumeBlocked):
+    """--chained 的本战：画面不在本战开始页（选拔没过等）。不是故障：play.run 写成结果、正常退出。"""
+
+
+def _settled_on_finals_page(rt, f):
+    """等到本战开始页 / 本战第 1 步就返回那一帧；FINALS_PAGE_WAIT_S 内没等到返回 None。"""
+    t0 = rt.clock()
+    while not on_finals_page(f):
+        if rt.clock() - t0 >= FINALS_PAGE_WAIT_S:
+            return None
+        rt.sleep(0.5)
+        f = rt.screen.shot()
+    return f
+
+
+def on_finals_page(f) -> bool:
+    """本战开局已经走到一半的页（第 1 步 / 开始确认页）：开局从这里接着走，不回首页（用户 12-16：玩家先在游戏里选好回忆再让助手开局）。"""
+    return on_start_confirm(f) or on_finals_step1(f)
+
+
 def on_start_confirm(f) -> bool:
     """画面是本战的开始确认页：「H.I.F本戦へ」那种（选拔后保留的本战，_finals_start），或者从首页进本战的「2.開始確認」
     （步骤指示器 + 页头读到「2.開始確認」；选拔的「4.開始確認」不算）。"""
@@ -1049,12 +1222,20 @@ def new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
             dev.on_tap = prev
 
 
-def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
-    if mode == "main" and on_start_confirm(rt.screen.shot()):
-        # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
-        logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
+def _new_produce(rt, mode: str, *, event: bool | None = None, require_finals_page: bool = False, **prep) -> None:
+    f0 = rt.screen.shot()
+    # 选拔任务带 --then-main 接着开的本战（--chained）：结算没停在本战开始页（选拔没过 / 结算没点完）就不从首页另开本战
+    if require_finals_page and (mode != "main" or (f0 := _settled_on_finals_page(rt, f0)) is None):
+        raise NotOnFinalsPage(
+            "选拔打完后画面不在本战开始页（选拔没过，或结算没点到「H.I.F本戦へ」那页），没有接着开本战"
+        )
+    if mode == "main" and on_finals_page(f0):
+        # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）或本战第 1 步（玩家在游戏里选好了回忆，12-16）：
+        # 从这页接着走，不回首页重走一遍
+        where = "第 1 步" if on_finals_step1(f0) else "开始确认页"
+        logger.info("本战开局：已经在%s，从这里接着走", where)
         if event is not None:
-            logger.info("本战开局：已经在开始确认页，不经过 H.I.F 页，--event 不生效（活动模式跟着选拔那一局）")
+            logger.info("本战开局：已经在%s，不经过 H.I.F 页，--event 不生效（活动模式跟着画面上这一局）", where)
         if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)

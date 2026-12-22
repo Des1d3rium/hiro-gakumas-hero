@@ -497,6 +497,24 @@ def _unlocks_never_touch_real_home(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _device_selection_never_touch_real_home(monkeypatch):
+    """设备选择会读 HIRO_HOME/device.json（hiro.devices.selection.load）：没设 HIRO_HOME 且没显式传 home 的用例
+    不读开发机真实的数据目录；用例自己 setenv HIRO_HOME 或传 home 就照常读。"""
+    import os
+
+    from hiro.devices import selection
+
+    real = selection.load
+
+    def guarded(home=None):
+        if home is None and not os.environ.get("HIRO_HOME"):
+            return None
+        return real(home)
+
+    monkeypatch.setattr(selection, "load", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _bench_advisor_off(monkeypatch, request):
     """缺省出招器是 bench 算法（hiro.bench_bridge）：装了 gkbench 时构造它会去下载 UINet 模型。
     测试里默认关掉（不联网、行为和以前的规则出招一致）；bench 中转层自己的测试（标 bench_on）再打开。"""

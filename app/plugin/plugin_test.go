@@ -132,3 +132,18 @@ func TestDegradedLines(t *testing.T) {
 		t.Errorf("降级行：\n%s\n想要：\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// N70：库存提示（Last）排在各插件的准备状态最后，哪怕报它的插件注册得早：首页那一行「游戏」仍是第一项，
+// 第一次用的清单里主按钮仍给「检测连接」。其余照注册顺序。
+func TestChecksPutLastAtEnd(t *testing.T) {
+	r := &Registry{}
+	r.Add(&Plugin{ID: "library", Checks: func(Host) []Check { return []Check{{Name: "库存", Option: true, Last: true}} }})
+	r.Add(&Plugin{ID: "settings", Checks: func(Host) []Check { return []Check{{Name: "游戏"}, {Name: "AI 模型", Option: true}} }})
+	var names []string
+	for _, ch := range r.Checks(nil) {
+		names = append(names, ch.Name)
+	}
+	if strings.Join(names, ",") != "游戏,AI 模型,库存" {
+		t.Errorf("准备状态顺序：%v", names)
+	}
+}

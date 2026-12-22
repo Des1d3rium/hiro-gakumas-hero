@@ -36,6 +36,11 @@ _PACKET_FLAG_CONFIG = 1 << 62
 _PACKET_FLAG_KEY_FRAME = 1 << 61
 
 
+@pytest.fixture(autouse=True)
+def isolated_device_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "hiro-home"))
+
+
 def test_windows_scrcpy_hub_launch_does_not_disable_no_window(monkeypatch):
     monkeypatch.setattr(scrcpy_session.sys, "platform", "win32")
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
@@ -240,7 +245,28 @@ def test_h265_virtual_display_end_to_end_rotation_and_controls(tmp_path: Path):
     adb_calls: list[list[str]] = []
     launched: list[_FakeProc] = []
 
+    android = {"displays": 0, "tasks": 0}
+
     def fake_run(argv: list[str], timeout: float):
+        if argv[-2:] == ["dumpsys", "display"]:
+            android["displays"] += 1
+            return (
+                0,
+                (b"" if android["displays"] == 1 else b'DisplayInfo{"scrcpy", displayId 42, real 720 x 1280}'),
+                b"",
+            )
+        if argv[-3:] == ["am", "stack", "list"]:
+            android["tasks"] += 1
+            return (
+                0,
+                (
+                    b""
+                    if android["tasks"] == 1
+                    else f"RootTask id=11 displayId=42\n taskId=11: {PACKAGE}/.MainActivity".encode()
+                ),
+                b"",
+            )
+
         adb_calls.append(argv)
         if argv[1:] == ["devices"]:
             return 0, b"List of devices attached\nR52W300TEST\tdevice\n", b""
@@ -470,8 +496,21 @@ def _make_hub_rig(tmp_path: Path, *, pin: bool = False, persistent: bool = False
     cfg, vcl = _split_annexb_config(_encode_frame(720, 1280, (40, 160, 80), "h265"), "h265")
     fake = _FakeScrcpyServer(CODEC_H265, 720, 1280, cfg, vcl)
     events: list[str] = []
+    inventory = {"displays": 0, "tasks": 0}
 
     def fake_run(argv: list[str], timeout: float):
+        if "dumpsys" in argv and "display" in argv:
+            inventory["displays"] += 1
+            return 0, b"" if inventory["displays"] == 1 else b'DisplayInfo{"scrcpy", displayId 42, ...}', b""
+        if "stack" in argv and "list" in argv:
+            inventory["tasks"] += 1
+            return (
+                0,
+                b""
+                if inventory["tasks"] == 1
+                else f"RootTask id=11 displayId=42\n taskId=11: {PACKAGE}/.MainActivity".encode(),
+                b"",
+            )
         if "get-state" in argv:
             return 0, b"device\n", b""
         if "forward" in argv and "--remove" in argv:
@@ -996,7 +1035,6 @@ def test_persistent_hub_recovers_dropped_video_in_background(tmp_path, monkeypat
         recovered.set()
 
     monkeypatch.setattr(hub.dev, "_adb", forward)
-    monkeypatch.setattr(hub.dev, "_app_running", lambda: True)
     monkeypatch.setattr(hub.dev, "reconnect_stream", recover)
     info = ss.ping_session(sf)
     assert info is not None
@@ -1011,7 +1049,8 @@ def test_persistent_hub_recovers_dropped_video_in_background(tmp_path, monkeypat
         assert recovered.wait(3)
         assert client.alive()
         assert client.shot()[:2] == (1280, 720) and client.frame_seq > old_seq
-        assert ss.ping_session(sf) == info
+        current = ss.ping_session(sf)
+        assert current == {**info, "clients": 1, "display_id": None}
         assert calls == ["reconnect"]
         assert events == ["server_terminate", "forward_remove"]
         assert "vd_destroy_content=false" in hub.dev._proc.cmd
@@ -1185,3 +1224,44 @@ def test_explicit_scrcpy_stop_reports_force_stop_error_but_releases_stream(tmp_p
             assert commands == [] and "仅释放虚拟屏" in output.out
     finally:
         hub.shutdown(close_app=False)
+
+
+def test_hub_reconnect_identifies_new_virtual_display_without_starting_app(tmp_path, monkeypatch):
+    """#414 CodeRabbit：视频自动重连（start_app=False）原来把 display_id 清空又不识别新虚拟屏，之后「连接游戏」
+    （selection.prepare → prepare_app）一直报「scrcpy 虚拟屏尚未建立」。重连照样认出新建的虚拟屏，但不启动 / 迁移游戏。"""
+    from hiro.devices import scrcpy_session as ss
+
+    monkeypatch.setattr(ss, "_RECOVERY_COOLDOWN", 0.02)
+    hub, sf, first, _events = _make_hub_rig(tmp_path, pin=True, persistent=True)
+    second = _FakeScrcpyServer(
+        first.codec_id, first.initial_w, first.initial_h, first.initial_config, first.initial_frame
+    )
+    adb = hub.dev._adb
+    dumps = {"n": 0}
+
+    def forward(*args, **kw):
+        if args[:2] == ("forward", "tcp:0"):
+            return f"{second.port}\n".encode()
+        if args[-2:] == ("dumpsys", "display"):  # 重连：起 server 前旧屏已随旧 server 关掉，之后多出新屏 43
+            dumps["n"] += 1
+            return b"" if dumps["n"] == 1 else b'DisplayInfo{"scrcpy", displayId 43, ...}'
+        return adb(*args, **kw)
+
+    monkeypatch.setattr(hub.dev, "_adb", forward)
+    info = ss.ping_session(sf)
+    assert info is not None
+    client = ss.ScrcpySessionClient(sf, info)
+    try:
+        client.shot()
+        first.drop_video()
+        deadline = time.monotonic() + 3
+        while not (client.alive() and getattr(hub.dev, "display_id", None) == 43):
+            assert time.monotonic() < deadline, f"display_id={getattr(hub.dev, 'display_id', None)}"
+            time.sleep(0.05)
+        assert ss.ping_session(sf)["display_id"] == 43
+        assert pack_start_app(PACKAGE) not in second.read_control()
+    finally:
+        client.close()
+        hub.shutdown(close_app=False)
+        first.close()
+        second.close()

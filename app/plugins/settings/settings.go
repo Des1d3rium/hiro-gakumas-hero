@@ -181,11 +181,8 @@ type S struct {
 	booting   bool
 	step      int
 	sound     bool
-	// N27（G3 第 2 轮：Windows 从安装到开局点了 18 下）：这次刚装好环境 / 第一次走到「连游戏」并连上，就自己进下一步。
-	// connectAuto：第一次停在「连游戏」这一步期间才自动前进；离开过（往前或往后）就不再自动跳（#154 review）
+	// N27（G3 第 2 轮）：这次刚装好环境就自己进「连接游戏」；「连接游戏」有设备选择，不再连上就自动跳走
 	installedNow bool
-	connectSeen  bool
-	connectAuto  bool
 	modelOK      bool
 	reinstallAsk bool   // 点了「重装运行环境」、在等确认
 	copiedURL    string // 刚点「复制」复制过的获取地址（按钮写「已复制」）
@@ -217,6 +214,7 @@ type S struct {
 	secretNote string
 
 	// 游戏连接（Context 在后台线程读，改和读都要拿 devMu）
+	devices  devicePicker
 	devMu    sync.Mutex
 	device   string
 	deviceOK *bool
@@ -344,7 +342,7 @@ func (s *S) Probe(h plugin.Host) {
 			fast := asked || (inWizard && waited < accessibilityWait)
 			slow := inWizard && waited < accessibilityWaitSlow
 			if need && (fast || slow) && !s.axRecheck {
-				// N101：等用户在系统设置里打开「辅助功能」，开好后自动连上、向导自己往下走（不用再点「检测连接」）。
+				// N101：等用户在系统设置里打开「辅助功能」，开好后自动连上（不用再点「检测连接」）。
 				// axRecheck：已经排了一次就不再排（手动「检测连接」等别的入口不会叠出第二条重测链）
 				s.axRecheck = true
 				delay := accessibilityRecheck
@@ -356,23 +354,9 @@ func (s *S) Probe(h plugin.Host) {
 					s.Probe(h)
 				})
 			}
-			if ok && s.step == 1 && s.connectAuto && !s.d.Settings().WizardDone {
-				// N27：向导第一次走到「连游戏」并连上：停一下让人看到「已连上」，再自己进下一步
-				h.Go(func() func() {
-					time.Sleep(connectedPause)
-					return func() {
-						if s.step == 1 && s.connectAuto {
-							s.step = 2
-						}
-					}
-				})
-			}
 		}
 	})
 }
-
-// connectedPause 是向导里连上游戏后停留多久再自己进下一步（测试里调成 0）。
-var connectedPause = 1200 * time.Millisecond
 
 // accessibilityRecheck 是缺「辅助功能」权限时隔多久再试连一次（N101，测试里调短）。只在向导「连接游戏」这一步，
 // 或点了「打开系统设置」后 accessibilityWait 之内重测（不在别的页面一直连游戏截图）；向导里之后放慢，见 accessibilityRecheckSlow。
@@ -580,6 +564,13 @@ var closeRetries = 24
 // 出错、暂停、手动停止或进程中断均保留现场，不关游戏也不关助手。
 // 等 5 秒再看：「全部开始」排着的下一项这时已经开始了，就不关（不然下一项连不上游戏）。
 // 「跑完关助手」也在这里：游戏要关的先关游戏，关成了再关助手（没关成留着窗口，让你看到原因）。
+// chainsToMain：H.I.F 选拔任务勾了「打完选拔接着打本战」：服务接着开本战任务，这时不关游戏（等本战任务结束再关；
+// 选拔没过时本战任务也会正常结束）。Go 端要等轮询才看到新任务，靠 LiveJob 判断会在本战开局时把游戏关掉（审查 12-17）。
+func chainsToMain(j *plugin.Job) bool {
+	mode, _ := j.Params["mode"].(string)
+	return j.Kind == "hif" && j.Params["then_main"] == true && (mode == "" || mode == "qualify")
+}
+
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	want := func() (game, self bool) {
 		st := s.d.Settings()
@@ -588,7 +579,7 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
-	if v.Job != nil && v.Job.Kind == "fit-window" {
+	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job)) {
 		return
 	}
 	previewManual := func() bool {
@@ -717,7 +708,6 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 			s.stepLoaded = true
 			if n := min(s.d.Settings().WizardStep, len(steps)-1); n > 0 { // 旧版存的步数可能多一步（原来有「账号密码」）
 				s.step = n
-				s.connectSeen = n > 1 // 重开时已经过了「连游戏」：退回去看不算第一次停留，不自动前进（#154 review）
 			}
 			s.savedStep = s.step
 		}
@@ -732,11 +722,6 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				s.savedStep = s.step
 			}
 		}
-	}
-	if s.step == 1 && !s.connectSeen {
-		s.connectSeen, s.connectAuto = true, true
-	} else if s.step != 1 {
-		s.connectAuto = false
 	}
 	ui.Row(c).Fill().Background(kit.Bg).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(232).Shrink(0).Background(kit.Side).Padding(kit.S6, kit.S5).Gap(kit.S2).BorderColor(kit.Line).BorderWidth(0, kit.Hair, 0, 0).Children(func() {
@@ -773,6 +758,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 				case 0:
 					s.envSection(c, h)
 				case 1:
+					s.deviceSelection(c, h)
 					// N5（G1 实测）：进这一步就自己试连一次，不用玩家先点「试连」
 					if s.deviceOK == nil && !s.probing && s.probedAt.IsZero() {
 						s.Probe(h)
@@ -836,7 +822,7 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 							next = kit.PrimaryOff(c, "下一步", !canNext).Key("wizard-next")
 						}
 						if next.Clicked() && canNext {
-							if s.step == 3 && !needsKey(s.provider) { // 不要 Key：存下选择就往下走（不使用模型没什么可测）
+							if s.step == 3 && !wizardTests(s.provider) { // 不使用模型：存下选择就往下走（没什么可测）
 								s.saveModel()
 								if !s.noteBad {
 									s.step++
@@ -1315,9 +1301,17 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 		}
 		kit.Note(c, "API Key 仅保存在本机，不会上传或写入日志。")
 	}
+	if !s.d.Settings().WizardDone {
+		// 向导里「下一步」本身会先存再测、测通了自己往下走：「保存」「测试连接」都不放（11-30 critique；N92 G3r3：
+		// 摆着「测试连接」小白会先点它再点「下一步」，多一下，测完多出的「模型回答」一行还把「下一步」挤下去）
+		if wizardTests(s.provider) {
+			kit.Note(c, "点「下一步」会先测这个模型能不能用，能用就自动进下一步。")
+		}
+		s.noteLine(c)
+		return
+	}
 	ui.Row(c).Gap(kit.S3).Children(func() {
-		// 向导里「下一步」本身会保存并测试：不再放第二个橙色按钮（11-30 critique）
-		if s.d.Settings().WizardDone && kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
+		if kit.Primary(c, "保存").Key("save-model").Label("保存模型设置").Disabled(s.busy).Clicked() {
 			s.saveModel()
 		}
 		if kit.Secondary(c, "测试连接").Disabled(s.busy).Clicked() {
@@ -1508,6 +1502,7 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 		ui.Text(c, "AI 用在哪").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
 		s.aiModeSection(c)
 	case 2:
+		s.deviceSelection(c, h)
 		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
 		s.deviceLine(c, h)
 		if kit.Secondary(c, "检测连接").Key("probe").Disabled(s.probing || h.LiveJob() != "").Clicked() {
@@ -1552,6 +1547,12 @@ func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
 }
 
 // needsKey：这个服务商要不要 Key（命令行类的 codex / claude 和「不使用模型」不要）。
+// wizardTests：向导模型这一步点「下一步」要不要先测。向导里没有「测试连接」（N92），Codex / Claude CLI 不要 Key 也得在这里测
+// 命令行能不能用（#649 审查）；只有不使用模型没什么可测。
+func wizardTests(provider string) bool {
+	return provider != "" && provider != "none"
+}
+
 func needsKey(provider string) bool {
 	switch provider {
 	case "", "none", "codex", "claude":

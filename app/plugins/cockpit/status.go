@@ -144,6 +144,10 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 	if v == nil {
 		return
 	}
+	segs := gameSegments(v)
+	if segs != nil { // N126：一局分了几段：整局成绩、复盘和每一段放最上面
+		s.gameBlock(c, h, id, segs)
+	}
 	_, detail := splitTitle(title(v, id))
 	if st, _ := stagePlan(detail); st != nil {
 		stageBar(c, v, st, wide)
@@ -166,7 +170,7 @@ func (s *state) details(c *ui.Context, h plugin.Host, v *plugin.JobView, id stri
 		}
 		kit.Note(c, hint)
 	}
-	if exams := v.Report(); len(exams) > 0 {
+	if exams := v.Report(); len(exams) > 0 && segs == nil { // 分了段的局：成绩在上面按整局给
 		block(c, "成绩", func() {
 			scoreStrip(c, exams)
 			if note := v.ReportHiddenNote(); note != "" { // 用了种子还原等隐藏信息：战绩单独统计，别和正常战绩混着看
