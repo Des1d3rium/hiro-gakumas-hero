@@ -1133,3 +1133,38 @@ def test_local_tops_enhancement_prices():
         assert _enhance_price(screen_texts(img), grid=seq == 44999) == expected
         if seq == 44998:
             assert tops_classify(img).fields["enhance_price"] == expected
+
+
+@pytest.mark.skipif(not SHOTS_DIR.is_dir(), reason="本地 TOPS 真帧目录不在")
+def test_failed_exam_settles_then_enters_next_run(tmp_path):
+    from types import SimpleNamespace as NS
+
+    from hiro.runtime.tops_play import TopsPlay
+
+    previous = tmp_path / "previous.json"
+    state = tops_samples.from_formation_2(run_no=1)
+    state.section = 1
+    state.idol_id = "i_card-shro-3-018"
+    state.save(previous)
+    game = TopsPlay(None, scratch_dir=tmp_path, desktop=True, allow_retry=False, max_runs=2, resume_from=previous)
+    taps = []
+    rt = NS(device=NS(tap=lambda *xy: taps.append(xy)))
+    handlers = game.handlers()
+    for n, page in [
+        (1329, "TOPS_EXAM_RESULT"),
+        (1330, "TOPS_RETRY_CONFIRM"),
+        (1334, "TOPS_FINAL_RESULT"),
+        (1335, "TOPS_FINAL_RESULT"),
+        (1336, "TOPS_TOP"),
+        (1338, "TOPS_PREP_1"),
+    ]:
+        img = cv2.imread(str(SHOTS_DIR / f"{n:05d}.png"))
+        hit = tops_classify(img)
+        assert hit.name == page
+        if page == "TOPS_FINAL_RESULT":
+            assert hit.fields["grade"] == 10 and hit.fields["total_score"] == 163
+        handlers[page](rt, NS(img=img), hit)
+    assert taps[:3] == [(380, 1132), (237, 1160), (359, 1161)]
+    assert len(taps) == 5
+    assert game.runs_done == 1 and game.next_run_no == 2 and not game.finished
+    assert game.state.section_log["1"]["passed"] is False

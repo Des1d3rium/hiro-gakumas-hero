@@ -1486,43 +1486,37 @@ class TopsPlay:
         if self._just_acted(rt, "TOPS_RETRY_CONFIRM", 4.0):
             return STAY
         has_free = bool(hit.fields.get("has_free_retry")) and not bool(hit.fields.get("uses_jewel"))
-        should_retry = (self._pending_exam_retry or self._pending_lesson_retry or self.state.section >= 2) and has_free
-        if self.allow_retry and should_retry:
-            logger.info(
-                "TOPS S%d 再挑戦確認(1级)：未检测到付费，继续核对 → 点「再挑戦」%s",
-                self.state.section,
-                hit.fields.get("retry_pos"),
-            )
-            rt.device.tap(*(hit.fields.get("retry_pos") or (522, 1159)))
-        else:
+        # 点击「次へ」也会出现这个弹窗。只有主动申请过的重试才允许继续，避免取消后循环消耗。
+        retry = self.allow_retry and has_free and (self._pending_exam_retry or self._pending_lesson_retry)
+        pos = hit.fields.get("retry_pos" if retry else "end_pos")
+        if not pos:
+            return STAY
+        if not retry:
             self._pending_exam_retry = False
             self._pending_lesson_retry = False
-            logger.info(
-                "TOPS S%d 再挑戦確認(1级)：放弃再挑戦 → 点「TOPS終了」%s", self.state.section, hit.fields.get("end_pos")
-            )
-            rt.device.tap(*(hit.fields.get("end_pos") or (237, 1160)))
+        logger.info("TOPS S%d 再挑战确认：%s", self.state.section, "继续核对消耗" if retry else "结束本局")
+        rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_RETRY_CONFIRM")
         return DONE
 
     def on_retry_ticket_confirm(self, rt, f, hit):
         if self._just_acted(rt, "TOPS_RETRY_TICKET_CONFIRM", 4.0):
             return STAY
-        if not self.allow_retry or hit.fields.get("uses_jewel") or not hit.fields.get("has_free_retry"):
-            logger.warning("TOPS S%d 再挑戦チケット確認：检测到非免费或异常 → 点「キャンセル」", self.state.section)
-            self._pending_exam_retry = False
-            self._pending_lesson_retry = False
-            rt.device.tap(*(hit.fields.get("cancel") or (211, 1159)))
-        else:
-            logger.info(
-                "TOPS S%d 再挑戦チケット確認(2级)：使用再挑戦チケット → 点「決定」%s",
-                self.state.section,
-                hit.fields.get("confirm"),
-            )
-            self._pending_exam_retry = False
-            self._pending_lesson_retry = False
-            rt.device.tap(*(hit.fields.get("confirm") or (500, 1159)))
-            self._append_run_log(f"S{self.state.section} 再挑战券确认页已点确定")
+        retry = (
+            self.allow_retry
+            and (self._pending_exam_retry or self._pending_lesson_retry)
+            and not hit.fields.get("uses_jewel")
+            and hit.fields.get("has_free_retry")
+        )
+        pos = hit.fields.get("confirm" if retry else "cancel")
+        if not pos:
+            return STAY
+        self._pending_exam_retry = False
+        self._pending_lesson_retry = False
+        rt.device.tap(*pos)
         self._mark_acted(rt, "TOPS_RETRY_TICKET_CONFIRM")
+        if retry:
+            self._append_run_log(f"S{self.state.section} 确认使用再挑战券")
         return DONE
 
     # ---------------------------------------------------------------- 突破ボーナス & 删卡 / 免费多卡定制 / 换卡

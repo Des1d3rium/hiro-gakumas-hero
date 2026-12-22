@@ -169,3 +169,26 @@ def test_tops_route_and_resume_require_visible_buttons(tmp_path):
     assert game.on_tops_top(rt, None, NS(fields={})) == tops_play.STAY
     game._started = True
     assert game.on_resume(rt, None, NS(fields={})) == tops_play.STAY
+
+
+def test_ticket_requires_explicit_request_and_visible_confirmation(tmp_path):
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, allow_retry=True)
+    game.state.section = 5
+    taps = []
+    rt = NS(device=NS(tap=lambda *xy: taps.append(xy)))
+    offer = NS(fields={"retry_pos": (450, 1150), "end_pos": (200, 1150), "has_free_retry": True})
+    ticket = NS(fields={"cancel": (201, 1150), "has_free_retry": True})
+    game._pending_exam_retry = True
+    assert game.on_retry_ticket_confirm(rt, None, ticket) == tops_play.STAY
+    assert not taps
+    ticket.fields.update(confirm=(470, 1150), uses_jewel=True)
+    game.on_retry_ticket_confirm(rt, None, ticket)
+    game.on_retry_confirm(rt, None, offer)
+    assert taps == [(201, 1150), (200, 1150)]
+    ticket.fields.update(uses_jewel=False)
+    game.on_retry_ticket_confirm(rt, None, ticket)
+    assert taps[-1] == (201, 1150)
+    game._pending_exam_retry = True
+    game.on_retry_confirm(rt, None, offer)
+    game.on_retry_ticket_confirm(rt, None, ticket)
+    assert taps[-2:] == [(450, 1150), (470, 1150)]

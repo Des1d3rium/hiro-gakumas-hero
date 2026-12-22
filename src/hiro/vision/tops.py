@@ -405,6 +405,35 @@ def _selected_idol(texts: list[Text]) -> str | None:
     return selected_idol("".join(t.text for t in texts if 72 <= t.rect.center.y <= 170 and t.rect.center.x >= 365))
 
 
+def read_final_grade(img: np.ndarray) -> int | None:
+    """分离结算页的大号彩色数字，去掉相邻的「級」字和背景。"""
+    from hiro.vision.ocr import ocr
+
+    if img.shape != (1280, 720, 3):
+        return None
+    _, saturation, value = cv2.split(cv2.cvtColor(img[275:780, 75:645], cv2.COLOR_BGR2HSV))
+    mask = ((saturation > 96) | (value < 169)).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    digits = [i for i in range(1, n) if 305 < stats[i, cv2.CC_STAT_HEIGHT] < 480]
+    if len(digits) not in (1, 2):
+        return None
+    binary = cv2.cvtColor(255 - np.isin(labels, digits).astype(np.uint8) * 255, cv2.COLOR_GRAY2BGR)
+    # 一位等级和 10 级的字形数量不同。两种缩放结果不一致时保留未知。
+    grade = None
+    for scale in (0.2, 1.0):
+        words = ocr(binary, scale=scale)
+        if len(words) != 1:
+            return None
+        text, confidence = words[0]
+        if confidence < 0.9 or not re.fullmatch(r"10|[1-9]", text) or len(text) != len(digits):
+            return None
+        if grade is not None and grade != int(text):
+            return None
+        grade = int(text)
+    return grade
+
+
 def tops_classify(img: object) -> PageHit:
     """TOPS 专用判页：先用像素/局部模板识别高速战斗帧，再对非战斗帧用 SIMD OCR 精确识别所有 TOPS 页面，
     彻底避免報酬受取 / 突破ボーナス被误判成 SELECT_DRINK、换卡提示被误判成 commu、試験結果被误判成 unknown。"""
@@ -477,30 +506,29 @@ def tops_classify(img: object) -> PageHit:
 
     # ---- 再挑戦チケット消費確認弹窗（点「再挑戦」后弹出的二级确认框：キャンセル | 決定）
     if "再挑戦チケットを消費して" in joined or ("残り再挑戦回数" in joined and "決定" in joined):
-        uses_jewel = "ジュエル" in joined
+        uses_jewel = any(word in joined for word in ("ジュエル", "有償", "購入", "課金"))
         return PageHit(
             "TOPS_RETRY_TICKET_CONFIRM",
             "ocr",
             fields={
                 "uses_jewel": uses_jewel,
-                "has_free_retry": (not uses_jewel)
-                and ("1/1" in joined or "1/2" in joined or "2/2" in joined or "再挑戦チケット" in joined),
-                "cancel": _find_btn(texts, "キャンセル", min_y=1080) or (211, 1159),
-                "confirm": _find_btn(texts, "決定", min_y=1080) or (500, 1159),
+                "has_free_retry": (not uses_jewel) and "再挑戦チケット" in joined,
+                "cancel": _find_btn(texts, "キャンセル", min_y=1080),
+                "confirm": _find_btn(texts, "決定", min_y=1080),
             },
         )
 
     # ---- 再挑戦確認弹窗（試験或レッスン失败点次へ后弹出的一级确认框：TOPS終了 | 再挑戦）
     if "再挑戦確認" in joined or ("再挑戦が可能ですが" in joined and "TOPS終了" in joined):
-        uses_jewel = "ジュエル" in joined
+        uses_jewel = any(word in joined for word in ("ジュエル", "有償", "購入", "課金"))
         return PageHit(
             "TOPS_RETRY_CONFIRM",
             "ocr",
             fields={
                 "uses_jewel": uses_jewel,
                 "has_free_retry": (not uses_jewel) and ("あと1回" in joined or "あと2回" in joined),
-                "end_pos": _find_btn(texts, "TOPS終了", min_y=1080) or (237, 1160),
-                "retry_pos": _find_btn(texts, "再挑戦", min_y=1080) or (522, 1159),
+                "end_pos": _find_btn(texts, "TOPS終了", min_y=1080),
+                "retry_pos": _find_btn(texts, "再挑戦", min_y=1080),
             },
         )
 
@@ -962,14 +990,11 @@ def tops_classify(img: object) -> PageHit:
     # ---- 最终等级结算页（「合計TOPSスコア」+ 1~10 級）
     if "合計TOPSスコア" in joined:
         total_score = None
-        grade = None
+        grade = read_final_grade(img)
         for t in sorted(texts, key=lambda x: x.rect.center.y):
-            s = _clean(t.text)
             cy = t.rect.center.y
             if cy >= 820 and "Pt" in t.text and (val := _parse_int(t.text)) is not None:
                 total_score = val
-            if 240 <= cy <= 810 and (m := re.search(r"(10|[1-9])級", s)):
-                grade = int(m.group(1))
         return PageHit(
             "TOPS_FINAL_RESULT",
             "ocr",
