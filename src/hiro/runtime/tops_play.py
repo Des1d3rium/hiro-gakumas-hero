@@ -130,7 +130,7 @@ class TopsPlay:
             raise ResumeBlocked("TOPS 开局需要独立的新任务目录，请从开局页重新发起")
         if resume_from is not None:
             self.state = TopsRunState.load(resume_from)
-            if self.state.settled or not self.state.idol_id or not self.state.deck or not 1 <= self.state.section <= 10:
+            if not tops_routes.can_resume(vars(self.state)):
                 raise ResumeBlocked("中断记录不完整或已经结算")
             self._started = True
         elif self.state_path.is_file():
@@ -154,6 +154,43 @@ class TopsPlay:
             self._bind_state(self.state)
         else:
             self._reset_run()
+
+    def take_over(self, device) -> None:
+        """接管前只读两帧。导入可观察的状态，不从其他任务拼接牌组。"""
+        available = tops_routes.configured()
+        route = self.route or (available[0] if len(available) == 1 else None)
+        if not route or route not in available:
+            raise ResumeBlocked("请确认当前局的考试路线")
+        first = tops_classify(device.screenshot())
+        time.sleep(0.4)
+        current = tops_classify(device.screenshot())
+        pages = {"TOPS_REWARD", "TOPS_LESSON_SELECT", "TOPS_SETUP", "TOPS_BREAKTHROUGH"}
+        keys = ("section", "hp", "max_hp", "p_points", "tickets", "bonus_pct")
+        if (
+            first.name != current.name
+            or current.name not in pages
+            or not first.fields
+            or not current.fields
+            or first.fields.get("heal_popup")
+            or current.fields.get("heal_popup")
+            or any(first.fields.get(k) != current.fields.get(k) for k in keys)
+            or any(type(current.fields.get(k)) is not int for k in keys[:3])
+        ):
+            raise ResumeBlocked("请关闭弹窗，停在 TOPS 奖励、选课、商店或突破页后再接管")
+        state = TopsRunState(
+            run_no=self.next_run_no,
+            section=current.fields["section"],
+            plan=tops_routes.ROUTES[route],
+            screen_only=True,
+            in_lesson_phase=current.name in {"TOPS_REWARD", "TOPS_LESSON_SELECT"},
+        )
+        state.sync_header(current.fields)
+        if not tops_routes.can_resume(vars(state)):
+            raise ResumeBlocked("无法确认当前关卡或体力，请检查游戏画面")
+        self.route = route
+        self._bind_state(state)
+        self._started = True
+        self._append_run_log(f"S{state.section} 从 {current.name} 接管，按可见手牌出牌")
 
     def _reset_run(self) -> None:
         """每局独立的搜索器、交易状态和防重复标记。连续开局只保留任务级进度。"""
@@ -246,6 +283,8 @@ class TopsPlay:
     def _sync_state_md(self, status_note: str) -> None:
         """把当前 Run 关键进度写入 scratch_dir/STATE_AUTO.md 并更新 STATE.md 尾部自动状态块。"""
         st = self.state
+        if st.screen_only:
+            status_note += "（画面接管，仅记录接管后识别到的信息，牌组和加成可能不全）"
         summary = (
             f"## 初星助手 `tops_play` 自动推进实时状态（{_ts()}）\n\n"
             f"- 当前局：**Run {st.run_no}** / **Section {st.section}**\n"
@@ -305,7 +344,7 @@ class TopsPlay:
 
     def on_resume(self, rt, f, hit):
         if self.desktop and not self._started:
-            raise ResumeBlocked("已有 TOPS 对局，请手动完成后从首页重新开始")
+            raise ResumeBlocked("已有 TOPS 对局，请选「继续上局」或在奖励、选课、商店或突破页选「接管当前局」")
         if self._just_acted(rt, "TOPS_RESUME"):
             return STAY
         pos = hit.fields.get("resume")
@@ -799,6 +838,9 @@ class TopsPlay:
             rt.sleep(0.5)
             return DONE
 
+        if self.state.screen_only:
+            return self._exit_setup(rt, hit)
+
         # 1.5. 核心狙击：尚未持有 11/11 必带终局循环打分卡『アドリブ』（或余 P 充裕 >=115P 补 T0 除外展开卡）时，优先扫描货架 4 张技能卡！
         card_prices = hit.fields.get("card_prices") or []
         need_adlib = not self.state.has_card("アドリブ")
@@ -959,7 +1001,12 @@ class TopsPlay:
                     rt.sleep(0.5)
                     return DONE
 
-        # 5. 完成セットアップ，进試験！
+        return self._exit_setup(rt, hit)
+
+    def _exit_setup(self, rt, hit):
+        if not hit.fields.get("exit_btn") or hit.fields.get("heal_popup"):
+            return STAY
+        hp, max_hp, p = self.state.hp, self.state.max_hp, self.state.p_points
         self.state.in_lesson_phase = False
         self.state.save(self.state_path)
         self._append_run_log(f"S{self.state.section} セットアップ完成：进考 HP **{hp}/{max_hp}**，剩余 {p}P")
@@ -1379,6 +1426,7 @@ class TopsPlay:
         if self._just_acted(rt, "TOPS_EXAM_BRIEFING", 1.5):
             return STAY
         self.state.in_lesson_phase = False
+        self.state.save(self.state_path)
         rt.device.tap(*(hit.fields.get("tap") or (360, 900)))
         self._mark_acted(rt, "TOPS_EXAM_BRIEFING")
         return DONE
@@ -2521,13 +2569,17 @@ class TopsPlay:
             "TOPS_PREP_3",
             "TOPS_FINAL_RESULT",
         }:
-            raise ResumeBlocked("检测到进行中的 TOPS 对局，请手动完成后从首页重新开始")
+            raise ResumeBlocked(
+                "检测到进行中的 TOPS 对局，请选「继续上局」或在奖励、选课、商店或突破页选「接管当前局」"
+            )
         if page == "TOPS_FINAL_RESULT" and not self._started and not self.runs_done:
             raise ResumeBlocked("请先退出上局结算，再从首页开始 TOPS")
         if page != "TOPS_FINAL_RESULT":
             status = f"第 {self.runs_done + 1}/{self.max_runs} 局"
             if self._started:
                 status += f" · 第 {self.state.section} 关"
+                if self.state.screen_only:
+                    status += " · 画面接管"
             if (page, status) != self._last_progress:
                 progress.report(status, page=page)
                 self._last_progress = (page, status)
@@ -2687,6 +2739,13 @@ def run(args) -> int:
             return outcome.stop_for(ResumeBlocked(err))
         if device_name() == "maatools":
             _wrap_space_occlusion_guard(device, tp)
+        if args.tops_takeover:
+            try:
+                tp.take_over(device)
+            except ResumeBlocked:
+                # 校验失败尚未点击。仅这种情况允许继续查找上一局的记录。
+                (tp.scratch_dir / "takeover_rejected").touch()
+                raise
         rt = Runtime(
             raw_device=device,
             classify=tops_classify,
@@ -2726,12 +2785,15 @@ def main(argv=None) -> int:
     ap.add_argument("--trace", default=None)
     ap.add_argument("--no-seed-run5", action="store_true", help=argparse.SUPPRESS)  # 兼容旧启动脚本
     ap.add_argument("--desktop", action="store_true", help="桌面任务，核对编成")
+    ap.add_argument("--tops-takeover", action="store_true", help="从当前画面接管")
     ap.add_argument("--resume-job", help="续打已确认的 TOPS 中断任务")
     ap.add_argument("--tops-route", choices=tuple(tops_routes.ROUTES), help="新局考试路线")
     ap.add_argument("--tops-retry", action="store_true", help="桌面任务允许再挑战")
     ap.add_argument("--no-llm", action="store_true", default=True)
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
     args = ap.parse_args(argv)
+    if args.tops_takeover and (not args.desktop or args.resume_job):
+        ap.error("画面接管只用于独立桌面任务")
     if args.max_runs is None:
         args.max_runs = 1 if args.desktop else 12
     if args.desktop and not 1 <= args.max_runs <= 10:

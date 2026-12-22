@@ -68,7 +68,7 @@ type idol = common.IdolItem
 type state struct {
 	topsRuns    int
 	topsRetry   bool
-	topsResume  bool
+	topsEntry   int
 	topsRoutes  []string
 	topsRoute   int
 	topsLoading bool
@@ -354,6 +354,10 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 		if r.Flags["command"] == "resume" {
 			e.Title = "继续 TOPS 等级考试"
 			e.Subtitle = "继续本账号上次中断的对局，当前局计入局数"
+		}
+		if r.Flags["tops-takeover"] == "true" {
+			e.Title = "接管当前 TOPS 对局"
+			e.Subtitle = "请确认游戏账号和路线。按可见手牌出牌，当前局计入局数"
 		}
 		if route := r.Flags["tops-route"]; route != "" {
 			e.Rows = append(e.Rows, [2]string{"考试路线", route})
@@ -684,8 +688,8 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	})
 	kit.Note(c, m.desc)
 	if m.id == "tops" {
-		ui.Checkbox(c, &s.topsResume, "继续上次中断的对局")
-		if s.topsResume {
+		ui.Segmented(c, &s.topsEntry, "新开局", "继续上局", "接管当前局")
+		if s.topsEntry == 1 {
 			kit.Note(c, "请确认游戏仍在同一账号、同一局。当前局计入局数。")
 		} else {
 			s.loadTopsRoutes(h)
@@ -695,7 +699,11 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			} else if len(s.topsRoutes) == 1 {
 				kit.Note(c, "考试路线 · "+s.topsRoutes[0])
 			}
-			kit.Note(c, "在游戏里选好偶像和回忆编成，再回到首页。助手只读取编成。")
+			if s.topsEntry == 2 {
+				kit.Note(c, "请核对账号，停在奖励、选课、商店或突破页。助手按可见手牌出牌，跳过商店换卡和强化。")
+			} else {
+				kit.Note(c, "在游戏里选好偶像和回忆编成，再回到首页。助手只读取编成。")
+			}
 		}
 		kit.Section(c, "最多挑战")
 		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
@@ -984,10 +992,13 @@ func (s *state) args() ([]string, string) {
 	case "tops":
 		n := strconv.Itoa([...]int{1, 3, 5, 10}[s.topsRuns])
 		a = append(a, "--max-runs", n)
-		if s.topsResume {
+		if s.topsEntry == 1 {
 			a = append(a, "--command", "resume")
 		} else if s.topsRoute < len(s.topsRoutes) {
 			a = append(a, "--tops-route", s.topsRoutes[s.topsRoute])
+		}
+		if s.topsEntry == 2 {
+			a = append(a, "--tops-takeover")
 		}
 		if s.topsRetry {
 			a = append(a, "--tops-retry")

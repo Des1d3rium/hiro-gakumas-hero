@@ -29,3 +29,16 @@ def configured() -> list[str]:
 def idol_plan(idol_id: str) -> int | None:
     rows = master.rows("SELECT planType FROM IdolCard WHERE id = ?", idol_id)
     return next((n for n in ROUTES.values() if rows and rows[0][0] == f"ProducePlanType_Plan{n}"), None)
+
+
+def can_resume(state: dict) -> bool:
+    if state.get("settled") or not 1 <= state.get("section", 0) <= 10:
+        return False
+    if state.get("screen_only") is True:
+        return (
+            state.get("plan") in ROUTES.values()
+            and state.get("run_no", 0) > 0
+            and 10 <= state.get("max_hp", 0) <= 150
+            and 0 <= state.get("hp", -1) <= state["max_hp"]
+        )
+    return bool(state.get("idol_id") and state.get("deck"))

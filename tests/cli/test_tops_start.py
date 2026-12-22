@@ -37,6 +37,8 @@ def test_tops_confirmation_and_launch(run_cli, tmp_path, monkeypatch, retry):
         ["tops", "--max-runs", "11"],
         ["tops", "--command", "resume"],
         ["daily", "--tops-retry"],
+        ["daily", "--tops-takeover"],
+        ["tops", "--tops-takeover", "--command", "resume"],
     ],
 )
 def test_tops_invalid_settings(run_cli, flags):
@@ -137,6 +139,14 @@ def test_tops_resume_account_and_settlement(run_cli, hiro_home, monkeypatch):
     account[0] = "B"
     assert jobs.tops_checkpoint(hiro_home) is None
     account[0] = "A"
+    assert jobs.tops_checkpoint(hiro_home) == path
+    rejected = d.parent / "rejected"
+    (rejected / "tops").mkdir(parents=True)
+    (rejected / "job.json").write_text(
+        json.dumps({"account": "A", "kind": "tops", "state": "stopped", "params": {"tops_takeover": True}})
+    )
+    assert jobs.tops_checkpoint(hiro_home) is None
+    (rejected / "tops" / "takeover_rejected").touch()
     assert jobs.tops_checkpoint(hiro_home) == path
     code, env = run_cli("run", "start", "tops", "--command", "resume")
     assert code == 3, env
@@ -247,8 +257,8 @@ def test_tops_occlusion_invalidates_old_tap(tmp_path, monkeypatch):
     assert waits == [4, 0.8] and taps == [(4, 5)]
 
 
-@pytest.mark.parametrize("date_change", [False, True])
-def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change):
+@pytest.mark.parametrize(("date_change", "takeover"), [(False, False), (True, False), (False, True)])
+def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change, takeover):
     import json
     from pathlib import Path
 
@@ -284,7 +294,7 @@ def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change):
     events = []
     taps = []
 
-    frames = [1696, 1329, 1330, 1335]
+    frames = [3320 if takeover else 1696, 1329, 1330, 1335]
     if date_change:
         from hiro.loop.date_change import DateChanged
         from hiro.runtime import play
@@ -311,9 +321,17 @@ def test_tops_worker_resume_real_frames(hiro_home, monkeypatch, date_change):
     )
     monkeypatch.setattr(devices, "open_device", lambda: device)
     job = d.parent / "next"
-    argv = jobs.KINDS["tops"].argv({"command": "resume", "tops_job": d.name}, job)
+    monkeypatch.setattr(tops_play.tops_routes, "configured", lambda: ["Sense"])
+    params = {"tops_takeover": True} if takeover else {"command": "resume", "tops_job": d.name}
+    argv = jobs.KINDS["tops"].argv(params, job)
     assert tops_play.main(argv[argv.index("hiro.runtime.tops_play") + 1 :]) == 0
-    assert events[-1] == "close" and taps[-3:] == [(521, 1158), (380, 1132), (237, 1160)]
+    assert events[-1] == "close" and taps[-2:] == [(380, 1132), (237, 1160)]
+    if takeover:
+        saved = TopsRunState.load(job / "tops" / "tops_live_state.json")
+        assert saved.screen_only and not saved.deck and saved.settled
+        assert len(taps) == 3 and taps[0][0] > 600
+    else:
+        assert taps[-3] == (521, 1158)
     assert events.count("recovered") == int(date_change)
     if date_change:
         assert len(taps) == 5 and taps[0] == tops_play.CONTEST_TAB
@@ -375,3 +393,83 @@ def test_tops_route_requires_full_data_visible_entry_and_matching_idol(run_cli, 
         game.on_tops_top(rt, None, NS(fields={"routes": {"Logic": (210, 815)}}))
     with pytest.raises(ResumeBlocked):
         game.on_prep_1(rt, None, NS(fields={"idol_id": "test-idol", "next_pos": (212, 1090)}))
+
+
+def test_tops_takeover_confirmation(run_cli, tmp_path, monkeypatch):
+    monkeypatch.setattr(cmd_run, "exam_algo_problem", lambda: None)
+    calls = []
+    monkeypatch.setattr(cmd_run.client, "data", lambda op, data: calls.append(data) or {})
+    code, env = run_cli("run", "start", "tops", "--tops-takeover")
+    assert code == 3 and not calls
+    pending = env["data"]["pending"]
+    assert "可见手牌" in pending["summary"]
+    assert run_cli("confirm", pending["id"])[0] == 0
+    argv = jobs.KINDS["tops"].argv(calls[0]["params"], tmp_path)
+    assert "--tops-takeover" in argv and "--resume-job" not in argv and "hiro.account_guard" not in argv
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"hp": 20},
+        {"hp": None},
+        {"section": 0},
+        {"hp": 39},
+        {"heal_popup": True},
+        {"page": "home"},
+        {"page": "TOPS_DATA_DISCARD"},
+    ],
+)
+def test_tops_takeover_stops_before_input(tmp_path, monkeypatch, change):
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True)
+    monkeypatch.setattr(tops_play.tops_routes, "configured", lambda: ["Sense"])
+    monkeypatch.setattr(tops_play.time, "sleep", lambda _: None)
+    fields = {"hp": 24, "max_hp": 32, "section": 3}
+    changed = fields | change
+    name = changed.pop("page", "TOPS_SETUP")
+    frames = iter([NS(name=name, fields=fields if change == {"hp": 20} else changed), NS(name=name, fields=changed)])
+    monkeypatch.setattr(tops_play, "tops_classify", lambda _: next(frames))
+    with pytest.raises(ResumeBlocked):
+        game.take_over(NS(screenshot=lambda: None))
+    assert not game.state_path.exists() and not game._started
+
+
+@pytest.mark.parametrize(
+    "frame,section,hp,lesson", [(3215, 1, 33, True), (3236, 1, 33, True), (3320, 1, 31, False), (3708, 2, 17, False)]
+)
+def test_tops_takeover_checkpoint(tmp_path, monkeypatch, frame, section, hp, lesson):
+    from pathlib import Path
+
+    import cv2
+
+    path = Path(__file__).resolve().parents[1] / f"fixtures/tops/shots/{frame:05d}.png"
+    if not path.exists():
+        pytest.skip("需本地 TOPS 接管截图")
+    monkeypatch.setattr(tops_play.tops_routes, "configured", lambda: ["Sense"])
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path / "first", desktop=True)
+    game.take_over(NS(screenshot=lambda: cv2.imread(str(path))))
+    restored = tops_play.TopsPlay(None, scratch_dir=tmp_path / "next", desktop=True, resume_from=game.state_path)
+    assert restored.state.screen_only and not restored.state.deck and not restored.state.idol_id
+    assert (restored.state.section, restored.state.hp, restored.state.in_lesson_phase) == (section, hp, lesson)
+    advisor = restored.exam_advisor
+    monkeypatch.setattr(advisor, "_rebuild_rx", lambda: pytest.fail("不能用不完整牌组模拟"))
+    advisor.on_round_start(1, {"exam": "tops-exam"})
+    assert advisor.rx is None
+
+
+def test_takeover_without_deck_plays_visible_legal_card(tmp_path, monkeypatch):
+    from hiro.search.tops import Action
+
+    game = tops_play.TopsPlay(None, scratch_dir=tmp_path, desktop=True, route="Logic")
+    monkeypatch.setattr(tops_play.tops_routes, "configured", lambda: ["Sense", "Logic"])
+    monkeypatch.setattr(tops_play.time, "sleep", lambda _: None)
+    hit = NS(name="TOPS_SETUP", fields={"hp": 25, "max_hp": 30, "section": 6})
+    monkeypatch.setattr(tops_play, "tops_classify", lambda _: hit)
+    game.take_over(NS(screenshot=lambda: None))
+    assert game.state.plan == 2 and game.state.screen_only
+    advisor = game.exam_advisor
+    advisor.on_round_start(1, {"exam": "tops-exam"})
+    hand = [NS(slot=i, card_id="", name=name) for i, name in enumerate(["アドリブ", "test"])]
+    state = NS(hp=None, remaining_turns=1, hand=hand, drinks=[])
+    choice = advisor.decide(state, NS(blocked=[]), [], [Action.from_legal(k) for k in ("play:1", "skip")])
+    assert choice.action.legal_key() == "play:1"

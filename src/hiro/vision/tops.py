@@ -51,7 +51,6 @@ SETUP_HEAL_POPUP_MAXHP = (407, 745)
 SETUP_HEAL_POPUP_RECOVER = (582, 756)
 SETUP_REFRESH_BTN = (130, 1063)
 SETUP_EXCHANGE_BTN = (379, 1085)
-SETUP_EXIT_BTN = (643, 1082)
 
 CUSTOM_MENU_COLS = ((140, 935), (358, 935), (578, 935))
 
@@ -848,7 +847,7 @@ def tops_classify(img: object) -> PageHit:
                 "custom_left": custom_left,
                 "drink_prices": drink_prices,
                 "card_prices": card_prices,
-                "exit_btn": _find_btn(texts, "終了", min_y=1020) or SETUP_EXIT_BTN,
+                "exit_btn": _find_btn(texts, "終了", min_y=1020),
                 "exchange_btn": _find_btn(texts, "交換する", min_y=1020) or SETUP_EXCHANGE_BTN,
             },
         )

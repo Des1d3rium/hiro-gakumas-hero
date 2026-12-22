@@ -610,6 +610,7 @@ KINDS: dict[str, Kind] = {
             str(p.get("max_runs", 1)),
             *(["--tops-route", p["tops_route"]] if p.get("tops_route") else []),
             *(["--resume-job", p.get("tops_job") or "missing"] if p.get("command") == "resume" else []),
+            *(["--tops-takeover"] if p.get("tops_takeover") else []),
             *(["--tops-retry"] if p.get("tops_retry") else []),
         ],
         lambda p: (
@@ -618,6 +619,8 @@ KINDS: dict[str, Kind] = {
             + (
                 " · 继续本账号上次中断的对局 · "
                 if p.get("command") == "resume"
+                else " · 接管当前局，核对游戏账号，按可见手牌出牌 · "
+                if p.get("tops_takeover")
                 else " · 沿用游戏中选好的偶像和回忆编成 · "
             )
             + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
@@ -837,7 +840,12 @@ def _account_guard(kind: Kind) -> Kind:
         orig = kind.argv(p, d)
         # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）；
         # 选拔后接着开的本战（chained）：选拔任务几分钟前刚核过、同一局，读账号会把「H.I.F本戦へ」开始页带走（12-17）
-        if not enabled() or p.get("command") == "resume" or p.get("chained"):
+        if (
+            not enabled()
+            or p.get("command") == "resume"
+            or p.get("chained")
+            or (kind.name == "tops" and p.get("tops_takeover"))
+        ):
             return orig
         return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
 
@@ -889,6 +897,8 @@ def tops_device_key(home: Path) -> str:
 
 def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
     """只接当前账号最近的 TOPS 任务。结算或没有账本时不可回退到更早的对局。"""
+    from hiro.state.tops_routes import can_resume
+
     account, _ = _account_info(home)
     if not account:
         return None
@@ -909,13 +919,11 @@ def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
             if rec.get("state") in (*LIVE, "stopping", "done") or rec.get("exit_code") == account_guard.EXIT_SWITCHED:
                 return None
             path = d / "tops" / "tops_live_state.json"
+            if not path.exists() and (path.parent / "takeover_rejected").is_file():
+                # 接管校验失败时未操作游戏，仍可继续之前的任务。
+                continue
             state = json.loads(path.read_text(encoding="utf-8"))
-            if (
-                not state.get("settled")
-                and state.get("idol_id")
-                and state.get("deck")
-                and 1 <= state.get("section", 0) <= 10
-            ):
+            if can_resume(state):
                 return path
             return None
         except (OSError, ValueError, TypeError, AttributeError):

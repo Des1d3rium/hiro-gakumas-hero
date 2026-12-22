@@ -395,6 +395,7 @@ class TopsRunState:
     formation_no: int | None = None
     plan: int = 1
     settled: bool = False
+    screen_only: bool = False
 
     def apply_vo_lesson_result(self, *, cleared: bool, perfect: bool) -> None:
         """按本次课程结束时的加成更新进考倍率。突破奖励从下一节起生效三次。"""

@@ -1570,6 +1570,9 @@ class TopsExamAdvisor:
         self._suspect_kouchou_drop_hits = 0
         self._initial_drink_count = None
         self._drinks_used_this_exam = 0
+        if self.run_state.screen_only:
+            self.rx = None
+            return
         try:
             self._rebuild_rx()
         except Exception:  # noqa: BLE001
@@ -2340,7 +2343,7 @@ class TopsExamAdvisor:
 
     def _fallback_decide(self, state: BattleState, legal_keys: set[str], t0: float) -> DecisionContract:
         """确定性 TOPS 规则兜底：先打 +1使用数卡与会自動除外的適応力α，再挂核心永续 Buff，严控夢+ 80% 线与視線/主体性窗口。"""
-        hp = state.hp if state.hp is not None else 33
+        hp = state.hp if state.hp is not None else self.run_state.hp
         max_hp = max(1, self.run_state.max_hp)
         need_hp80 = math.ceil(max_hp * 0.80)
         rem = state.remaining_turns if state.remaining_turns is not None else 6

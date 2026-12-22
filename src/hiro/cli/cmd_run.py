@@ -26,6 +26,7 @@ PARAMS = (
     "layers",
     "max_runs",
     "tops_retry",
+    "tops_takeover",
     "tops_route",
     "seconds",
     "no_llm",
@@ -91,6 +92,8 @@ def _precheck(a: dict) -> None:
     from hiro.cli.registry import CliError
 
     if a["kind"] == "tops":
+        if a.get("tops_takeover") and a.get("command") == "resume":
+            raise CliError("bad_args", "接管和续打不能同时使用", "请选择一种启动方式", exit_code=2)
         if route := a.get("tops_route"):
             if a.get("command") == "resume":
                 raise CliError("bad_args", "续打沿用原路线", "请移除 --tops-route", exit_code=2)
@@ -108,7 +111,7 @@ def _precheck(a: dict) -> None:
             if not checkpoint or a.get("tops_job", checkpoint.parent.parent.name) != checkpoint.parent.parent.name:
                 raise CliError("bad_args", "当前账号没有匹配的 TOPS 中断记录", "请核对助手账号和游戏进度", exit_code=2)
             a["tops_job"] = checkpoint.parent.parent.name
-    elif a.get("max_runs") is not None or a.get("tops_retry") or a.get("tops_route"):
+    elif a.get("max_runs") is not None or a.get("tops_retry") or a.get("tops_takeover") or a.get("tops_route"):
         raise CliError("bad_args", "路线、局数和再挑战选项仅用于 TOPS", "请移除 TOPS 专用参数", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
         raise CliError("windows_only", "调窗口大小只用于 Windows DMM 版", "Mac 上 PlayCover 的窗口不用调")
@@ -1201,6 +1204,7 @@ def _first_reason(out: str) -> str:
         ),
         Arg("--max-runs", "tops：最多挑战局数（1 至 10，默认 1）", type="int"),
         Arg("--tops-route", "tops：指定考试路线，默认自动识别，续打沿用原路线", choices=tuple(ROUTES)),
+        Arg("--tops-takeover", "tops：从当前奖励、选课、商店或突破页接管", type="bool"),
         Arg("--tops-retry", "tops：允许免费重试和使用再挑战券，默认关闭", type="bool"),
         Arg("--layers", "tower：打几层", type="int"),
         Arg("--chapter", "story：初星コミュ第几章（缺省 1）", type="int"),
