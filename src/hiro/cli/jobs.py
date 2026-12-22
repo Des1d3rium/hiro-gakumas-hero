@@ -588,6 +588,21 @@ KINDS: dict[str, Kind] = {
         _hif_summary,
         env={"HIRO_RUNTIME": "own"},
     ),
+    "tops": Kind(
+        "tops",
+        "TOPS 等级考试（实验）",
+        lambda p, d: [
+            _PY, "-m", "hiro.runtime.tops_play", "--desktop",
+            "--scratch-dir", str(d / "tops"), "--trace", d.name,
+            "--max-runs", str(p.get("max_runs", 1)),
+            *(["--tops-retry"] if p.get("tops_retry") else []),
+        ],
+        lambda p: (
+            f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
+            " · 篠泽广，主回忆 20388，回忆编成 2 · " + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
+        ),
+        env={"HIRO_RUNTIME": "own"},
+    ),
     "tower": Kind(
         "tower",
         "偶像之路：按偶像路线往上爬",
@@ -804,7 +819,7 @@ def _account_guard(kind: Kind) -> Kind:
     return replace(kind, argv=argv)
 
 
-for _k in ("hif", "hajime", "nia", "tower", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
+for _k in ("hif", "hajime", "nia", "tower", "tops", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
     KINDS[_k] = _account_guard(KINDS[_k])
 
 

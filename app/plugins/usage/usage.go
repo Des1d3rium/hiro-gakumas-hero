@@ -82,7 +82,7 @@ func decode(b []byte, v any) error { return json.Unmarshal(b, v) }
 const Refresh = 15 * time.Second
 
 // playKinds 是会调模型的对局；别的任务（领日常、扫描）没调用时不发卡。
-var playKinds = map[string]bool{"hajime": true, "nia": true, "hif": true, "tower": true}
+var playKinds = map[string]bool{"hajime": true, "nia": true, "hif": true, "tower": true, "tops": true}
 
 var sourceNames = map[string]string{"decision": "决策", "rescue": "兜底", "chat": "对话"}
 var sourceOrder = []string{"decision", "rescue", "chat"}

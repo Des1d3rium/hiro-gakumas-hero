@@ -650,7 +650,7 @@ func retryArgs(v *plugin.JobView) []string {
 	}
 	kind := kindOf(v)
 	switch kind {
-	case "", "hajime", "nia", "tower", "hif":
+	case "", "hajime", "nia", "tower", "tops", "hif":
 		return nil
 	}
 	params := v.Job.Params
@@ -670,7 +670,7 @@ func againAt(kind string) (panel, route, label string) {
 	switch kind {
 	case "daily":
 		return "start", "daily", "去日常页重新开始"
-	case "hif", "hajime", "nia", "tower":
+	case "hif", "hajime", "nia", "tower", "tops":
 		return "start", "", "去开局页重新开始"
 	case "scan-formations", "write-formation":
 		return "plan", "", "去编成方案页重新做"

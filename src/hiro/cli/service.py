@@ -26,7 +26,7 @@ from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, jobs_dir
 logger = logging.getLogger(__name__)
 
 RECENT = 10
-PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
+PRODUCE_KINDS = ("hif", "hajime", "nia", "tower", "tops")
 
 
 def _is_our_python(pid: int) -> bool:

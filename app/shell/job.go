@@ -357,7 +357,7 @@ func retryHelps(code *int) bool {
 
 func produceKind(kind string) bool {
 	switch kind {
-	case "hajime", "nia", "tower", "hif":
+	case "hajime", "nia", "tower", "tops", "hif":
 		return true
 	}
 	return false

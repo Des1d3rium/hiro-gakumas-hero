@@ -23,6 +23,8 @@ PARAMS = (
     "mode",
     "idol",
     "layers",
+    "max_runs",
+    "tops_retry",
     "seconds",
     "no_llm",
     "scenario",
@@ -83,6 +85,14 @@ def _precheck(a: dict) -> None:
     from hiro.cli import jobs
     from hiro.cli.registry import CliError
 
+    if a["kind"] == "tops":
+        limit = a.get("max_runs")
+        if limit is not None and not 1 <= limit <= 10:
+            raise CliError("bad_args", "TOPS 局数超出范围", "请选择 1 至 10 局", exit_code=2)
+        if any(a.get(k) for k in ("command", "idol", "mode", "memory_set", "support_set")):
+            raise CliError("bad_args", "TOPS 仅支持从首页新开", "请先选好篠泽广和回忆编成 2", exit_code=2)
+    elif a.get("max_runs") is not None or a.get("tops_retry"):
+        raise CliError("bad_args", "局数和再挑战选项仅用于 TOPS", "请移除 --max-runs 和 --tops-retry", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
         raise CliError("windows_only", "调窗口大小只用于 Windows DMM 版", "Mac 上 PlayCover 的窗口不用调")
     if a["kind"] == "write-formation" and a.get("scenario") == "open":
@@ -885,7 +895,7 @@ def plan_snapshot(a: dict) -> dict | None:
     }
 
 
-EXAM_KINDS = ("hif", "hajime", "nia", "tower")  # 有考试、出牌靠算法的任务
+EXAM_KINDS = ("hif", "hajime", "nia", "tower", "tops")  # 有考试、出牌靠算法的任务
 
 
 def run_access(a: dict) -> str:
@@ -1035,7 +1045,7 @@ def _first_reason(out: str) -> str:
 @command(
     "run start",
     Risk.ACT,
-    "开一个任务（同一时间只能一个）：hif H.I.F 培育、hajime「初」培育、nia N.I.A 培育、tower 偶像之路、daily 日常、main-task 初星課題（关完成弹窗、读 NEXT）、story 看初星コミュ（逐话再生并跳过）、contest-unit 竞赛编队（おまかせ重排、读总合力）、scan-supports / scan-memories 扫描、selftest 自检。"
+    "开一个任务（同一时间只能一个）：hif H.I.F 培育、hajime「初」培育、nia N.I.A 培育、tower 偶像之路、tops 等级考试（实验）、daily 日常、main-task 初星課題（关完成弹窗、读 NEXT）、story 看初星コミュ（逐话再生并跳过）、contest-unit 竞赛编队（おまかせ重排、读总合力）、scan-supports / scan-memories 扫描、selftest 自检。"
     "会动游戏，第一次返回待确认，用户同意后才开始。",
     args=(
         Arg("kind", "任务种类", choices=tuple(KINDS)),
@@ -1120,6 +1130,8 @@ def _first_reason(out: str) -> str:
             "--coin-gacha",
             "daily：硬币扭蛋（off 不抽，缺省 / auto 抽 1 次 / friend:1,sense:2，池：friend sense logic anomaly）",
         ),
+        Arg("--max-runs", "tops：最多挑战局数（1 至 10，默认 1）", type="int"),
+        Arg("--tops-retry", "tops：允许免费重试和使用再挑战券，默认关闭", type="bool"),
         Arg("--layers", "tower：打几层", type="int"),
         Arg("--chapter", "story：初星コミュ第几章（缺省 1）", type="int"),
         Arg("--until", "story：看到第几话为止（缺省看完所有解锁的新话）", type="int"),

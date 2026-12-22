@@ -28,7 +28,7 @@ MB = 1000**2
 DAY = 86400
 RECORD_FILES = ("job.json", "events.jsonl", "usage.json", "out.json")
 LIVE_STATES = ("running", "paused", "takeover", "stopping")
-PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
+PRODUCE_KINDS = ("hif", "hajime", "nia", "tower", "tops")
 LOG_SUFFIXES = (".log", ".out", ".err", ".txt")  # 「日志保留天数」删的文件
 STALE_RUNNING_S = DAY  # job.json 还写着在跑、但开始超过一天：服务没收尾（崩了），不当在跑
 
