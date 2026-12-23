@@ -1,0 +1,150 @@
+"""LIVE 横屏黑屏改用旋转窗口（PlayCover「可调整大小 + 自由比例」）：转、还原、重试、退回切全屏，
+以及旋转时不按全屏补点击偏移（12-23 实机：守卫把横向窗口当成全屏，跳过图标被点高 29px，两场 LIVE 都没跳过）。"""
+
+import plistlib
+
+from hiro.loop import landscape
+from hiro.runtime import scenes
+
+import numpy as np
+import pytest
+
+BLACK = np.zeros((1280, 720, 3), np.uint8)
+LIVE = np.full((720, 1280, 3), 120, np.uint8)
+PORTRAIT = np.full((1280, 720, 3), 120, np.uint8)
+AREA = (0, 25, 1920, 1055)
+
+
+class Win:
+    """假窗口：记录 set 的 frame，window_state 读回。"""
+
+    def __init__(self, frame=(1479, 80, 428, 789), fullscreen=False):
+        self.frame, self.fullscreen, self.sets = frame, fullscreen, []
+
+    def state(self, pid):
+        return self.frame, self.fullscreen
+
+    def set(self, pid, frame, *, size_first):
+        self.sets.append((frame, size_first))
+        self.frame = frame
+        return True
+
+
+@pytest.fixture
+def env(monkeypatch):
+    now = [0.0]
+    win = Win()
+    calls = []
+    monkeypatch.setattr(landscape.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(landscape.time, "sleep", lambda s: None)
+    monkeypatch.setattr(landscape, "rotate_available", lambda: True)
+    monkeypatch.setattr(landscape, "_game_pid", lambda: 123)
+    monkeypatch.setattr(landscape, "_front_app", lambda: None)
+    monkeypatch.setattr(landscape, "_visible_area", lambda: AREA)
+    monkeypatch.setattr(landscape, "window_state", win.state)
+    monkeypatch.setattr(landscape, "_set_frame", win.set)
+    monkeypatch.setattr(landscape, "_click_menu", lambda pid, items: calls.append(items[0]) or True)
+    return now, win, calls
+
+
+def feed(g, now, img, seconds, step=1.0):
+    for _ in range(int(seconds / step)):
+        g.tick(img)
+        now[0] += step
+
+
+def test_rotated_frame_swaps_content_area():
+    assert landscape.rotated_frame((1479, 80, 428, 789), AREA) == (1159, 80, 761, 456)  # 12-23 实机同一组数
+    x, y, w, h = landscape.rotated_frame((0, 25, 600, 2000), AREA)
+    assert (w, h) == (1920, int(600 * 1920 / 1972) + 28) and (x, y) == (0, 25)  # 放不下等比缩小
+
+
+def test_rotate_available_reads_playcover_settings(tmp_path, monkeypatch):
+    path = tmp_path / "s.plist"
+    monkeypatch.setattr(landscape, "PLAYCOVER_SETTINGS", path)
+    monkeypatch.delenv("HIRO_LIVE_ROTATE")
+    assert landscape.rotate_available() is False  # 没有设置文件
+    path.write_bytes(plistlib.dumps({"resolution": 6, "resizableAspectRatioType": 0}))
+    assert landscape.rotate_available() is True
+    monkeypatch.setenv("HIRO_LIVE_ROTATE", "0")
+    assert landscape.rotate_available() is False
+    monkeypatch.delenv("HIRO_LIVE_ROTATE")
+    path.write_bytes(plistlib.dumps({"resolution": 6, "resizableAspectRatioType": 1}))
+    assert landscape.rotate_available() is False  # 固定长宽比：改不成横向
+
+
+def test_rotate_then_restore_after_live(env):
+    now, win, calls = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    assert g.rotated and not g.fullscreen and win.frame == (1159, 80, 761, 456) and win.sets[-1][1] is False
+    feed(g, now, LIVE, 120)
+    assert g.rotated and g.in_live(LIVE)
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)  # LIVE 结束：横向窗口又黑
+    assert not g.rotated and win.frame == (1479, 80, 428, 789) and win.sets[-1][1] is True  # 还原先改尺寸
+    assert calls == []  # 全程没点全屏菜单
+
+
+def test_rotated_live_tap_not_offset(env):
+    """旋转后看到横向画面：fullscreen 保持 False，scenes 不补全屏偏移。"""
+    now, _, _ = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    feed(g, now, LIVE, 3)
+
+    class Rt:
+        landscape = g
+
+    assert scenes._fullscreen_dy(Rt()) == 0
+
+
+def test_landscape_window_left_by_earlier_process_is_rotation(env):
+    """上一段进程转过的横向窗口（不在全屏里）：当成旋转，不当全屏（不补偏移），黑了就还原。"""
+    now, win, calls = env
+    win.frame = (1159, 80, 761, 456)
+    g = landscape.LandscapeGuard()
+    feed(g, now, LIVE, 2)
+    assert g.rotated and not g.fullscreen
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)
+    assert not g.rotated and win.frame == (1159, 80, 428, 789) and calls == []  # 没记录原位置：左上角不动、宽高对调回去
+
+
+def test_real_fullscreen_window_is_still_fullscreen(env):
+    now, win, _ = env
+    win.fullscreen = True
+    g = landscape.LandscapeGuard()
+    feed(g, now, LIVE, 2)
+    assert g.fullscreen and not g.rotated
+
+
+def test_rotation_without_picture_retries_then_falls_back_to_fullscreen(env):
+    now, _, calls = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    assert g.rotated
+    feed(g, now, BLACK, 9)  # 转了还黑：还原，第 1 次
+    assert not g.rotated and g.rotate_fails == 1 and calls == []
+    feed(g, now, BLACK, 6)
+    assert g.rotated
+    feed(g, now, BLACK, 9)  # 第 2 次
+    assert not g.rotated and g.rotate_fails == 2
+    feed(g, now, BLACK, 21)  # 这一场改回切全屏（BLACK_S）
+    assert calls == [landscape.ENTER[0]] and g.fullscreen
+
+
+def test_portrait_picture_after_rotation_restores(env):
+    """长加载黑屏被当成 LIVE 转了：之后一直是竖屏画面就还原。"""
+    now, win, _ = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    feed(g, now, PORTRAIT, 11)
+    assert not g.rotated and win.frame == (1479, 80, 428, 789)
+
+
+def test_fullscreen_window_is_not_resized(env):
+    """窗口已经在全屏里：不改尺寸，走原来的全屏菜单。"""
+    now, win, calls = env
+    win.fullscreen = True
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    assert win.sets == [] and calls  # 转不了就直接切全屏（菜单）

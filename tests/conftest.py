@@ -418,6 +418,8 @@ def _sim_test_defaults(request, monkeypatch):
     monkeypatch.setenv("HIRO_SCRCPY_EMULATOR_OK", "1")
     # 游戏数据检查会顺带查上游 gakumasu-diff（N319，联网）：测试一律不查，要测的用例自己 setenv 并给 _api_json 打桩
     monkeypatch.setenv("HIRO_MASTER_UPSTREAM", "")
+    # LIVE 旋转窗口缺省按开发机的 PlayCover 设置自动开：测试一律关，免得去改真窗口；测旋转的用例自己给 rotate_available 打桩
+    monkeypatch.setenv("HIRO_LIVE_ROTATE", "0")
     try:
         from hiro.brain import deciders, drinks
         from hiro.sim import interval as iv

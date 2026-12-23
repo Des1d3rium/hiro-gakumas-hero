@@ -3,13 +3,21 @@
 选拔赛 / 本战结束后的 LIVE 要求横屏，PlayCover 窗口不跟着转，游戏在跑但画面全黑、后台点击无效。
 进入全屏（应用菜单「显示 → 进入全屏幕」）会让窗口重新布局，LIVE 就能渲染；LIVE 结束回到竖屏后再退出全屏，否则又是黑屏。
 菜单操作需要把游戏短暂切到前台，结束后把原来的前台应用还回去。实机 2026-10-31 第四局验证。
+
+旋转窗口（HIRO_LIVE_ROTATE，缺省 auto）：PlayCover 里学マス的分辨率设成「可调整大小」、长宽比设成「自由比例」时
+（PlayCover #1998 / PlayTools #202，hguandl 分支 v3.1.0.maa.1 起），游戏的屏幕尺寸跟着窗口走。
+这时把窗口内容区宽高对调成横向，游戏就按横屏重新布局、LIVE 能渲染，不用切全屏：不抢前台、标题栏还在（点击不用补偏移）。
+LIVE 结束后把窗口还原。转了还黑或画面不对就还原重试，第二次还不行这一场改回切全屏。
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import plistlib
 import subprocess
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -74,6 +82,102 @@ def _automation_denied() -> bool:
     )
 
 
+ROTATE_ENV = "HIRO_LIVE_ROTATE"
+PLAYCOVER_SETTINGS = Path.home() / "Library/Containers/io.playcover.PlayCover/App Settings" / f"{BUNDLE_ID}.plist"
+RESIZABLE = 6  # PlayCover 设置 resolution：可调整大小
+FREE_ASPECT = 0  # resizableAspectRatioType：自由比例
+TITLE_BAR = 28  # 窗口标题栏高度（点）；宽高按内容区对调，标题栏不算进去
+RESTORE_WAIT_S = 5.0  # 还原后等窗口尺寸到位最多这么久
+RESTORE_QUIET_S = 1.0  # 尺寸到位后再静默这么久才截下一张（重新布局的瞬间截图，实机见过游戏卡住，这是缓解）
+
+
+def rotate_available() -> bool:
+    """能不能用旋转窗口代替切全屏：HIRO_LIVE_ROTATE=0 关；缺省看 PlayCover 设置是不是「可调整大小 + 自由比例」。"""
+    if os.environ.get(ROTATE_ENV) == "0":
+        return False
+    try:
+        with PLAYCOVER_SETTINGS.open("rb") as f:
+            settings = plistlib.load(f)
+    except (OSError, plistlib.InvalidFileException):
+        return False  # 没有这个设置文件（不是 PlayCover，或者没改过设置）：照旧切全屏
+    return settings.get("resolution") == RESIZABLE and settings.get("resizableAspectRatioType") == FREE_ASPECT
+
+
+def _osa(script: str) -> str:
+    global _LAST_ERR
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        logger.warning("osascript 20 秒没返回（多半没有辅助功能 / 自动化权限），这一步按失败处理")
+        _LAST_ERR = "timeout"
+        return ""
+    _LAST_ERR = r.stderr or ""
+    return r.stdout.strip()
+
+
+def _main_window(pid: int, body: str) -> str:
+    """在游戏进程面积最大的窗口（best）上执行 body。"""
+    return _osa(f"""
+tell application "System Events" to tell (first process whose unix id is {pid})
+  set best to missing value
+  set bestArea to 0
+  repeat with w in windows
+    try
+      set {{ww, hh}} to size of w
+      if ww * hh > bestArea then
+        set best to w
+        set bestArea to ww * hh
+      end if
+    end try
+  end repeat
+  if best is missing value then return "nowindow"
+{body}
+end tell""")
+
+
+def window_state(pid: int) -> tuple[tuple[int, int, int, int], bool] | None:
+    """主窗口 ((x, y, w, h), 是否全屏)，辅助功能坐标（左上原点，单位点）。读不到 None。"""
+    out = _main_window(
+        pid,
+        """  set {xx, yy} to position of best
+  set {ww, hh} to size of best
+  return (xx as text) & "," & (yy as text) & "," & (ww as text) & "," & (hh as text) & "," & ((value of attribute "AXFullScreen" of best) as text)""",
+    )
+    parts = out.split(",")
+    if len(parts) != 5:
+        return None
+    x, y, w, h = (int(float(v)) for v in parts[:4])
+    return (x, y, w, h), parts[4] == "true"
+
+
+def _set_frame(pid: int, frame: tuple[int, int, int, int], *, size_first: bool) -> bool:
+    """改窗口位置和尺寸。转横向先挪位置再改尺寸；还原先改尺寸再挪位置。"""
+    x, y, w, h = frame
+    pos, size = f"  set position of best to {{{x}, {y}}}", f"  set size of best to {{{w}, {h}}}"
+    body = "\n".join((size, pos) if size_first else (pos, size))
+    return _main_window(pid, body + '\n  return "ok"') == "ok"
+
+
+def _visible_area() -> tuple[int, int, int, int]:
+    """主显示器可用区域（去掉菜单栏 / 程序坞），辅助功能坐标 (x, y, w, h)。"""
+    from AppKit import NSScreen
+
+    screen = NSScreen.screens()[0]
+    full, vis = screen.frame(), screen.visibleFrame()
+    top = full.size.height - (vis.origin.y + vis.size.height)
+    return int(vis.origin.x), int(top), int(vis.size.width), int(vis.size.height)
+
+
+def rotated_frame(frame, area, title_bar: int = TITLE_BAR) -> tuple[int, int, int, int]:
+    """窗口内容区宽高对调后的 frame：左上角不动，放不下就往回挪，比可用区域还大就等比缩小。"""
+    x, y, w, h = frame
+    cw, ch = w, h - title_bar
+    ax, ay, aw, ah = area
+    scale = min(1.0, aw / ch, ah / (cw + title_bar))
+    nw, nh = int(ch * scale), int(cw * scale) + title_bar
+    return max(ax, min(x, ax + aw - nw)), max(ay, min(y, ay + ah - nh)), nw, nh
+
+
 def frozen_exit_enabled() -> bool:
     """开关 HIRO_LIVE_FROZEN_EXIT=1（默认关，协调 11-17 初 True End LIVE）：全屏里 LIVE 画面冻住（游戏其实暂停了，全屏里看不到暂停提示）
     FROZEN_S 秒就退出全屏；退出后竖屏显示「画面タップで再開」，由中断层 live_resume 点掉。"""
@@ -83,9 +187,14 @@ def frozen_exit_enabled() -> bool:
 
 
 class LandscapeGuard:
-    """controller 每轮喂一帧：黑屏持续 BLACK_S 秒 → 进全屏；全屏中 LIVE 计时消失或又黑屏持续 → 退全屏并还原前台应用。"""
+    """controller 每轮喂一帧：黑屏持续 BLACK_S 秒 → 进全屏；全屏中 LIVE 计时消失或又黑屏持续 → 退全屏并还原前台应用。
+    能旋转时（rotate_available）黑屏 ROTATE_BLACK_S 秒就转窗口，LIVE 结束后还原；rotated 和 fullscreen 分开记，
+    点击偏移（scenes._fullscreen_dy）只在真全屏时补。"""
 
     BLACK_S = 20.0
+    ROTATE_BLACK_S = 5.0  # 旋转不抢前台，黑这么久就转
+    ROTATE_TRIES = 2  # 转了没出画面（还黑 / 竖屏画面）就还原重试；这么多次都不行，这一场改回切全屏
+    EXIT_PORTRAIT_S = 10.0  # 转了以后竖屏有画面持续这么久：不是 LIVE（长加载黑屏被当成 LIVE），还原
     EXIT_BLACK_S = 8.0
     FROZEN_S = 8.0  # 全屏横屏画面连续这么久几乎不变 = LIVE 暂停（演出镜头一直在动）
     FROZEN_DIFF = 1.0  # 相邻两帧 64x36 灰度缩略图平均差小于这个算没变（实机冻住的两帧完全相同）
@@ -94,6 +203,12 @@ class LandscapeGuard:
         self.active = active  # 只有 PlayCover 有横屏黑屏问题；其他平台（模拟器 / DMM）只用 in_live 判断，不切全屏
         self.black_since: float | None = None
         self.fullscreen = False
+        self.rotated = False
+        self.saved_frame: tuple[int, int, int, int] | None = None  # 旋转前的窗口，还原用；None 时再对调一次
+        self.seen_live = False  # 转了以后看到过横屏画面
+        self.rotate_fails = 0  # 这一场转了没出画面的次数
+        self.portrait_since: float | None = None
+        self._rotate: bool | None = None  # rotate_available() 的结果，第一次要用时读
         self.prev_front: NSRunningApplication | None = None
         self.entered_at = 0.0
         self.frozen_since: float | None = None
@@ -104,7 +219,15 @@ class LandscapeGuard:
         if img is None:
             return self.fullscreen
         mid = img[img.shape[0] // 8 : img.shape[0] * 7 // 8, img.shape[1] // 8 : img.shape[1] * 7 // 8]
-        return self.fullscreen or img.shape[1] > img.shape[0] or float(mid.mean()) < 3.0
+        return self.fullscreen or self.rotated or img.shape[1] > img.shape[0] or float(mid.mean()) < 3.0
+
+    def rotate_on(self) -> bool:
+        if self._rotate is None:
+            self._rotate = rotate_available()
+        return self._rotate
+
+    def can_rotate(self) -> bool:
+        return self.rotate_on() and self.rotate_fails < self.ROTATE_TRIES
 
     def tick(self, img, texts: list[str] | None = None) -> bool:
         """返回 True 表示本轮做了窗口操作（调用方跳过本轮分发）。"""
@@ -121,12 +244,20 @@ class LandscapeGuard:
             self.black_since = None
         elif self.black_since is None:
             self.black_since = now
+        if self.rotated:
+            return self._tick_rotated(img, black, now)
         if not self.fullscreen and img is not None and img.shape[1] > img.shape[0] and not black:
-            # 横向且有画面：已经在全屏 LIVE 里（例如人工点了「进入全屏幕」），之后照常负责退出
-            self.fullscreen, self.entered_at = True, now
+            # 横向且有画面：已经在横向窗口里。窗口是横向普通窗口（上一段进程转的）就当旋转，否则当全屏（例如人工点了「进入全屏幕」），之后照常负责退出
+            self._adopt(now)
+            if self.rotated:
+                return False
         if not self.fullscreen:
+            if black and self.can_rotate() and now - self.black_since >= self.ROTATE_BLACK_S:
+                return self._rotate_enter() or self._enter()
             if black and now - self.black_since >= self.BLACK_S:
                 return self._enter()
+            if not black:
+                self.rotate_fails = 0
             return False
         # 全屏中：LIVE 结束后游戏回竖屏 → 横向全屏窗口又是黑的
         if black and now - self.black_since >= self.EXIT_BLACK_S and now - self.entered_at > 30:
@@ -155,6 +286,84 @@ class LandscapeGuard:
         if self.frozen_since is None:
             self.frozen_since = now
         return now - self.frozen_since >= self.FROZEN_S and now - self.entered_at >= self.FROZEN_S
+
+    def _adopt(self, now: float) -> None:
+        pid = _game_pid() if self.rotate_on() else None
+        state = window_state(pid) if pid is not None else None
+        if state is not None and not state[1]:
+            logger.warning("已经是横向窗口（不在全屏里）：当成旋转，LIVE 结束后还原")
+            self.rotated, self.saved_frame, self.seen_live, self.entered_at = True, None, True, now
+        else:
+            self.fullscreen, self.entered_at = True, now
+
+    def _tick_rotated(self, img, black: bool, now: float) -> bool:
+        landscape = img is not None and img.shape[1] > img.shape[0]
+        if landscape and not black:
+            self.seen_live = True
+        portrait = img is not None and not landscape and not black
+        if not portrait:
+            self.portrait_since = None
+        elif self.portrait_since is None:
+            self.portrait_since = now
+        if self.seen_live:
+            if black and now - self.black_since >= self.EXIT_BLACK_S:
+                return self._rotate_exit("LIVE 结束")
+            if portrait and now - self.portrait_since >= self.EXIT_PORTRAIT_S:
+                return self._rotate_exit("横向窗口里一直是竖屏画面")
+            return False
+        # 还没出过横屏画面：转得不对（只是加载黑屏），还原重试
+        if (black and now - self.black_since >= self.EXIT_BLACK_S) or (
+            portrait and now - self.portrait_since >= self.EXIT_PORTRAIT_S
+        ):
+            self.rotate_fails += 1
+            return self._rotate_exit(f"转了 {now - self.entered_at:.0f}s 没出横屏画面（第 {self.rotate_fails} 次）")
+        return False
+
+    def _rotate_enter(self) -> bool:
+        """转成横向窗口；成功 True。窗口在全屏里、读不到或改不了返回 False（调用方改走切全屏）。"""
+        pid = _game_pid()
+        state = window_state(pid) if pid is not None else None
+        if state is None or state[1]:
+            return False
+        frame = state[0]
+        target = rotated_frame(frame, _visible_area())
+        ok = _set_frame(pid, target, size_first=False)
+        logger.warning(
+            "横屏 LIVE 黑屏 %.0fs：旋转窗口 %s → %s（%s）", self.ROTATE_BLACK_S, frame, target, "成功" if ok else "失败"
+        )
+        if not ok:
+            return False
+        self.rotated, self.saved_frame, self.seen_live = True, frame, False
+        self.entered_at, self.black_since, self.portrait_since = time.monotonic(), None, None
+        return True
+
+    def _rotate_exit(self, why: str) -> bool:
+        pid = _game_pid()
+        state = window_state(pid) if pid is not None else None
+        ok = False
+        if state is not None:
+            target = self.saved_frame or rotated_frame(state[0], _visible_area())
+            ok = _set_frame(pid, target, size_first=True) and self._wait_size(pid, target)
+            logger.warning("%s：还原窗口 %s → %s（%s）", why, state[0], target, "成功" if ok else "失败")
+        else:
+            logger.warning("%s：还原窗口，但读不到游戏窗口", why)
+        self.rotated, self.saved_frame, self.black_since, self.portrait_since = False, None, None, None
+        if self.seen_live:
+            self.rotate_fails = 0
+        return ok
+
+    @staticmethod
+    def _wait_size(pid: int, target: tuple[int, int, int, int]) -> bool:
+        """窗口尺寸到位（位置可能被系统挪过，不比）再静默一会儿。"""
+        deadline = time.monotonic() + RESTORE_WAIT_S
+        while True:
+            state = window_state(pid)
+            if state is not None and state[0][2:] == target[2:]:
+                time.sleep(RESTORE_QUIET_S)
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
 
     def _enter(self) -> bool:
         pid = _game_pid()
