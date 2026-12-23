@@ -530,6 +530,12 @@ class Menu:
             )
         return True
 
+    def recover_forced_title(self) -> bool:
+        """写编成中途（菜单已经打开，点格子、选卡、決定时）游戏弹了日付変更 / データ更新：恢复同 _forced_title
+        （回标题再进首页），认出这个框并回到首页返回 True，不是这个框返回 False。"""
+        _img, texts, _m = self.look()
+        return self._forced_title(texts)
+
     def open(self) -> dict:
         """停在 プロデュース編成 页就直接用；在主页就点 アイドル →「プロデュース編成・スキルカード」→ 子菜单「プロデュース編成」；
         别的页面停下。11-17 Mac 第一次实机：面板上的「プロデュース編成・スキルカード」(243,832) 也含「プロデュース編成」，
@@ -1072,18 +1078,47 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
         on_write=None, name: str | None = None, ours=None) -> dict:  # fmt: skip
     """进菜单、切模式，按 what 写支援卡 / 回忆（编成号用方案的 support.set / memory.set）。返回 {support: [...], memory: [...]}。
     blank_only：这几样只在编成位全空时才写（开局前自动准备：编成号是从之前的读数里挑的空位，写之前再看一眼，玩家后来填了就不覆盖）。
-    on_write(kind, 编成号)：真要改某一样之前调（N63）。ours(kind, 编成号) → 登记里程序给这个号起过的名字（改名时认得是自己起的）。"""
+    on_write(kind, 编成号)：真要改某一样之前调（N63）。ours(kind, 编成号) → 登记里程序给这个号起过的名字（改名时认得是自己起的）。
+    写到一半游戏弹日付変更 / データ更新（日本时间 5 点）：回标题再进首页，重新进菜单，从没写完的那一样接着写，
+    最多 FORCED_TITLE_MAX 次；已经动过的那一样不再按 blank_only 拦（格子里是自己刚写的卡）。"""
+    from hiro.produce.memory_filter import MemoryFilterError
+
     menu = Menu(dev)
+    out: dict = {}
+    started: set[str] = set()
+
+    def hook(kind: str, number: int):
+        started.add(kind)
+        return on_write(kind, number) if on_write is not None else None
+
+    for attempt in range(FORCED_TITLE_MAX + 1):
+        try:
+            _run_once(menu, dev, plan, mode, what, out, make_picker=make_picker, read_formation=read_formation,
+                      read_list=read_list, dry_run=dry_run, blank_only=tuple(k for k in blank_only if k not in started),
+                      on_write=hook, name=name, ours=ours)  # fmt: skip
+            return out
+        except (FormationWriteError, MemoryFilterError):
+            if attempt >= FORCED_TITLE_MAX or not menu.recover_forced_title():
+                raise
+            logger.warning(
+                "编成菜单：写到一半游戏弹了日付変更 / データ更新，已回首页，重新进菜单接着写（已写完 %s）", list(out)
+            )
+
+
+def _run_once(menu: Menu, dev: Device, plan: dict, mode: str, what, out: dict, *, make_picker, read_formation,
+              read_list, dry_run: bool, blank_only: tuple[str, ...], on_write, name, ours) -> None:  # fmt: skip
+    """run 的一遍：进菜单、切模式，what 里还没写完（不在 out 里）的逐样写，写完的结果放进 out。"""
     menu.open()
     menu.ensure_mode(mode)
-    out = {}
     for kind in what:
+        if kind in out:
+            continue
         number = (plan.get(kind) or {}).get("set")
         if not number:
             raise FormationWriteError(f"方案里没有 {kind}.set（编成号）")
         menu.ensure_tab(kind)
         menu.ensure_set(int(number))
-        hook = (lambda k=kind, n=int(number): on_write(k, n)) if on_write is not None else None
+        hook = lambda k=kind, n=int(number): on_write(k, n)  # noqa: E731
         if kind == "memory":
             out[kind] = write_memory(
                 dev, plan, make_picker, dry_run=dry_run, blank_only=kind in blank_only, on_write=hook
@@ -1102,7 +1137,6 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
             except Exception as e:  # noqa: BLE001
                 logger.warning("写完读编成名出错：%r", e)
                 out[f"{kind}_game_name"] = None
-    return out
 
 
 __all__ = [

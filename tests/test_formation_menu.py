@@ -1195,3 +1195,76 @@ def test_dot_fast_step_rejects_other_page_with_matching_dots(monkeypatch):
     menu = fm.Menu(Dev())
     assert menu._dots_reached(15, menu_img) is None
     assert menu._dots_reached(15, other.copy()) is not None  # 同一页（带一样）才认：确认上面是同页检查挡下的
+
+
+class _RetryMenu:
+    """run() 回标题重写用的假菜单：记 open 次数，recover_forced_title 按给定的结果依次返回。"""
+
+    def __init__(self, recovers):
+        self.opens, self.recovers = 0, list(recovers)
+
+    def open(self):
+        self.opens += 1
+
+    def ensure_mode(self, mode):
+        pass
+
+    def ensure_tab(self, kind):
+        pass
+
+    def ensure_set(self, n):
+        pass
+
+    def recover_forced_title(self):
+        return self.recovers.pop(0)
+
+
+def test_run_recovers_forced_title_mid_write(monkeypatch):
+    """12-23 Mac：写回忆时点回忆格，游戏弹日付変更，原来报「点回忆格没打开回忆选择页」没开局。
+    现在认出框就回标题、重新进菜单，支援卡写完的不再写，回忆接着写；动过的回忆不再按 blank_only 拦。"""
+    menu = _RetryMenu([True])
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+    calls = []
+    monkeypatch.setattr(fm, "write_support", lambda dev, plan, *, on_write=None, **kw: calls.append("support") or [])
+
+    def write_memory(dev, plan, mp, *, on_write=None, blank_only=False, **kw):
+        calls.append(("memory", blank_only))
+        on_write()
+        if len(calls) == 2:
+            raise FormationWriteError("点回忆格没打开回忆选择页")
+        return [{"slot": 0}]
+
+    monkeypatch.setattr(fm, "write_memory", write_memory)
+    plan = {"support": {"set": 19}, "memory": {"set": 19}}
+    out = fm.run(None, plan, "hajime", blank_only=("support", "memory"), on_write=lambda kind, n: None)
+    assert menu.opens == 2
+    assert calls == ["support", ("memory", True), ("memory", False)]
+    assert out == {"support": [], "memory": [{"slot": 0}]}
+
+
+def test_run_reraises_when_not_forced_title(monkeypatch):
+    """不是日付変更框：照原样停下，不回标题。"""
+    menu = _RetryMenu([False])
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+
+    def boom(dev, plan, mp, **kw):
+        raise FormationWriteError("点回忆格没打开回忆选择页")
+
+    monkeypatch.setattr(fm, "write_memory", boom)
+    with pytest.raises(FormationWriteError, match="回忆选择页"):
+        fm.run(None, {"memory": {"set": 19}}, "hajime", what=("memory",))
+    assert menu.opens == 1
+
+
+def test_run_forced_title_retry_is_bounded(monkeypatch):
+    """一直弹框：最多回标题 FORCED_TITLE_MAX 次，之后照原样停下。"""
+    menu = _RetryMenu([True] * 10)
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+
+    def boom(dev, plan, mp, **kw):
+        raise FormationWriteError("点回忆格没打开回忆选择页")
+
+    monkeypatch.setattr(fm, "write_memory", boom)
+    with pytest.raises(FormationWriteError):
+        fm.run(None, {"memory": {"set": 19}}, "hajime", what=("memory",))
+    assert menu.opens == fm.FORCED_TITLE_MAX + 1
