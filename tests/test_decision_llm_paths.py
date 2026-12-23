@@ -338,6 +338,8 @@ def test_guidance_off_table_llm_can_customize_once(monkeypatch):
     assert names[0].startswith("结束") and len(names) == 3
     d2 = dec.decide("SPECIAL_GUIDANCE", _guidance(160))  # 定制完回到这页：这张做过了，没有别的可做，结束
     assert d2.action.kind.name == "CUSTOMIZE_END" and len(llm.calls) == 1
+    dec.decide("SPECIAL_GUIDANCE", _guidance())  # 走到「结束」就清了标记：下一次特別指導重新问
+    assert len(llm.calls) == 2
 
 
 def _guidance2(p=200, left=2, *, mode="produce-005", step=21):
@@ -378,6 +380,25 @@ def test_guidance_llm_asked_once_when_cards_left_unread(monkeypatch):
     assert dec.decide("SPECIAL_GUIDANCE", _guidance2(200, None)).action.kind.name == "CUSTOMIZE_CARD"
     assert dec.decide("SPECIAL_GUIDANCE", _guidance2(160, None)).action.kind.name == "CUSTOMIZE_END"
     assert len(llm.calls) == 1
+
+
+def test_guidance_done_card_tracked_when_grid_shifts(monkeypatch):
+    """做满的卡会从选卡页消失、后面的卡往前移（12-14 seq 1201 → 1625）：两张同名卡，做完前一张后，移到它序号上的另一张还能做；
+    做过的卡只是换了序号时不再给 LLM 选。"""
+    dec, _ = _guidance_dec(monkeypatch, [{"choice": 1}] * 3)
+    st = _guidance2(200, 2)
+    base = st.page_fields["cards"][0]
+    st.page_fields["cards"] = [{**base, "index": 0}, {**base, "index": 1}]
+    assert dec.decide("SPECIAL_GUIDANCE", st).action.args["card_index"] == 0
+    st.page_fields.update(cards=[{**base, "index": 0}], cards_left=1)
+    assert dec.decide("SPECIAL_GUIDANCE", st).action.kind.name == "CUSTOMIZE_CARD"
+
+    dec, _ = _guidance_dec(monkeypatch, [{"choice": 1}] * 3)
+    st = _guidance2(200, 2)
+    st.page_fields["cards"] = [{**base, "index": 3}]
+    assert dec.decide("SPECIAL_GUIDANCE", st).action.args["card_index"] == 3
+    st.page_fields.update(cards=[{**base, "index": 5}], cards_left=1)
+    assert dec.decide("SPECIAL_GUIDANCE", st).action.kind.name == "CUSTOMIZE_END"
 
 
 def test_guidance_flags_do_not_leak_into_next_visit(monkeypatch):

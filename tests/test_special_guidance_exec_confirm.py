@@ -143,6 +143,12 @@ def test_toast_without_confirm_dialog_counts_as_done():
         assert taps == [] and r.clock() < 3.0
 
 
+def test_toast_read_without_past_tense_counts_after_timeout():
+    """提示折行、OCR 漏了「しました」：等满时间仍没有确认框，画面上是「〜をカスタマイズ」提示，也算做成。"""
+    r, taps = _run(lambda t, taps: [_box("アイドル宣言+をカスタマイズ", 120, 990, 600, 1020)])
+    assert sg._exec_confirm(r, 0) is True and taps == []
+
+
 def test_confirm_body_mentioning_customize_is_not_a_toast():
     """确认框正文带「をカスタマイズ」：不是完成提示，照旧点「実行する」；第一下没落上还会补点。"""
     body = _box("アイドル宣言+をカスタマイズします", 120, 1010, 600, 1040)

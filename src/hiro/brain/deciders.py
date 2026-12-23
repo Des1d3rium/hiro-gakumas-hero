@@ -1813,12 +1813,29 @@ class ProduceDeciders:
     def begin_special_guidance(self) -> None:
         """新进一次特別指導（从选行动页）：清掉「这次做过哪些卡 / 问过 LLM」。上一次可能没走到「结束」就离开了，
         不清的话这一次不问 LLM 直接结束（12-14、12-20 N.I.A 各白跑一次）。中途重进不能调。"""
-        self._customized_here = set()
+        self._customized_here = {}
         self._guidance_asked = False
+
+    def _mark_customized(self, cards: list[dict], card: dict) -> None:
+        """记下这次特別指導定制了 card：card_id → 做了几张、第一次做时列表里有几张同名卡、最后做的格子序号。"""
+        cid, seen = card.get("card_id"), dict(getattr(self, "_customized_here", None) or {})
+        old = seen.get(cid) or {"n": 0, "total": sum(c.get("card_id") == cid for c in cards)}
+        seen[cid] = {"n": old["n"] + 1, "total": old["total"], "index": card.get("index")}
+        self._customized_here = seen
+
+    def _not_customized_yet(self, cards: list[dict]) -> list[dict]:
+        """这次特別指導还没做过的卡。不能按格子序号认：做满的卡会从列表消失、后面的往前移。做过 n 张同名卡，列表里少了几张就当
+        做过的那几张不见了，剩下的从同名卡里去掉（先去掉带定制徽章的、序号没变的）。"""
+        skip: set[int] = set()
+        for cid, m in (getattr(self, "_customized_here", None) or {}).items():
+            same = [c for c in cards if c.get("card_id") == cid]
+            same.sort(key=lambda c: (not c.get("customized"), c.get("index") != m["index"]))
+            skip |= {id(c) for c in same[: max(0, m["n"] - (m["total"] - len(same)))]}
+        return [c for c in cards if id(c) not in skip]
 
     def special_guidance(self, state: GameState) -> Decision:
         """特別指導：定制哪张卡、选哪一项（一次一个动作，定制完主循环重新观测再调用）。按社区定制优先表（knowledge.CUSTOMIZE_PRIORITY）。
-        page_fields.cards = [{index（牌组下标）, card_id, upgrade, customizations: [{id, price, available}]}]，格式见 docs/llm-context.md；
+        page_fields.cards = [{index（选卡页格子序号，不是牌组下标）, card_id, upgrade, customizations: [{id, price, available}]}]，格式见 docs/llm-context.md；
         缺失时牌组已知就按 master 的定制项与基础价推出（价格未含折扣，执行器以画面为准）。"""
         from hiro.brain.idol_know import customize_plan
         from hiro.state.knowledge import CUSTOMIZE_LEVELS, CUSTOMIZE_PRIORITY, SELECTION_GUIDANCE_DAY
@@ -1857,7 +1874,7 @@ class ProduceDeciders:
             return Decision(
                 end, "这一次能定制的张数用完了", "rule", 0.9, cands, warnings=warn, decider="special_guidance"
             )
-        done_here = getattr(self, "_customized_here", set())
+        todo = self._not_customized_yet(cards)
 
         def levels_for(card_id: str, price, steps=None) -> int | None:
             """这一次要做几级：目标级数，按 P 能付的封顶；必须做满的卡 P 不够做满（且没开始过）就返回 None（不做）。
@@ -1882,8 +1899,8 @@ class ProduceDeciders:
         rest = [(c, n, k, w) for c, n, k, w in CUSTOMIZE_PRIORITY if not CUSTOMIZE_LEVELS.get(c, (1, False))[1]]
         for order, fresh in ((musts, None), (rest, True), (rest, False)):
             for card_id, name, keys, why in order:
-                for card in cards:
-                    if card.get("card_id") != card_id or (card.get("index"), card_id) in done_here:
+                for card in todo:
+                    if card.get("card_id") != card_id:
                         continue
                     if fresh is True and card.get("customized"):
                         continue
@@ -1903,7 +1920,7 @@ class ProduceDeciders:
                             n = n or max(
                                 1, min(CUSTOMIZE_LEVELS[card_id][0], p // price if p and price else 1)
                             )  # 做满的卡已开始过：P 能付几级做几级
-                            self._customized_here = done_here | {(card.get("index"), card_id)}
+                            self._mark_customized(cards, card)
                             args = dict(_customize_args(card, opt), levels=n)
                             return Decision(Action(ActionKind.CUSTOMIZE_CARD, args),
                                             f"定制 {name}：{why}（{'+'.join(map(str, (opt.get('levels') or [price] * n)[:n]))}P，{n} 级）{'；已定制过，升级' if card.get('customized') else ''}", "rule", 0.8, cands,
@@ -1918,8 +1935,7 @@ class ProduceDeciders:
             if cards_left is None and getattr(self, "_guidance_asked", False)
             else [
                 (card, opt)
-                for card in cards
-                if (card.get("index"), card.get("card_id")) not in done_here
+                for card in todo
                 for opt in card.get("customizations") or []
                 if opt.get("available") is not False and p is not None and opt.get("price") and opt["price"] <= p
             ]
@@ -1936,7 +1952,7 @@ class ProduceDeciders:
             d = self._ask_choice("special_guidance", rule, options, "特別指導（技能卡定制）：剩下的 P 还要不要定制一张（一级）",
                                  f"社区优先表里的都做完了，还剩 {p}P，有 {len(extra)} 项表外定制付得起", state)  # fmt: skip
             if d.action.kind is ActionKind.CUSTOMIZE_CARD:
-                self._customized_here = done_here | {(d.action.args["card_index"], d.action.args["card_id"])}
+                self._mark_customized(cards, next(c for c, _ in extra if c.get("index") == d.action.args["card_index"]))
                 return d
             rule = d
         self.begin_special_guidance()  # 离开特別指導：下一次重新计

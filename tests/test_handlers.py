@@ -181,7 +181,7 @@ def test_special_guidance_reentry_continues_customizing(monkeypatch):
     """特別指導 定制中途弹 ACQUIRE：定制循环先退出（不离开特別指導）；点过演出回到定制选卡页，处理器重进、按决策接着定制，最后 終了。"""
     from types import SimpleNamespace as NS
 
-    from hiro.contracts import Action, ActionKind, Decision
+    from hiro.contracts import Action, ActionKind, Decision, ExecutionResult
     from hiro.produce import hif
     from hiro.produce import special_guidance as sg
 
@@ -191,7 +191,7 @@ def test_special_guidance_reentry_continues_customizing(monkeypatch):
         sg,
         "customize",
         lambda ci, ii, levels=1, cards=None: (
-            calls.append(("customize", ci)) or NS(ok=True, page_after="SPECIAL_GUIDANCE")
+            calls.append(("customize", ci)) or ExecutionResult(Action(ActionKind.CONTINUE), True)
         ),
     )
     monkeypatch.setattr(sg, "leave", lambda: calls.append("leave") or NS(ok=True))

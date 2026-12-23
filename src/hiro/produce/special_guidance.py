@@ -8,7 +8,7 @@
 - 选卡 →「カスタマイズ」→ 定制菜单页：上半是卡详情（定制前 / 后），中间「カスタマイズメニュー」下 3 个横排色块
   （x 143 / 364 / 578，名字 y≈837，价格 y≈884，上方「あと N回」，做满显示「カスタマイズ上限」），底部「一覧に戻る」(213,1083)、
   「合計あと N回」+「実行する」(497,1083)、右侧「終了」(653,977)。
-- 色块 →「実行する」→「カスタマイズ実行確認」点「実行する」(500,1160) →「〜をカスタマイズしました」点一下 → 回到菜单
+- 色块 →「実行する」→ 弹「カスタマイズ実行確認」就点「実行する」(500,1160)，也有不弹、直接定制的 →「〜をカスタマイズしました」点一下 → 回到菜单
   （同一项可以连续做多级，例如 紙吹雪 元気 110→130→170%）。
 - 退出：「終了」；还有可定制次数时弹「特別指導終了確認」→「終了する」(500,1160)。
 所有等待按时间封顶，每步存 calib 帧。
@@ -142,11 +142,12 @@ def has_toast(boxes) -> bool:
     return find_text(boxes, TOAST, region=TOAST_REGION) is not None
 
 
-def executed(boxes) -> bool:
-    """定制已经做成：读到「〜をカスタマイズしました」，且没有确认框。只认「しまし」：确认框正文也可能带「をカスタマイズ」。
+def executed(boxes, words=("しまし",)) -> bool:
+    """定制已经做成：读到「〜をカスタマイズしました」，且没有确认框。缺省只认「しまし」：确认框正文也可能带「をカスタマイズ」，
+    框还在滑入、标题按钮没读到时会混；等确认框的时间过完后可以放宽到 TOAST。
     「実行する」只看底部弹窗的按钮位置：菜单页自己也有一个（y≈1083），出提示时可能还读得到。"""
     return (
-        find_text(boxes, ("しまし",), region=TOAST_REGION) is not None
+        find_text(boxes, words, region=TOAST_REGION) is not None
         and find_text(boxes, ("実行確認",)) is None
         and find_text(boxes, ("実行する",), region=BOTTOM_RIGHT) is None
     )
@@ -384,7 +385,7 @@ def _exec_confirm(r: Run, level: int) -> bool:
 
     ok, img, b = _wait(r, settled, CONFIRM_APPEAR_S)
     r.snap(img, f"exec-confirm-{level}")
-    if executed(b):
+    if executed(b) or (not ok and executed(b, TOAST)):  # 等满了还没确认框：提示折行漏读「しました」也算
         logger.info("特別指導：没弹确认框，已直接定制")
         return True
     if not ok and find_text(b, ("実行確認",)) is None:
@@ -423,7 +424,7 @@ def customize(
     cards：识别 SPECIAL_GUIDANCE 的 cards[{index, card_id, name, center, ...}]：带 center 就点它，否则按未滚动的网格位置。
     card_name：给了（或 cards 里有 name）就核对菜单页上的卡名。某级之前色块已「カスタマイズ上限」/ 没次数就停在已做的级数。
     ok=True 表示 levels 级全做完；部分完成时 ok=False，error 写做了几级。结束时回到选卡页（可继续下一张或 leave）。
-    做到点色块这一步后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否回到了选卡页）。
+    点过卡之后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否在选卡页，没做成也能接着做别的卡）。
     """
     act = Action(
         ActionKind.CONTINUE, {"customize": {"card_index": card_index, "item_index": item_index, "levels": levels}}
@@ -446,20 +447,24 @@ def customize(
     entry = next((c for c in cards or [] if c.get("index") == card_index), None)
     pos = tuple(entry["center"]) if entry and entry.get("center") else sg_grid_center(card_index)
     name = card_name or (entry or {}).get("name")
+
+    def not_started(error: str) -> ExecutionResult:
+        act.args["customize"].update(done=0, on_grid=_to_grid(r))
+        return r.result(False, error)
+
     base_val = button_sv(img, CUSTOMIZE_BTN_ROI)[1]
     r.tap(pos)
     ok, img = r.until(lambda im: orange_lit(im, CUSTOMIZE_BTN_ROI, base_val), STEP_TIMEOUT)
     r.snap(img, "card-picked")
     if not ok:
-        return r.result(False, f"点第 {card_index} 张卡 {pos} 后「カスタマイズ」没亮（卡已定制满 / 没点中）")
+        return not_started(f"点第 {card_index} 张卡 {pos} 后「カスタマイズ」没亮（卡已定制满 / 没点中）")
     r.tap(CUSTOMIZE_TAP)
     ok, img, boxes = _wait(r, lambda b, im: on_menu(b))
     r.snap(img, "menu")
     if not ok:
-        return r.result(False, "点「カスタマイズ」后没进定制菜单")
+        return not_started("点「カスタマイズ」后没进定制菜单")
     if name and not _menu_name_ok(r, img, boxes, name):
-        r.tap(BACK_TAP)
-        return r.result(False, f"菜单页的卡不是「{name}」，已回到一览")
+        return not_started(f"菜单页的卡不是「{name}」，退回一览")
     done = 0
     for level in range(levels):
         items = menu_items(boxes)
@@ -478,9 +483,11 @@ def customize(
         if not _exec_confirm(r, level):
             break
         # 先等提示真的出现（q12：确认框关掉后有一段菜单帧，提示还没出来就判「回到菜单」，之后的「一覧に戻る」被吞）
-        ok, img, _ = _wait(r, lambda b, im: has_toast(b), DONE_TIMEOUT)
+        toast, img, _ = _wait(r, lambda b, im: has_toast(b) and find_text(b, ("実行確認",)) is None, DONE_TIMEOUT)
         r.snap(img, f"after-{level}")
-        if not ok:
+        if toast:  # 出了提示就已经生效：之后弹获得演出、回不到菜单也要算上
+            done += 1
+        else:
             logger.warning("特別指導：实行后 %.0fs 没看到「カスタマイズしました」", DONE_TIMEOUT)
         last = [r.clock() - 1.0]
         got = {}
@@ -498,7 +505,8 @@ def customize(
         boxes = got.get("b", [])
         if not ok:
             break
-        done += 1
+        if not toast:  # 提示没看到，但正常回到了菜单
+            done += 1
         logger.info("特別指導：「%s」第 %d 项「%s」第 %d 级", name or card_index, item_index, it["name"], done)
     back = _to_grid(r)
     act.args["customize"].update(done=done, on_grid=back)

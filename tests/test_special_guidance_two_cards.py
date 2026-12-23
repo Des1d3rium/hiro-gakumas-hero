@@ -97,31 +97,115 @@ def _box(text, x1, y1, x2, y2):
     return (text, 1.0, (x1, y1, x2, y2))
 
 
+class _Screen:
+    """没有确认框的特別指導假画面。acquire=True：点掉提示后弹获得演出（不在定制页）。menu_opens / name 和 customize 的 lit 控制前几步失败。"""
+
+    def __init__(self, *, acquire=False, menu_opens=True, name="カード"):
+        self.page, self.toast, self.level, self.t = "grid", False, 0, 0.0
+        self.acquire, self.menu_opens, self.name = acquire, menu_opens, name
+
+    def ocr(self, img):
+        if self.page == "grid":
+            return [_box("カスタマイズ可能スキルカードあと2枚", 100, 1010, 500, 1040)]
+        if self.page == "acquire":
+            return [_box("獲得", 300, 600, 400, 640)]
+        out = [_box("カスタマイズメニュー", 200, 740, 520, 770), _box("一覧に戻る", 140, 1066, 290, 1100),
+               _box("実行する", 450, 1066, 545, 1100), _box(self.name, 200, 180, 400, 210)]  # fmt: skip
+        return [*out, _box("カードをカスタマイズしました", 120, 1010, 600, 1040)] if self.toast else out
+
+    def click(self, x, y):
+        if (x, y) == sg.CUSTOMIZE_TAP and self.menu_opens:
+            self.page = "menu"
+        elif (x, y) == sg.EXEC_TAP:
+            self.toast, self.level = True, self.level + 1
+        elif (x, y) == sg.TOAST_TAP and self.toast:
+            self.toast = False
+            if self.acquire:
+                self.page = "acquire"
+        elif (x, y) == sg.BACK_TAP and self.page == "menu" and not self.toast:
+            self.page = "grid"
+
+    def customize(self, monkeypatch, *, lit=True, levels=1, **kw):
+        def sleep(s):
+            self.t += s
+
+        monkeypatch.setattr(sg, "orange_lit", lambda *a: lit)
+        r = sg.customize(0, 0, levels=levels, shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=self.click,
+                         clock=lambda: self.t, sleep=sleep, ocr=self.ocr, calib=False, **kw)  # fmt: skip
+        cz = r.action.args["customize"]
+        return r, cz.get("done"), cz.get("on_grid")
+
+
 def test_customize_two_levels_without_confirm_dialog(monkeypatch):
     """整套 customize：没有确认框的画面上 2 级都做完，结果带实际级数，回到选卡页。"""
-    st = {"page": "grid", "toast": False, "level": 0}
-    grid = [_box("カスタマイズ可能スキルカードあと2枚", 100, 1010, 500, 1040)]
-    menu = [_box("カスタマイズメニュー", 200, 740, 520, 770), _box("一覧に戻る", 140, 1066, 290, 1100), _box("実行する", 450, 1066, 545, 1100)]  # fmt: skip
-    toast = _box("カードをカスタマイズしました", 120, 1010, 600, 1040)
+    sc = _Screen()
+    r, done, on_grid = sc.customize(monkeypatch, levels=2)
+    assert r.ok and sc.level == 2 and sc.page == "grid" and (done, on_grid) == (2, True)
 
-    def ocr(img):
-        if st["page"] == "grid":
-            return grid
-        return [*menu, toast] if st["toast"] else menu
 
-    def click(x, y):
-        if (x, y) == sg.CUSTOMIZE_TAP:
-            st["page"] = "menu"
-        elif (x, y) == sg.EXEC_TAP:
-            st.update(toast=True, level=st["level"] + 1)
-        elif (x, y) == sg.TOAST_TAP:
-            st["toast"] = False
-        elif (x, y) == sg.BACK_TAP and not st["toast"]:
-            st["page"] = "grid"
+def test_level_counts_once_toast_seen_even_if_acquire_pops_up(monkeypatch):
+    """看到完成提示这一级就生效了：点掉后弹获得演出、回不到菜单，也要记成做了 1 级。"""
+    r, done, on_grid = _Screen(acquire=True).customize(monkeypatch, levels=2)
+    assert not r.ok and (done, on_grid) == (1, False)
 
-    t = [0.0]
-    monkeypatch.setattr(sg, "orange_lit", lambda *a: True)
-    r = sg.customize(0, 0, levels=2, shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=click, clock=lambda: t[0],
-                     sleep=lambda s: t.__setitem__(0, t[0] + s), ocr=ocr, calib=False)  # fmt: skip
-    assert r.ok and st["level"] == 2 and st["page"] == "grid"
-    assert (r.action.args["customize"]["done"], r.action.args["customize"]["on_grid"]) == (2, True)
+
+def test_card_not_started_but_on_grid_is_reported(monkeypatch):
+    """这张卡没开始做（按钮没亮 / 没进菜单 / 菜单卡名不对），画面仍在或已退回选卡页：报 on_grid，外层接着做别的卡。"""
+    for sc, kw in (
+        (_Screen(), {"lit": False}),
+        (_Screen(menu_opens=False), {}),
+        (_Screen(), {"card_name": "べつのカード"}),
+    ):
+        r, done, on_grid = sc.customize(monkeypatch, **kw)
+        assert not r.ok and (done, on_grid, sc.page) == (0, True, "grid"), kw
+
+
+def _left_run(monkeypatch, reads, results, mode=None, entered=True):
+    """reads：每次观测读到的「あと N枚」（用完就一直是最后一个）。返回每次决策看到的 cards_left。"""
+    seen, calls = [], []
+    core = _core(monkeypatch, results, calls)
+    reads = list(reads)
+    core.s.state.produce = {"mode": mode}
+    core.s.observe = lambda **k: NS(fields={"cards_left": reads.pop(0) if len(reads) > 1 else reads[0]})
+    core.s.state.page_fields["cards_left"] = 9  # 上一帧的旧值：不能拿来用
+    decide = core.deciders.decide
+
+    def spy(page, st):
+        seen.append(st.page_fields["cards_left"])
+        return decide(page, st)
+
+    core.deciders.decide = spy
+    core._special_guidance(None, entered=entered)
+    return seen
+
+
+def test_cards_left_not_taken_from_stale_frame(monkeypatch):
+    ok = lambda: _res(True, done=1, on_grid=True)  # noqa: E731
+    assert _left_run(monkeypatch, [None, 2, 1], [ok()]) == [2, 1]  # 第一帧没读到：再看一帧
+    assert _left_run(monkeypatch, [1, None], [ok()]) == [1, 0]  # 做完那帧没读到：按做成的张数减
+    assert _left_run(monkeypatch, [2, 2], [ok()]) == [2, 1]  # 做完还读到旧数字：同上
+    assert _left_run(monkeypatch, [2, None], [_res(False, done=0, on_grid=True)]) == [2, 2]  # 没做成不减
+    assert _left_run(monkeypatch, [None], []) == [None]  # 中途重进、一直没读到：不知道
+
+
+@pytest.mark.master
+def test_cards_left_falls_back_to_mode_limit(monkeypatch):
+    """新进特別指導一直读不到「あと N枚」：按主数据里这个模式一次能定制几张算（N.I.A PRO 1、MASTER 2、H.I.F 2）。"""
+    ok = lambda: _res(True, done=1, on_grid=True)  # noqa: E731
+    assert _left_run(monkeypatch, [None], [ok()], "produce-005", entered=False) == [2, 1]
+    assert _left_run(monkeypatch, [None], [ok()], "produce-007", entered=False) == [2, 1]
+    assert _left_run(monkeypatch, [None], [ok()], "produce-004", entered=False) == [1, 0]
+
+
+def test_session_records_partial_customize_in_deck(tmp_path):
+    """Session.record 接线：只做成 1 级（报失败）也写进牌组，级数是实际做成的。"""
+    from hiro.contracts import GameState, TraceWriter
+    from hiro.loop.session import Session
+
+    s = Session(TraceWriter(root=tmp_path, name="sg"), shoot=lambda: None, classify=lambda: (sg.PAGE, "produce"),
+                extract=lambda s, i: ({}, 0.0), sleep=lambda s: None)  # fmt: skip
+    s.state = GameState(produce={"deck": [{"card_id": "x", "upgrade": 0}, {"card_id": ARGS["card_id"], "upgrade": 1}]})
+    o = s.observe(scene=sg.PAGE, area="produce", img=None, fields={}, ready=True, save_frame=False)
+    d = Decision(Action(ActionKind.CUSTOMIZE_CARD, dict(ARGS)), "定制", "rule", 0.8)
+    s.record(o, decision=d, execution=_res(False, done=1, on_grid=True))
+    assert s.state.produce["deck"][1].get("customize") == {"cz": 1}

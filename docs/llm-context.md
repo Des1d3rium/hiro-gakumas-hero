@@ -138,12 +138,14 @@ P 点、体力、饮料栏、牌组仍从 `GameState.produce` 取（`produce_poi
             "customizations": [{"id": "p_card_custom-100-g_effect-lesson_depend_block_add-1000", "price": 100, "available": true}]}]}
 ```
 
-- `index` 是牌组下标（协议 deckProduceCardIndex），`customizations[].id` 是 master `ProduceCardCustomize.id`，`price` 是画面实付价。
+- `index` 是选卡页的格子序号（只列可定制的卡，不是牌组下标），`customizations[].id` 是 master `ProduceCardCustomize.id`，`price` 是画面实付价。
 - 输出 `CustomizeCard{card_index, card_id, customize_id, item_index}`（一次一项，执行后重新观测再调用）或 `CustomizeEnd`。
   `item_index` 是定制项在画面上从上到下的序号（游戏执行 `special_guidance.customize(card_index, item_index)` 用它）：
   page_fields 的 `customizations[]` 可直接带 `item_index`；不带时取它在列表里的位置（识别应按画面顺序给出）。
   master 推出时按 `produceCardCustomizeIds` 的顺序，**假设与画面顺序一致，尚未用实机截图核对**。
   优先顺序见 `knowledge.CUSTOMIZE_PRIORITY`（届いて！ パラメータ+ > せのびの魔法 元気 > デイドリーミング 持续 > 紙吹雪 パラメータ+ > ワクワク 开局入手 > えいえいおー やる気+ …）。
+- `cards_left`（画面「あと N枚」）：0 就结束；大于 0 时优先表外的定制可以继续问 LLM；没有时只问一次。执行层没读到时按上次的数减去做成的张数、
+  再没有就按主数据这个模式一次能定制几张算。
 - `cards` 缺失且牌组已知时，按 master 定制项与基础价推出（customize_id 后附 grow effect，执行器以画面为准）。
 
 ### FORMATION（开局编成）

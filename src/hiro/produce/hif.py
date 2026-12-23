@@ -529,6 +529,22 @@ class HifCore:
         """新主循环看到 特別指導 定制选卡页（已经在里面：定制中途的获得演出点过回来、或续跑）：接着按决策定制 / 结束。"""
         self._special_guidance(None, entered=True)
 
+    def _guidance_card_limit(self) -> int | None:
+        """这个模式一次特別指導能定制几张（主数据 customizeProduceCardCount：PRO 1、MASTER 和 H.I.F 2）；查不到 None。"""
+        from hiro import master
+
+        mode = (getattr(self.s.state, "produce", None) or {}).get("mode")
+        try:
+            rows = master.rows(
+                "SELECT s.customizeProduceCardCount AS n FROM Produce p JOIN ProduceSetting s ON s.id = p.produceSettingId "
+                "WHERE p.id = ?",
+                mode,
+            )
+        except Exception as e:  # noqa: BLE001  主数据没有 / 表不对：只靠画面读数
+            logger.warning("特別指導：查不到一次能定制几张：%s", e)
+            return None
+        return int(rows[0]["n"]) if rows else None
+
     def _special_guidance(self, obs, *, entered: bool = False) -> bool:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""
         from hiro.produce import special_guidance as sg
@@ -540,6 +556,7 @@ class HifCore:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
             logger.warning("特別指導 没进去：%s", res.error)
             return False
+        left = None if entered else self._guidance_card_limit()  # 还能定制几张；中途重进不知道做过几张
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
@@ -554,6 +571,15 @@ class HifCore:
             if o is not None and (gone := self.s.left_page("SPECIAL_GUIDANCE", o, ("cards",))) is not None:
                 logger.warning("特別指導：画面已经是 %s，退出定制循环", gone)
                 return True
+            # 「あと N枚」只认这几帧读到的：state.page_fields 里没读到的字段会留着上一帧的旧值
+            for _w in range(3):
+                if (read := (o.fields if o is not None else {}).get("cards_left")) is not None:
+                    left = read if left is None else min(left, read)  # 刚做完可能还显示旧数字
+                    break
+                if _w < 2:
+                    sleep(0.5)
+                    o = self.s.observe(scene="SPECIAL_GUIDANCE")
+            self.s.state.page_fields["cards_left"] = left
             d = self.deciders.decide("SPECIAL_GUIDANCE", self.s.state)
             logger.info("特別指導 %s ← %s：%s", d.action, d.source, d.reason)
             if d.action.kind is not ActionKind.CUSTOMIZE_CARD:
@@ -570,12 +596,15 @@ class HifCore:
                 cards=self.s.state.page_fields.get("cards"),
             )
             self.s.record(o, decision=d, execution=r, timings_ms={"total": (time.monotonic() - t0) * 1000})
+            result = r.action.args.get("customize") or {}
+            if left is not None and result.get("done"):
+                left = max(0, left - 1)
             if not r.ok:
                 self.s.recover("tap_no_effect", f"特別指導 定制失败：{r.error}")
                 if r.page_after != "SPECIAL_GUIDANCE":
                     return True  # 执行器已退出
-                if (r.action.args.get("customize") or {}).get("on_grid"):
-                    continue  # 这张没做满，但已回到选卡页：还有名额就接着做下一张（做过的卡决策不会再选）
+                if result.get("on_grid"):
+                    continue  # 这张没做满 / 没做成，但在选卡页：还有名额就接着做下一张（做过的卡决策不会再选）
                 break
         out = sg.leave()
         if not out.ok:
