@@ -533,6 +533,7 @@ class HifCore:
         """这个模式一次特別指導能定制几张（主数据 customizeProduceCardCount：PRO 1、MASTER 和 H.I.F 2）；查不到 None。"""
         from hiro import master
 
+        assert self.s is not None
         mode = (getattr(self.s.state, "produce", None) or {}).get("mode")
         try:
             rows = master.rows(
@@ -571,6 +572,8 @@ class HifCore:
             if o is not None and (gone := self.s.left_page("SPECIAL_GUIDANCE", o, ("cards",))) is not None:
                 logger.warning("特別指導：画面已经是 %s，退出定制循环", gone)
                 return True
+            ses = self.s
+            assert ses is not None
             # 「あと N枚」只认这几帧读到的：state.page_fields 里没读到的字段会留着上一帧的旧值
             for _w in range(3):
                 if (read := (o.fields if o is not None else {}).get("cards_left")) is not None:
@@ -578,8 +581,8 @@ class HifCore:
                     break
                 if _w < 2:
                     sleep(0.5)
-                    o = self.s.observe(scene="SPECIAL_GUIDANCE")
-            self.s.state.page_fields["cards_left"] = left
+                    o = ses.observe(scene="SPECIAL_GUIDANCE")
+            ses.state.page_fields["cards_left"] = left
             d = self.deciders.decide("SPECIAL_GUIDANCE", self.s.state)
             logger.info("特別指導 %s ← %s：%s", d.action, d.source, d.reason)
             if d.action.kind is not ActionKind.CUSTOMIZE_CARD:
