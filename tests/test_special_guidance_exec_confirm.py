@@ -128,3 +128,30 @@ def test_confirm_appearing_late_is_still_handled():
     r, taps = _run(frames)
     assert sg._exec_confirm(r, 1) is True
     assert taps == [(522, 1158)]
+
+
+MENU_EXEC = _box("実行する", 450, 1066, 545, 1100)  # 菜单页自己的「実行する」（y≈1083），不是确认框的
+TOAST_SPLIT = [_box("アイドル宣言+をカスタマイズ", 120, 990, 600, 1020), _box("しました", 120, 1030, 240, 1060)]
+
+
+def test_toast_without_confirm_dialog_counts_as_done():
+    """12-08 起本机 14 次定制都没弹确认框，点「実行する」后直接出「〜をカスタマイズしました」：算做成，不点 (500,1160)，也不干等到超时。
+    菜单页自己的「実行する」这时可能还读得到，不能当成确认框。"""
+    for toast in ([TOAST], TOAST_SPLIT):
+        r, taps = _run(lambda t, taps, toast=toast: [] if t < 1.0 else [MENU_EXEC, *toast])
+        assert sg._exec_confirm(r, 0) is True
+        assert taps == [] and r.clock() < 3.0
+
+
+def test_confirm_body_mentioning_customize_is_not_a_toast():
+    """确认框正文带「をカスタマイズ」：不是完成提示，照旧点「実行する」；第一下没落上还会补点。"""
+    body = _box("アイドル宣言+をカスタマイズします", 120, 1010, 600, 1040)
+
+    def frames(t, taps):
+        if len(taps) >= 2:
+            return [TOAST]
+        return [body] if t < 1.0 else [TITLE, body, CANCEL, EXEC]
+
+    r, taps = _run(frames)
+    assert sg._exec_confirm(r, 0) is True
+    assert taps == [(522, 1158), (522, 1158)]

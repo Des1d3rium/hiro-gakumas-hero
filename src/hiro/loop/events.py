@@ -14,7 +14,18 @@ import copy
 import dataclasses
 from typing import Any
 
-from hiro.contracts import Check, Event, Expect, GameState, Observation, Prediction, Source
+from hiro.contracts import (
+    Action,
+    ActionKind,
+    Check,
+    Event,
+    ExecutionResult,
+    Expect,
+    GameState,
+    Observation,
+    Prediction,
+    Source,
+)
 
 LEDGER_KEEP = 200  # GameState.ledger 只留最近 N 条，完整的在 trace
 
@@ -188,6 +199,15 @@ def _apply_deck(s: GameState, e: Event) -> None:
 # 以前 CARD_CHANGE 没有 card_id，记账只减不加，每换一次牌组少记一张（Windows 第六局换 4 次后记账 17、实际 20，
 # 选卡对话框拼接核对因此判「差太多」、只用第一屏）
 _CHANGE_IN: dict = {}
+
+
+def executed_action(action: Action, execution: ExecutionResult) -> tuple[dict, bool]:
+    """记账用的（动作, 是否生效）。特別指導只做成一部分级数时执行结果是失败，但做成的那几级已经生效：按实际级数记。"""
+    d, ok = action.to_dict(), bool(execution.ok)
+    done = (execution.action.args.get("customize") or {}).get("done")
+    if action.kind is ActionKind.CUSTOMIZE_CARD and not ok and done:
+        return {**d, "args": {**d["args"], "levels": done}}, True
+    return d, ok
 
 
 def events_from_step(

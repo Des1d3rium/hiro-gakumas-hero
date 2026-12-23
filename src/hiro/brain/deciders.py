@@ -1810,12 +1810,18 @@ class ProduceDeciders:
             return None
         return ps.drink_capacity - len(ps.drinks)
 
+    def begin_special_guidance(self) -> None:
+        """新进一次特別指導（从选行动页）：清掉「这次做过哪些卡 / 问过 LLM」。上一次可能没走到「结束」就离开了，
+        不清的话这一次不问 LLM 直接结束（12-14、12-20 N.I.A 各白跑一次）。中途重进不能调。"""
+        self._customized_here = set()
+        self._guidance_asked = False
+
     def special_guidance(self, state: GameState) -> Decision:
         """特別指導：定制哪张卡、选哪一项（一次一个动作，定制完主循环重新观测再调用）。按社区定制优先表（knowledge.CUSTOMIZE_PRIORITY）。
         page_fields.cards = [{index（牌组下标）, card_id, upgrade, customizations: [{id, price, available}]}]，格式见 docs/llm-context.md；
         缺失时牌组已知就按 master 的定制项与基础价推出（价格未含折扣，执行器以画面为准）。"""
         from hiro.brain.idol_know import customize_plan
-        from hiro.state.knowledge import CUSTOMIZE_LEVELS, CUSTOMIZE_PRIORITY
+        from hiro.state.knowledge import CUSTOMIZE_LEVELS, CUSTOMIZE_PRIORITY, SELECTION_GUIDANCE_DAY
 
         ps = self.produce_state(state)
         # 初 / N.I.A 有偶像卡攻略的 card_upgrade 条目时按它定制（协调 11-20；广要 HIRO_GUIDES_HIRO=1，迁过去的条目和这两张表一致）；H.I.F 照旧
@@ -1845,6 +1851,12 @@ class ProduceDeciders:
                 cands.append(Candidate(Action(ActionKind.CUSTOMIZE_CARD, _customize_args(card, opt)),
                                        note=f"{opt['id']}（{opt.get('price')}P）"))  # fmt: skip
         cands.append(Candidate(end, note="结束"))
+        cards_left = state.page_fields.get("cards_left")  # 画面「あと N枚」：这一次还能定制几张，没读到是 None
+        if cards_left == 0:
+            self.begin_special_guidance()
+            return Decision(
+                end, "这一次能定制的张数用完了", "rule", 0.9, cands, warnings=warn, decider="special_guidance"
+            )
         done_here = getattr(self, "_customized_here", set())
 
         def levels_for(card_id: str, price, steps=None) -> int | None:
@@ -1899,10 +1911,11 @@ class ProduceDeciders:
         rule = Decision(
             end, f"社区优先表里没有能定制的卡（P {p}）", "rule", 0.6, cands, warnings=warn, decider="special_guidance"
         )
-        # 决策点补全：优先表做完了，但还有付得起的表外定制 → 拿不准做不做，交 LLM（结束是规则的选择）。只问一次：选了某项照做，下一帧再到这里不重复问
+        # 决策点补全：优先表做完了，但还有付得起的表外定制 → 拿不准做不做，交 LLM（结束是规则的选择）。
+        # 选了某项照做，回到这里还有名额就再问（做过的卡不列）；名额没读到时只问一次
         extra = (
             []
-            if getattr(self, "_guidance_asked", False)
+            if cards_left is None and getattr(self, "_guidance_asked", False)
             else [
                 (card, opt)
                 for card in cards
@@ -1914,7 +1927,10 @@ class ProduceDeciders:
         if extra and llm_path_on("special_guidance") and self.llm is not None:
             self._guidance_asked = True
             extra.sort(key=lambda co: -card_value(co[0].get("card_id"), co[0].get("upgrade") or 0))
-            options = [(end, {"名字": "结束（剩下的 P 留着）"})] + [
+            prod = state.produce or {}
+            # H.I.F 选拔的 P 带不进本战，第 19 天是最后一次花的机会
+            last = prod.get("mode") == "produce-007" and prod.get("step") == SELECTION_GUIDANCE_DAY
+            options = [(end, {"名字": "结束（剩下的 P 作废，带不进本战）" if last else "结束（剩下的 P 留着）"})] + [
                 (Action(ActionKind.CUSTOMIZE_CARD, dict(_customize_args(card, opt), levels=1)),
                  {"名字": f"定制 {_card_label(card)}：{_customize_desc(opt['id'])}", "花 P": opt["price"]}) for card, opt in extra[:4]]  # fmt: skip
             d = self._ask_choice("special_guidance", rule, options, "特別指導（技能卡定制）：剩下的 P 还要不要定制一张（一级）",
@@ -1923,8 +1939,7 @@ class ProduceDeciders:
                 self._customized_here = done_here | {(d.action.args["card_index"], d.action.args["card_id"])}
                 return d
             rule = d
-        self._customized_here = set()  # 离开特別指導：下一次重新计
-        self._guidance_asked = False
+        self.begin_special_guidance()  # 离开特別指導：下一次重新计
         return rule
 
     # ---------------------------------------------------------------- 偶像之路

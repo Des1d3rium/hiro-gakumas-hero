@@ -533,6 +533,8 @@ class HifCore:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""
         from hiro.produce import special_guidance as sg
 
+        if not entered:  # 中途重进（entered）还是同一次特別指導，做过的卡不能忘
+            self.deciders.begin_special_guidance()
         res = sg.enter(dict(self.s.state.page_fields)) if not entered else None
         if res is not None and not res.ok:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
@@ -572,6 +574,8 @@ class HifCore:
                 self.s.recover("tap_no_effect", f"特別指導 定制失败：{r.error}")
                 if r.page_after != "SPECIAL_GUIDANCE":
                     return True  # 执行器已退出
+                if (r.action.args.get("customize") or {}).get("on_grid"):
+                    continue  # 这张没做满，但已回到选卡页：还有名额就接着做下一张（做过的卡决策不会再选）
                 break
         out = sg.leave()
         if not out.ok:

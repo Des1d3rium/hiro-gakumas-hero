@@ -142,6 +142,16 @@ def has_toast(boxes) -> bool:
     return find_text(boxes, TOAST, region=TOAST_REGION) is not None
 
 
+def executed(boxes) -> bool:
+    """定制已经做成：读到「〜をカスタマイズしました」，且没有确认框。只认「しまし」：确认框正文也可能带「をカスタマイズ」。
+    「実行する」只看底部弹窗的按钮位置：菜单页自己也有一个（y≈1083），出提示时可能还读得到。"""
+    return (
+        find_text(boxes, ("しまし",), region=TOAST_REGION) is not None
+        and find_text(boxes, ("実行確認",)) is None
+        and find_text(boxes, ("実行する",), region=BOTTOM_RIGHT) is None
+    )
+
+
 def on_page(boxes) -> bool:
     """还在特別指導的定制页（选卡页 / 菜单页 / 菜单页叠着「〜をカスタマイズしました」提示，提示会挡住「一覧に戻る」）。"""
     return (
@@ -362,13 +372,21 @@ CONFIRM_APPEAR_S = 8.0
 def _exec_confirm(r: Run, level: int) -> bool:
     """「カスタマイズ実行確認」：等框停稳（标题 + 底部右侧「実行する」都读到）再点「実行する」；点完框还在就再点（最多 CONFIRM_TAPS 次）。
     N186（12-03 Windows）：框还在滑入时就读到标题，按钮还没进底部区域，原来用兜底坐标点在框体上，框停稳后没人点 → 180s 停机。
-    一直只读到标题（按钮 OCR 漏读）时沿用兜底坐标。CONFIRM_APPEAR_S 内没出现确认框返回 False（不点）。"""
+    一直只读到标题（按钮 OCR 漏读）时沿用兜底坐标。
+    也有不弹确认框、直接定制的（12-08 起本机 14 次都是；原因没查清，12-13 另有一局弹过）：看到完成提示就返回 True，不点。
+    CONFIRM_APPEAR_S 内两样都没出现返回 False（不点）。"""
 
     def settled(b, im):
-        return find_text(b, ("実行確認",)) is not None and find_text(b, ("実行する",), region=BOTTOM_RIGHT) is not None
+        confirm = (
+            find_text(b, ("実行確認",)) is not None and find_text(b, ("実行する",), region=BOTTOM_RIGHT) is not None
+        )
+        return confirm or executed(b)
 
     ok, img, b = _wait(r, settled, CONFIRM_APPEAR_S)
     r.snap(img, f"exec-confirm-{level}")
+    if executed(b):
+        logger.info("特別指導：没弹确认框，已直接定制")
+        return True
     if not ok and find_text(b, ("実行確認",)) is None:
         return False
     for n in range(CONFIRM_TAPS):
@@ -378,7 +396,7 @@ def _exec_confirm(r: Run, level: int) -> bool:
             logger.warning("特別指導：确认框还在但读不到「実行する」，不补点，交给后面的步骤判断")
             break
         r.tap(btn or EXEC_CONFIRM_TAP)
-        gone, img, b = _wait(r, lambda b, im: find_text(b, ("実行確認",)) is None or has_toast(b), CONFIRM_GONE_S)
+        gone, img, b = _wait(r, lambda b, im: find_text(b, ("実行確認",)) is None, CONFIRM_GONE_S)
         if gone:
             return True
         r.snap(img, f"exec-confirm-still-{level}-{n}")
@@ -405,6 +423,7 @@ def customize(
     cards：识别 SPECIAL_GUIDANCE 的 cards[{index, card_id, name, center, ...}]：带 center 就点它，否则按未滚动的网格位置。
     card_name：给了（或 cards 里有 name）就核对菜单页上的卡名。某级之前色块已「カスタマイズ上限」/ 没次数就停在已做的级数。
     ok=True 表示 levels 级全做完；部分完成时 ok=False，error 写做了几级。结束时回到选卡页（可继续下一张或 leave）。
+    做到点色块这一步后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否回到了选卡页）。
     """
     act = Action(
         ActionKind.CONTINUE, {"customize": {"card_index": card_index, "item_index": item_index, "levels": levels}}
@@ -482,6 +501,7 @@ def customize(
         done += 1
         logger.info("特別指導：「%s」第 %d 项「%s」第 %d 级", name or card_index, item_index, it["name"], done)
     back = _to_grid(r)
+    act.args["customize"].update(done=done, on_grid=back)
     r.snap(r.shoot(), "back-to-grid" if back else "not-back")
     if done < levels:
         return r.result(False, f"定制只做了 {done}/{levels} 级" + ("" if back else "；没回到一览"), page_after=PAGE)

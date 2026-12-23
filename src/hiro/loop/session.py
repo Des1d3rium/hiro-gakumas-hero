@@ -298,10 +298,10 @@ class Session:
         state_in = self._decision_state or self.state
         self._decision_state = None
         if decision is not None and execution is not None:
-            from hiro.loop.events import events_from_step
+            from hiro.loop.events import events_from_step, executed_action
 
-            for ev in events_from_step(obs.page.name, decision.action.to_dict(), bool(execution.ok), state_in.page_fields,
-                                       state_in.produce, seq=obs.seq):  # fmt: skip
+            done, ok = executed_action(decision.action, execution)
+            for ev in events_from_step(obs.page.name, done, ok, state_in.page_fields, state_in.produce, seq=obs.seq):
                 self.emit(ev)
         timings_ms = dict(timings_ms or {})
         if decision is not None and obs.page.name != "HIF_EXAM":
