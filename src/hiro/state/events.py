@@ -569,9 +569,9 @@ def _card_customize(prod: dict, args: dict, seq: int) -> list[Prediction]:
             prod["produce_point"] - int(args["price"]), note="特別指導定制价格（画面读出）"
         )
     # deck_index 是选卡页的格子序号（只列可定制的卡），多半不是牌组序号：对不上卡 ID 就按卡 ID 找（同 loop.events._apply_deck）
-    i, deck = args.get("deck_index"), prod.get("deck") or []
-    if not (isinstance(i, int) and 0 <= i < len(deck) and deck[i].get("card_id") == args.get("card_id")):
-        i = next((k for k, c in enumerate(deck) if args.get("card_id") and c.get("card_id") == args["card_id"]), None)
+    i, cid, deck = args.get("deck_index"), args.get("card_id"), prod.get("deck") or []
+    if not (isinstance(i, int) and 0 <= i < len(deck) and cid in (None, deck[i].get("card_id"))):
+        i = next((k for k, c in enumerate(deck) if cid and c.get("card_id") == cid), None)
     if i is not None:
         fields[f"produce.deck.{i}.customized"] = expect(True)
     return _pred(seq, fields, due="any", basis="observe")
