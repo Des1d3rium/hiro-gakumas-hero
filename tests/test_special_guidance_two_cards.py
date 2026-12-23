@@ -34,6 +34,7 @@ def _core(monkeypatch, results, calls, enter_ok=True):
     core.deciders = NS(
         decide=lambda page, st: decisions.pop(0) if decisions else end,
         begin_special_guidance=lambda: calls.append("begin"),
+        retry_customize=lambda cid: calls.append("retry"),
     )
     return core
 
@@ -51,6 +52,24 @@ def test_not_back_on_grid_or_not_started_leaves(monkeypatch, res):
     core = _core(monkeypatch, [res, _res(True)], calls)
     core._special_guidance(None)
     assert calls == ["begin", "enter", 0, "leave"]
+
+
+def test_card_that_did_not_start_may_be_retried(monkeypatch):
+    """点击丢了一下、一级没做、还在选卡页：告诉决策层这张可以再试，不然名额会给更差的卡。做成过的不算。"""
+    calls = []
+    core = _core(monkeypatch, [_res(False, done=0, on_grid=True), _res(True, done=1, on_grid=True)], calls)
+    core._special_guidance(None)
+    assert calls == ["begin", "enter", 0, "retry", 1, "leave"]
+
+
+def test_done_but_acquire_popped_up_goes_back_to_main_loop(monkeypatch):
+    """最后一级做成后弹获得演出（ok=True、不在选卡页）：重新观测发现已换页就交回主循环，不点「終了」。"""
+    calls = []
+    core = _core(monkeypatch, [_res(True, done=1, on_grid=False)], calls)
+    pages = [None, "ACQUIRE"]
+    core.s.left_page = lambda *a: pages.pop(0)
+    assert core._special_guidance(None) is True
+    assert calls == ["begin", "enter", 0]
 
 
 def test_reentry_keeps_flags(monkeypatch):
@@ -100,15 +119,22 @@ def _box(text, x1, y1, x2, y2):
 class _Screen:
     """没有确认框的特別指導假画面。acquire=True：点掉提示后弹获得演出（不在定制页）。menu_opens / name 和 customize 的 lit 控制前几步失败。"""
 
-    def __init__(self, *, acquire=False, menu_opens=True, name="カード"):
+    def __init__(self, *, acquire=False, menu_opens=True, name="カード", taps_needed=0):
         self.page, self.toast, self.level, self.t = "grid", False, 0, 0.0
         self.acquire, self.menu_opens, self.name = acquire, menu_opens, name
+        self.taps_needed, self.title = taps_needed, False
+        self.confirm = 0  # 确认框还要点几下「実行する」才落上；0 = 没有框
 
     def ocr(self, img):
         if self.page == "grid":
             return [_box("カスタマイズ可能スキルカードあと2枚", 100, 1010, 500, 1040)]
         if self.page == "acquire":
             return [_box("獲得", 300, 600, 400, 640)]
+        if self.confirm:
+            return [
+                _box("カードをカスタマイズします", 120, 1010, 600, 1040),
+                _box("実行する", 470, 1140, 575, 1176),
+            ] + ([_box("カスタマイズ実行確認", 60, 195, 380, 230)] if self.title else [])
         out = [_box("カスタマイズメニュー", 200, 740, 520, 770), _box("一覧に戻る", 140, 1066, 290, 1100),
                _box("実行する", 450, 1066, 545, 1100), _box(self.name, 200, 180, 400, 210)]  # fmt: skip
         return [*out, _box("カードをカスタマイズしました", 120, 1010, 600, 1040)] if self.toast else out
@@ -116,6 +142,12 @@ class _Screen:
     def click(self, x, y):
         if (x, y) == sg.CUSTOMIZE_TAP and self.menu_opens:
             self.page = "menu"
+        elif self.confirm and y > 1110:
+            self.title = False  # 点过一下之后标题漏读
+            self.confirm -= 1
+            self.toast = not self.confirm
+        elif (x, y) == sg.EXEC_TAP and self.taps_needed:
+            self.confirm, self.title = self.taps_needed, True
         elif (x, y) == sg.EXEC_TAP:
             self.toast, self.level = True, self.level + 1
         elif (x, y) == sg.TOAST_TAP and self.toast:
@@ -147,6 +179,13 @@ def test_level_counts_once_toast_seen_even_if_acquire_pops_up(monkeypatch):
     """看到完成提示这一级就生效了：点掉后弹获得演出、回不到菜单，也要记成做了 1 级。"""
     r, done, on_grid = _Screen(acquire=True).customize(monkeypatch, levels=2)
     assert not r.ok and (done, on_grid) == (1, False)
+
+
+@pytest.mark.parametrize(("taps_needed", "expect"), [(1, (1, True)), (2, (1, True)), (9, (0, False))])
+def test_confirm_still_open_with_title_unread_is_not_done(monkeypatch, taps_needed, expect):
+    """确认框点了没落上、标题又漏读，正文「〜をカスタマイズします」和「実行する」还在：不能当成完成提示；补点落上了才算。"""
+    r, done, on_grid = _Screen(taps_needed=taps_needed).customize(monkeypatch)
+    assert r.ok is expect[1] and (done, on_grid) == expect
 
 
 def test_card_not_started_but_on_grid_is_reported(monkeypatch):
@@ -185,6 +224,8 @@ def test_cards_left_not_taken_from_stale_frame(monkeypatch):
     assert _left_run(monkeypatch, [1, None], [ok()]) == [1, 0]  # 做完那帧没读到：按做成的张数减
     assert _left_run(monkeypatch, [2, 2], [ok()]) == [2, 1]  # 做完还读到旧数字：同上
     assert _left_run(monkeypatch, [2, None], [_res(False, done=0, on_grid=True)]) == [2, 2]  # 没做成不减
+    assert _left_run(monkeypatch, [2, 0, 1], [ok()]) == [2, 1]  # 比算出来的少：再看一帧，两帧一致才认
+    assert _left_run(monkeypatch, [2, 0, 0], [ok()]) == [2, 0]
     assert _left_run(monkeypatch, [None], []) == [None]  # 中途重进、一直没读到：不知道
 
 

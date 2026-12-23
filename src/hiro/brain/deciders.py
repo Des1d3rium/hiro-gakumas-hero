@@ -1814,7 +1814,20 @@ class ProduceDeciders:
         """新进一次特別指導（从选行动页）：清掉「这次做过哪些卡 / 问过 LLM」。上一次可能没走到「结束」就离开了，
         不清的话这一次不问 LLM 直接结束（12-14、12-20 N.I.A 各白跑一次）。中途重进不能调。"""
         self._customized_here = {}
+        self._customize_retried = set()
         self._guidance_asked = False
+
+    def retry_customize(self, card_id: str | None) -> None:
+        """刚选的这张一级没做成、还在选卡页：撤销「做过」标记，再选一次。每张只撤一次，第二次还不行就换别的卡。"""
+        seen, retried = dict(getattr(self, "_customized_here", None) or {}), getattr(self, "_customize_retried", set())
+        if card_id not in seen or card_id in retried:
+            return
+        self._customize_retried = retried | {card_id}
+        self._guidance_asked = False
+        m = seen.pop(card_id)
+        if m["n"] > 1:
+            seen[card_id] = {**m, "n": m["n"] - 1}
+        self._customized_here = seen
 
     def _mark_customized(self, cards: list[dict], card: dict) -> None:
         """记下这次特別指導定制了 card：card_id → 做了几张、第一次做时列表里有几张同名卡、最后做的格子序号。"""

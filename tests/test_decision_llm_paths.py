@@ -401,6 +401,28 @@ def test_guidance_done_card_tracked_when_grid_shifts(monkeypatch):
     assert dec.decide("SPECIAL_GUIDANCE", st).action.kind.name == "CUSTOMIZE_END"
 
 
+def test_guidance_rule_path_does_two_cards_and_retries_once(monkeypatch):
+    """优先表里两张都能做：先做第一优先的，再做第二张。第一张没点上可以再试一次，第二次还不行才换下一张。"""
+
+    def st(left=2):
+        opt = {"id": "p_card_custom-040-g_effect-lesson_depend_block_add-200", "price": 40, "available": True}
+        ids = ("p_card-02-act-2_062", "p_card-02-act-3_039")
+        cards = [{"index": i, "card_id": c, "upgrade": 1, "customizations": [opt]} for i, c in enumerate(ids)]
+        return GameState(page_fields={"produce_point": 400, "cards_left": left, "cards": cards})
+
+    dec = ProduceDeciders(CAMPUS_HIRO, None)
+    pick = lambda left=2: dec.decide("SPECIAL_GUIDANCE", st(left)).action.args.get("card_id")  # noqa: E731
+    first = pick()
+    second = pick(1)
+    assert first == "p_card-02-act-3_039" and second == "p_card-02-act-2_062"
+    dec.begin_special_guidance()
+    got = []
+    for _ in range(3):
+        got.append(pick())
+        dec.retry_customize(got[-1])
+    assert got == [first, first, second]
+
+
 def test_guidance_flags_do_not_leak_into_next_visit(monkeypatch):
     """12-14 / 12-20 N.I.A：上一次特別指導没走到「结束」就离开，下一次（510P、345P）没问 LLM 就直接结束。"""
     dec, llm = _guidance_dec(monkeypatch, [{"choice": 1}, {"choice": 1}])

@@ -397,7 +397,13 @@ def _exec_confirm(r: Run, level: int) -> bool:
             logger.warning("特別指導：确认框还在但读不到「実行する」，不补点，交给后面的步骤判断")
             break
         r.tap(btn or EXEC_CONFIRM_TAP)
-        gone, img, b = _wait(r, lambda b, im: find_text(b, ("実行確認",)) is None, CONFIRM_GONE_S)
+        gone, img, b = _wait(
+            r,  # 标题可能漏读：底部「実行する」也没了才算框关了
+            lambda b, im: (
+                find_text(b, ("実行確認",)) is None and find_text(b, ("実行する",), region=BOTTOM_RIGHT) is None
+            ),
+            CONFIRM_GONE_S,
+        )
         if gone:
             return True
         r.snap(img, f"exec-confirm-still-{level}-{n}")
@@ -483,7 +489,7 @@ def customize(
         if not _exec_confirm(r, level):
             break
         # 先等提示真的出现（q12：确认框关掉后有一段菜单帧，提示还没出来就判「回到菜单」，之后的「一覧に戻る」被吞）
-        toast, img, _ = _wait(r, lambda b, im: has_toast(b) and find_text(b, ("実行確認",)) is None, DONE_TIMEOUT)
+        toast, img, _ = _wait(r, lambda b, im: executed(b, TOAST), DONE_TIMEOUT)
         r.snap(img, f"after-{level}")
         if toast:  # 出了提示就已经生效：之后弹获得演出、回不到菜单也要算上
             done += 1

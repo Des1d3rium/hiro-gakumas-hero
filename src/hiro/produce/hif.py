@@ -557,7 +557,8 @@ class HifCore:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
             logger.warning("特別指導 没进去：%s", res.error)
             return False
-        left = None if entered else self._guidance_card_limit()  # 还能定制几张；中途重进不知道做过几张
+        # 还能定制几张：left 是读到 / 算出来的，limit 是这个模式的上限（只在一直没读到时用）；中途重进不知道做过几张
+        left, limit = None, None if entered else self._guidance_card_limit()
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
@@ -575,13 +576,17 @@ class HifCore:
             ses = self.s
             assert ses is not None
             # 「あと N枚」只认这几帧读到的：state.page_fields 里没读到的字段会留着上一帧的旧值
+            expect, last = limit if left is None else left, None
             for _w in range(3):
-                if (read := (o.fields if o is not None else {}).get("cards_left")) is not None:
-                    left = read if left is None else min(left, read)  # 刚做完可能还显示旧数字
+                read = (o.fields if o is not None else {}).get("cards_left")
+                if read is not None and (expect is None or read >= expect or read == last):
+                    left = read if left is None else min(left, read)  # 刚做完可能还显示旧数字：不往回加
                     break
+                last = read  # 没读到，或比算出来的少（可能读错，读成 0 会直接结束）：再看一帧，连着两帧一样才认
                 if _w < 2:
                     sleep(0.5)
                     o = ses.observe(scene="SPECIAL_GUIDANCE")
+            left = expect if left is None else left
             ses.state.page_fields["cards_left"] = left
             d = self.deciders.decide("SPECIAL_GUIDANCE", self.s.state)
             logger.info("特別指導 %s ← %s：%s", d.action, d.source, d.reason)
@@ -607,6 +612,8 @@ class HifCore:
                 if r.page_after != "SPECIAL_GUIDANCE":
                     return True  # 执行器已退出
                 if result.get("on_grid"):
+                    if not result.get("done"):  # 多半是点击丢了：这张可以再试一次，别把名额让给更差的卡
+                        self.deciders.retry_customize(a.get("card_id"))
                     continue  # 这张没做满 / 没做成，但在选卡页：还有名额就接着做下一张（做过的卡决策不会再选）
                 break
         out = sg.leave()
