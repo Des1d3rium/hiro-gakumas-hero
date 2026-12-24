@@ -95,8 +95,8 @@ func readReg(ctx context.Context, h plugin.Host, mode string) (*regSlots, error)
 	return &d, nil
 }
 
-// SlotTitles 是这个模式编成登记里每个号叫什么（slotTitle：游戏里读到的名字优先），按 "support" / "memory" → 号；
-// 没名字的号不在里面。开局页「用游戏里现成的编成」的下拉框用（12-23 用户）。
+// SlotTitles 是这个模式编成登记里每个号叫什么（slotTitle：游戏里读到的名字优先；登记为空的号写「空」，同 slotLabel），
+// 按 "support" / "memory" → 号；没名字的号不在里面。开局页「用游戏里现成的编成」的下拉框用（12-23 用户）。
 func SlotTitles(ctx context.Context, h plugin.Host, mode string) (map[string]map[int]string, error) {
 	d, err := readReg(ctx, h, mode)
 	if err != nil {
@@ -105,7 +105,10 @@ func SlotTitles(ctx context.Context, h plugin.Host, mode string) (map[string]map
 	out := map[string]map[int]string{"support": {}, "memory": {}}
 	for kind, rows := range map[string][]regSlot{"support": d.Support, "memory": d.Memory} {
 		for i := range rows {
-			if t := slotTitle(&rows[i]); t != "" {
+			switch t := slotTitle(&rows[i]); {
+			case rows[i].State == "empty":
+				out[kind][rows[i].Set] = "空"
+			case t != "":
 				out[kind][rows[i].Set] = t
 			}
 		}

@@ -128,11 +128,11 @@ func TestFormSetPanel(t *testing.T) {
 	}
 }
 
-// 12-23 用户：两个下拉框每项写游戏里的编成名（「3 号 · 名字」），按当前开局模式读编成登记；没名字的号只写号码。
+// 12-23 用户：两个下拉框每项写游戏里的编成名（「3 号 · 名字」），按当前开局模式读编成登记；空的号写「空」，没名字的号只写号码。
 func TestFormSetShowsSlotNames(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	h.Resp["plan slots"] = plugintest.New(map[string]string{"x": `{"support":[{"set":3,"state":"user","game_name":"感性睡"}],"memory":[{"set":9,"state":"user","name":"Hiro Hajime Vo"}]}`}).Resp["x"]
+	h.Resp["plan slots"] = plugintest.New(map[string]string{"x": `{"support":[{"set":3,"state":"user","game_name":"感性睡"}],"memory":[{"set":9,"state":"user","name":"Hiro Hajime Vo"},{"set":12,"state":"empty","game_name":"メモリー編成 12"}]}`}).Resp["x"]
 	prefs := `{"formation_sets":{"hajime/` + hski + `":{"on":true,"support":3,"memory":9},"hif/` + hski + `":{"on":true,"support":4,"memory":9}}}`
 	if err := os.WriteFile(filepath.Join(h.HomeDir, "start-prefs.json"), []byte(prefs), 0o644); err != nil {
 		t.Fatal(err)
@@ -159,6 +159,22 @@ func TestFormSetShowsSlotNames(t *testing.T) {
 	tt.Frame()
 	if !h.Called("plan slots --mode hif") || !tt.HasText("4 号") {
 		t.Errorf("H.I.F 选拔按 hif 读，没名字的号只写号码：%q", tt.Texts())
+	}
+	h3, p3 := host(), New()
+	h3.HomeDir = t.TempDir()
+	h3.Resp["plan slots"] = h.Resp["plan slots"]
+	if err := os.WriteFile(filepath.Join(h3.HomeDir, "start-prefs.json"), []byte(`{"formation_sets":{"hajime/`+hski+`":{"on":true,"support":3,"memory":12}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tt = ui.NewTester(plugintest.PageView(p3, h3, ""), 560, 900)
+	for _, x := range []string{"初", "篠澤広"} {
+		if err := tt.Click(x); err != nil {
+			t.Fatalf("%s：%v %q", x, err, tt.Texts())
+		}
+	}
+	tt.Frame()
+	if !tt.HasText("12 号 · 空") || tt.HasText("12 号 · メモリー編成 12") {
+		t.Errorf("空的号写「空」：%q", tt.Texts())
 	}
 	if setLabel(4, nil) != "4 号" || setLabel(3, map[int]string{3: "感性睡"}) != "3 号 · 感性睡" {
 		t.Error("setLabel")
