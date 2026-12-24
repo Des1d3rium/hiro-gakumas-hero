@@ -127,3 +127,40 @@ func TestFormSetPanel(t *testing.T) {
 		t.Errorf("确认卡写明用游戏里第几号、不列方案：%+v", e)
 	}
 }
+
+// 12-23 用户：两个下拉框每项写游戏里的编成名（「3 号 · 名字」），按当前开局模式读编成登记；没名字的号只写号码。
+func TestFormSetShowsSlotNames(t *testing.T) {
+	h, p := host(), New()
+	h.HomeDir = t.TempDir()
+	h.Resp["plan slots"] = plugintest.New(map[string]string{"x": `{"support":[{"set":3,"state":"user","game_name":"感性睡"}],"memory":[{"set":9,"state":"user","name":"Hiro Hajime Vo"}]}`}).Resp["x"]
+	prefs := `{"formation_sets":{"hajime/` + hski + `":{"on":true,"support":3,"memory":9},"hif/` + hski + `":{"on":true,"support":4,"memory":9}}}`
+	if err := os.WriteFile(filepath.Join(h.HomeDir, "start-prefs.json"), []byte(prefs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 900)
+	for _, x := range []string{"初", "篠澤広"} {
+		if err := tt.Click(x); err != nil {
+			t.Fatalf("%s：%v %q", x, err, tt.Texts())
+		}
+	}
+	tt.Frame()
+	if !tt.HasText("3 号 · 感性睡") || !tt.HasText("9 号 · Hiro Hajime Vo") || !h.Called("plan slots --mode hajime") {
+		t.Errorf("要写编成名：%q", tt.Texts())
+	}
+	if err := plugintest.ClickButton(tt, "开始"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--support-set 3 --memory-set 9") {
+		t.Errorf("带名字的选项照样发号码：%v", h.RunArgs_)
+	}
+	if err := tt.Click("H.I.F"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !h.Called("plan slots --mode hif") || !tt.HasText("4 号") {
+		t.Errorf("H.I.F 选拔按 hif 读，没名字的号只写号码：%q", tt.Texts())
+	}
+	if setLabel(4, nil) != "4 号" || setLabel(3, map[int]string{3: "感性睡"}) != "3 号 · 感性睡" {
+		t.Error("setLabel")
+	}
+}

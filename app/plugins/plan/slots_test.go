@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -59,5 +61,25 @@ func TestWriteFormationPassesName(t *testing.T) {
 		if (CheckName(in) != "") != bad {
 			t.Errorf("CheckName(%q) = %q", in, CheckName(in))
 		}
+	}
+}
+
+// 12-23 用户：开局页「用游戏里现成的编成」下拉框写编成名，按号取（游戏里读到的名字优先，没名字的号不给）。
+func TestSlotTitles(t *testing.T) {
+	h := host()
+	h.Resp["plan slots"] = plugintest.New(map[string]string{"x": slotsJSON}).Resp["x"]
+	got, err := SlotTitles(context.Background(), h, "hajime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[int]string{
+		"support": {18: "Hiro Hajime Da", 20: "Mine", 3: "干劲 蓝黄 烟花"},
+		"memory":  {9: "メモリー編成 9"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%v", got)
+	}
+	if !h.Called("plan slots --mode hajime") {
+		t.Error("没按模式读登记")
 	}
 }

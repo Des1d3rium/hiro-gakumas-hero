@@ -1,6 +1,7 @@
 package start
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -62,10 +63,14 @@ func (s *state) drawFormSet(c *ui.Context, h plugin.Host) {
 		ui.Checkbox(c, &f.On, "用游戏里现成的编成")
 	}).Tooltip("开局直接选游戏里这两个编成，不按编成方案写编成，也不升级支援卡。")
 	if f.On {
+		names := s.setTitles(h)
 		ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Wrap().Children(func() {
-			setSelect(c, "support", "支援卡编成", &f.Support)
-			setSelect(c, "memory", "回忆编成", &f.Memory)
+			setSelect(c, "support", "支援卡编成", &f.Support, names["support"])
+			setSelect(c, "memory", "回忆编成", &f.Memory, names["memory"])
 		})
+		if e := s.setTitleErr[modes[s.mode].id]; e != "" {
+			kit.Note(c, "读不到编成名，只显示号码："+e)
+		}
 		if !validSet(f.Support) || !validSet(f.Memory) {
 			kit.Note(c, "选好支援卡、回忆各用第几号编成。")
 		}
@@ -75,25 +80,62 @@ func (s *state) drawFormSet(c *ui.Context, h plugin.Host) {
 	}
 }
 
-// setSelect 是一个 1–20 号的下拉框；还没选号时第一项是「选编成号」。
-func setSelect(c *ui.Context, kind, label string, n *int) {
+// setTitles 是当前模式编成登记里每个号的名字（plan.SlotTitles，按模式读一次；没读完时为空）。
+func (s *state) setTitles(h plugin.Host) map[string]map[int]string {
+	mode := modes[s.mode].id
+	if names, ok := s.setNames[mode]; ok {
+		return names
+	}
+	if s.setNamesLoading[mode] {
+		return nil
+	}
+	if s.setNamesLoading == nil {
+		s.setNamesLoading, s.setNames, s.setTitleErr = map[string]bool{}, map[string]map[string]map[int]string{}, map[string]string{}
+	}
+	s.setNamesLoading[mode] = true
+	h.Go(func() func() {
+		names, err := plan.SlotTitles(context.Background(), h, mode)
+		return func() {
+			s.setNamesLoading[mode] = false
+			s.setNames[mode] = names // 读失败也记下（nil），不每帧重读；跑完任务（写编成、扫描）后清空重读
+			if err != nil {
+				s.setTitleErr[mode] = err.Error()
+			} else {
+				delete(s.setTitleErr, mode)
+			}
+		}
+	})
+	return nil
+}
+
+// setLabel 是下拉框里的一项：「3 号 · 感性睡」，没登记名字时只写「3 号」。
+func setLabel(n int, names map[int]string) string {
+	if t := names[n]; t != "" {
+		return strconv.Itoa(n) + " 号 · " + t
+	}
+	return strconv.Itoa(n) + " 号"
+}
+
+// setSelect 是一个 1–20 号的下拉框（每项写编成名）；还没选号时第一项是「选编成号」。
+func setSelect(c *ui.Context, kind, label string, n *int, names map[int]string) {
 	var opts []string
 	if !validSet(*n) {
 		opts = append(opts, setHint)
 	}
 	for i := 1; i <= plan.SetMax; i++ {
-		opts = append(opts, strconv.Itoa(i)+" 号")
+		opts = append(opts, setLabel(i, names))
 	}
 	pick := setHint
 	if validSet(*n) {
-		pick = strconv.Itoa(*n) + " 号"
+		pick = setLabel(*n, names)
 	}
 	ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.Ink2)
 		c.Key("formset-" + kind)
 		ui.Select(c, &pick, opts).Label(label + "号")
 	})
-	if v, err := strconv.Atoi(strings.TrimSuffix(pick, " 号")); err == nil {
+	num, _, _ := strings.Cut(pick, " 号")
+	if v, err := strconv.Atoi(num); err == nil {
 		*n = v
 	}
 }

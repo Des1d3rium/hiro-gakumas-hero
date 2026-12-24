@@ -106,6 +106,11 @@ type state struct {
 	// 再补读一次（CodeRabbit #248）
 	recentGen  int
 	recentFail bool // 最近一次读失败
+
+	// 「用游戏里现成的编成」下拉框上的编成名（formset.go），按模式：support / memory → 号 → 名字
+	setNames        map[string]map[string]map[int]string
+	setNamesLoading map[string]bool
+	setTitleErr     map[string]string
 }
 
 type planBrief struct {
@@ -289,6 +294,11 @@ func New() *plugin.Plugin {
 				s.pick.Reload()
 			}
 			s.recentAt = time.Time{} // 「最近几局」也重读
+			for mode := range s.setNames {
+				if !s.setNamesLoading[mode] {
+					delete(s.setNames, mode) // 编成名也重读（写编成、读编成位后会变）
+				}
+			}
 		},
 		Explain: func(h plugin.Host, p hiroapi.Pending) (plugin.Explained, bool) {
 			return s.explain(h, cat, p)
