@@ -509,6 +509,13 @@ def _search_suffix(p: dict) -> str:
     return f"（搜索：{'、'.join(_ROUND_NAMES[k] for k in keys)}）" if keys else "（全部快速）"
 
 
+def _times_suffix(p: dict) -> str:
+    """连跑（--times）：第一局写共几局，服务接着开的写第几局。"""
+    if (p.get("times") or 1) < 2:
+        return ""
+    return f" · 第 {p['round']}/{p['times']} 局" if p.get("round") else f" · 连跑 {p['times']} 局"
+
+
 def _produce_summary(name: str, default_level: str):
     def summary(p: dict) -> str:
         level = (p.get("difficulty") or default_level).upper()
@@ -520,6 +527,7 @@ def _produce_summary(name: str, default_level: str):
             + (" · 活动模式" if p.get("event") == "on" else "")
             + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
             + farm
+            + _times_suffix(p)
             + _search_suffix(p)
             + _prepare_suffix(p)
         )
@@ -552,12 +560,13 @@ def _hif_summary(p: dict) -> str:
         return "继续 H.I.F 培育" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p)
     event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
-        return "H.I.F 本战" + ("（接选拔）" if p.get("chained") else "") + event + _search_suffix(p)
+        return "H.I.F 本战" + ("（接选拔）" if p.get("chained") else "") + event + _times_suffix(p) + _search_suffix(p)
     return (
         "H.I.F 选拔"
         + (" → 本战" if p.get("then_main") else "")
         + event
         + (f" · {idol_name(p['idol'])}" if p.get("idol") else "")
+        + _times_suffix(p)
         + _search_suffix(p)
         + _prepare_suffix(p)
     )
@@ -922,7 +931,27 @@ def chain_main_params(kind: str, params: dict, exit_code: int | None, state: str
     if exit_code != 0 or state == "stopping":
         return None
     out = {k: params[k] for k in CHAIN_MAIN_KEEP if params.get(k) not in (None, "")}
+    if (params.get("times") or 1) > 1:
+        out["again"] = params  # 连跑：本战打完才算这一局完，按选拔的参数开下一局（repeat_params）
     return {**out, "command": "new", "mode": "main", "chained": True}
+
+
+REPEAT_KINDS = ("hif", "hajime", "nia")
+REPEAT_DROP = ("trace", "chained", "again")  # 这一局自己的，下一局不带
+
+
+def repeat_params(kind: str, params: dict, exit_code: int | None, state: str) -> dict | None:
+    """连跑 N 局（--times，12-23 用户）：这一局正常打完（退出码 0、不是用户停的）、还没到 N 局时，下一局的参数；不接时 None。
+    H.I.F 选拔接本战（then_main）的一局到本战打完才算完：选拔打完这时不接，接着开的本战带着选拔的参数（again）。"""
+    if kind not in REPEAT_KINDS or exit_code != 0 or state == "stopping":
+        return None
+    if chain_main_params(kind, params, exit_code, state) is not None:
+        return None
+    base = params.get("again") or params
+    n = base.get("round") or 1
+    if n >= (base.get("times") or 1):
+        return None
+    return {**{k: v for k, v in base.items() if k not in REPEAT_DROP}, "round": n + 1}
 
 
 def game_of(rec: dict) -> tuple[str, int] | None:

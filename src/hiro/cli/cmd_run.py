@@ -40,6 +40,7 @@ PARAMS = (
     "boost",
     "event",
     "then_main",
+    "times",
     "items",
     "contest_pick",
     "shop",
@@ -125,6 +126,8 @@ def _precheck(a: dict) -> None:
                 raise CliError("bad_args", why, "编成名例如 Hiro HIF Da；不改名写 --name off", exit_code=2)
         if not a.get("dry_run") and "memory" in (a.get("what") or "support,memory"):
             _check_memory_freshness(paths.plan_path(hiro_home()), hiro_home())
+    if a.get("times") is not None:
+        _check_times(a)
     if a["kind"] in ("hajime", "nia") and (a.get("command") or "new") == "new" and not a.get("idol"):
         from hiro.cli.home import hiro_home
 
@@ -879,6 +882,27 @@ def _check_plan_sets(plan: dict, what, idol: str = "", kind: str = "", lead: str
     )
 
 
+TIMES_MAX = 99
+
+
+def _check_times(a: dict) -> None:
+    """--times：只给新开的培育；每局都不读编成方案（两样编成号都给了，或 H.I.F 本战），免得每局重写编成。"""
+    from hiro.cli.jobs import REPEAT_KINDS
+    from hiro.cli.registry import CliError
+
+    if a["kind"] not in REPEAT_KINDS or (a.get("command") or "new") != "new":
+        raise CliError("bad_args", "连跑只用于新开的 H.I.F / 初 / N.I.A 培育", "去掉 --times", exit_code=2)
+    if not 1 <= a["times"] <= TIMES_MAX:
+        raise CliError("bad_args", f"--times 要在 1 到 {TIMES_MAX} 之间", f"改成 1–{TIMES_MAX}", exit_code=2)
+    if a["times"] > 1 and _plan_file_used(a) is not None:
+        raise CliError(
+            "bad_args",
+            "连跑要用游戏里现成的编成，每局不写编成",
+            "加上 --support-set 和 --memory-set（H.I.F 本战不用）",
+            exit_code=2,
+        )
+
+
 def _plan_file_used(a: dict) -> Path | None:
     """这个任务要读的开局编成方案文件；任务不读方案（不是开局 / 写编成，或两样编成号都指定了）时返回 None。"""
     from hiro.cli import paths
@@ -1135,6 +1159,12 @@ def _first_reason(out: str) -> str:
             "--then-main",
             "hif 选拔（--mode qualify）：正常打完后服务接着开一个本战任务（回忆用刚打出的那份，从结算停下的本战开始页开；选拔没过就不开）",
             type="bool",
+        ),
+        Arg(
+            "--times",
+            "hif / hajime / nia 新开：连跑几局（缺省 1）。每局正常打完服务接着开下一局，停机、出错、用户停就不再开；"
+            "H.I.F 选拔带 --then-main 时一局 = 选拔 + 本战。要给 --support-set 和 --memory-set（每局不写编成），H.I.F 本战不用",
+            type="int",
         ),
         Arg(
             "--final-rank",
