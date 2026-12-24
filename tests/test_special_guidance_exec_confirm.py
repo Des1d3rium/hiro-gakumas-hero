@@ -143,12 +143,16 @@ def test_toast_without_confirm_dialog_counts_as_done():
         assert taps == [] and r.clock() < 3.0
 
 
-def test_toast_read_without_past_tense_counts_after_short_hold():
+def test_toast_read_without_past_tense_counts_after_short_hold(monkeypatch, caplog):
     """提示折行、OCR 漏了「しました」：「〜をカスタマイズ」持续约 2 秒、一直没有确认框，也算做成。
     12-23 实机 デイドリーミング 每级都等满 8 秒才认。"""
     r, taps = _run(lambda t, taps: [_box("アイドル宣言+をカスタマイズ", 120, 990, 600, 1020)])
+    kept = []
+    monkeypatch.setattr(r, "keep", lambda img, tag: kept.append(tag))
+    caplog.set_level("INFO")
     assert sg._exec_confirm(r, 0) is True and taps == []
     assert sg.LOOSE_TOAST_S <= r.clock() < 3.0
+    assert kept == ["toast-loose-0"] and "アイドル宣言+をカスタマイズ" in caplog.text  # 留下读数和画面，方便查漏读
 
 
 def test_loose_toast_hold_restarts_when_text_disappears():

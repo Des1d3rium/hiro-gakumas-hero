@@ -395,6 +395,11 @@ def _exec_confirm(r: Run, level: int) -> bool:
     ok, img, b = _wait(r, settled, CONFIRM_APPEAR_S)
     r.snap(img, f"exec-confirm-{level}")
     if executed(b, TOAST):  # 有确认框时 executed 一定是 False
+        if not executed(b):
+            x1, y1, x2, y2 = TOAST_REGION
+            read = [t for t, _, q in b if x1 <= (q[0] + q[2]) // 2 <= x2 and y1 <= (q[1] + q[3]) // 2 <= y2]
+            logger.info("特別指導：提示没读到「しました」，持续出现按已定制处理，读到 %s", read[:6])
+            r.keep(img, f"toast-loose-{level}")
         logger.info("特別指導：没弹确认框，已直接定制")
         return True
     if not ok and find_text(b, ("実行確認",)) is None:
