@@ -663,6 +663,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if produce && !s.resume {
 		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
 	}
+	if s.formSetShown() {
+		s.drawFormSet(c, h)
+	}
 	if m.id == "daily" {
 		s.dailyChecklist(c, h)
 	}
@@ -953,6 +956,11 @@ func (s *state) args() ([]string, string) {
 		return a, "继续 " + m.name + "（" + s.pick.Chosen.Name + "）"
 	}
 	a = append(a, s.search.boostArgs()...)
+	sets, ok := s.formSetArgs()
+	if !ok {
+		return nil, "选好游戏里的支援卡、回忆编成号"
+	}
+	a = append(a, sets...)
 	a = append(a, s.search.eventArgsFor(m.id)...)
 	if m.id == "hif" && s.hifMain == 0 {
 		a = append(a, s.search.thenMainArgs()...)

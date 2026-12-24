@@ -48,6 +48,9 @@ type startPrefs struct {
 	Boost      *bool                      `json:"boost,omitempty"`     // 使用双倍券（boost.go）；没存过 = 缺省用
 	Event      *bool                      `json:"event,omitempty"`     // H.I.F 活动模式（event.go）；没存过 = 普通模式
 	ThenMain   *bool                      `json:"then_main,omitempty"` // H.I.F 打完选拔接着打本战（thenmain.go）；没存过 = 不接
+
+	// FormationSets 是「用游戏里现成的编成」（formset.go），键是「模式/偶像卡」
+	FormationSets map[string]formSet `json:"formation_sets,omitempty"`
 }
 
 // searchState 是「考试出牌」的选择（按组、按场次）和存盘位置。
@@ -58,6 +61,8 @@ type searchState struct {
 	boost    *bool // 开局「使用双倍券」（boost.go）
 	event    *bool // H.I.F 开局「活动模式」（event.go）
 	thenMain *bool // H.I.F 选拔「打完接着打本战」（thenmain.go）
+
+	formSets map[string]formSet // 用游戏里现成的编成（formset.go），键是「模式/偶像卡」
 }
 
 func (ss *searchState) load(h plugin.Host) {
@@ -78,6 +83,7 @@ func (ss *searchState) load(h plugin.Host) {
 		ss.boost = p.Boost
 		ss.event = p.Event
 		ss.thenMain = p.ThenMain
+		ss.formSets = p.FormationSets
 	}
 }
 
@@ -85,7 +91,7 @@ func (ss *searchState) save() {
 	if ss.path == "" {
 		return
 	}
-	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event, ThenMain: ss.thenMain}, "", "  ")
+	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event, ThenMain: ss.thenMain, FormationSets: ss.formSets}, "", "  ")
 	if err == nil {
 		_ = os.WriteFile(ss.path, b, 0o644)
 	}
