@@ -144,7 +144,7 @@ def has_toast(boxes) -> bool:
 
 def executed(boxes, words=("しまし",)) -> bool:
     """定制已经做成：读到「〜をカスタマイズしました」，且没有确认框。缺省只认「しまし」：确认框正文也可能带「をカスタマイズ」，
-    框还在滑入、标题按钮没读到时会混；等确认框的时间过完后可以放宽到 TOAST。
+    框还在滑入、标题按钮没读到时会混；持续 LOOSE_TOAST_S 或点过确认之后可以放宽到 TOAST。
     「実行する」只看底部弹窗的按钮位置：菜单页自己也有一个（y≈1083），出提示时可能还读得到。"""
     return (
         find_text(boxes, words, region=TOAST_REGION) is not None
@@ -368,6 +368,8 @@ CONFIRM_GONE_S = 3.0  # 点完等确认框消失 / 出提示的时间，过了�
 # 点「実行する」后等确认框出现 / 停稳的时间。第 2 级起上一级扣 P 的数字动画还在播，框要 3 s 多才弹出（12-13 Windows 第 88 张
 # job 20261213-210643-af5c：等 STEP_TIMEOUT 3 s 没看到就判没出框退出，框弹出后没人点 → 180 s 停机）
 CONFIRM_APPEAR_S = 8.0
+# 只读到「〜をカスタマイズ」（漏了「しました」）时，连着这么久都没有确认框就算提示（确认框滑入到停稳约 1 s）
+LOOSE_TOAST_S = 2.0
 
 
 def _exec_confirm(r: Run, level: int) -> bool:
@@ -377,15 +379,22 @@ def _exec_confirm(r: Run, level: int) -> bool:
     也有不弹确认框、直接定制的（12-08 起本机 14 次都是；原因没查清，12-13 另有一局弹过）：看到完成提示就返回 True，不点。
     CONFIRM_APPEAR_S 内两样都没出现返回 False（不点）。"""
 
+    loose_since: list[float | None] = [None]
+
     def settled(b, im):
+        if not executed(b, TOAST):
+            loose_since[0] = None
+        elif loose_since[0] is None:
+            loose_since[0] = r.clock()
+        held = loose_since[0] is not None and r.clock() - loose_since[0] >= LOOSE_TOAST_S
         confirm = (
             find_text(b, ("実行確認",)) is not None and find_text(b, ("実行する",), region=BOTTOM_RIGHT) is not None
         )
-        return confirm or executed(b)
+        return confirm or executed(b) or held
 
     ok, img, b = _wait(r, settled, CONFIRM_APPEAR_S)
     r.snap(img, f"exec-confirm-{level}")
-    if executed(b) or (not ok and executed(b, TOAST)):  # 等满了还没确认框：提示折行漏读「しました」也算
+    if executed(b, TOAST):  # 有确认框时 executed 一定是 False
         logger.info("特別指導：没弹确认框，已直接定制")
         return True
     if not ok and find_text(b, ("実行確認",)) is None:

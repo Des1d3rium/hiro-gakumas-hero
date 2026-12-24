@@ -143,10 +143,28 @@ def test_toast_without_confirm_dialog_counts_as_done():
         assert taps == [] and r.clock() < 3.0
 
 
-def test_toast_read_without_past_tense_counts_after_timeout():
-    """提示折行、OCR 漏了「しました」：等满时间仍没有确认框，画面上是「〜をカスタマイズ」提示，也算做成。"""
+def test_toast_read_without_past_tense_counts_after_short_hold():
+    """提示折行、OCR 漏了「しました」：「〜をカスタマイズ」持续约 2 秒、一直没有确认框，也算做成。
+    12-23 实机 デイドリーミング 每级都等满 8 秒才认。"""
     r, taps = _run(lambda t, taps: [_box("アイドル宣言+をカスタマイズ", 120, 990, 600, 1020)])
     assert sg._exec_confirm(r, 0) is True and taps == []
+    assert sg.LOOSE_TOAST_S <= r.clock() < 3.0
+
+
+def test_loose_toast_hold_restarts_when_text_disappears():
+    """只读到「〜をカスタマイズ」断断续续（没有连着 2 秒）：不提前认，之后出了确认框照旧点。"""
+    body = _box("アイドル宣言+をカスタマイズします", 120, 1010, 600, 1040)
+
+    def frames(t, taps):
+        if taps:
+            return [TOAST]
+        if t < 3.0:
+            return [body] if t % 1.5 < 1.0 else []
+        return [TITLE, body, CANCEL, EXEC]
+
+    r, taps = _run(frames)
+    assert sg._exec_confirm(r, 0) is True
+    assert taps == [(522, 1158)]
 
 
 def test_confirm_body_mentioning_customize_is_not_a_toast():
