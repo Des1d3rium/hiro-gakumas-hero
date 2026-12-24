@@ -71,7 +71,7 @@ def test_check_times_rejects(monkeypatch, a):
     "a",
     [
         {"kind": "hajime", "command": "new", "idol": IDOL, "times": 5, "support_set": 18, "memory_set": 19},
-        {"kind": "hif", "command": "new", "mode": "main", "idol": IDOL, "times": 5},
+        {"kind": "hif", "command": "new", "mode": "main", "idol": IDOL, "times": 500},  # 不设上限
         {"kind": "hif", "command": "new", "mode": "qualify", "idol": IDOL, "times": 1},  # 1 局 = 不连跑
     ],
 )

@@ -882,9 +882,6 @@ def _check_plan_sets(plan: dict, what, idol: str = "", kind: str = "", lead: str
     )
 
 
-TIMES_MAX = 99
-
-
 def _check_times(a: dict) -> None:
     """--times：只给新开的培育；每局都不读编成方案（两样编成号都给了，或 H.I.F 本战），免得每局重写编成。"""
     from hiro.cli.jobs import REPEAT_KINDS
@@ -892,8 +889,8 @@ def _check_times(a: dict) -> None:
 
     if a["kind"] not in REPEAT_KINDS or (a.get("command") or "new") != "new":
         raise CliError("bad_args", "连跑只用于新开的 H.I.F / 初 / N.I.A 培育", "去掉 --times", exit_code=2)
-    if not 1 <= a["times"] <= TIMES_MAX:
-        raise CliError("bad_args", f"--times 要在 1 到 {TIMES_MAX} 之间", f"改成 1–{TIMES_MAX}", exit_code=2)
+    if a["times"] < 1:
+        raise CliError("bad_args", "--times 要大于 0", "填 1 或更大的整数", exit_code=2)
     if a["times"] > 1 and _plan_file_used(a) is not None:
         raise CliError(
             "bad_args",
@@ -1162,7 +1159,7 @@ def _first_reason(out: str) -> str:
         ),
         Arg(
             "--times",
-            "hif / hajime / nia 新开：连跑几局（缺省 1）。每局正常打完服务接着开下一局，停机、出错、用户停就不再开；"
+            "hif / hajime / nia 新开：连跑几局（大于 0，缺省 1）。每局正常打完服务接着开下一局，停机、出错、用户停就不再开；"
             "H.I.F 选拔带 --then-main 时一局 = 选拔 + 本战。要给 --support-set 和 --memory-set（每局不写编成），H.I.F 本战不用",
             type="int",
         ),

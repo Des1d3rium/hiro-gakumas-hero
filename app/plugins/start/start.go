@@ -111,6 +111,9 @@ type state struct {
 	setNames        map[string]map[string]map[int]string
 	setNamesLoading map[string]bool
 	setTitleErr     map[string]string
+	// 「连跑」输入框（times.go）：timesFor 是输入框现在对应的模式键
+	timesText string
+	timesFor  string
 }
 
 type planBrief struct {
@@ -984,9 +987,9 @@ func (s *state) args() ([]string, string) {
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}
-	times, ok := s.timesArgs()
-	if !ok {
-		return nil, "连跑要用游戏里现成的编成：勾上并选好编成号"
+	times, why := s.timesArgs()
+	if why != "" {
+		return nil, why
 	}
 	label := "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
 	if len(times) > 0 {
