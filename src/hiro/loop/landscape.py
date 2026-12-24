@@ -19,6 +19,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+from xml.parsers.expat import ExpatError
 
 if TYPE_CHECKING:
     from AppKit import NSRunningApplication  # pyobjc，只在 macOS 上有
@@ -92,14 +93,14 @@ RESTORE_QUIET_S = 1.0  # 尺寸到位后再静默这么久才截下一张（重�
 
 
 def rotate_available() -> bool:
-    """能不能用旋转窗口代替切全屏：HIRO_LIVE_ROTATE=0 关；缺省看 PlayCover 设置是不是「可调整大小 + 自由比例」。"""
-    if os.environ.get(ROTATE_ENV) == "0":
+    """能不能用旋转窗口代替切全屏：开关 HIRO_LIVE_ROTATE=1（默认关），且 PlayCover 设置是「可调整大小 + 自由比例」。"""
+    if os.environ.get(ROTATE_ENV) != "1":
         return False
     try:
         with PLAYCOVER_SETTINGS.open("rb") as f:
             settings = plistlib.load(f)
-    except (OSError, plistlib.InvalidFileException):
-        return False  # 没有这个设置文件（不是 PlayCover，或者没改过设置）：照旧切全屏
+    except (OSError, plistlib.InvalidFileException, ExpatError):
+        return False  # 没有这个设置文件（不是 PlayCover，或者没改过设置）或读坏了：照旧切全屏
     return settings.get("resolution") == RESIZABLE and settings.get("resizableAspectRatioType") == FREE_ASPECT
 
 
@@ -173,7 +174,7 @@ def rotated_frame(frame, area, title_bar: int = TITLE_BAR) -> tuple[int, int, in
     x, y, w, h = frame
     cw, ch = w, h - title_bar
     ax, ay, aw, ah = area
-    scale = min(1.0, aw / ch, ah / (cw + title_bar))
+    scale = min(1.0, aw / ch, (ah - title_bar) / cw)
     nw, nh = int(ch * scale), int(cw * scale) + title_bar
     return max(ax, min(x, ax + aw - nw)), max(ay, min(y, ay + ah - nh)), nw, nh
 
@@ -327,6 +328,14 @@ class LandscapeGuard:
             return False
         frame = state[0]
         target = rotated_frame(frame, _visible_area())
+        if frame[2] > frame[3] - TITLE_BAR:
+            # 上一段进程留下的横向窗口，LIVE 已经结束（黑的）：转回竖向，不进旋转状态，免得把横向尺寸当原窗口记下
+            ok = _set_frame(pid, target, size_first=True)
+            logger.warning("横向窗口黑屏 %.0fs：转回竖向 %s → %s（%s）", self.ROTATE_BLACK_S, frame, target, "成功" if ok else "失败")
+            if ok:
+                self._wait_size(pid, target)
+                self.black_since = None
+            return ok
         ok = _set_frame(pid, target, size_first=False)
         logger.warning(
             "横屏 LIVE 黑屏 %.0fs：旋转窗口 %s → %s（%s）", self.ROTATE_BLACK_S, frame, target, "成功" if ok else "失败"
@@ -340,17 +349,20 @@ class LandscapeGuard:
     def _rotate_exit(self, why: str) -> bool:
         pid = _game_pid()
         state = window_state(pid) if pid is not None else None
-        ok = False
+        acted = ok = False
         if state is not None:
             target = self.saved_frame or rotated_frame(state[0], _visible_area())
-            ok = _set_frame(pid, target, size_first=True) and self._wait_size(pid, target)
-            logger.warning("%s：还原窗口 %s → %s（%s）", why, state[0], target, "成功" if ok else "失败")
+            acted = _set_frame(pid, target, size_first=True)
+            ok = acted and self._wait_size(pid, target)
+            logger.warning("%s：还原窗口 %s → %s（%s）", why, state[0], target, "成功" if ok else "失败，稍后重试")
         else:
-            logger.warning("%s：还原窗口，但读不到游戏窗口", why)
-        self.rotated, self.saved_frame, self.black_since, self.portrait_since = False, None, None, None
-        if self.seen_live:
-            self.rotate_fails = 0
-        return ok
+            logger.warning("%s：还原窗口，但读不到游戏窗口，稍后重试", why)
+        self.black_since, self.portrait_since = None, None
+        if ok:  # 没确认还原到位就留着待还原状态和原窗口框，下次接着还原，不重新转
+            self.rotated, self.saved_frame = False, None
+            if self.seen_live:
+                self.rotate_fails = 0
+        return acted  # 动过窗口就让调用方重截，不拿改窗口前的旧帧判页
 
     @staticmethod
     def _wait_size(pid: int, target: tuple[int, int, int, int]) -> bool:

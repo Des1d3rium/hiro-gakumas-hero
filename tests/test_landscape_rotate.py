@@ -20,12 +20,16 @@ class Win:
 
     def __init__(self, frame=(1479, 80, 428, 789), fullscreen=False):
         self.frame, self.fullscreen, self.sets = frame, fullscreen, []
+        self.fail = 0  # 接下来这么多次 set 失败
 
     def state(self, pid):
         return self.frame, self.fullscreen
 
     def set(self, pid, frame, *, size_first):
         self.sets.append((frame, size_first))
+        if self.fail:
+            self.fail -= 1
+            return False
         self.frame = frame
         return True
 
@@ -57,20 +61,24 @@ def test_rotated_frame_swaps_content_area():
     assert landscape.rotated_frame((1479, 80, 428, 789), AREA) == (1159, 80, 761, 456)  # 12-23 实机同一组数
     x, y, w, h = landscape.rotated_frame((0, 25, 600, 2000), AREA)
     assert (w, h) == (1920, int(600 * 1920 / 1972) + 28) and (x, y) == (0, 25)  # 放不下等比缩小
+    x, y, w, h = landscape.rotated_frame((0, 25, 1200, 700), AREA)
+    assert y + h <= AREA[1] + AREA[3]  # 按高度缩小时标题栏不缩，先扣掉再算比例
 
 
 def test_rotate_available_reads_playcover_settings(tmp_path, monkeypatch):
     path = tmp_path / "s.plist"
     monkeypatch.setattr(landscape, "PLAYCOVER_SETTINGS", path)
-    monkeypatch.delenv("HIRO_LIVE_ROTATE")
-    assert landscape.rotate_available() is False  # 没有设置文件
     path.write_bytes(plistlib.dumps({"resolution": 6, "resizableAspectRatioType": 0}))
+    monkeypatch.delenv("HIRO_LIVE_ROTATE", raising=False)
+    assert landscape.rotate_available() is False  # 开关默认关
+    monkeypatch.setenv("HIRO_LIVE_ROTATE", "1")
     assert landscape.rotate_available() is True
-    monkeypatch.setenv("HIRO_LIVE_ROTATE", "0")
-    assert landscape.rotate_available() is False
-    monkeypatch.delenv("HIRO_LIVE_ROTATE")
     path.write_bytes(plistlib.dumps({"resolution": 6, "resizableAspectRatioType": 1}))
     assert landscape.rotate_available() is False  # 固定长宽比：改不成横向
+    path.write_bytes(b'<?xml version="1.0"?><plist><dict><key>resolution</key>')
+    assert landscape.rotate_available() is False  # 设置文件读坏了：照旧切全屏
+    path.unlink()
+    assert landscape.rotate_available() is False  # 没有设置文件
 
 
 def test_rotate_then_restore_after_live(env):
@@ -148,3 +156,39 @@ def test_fullscreen_window_is_not_resized(env):
     g = landscape.LandscapeGuard()
     feed(g, now, BLACK, 6)
     assert win.sets == [] and calls  # 转不了就直接切全屏（菜单）
+
+
+def test_restore_failure_keeps_saved_frame(env):
+    """还原失败：留着旋转状态和原窗口框，下次接着还原，不重新转、不把横向尺寸当原窗口。"""
+    now, win, _ = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    feed(g, now, LIVE, 30)
+    win.fail = 1
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)
+    assert g.rotated and g.saved_frame == (1479, 80, 428, 789) and win.frame == (1159, 80, 761, 456)
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)
+    assert not g.rotated and win.frame == (1479, 80, 428, 789)
+
+
+def test_restore_unconfirmed_still_skips_stale_frame(env, monkeypatch):
+    """改了窗口但尺寸没等到位：仍返回 True（调用方重截），待还原状态保留。"""
+    now, win, _ = env
+    monkeypatch.setattr(landscape.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    feed(g, now, LIVE, 30)
+    monkeypatch.setattr(landscape, "window_state", lambda pid: ((1159, 80, 761, 456), False))  # 尺寸一直没变
+    assert g._rotate_exit("LIVE 结束") is True
+    assert g.rotated and g.saved_frame == (1479, 80, 428, 789)
+
+
+def test_leftover_black_landscape_window_turns_back_without_rotating(env):
+    """上一段进程留下横向窗口、LIVE 已结束（黑的）：转回竖向，不进旋转状态，之后竖屏画面不会被转回横向。"""
+    now, win, _ = env
+    win.frame = (1159, 80, 761, 456)
+    g = landscape.LandscapeGuard()
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 6)
+    assert not g.rotated and win.frame == (1159, 80, 428, 789)
+    feed(g, now, PORTRAIT, 15)
+    assert not g.rotated and win.frame == (1159, 80, 428, 789) and len(win.sets) == 1
