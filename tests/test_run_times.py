@@ -87,6 +87,8 @@ def test_summary_shows_times_and_round():
     assert "第 2/3 局" in s({**HAJIME, "round": 2})
     assert "局" not in s({**HAJIME, "times": None})
     assert "连跑 2 局" in jobs.KINDS["hif"].summary(QUAL)
+    main = jobs.chain_main_params("hif", {**QUAL, "round": 2}, 0, "running")
+    assert "第 2/2 局" in jobs.KINDS["hif"].summary(main)  # 接着开的本战：局数看带着的选拔参数
 
 
 def test_service_starts_next_round_after_job_has_ended(monkeypatch):
@@ -103,7 +105,7 @@ def test_service_starts_next_round_after_job_has_ended(monkeypatch):
     svc.home = Path("nowhere")
     svc.start = lambda kind, params, llm_env=None: started.append((kind, params, llm_env)) or {"ok": True}
     job = NS(kind=NS(name="hajime"), params=HAJIME, exit_code=0, state="running", _llm_env={}, id="j1",
-             emit=lambda *a, **k: None)  # fmt: skip
+             stop_requested=False, emit=lambda *a, **k: None)  # fmt: skip
     svc._exited(job)
     chain = [t for t in threads if t[0] == svc._chain_next]
     assert len(chain) == 1 and started == []
@@ -115,3 +117,20 @@ def test_service_starts_next_round_after_job_has_ended(monkeypatch):
     job.state = "stopped"  # 收尾那几秒里点了停止：不开
     chain[0][0](*chain[0][1])
     assert started == []
+
+    job.state, job.stop_requested = "done", True  # 进程已退出、还在收尾时点了停止：任务照样记 done，也不开
+    chain[0][0](*chain[0][1])
+    assert started == []
+
+
+def test_stop_after_process_exit_is_remembered(tmp_path):
+    """进程已退出、还没写结束状态时点停止：接口照旧返回 False（没有进程可停），但记下停止请求；结束后再点不记。"""
+    from hiro.cli.jobs import KINDS, Job
+
+    job = Job(tmp_path, KINDS["selftest"], {})
+    job.proc = NS(poll=lambda: 0)
+    assert job.request_stop() is False and job.stop_requested and job.state != "stopping"
+    job.stop_requested = False
+    with job._end_lock:
+        job._finish(0, [], [])
+    assert job.request_stop() is False and not job.stop_requested

@@ -571,6 +571,18 @@ func chainsToMain(j *plugin.Job) bool {
 	return j.Kind == "hif" && j.Params["then_main"] == true && (mode == "" || mode == "qualify")
 }
 
+// repeatsNext：连跑（--times）还没到第 N 局：服务接着开下一局，这时也不关（同 chainsToMain，审查 #668）。
+// 选拔接着开的本战带着选拔的参数（again），局数按它算（同 jobs.repeat_params）。
+func repeatsNext(j *plugin.Job) bool {
+	p := j.Params
+	if again, ok := p["again"].(map[string]any); ok {
+		p = again
+	}
+	times, _ := p["times"].(float64)
+	round, _ := p["round"].(float64)
+	return times > max(round, 1)
+}
+
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	want := func() (game, self bool) {
 		st := s.d.Settings()
@@ -579,7 +591,7 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
-	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job)) {
+	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job) || repeatsNext(v.Job)) {
 		return
 	}
 	previewManual := func() bool {

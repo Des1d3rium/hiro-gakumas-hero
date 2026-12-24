@@ -180,3 +180,24 @@ func TestFormSetShowsSlotNames(t *testing.T) {
 		t.Error("setLabel")
 	}
 }
+
+// 读编成名的途中有任务结束（审查 #668）：那次的结果作废，下次画重读，不留着改之前的名字。
+func TestSlotNamesReadDuringJobEndIsDropped(t *testing.T) {
+	h := host()
+	h.Resp["plan slots"] = plugintest.New(map[string]string{"x": `{"support":[{"set":3,"state":"user","game_name":"旧名"}],"memory":[]}`}).Resp["x"]
+	h.Hold = true
+	s := &state{}
+	if s.setTitles(h) != nil {
+		t.Fatal("还在读")
+	}
+	s.setNamesGen++ // 同 OnJobEnd
+	h.Release()
+	if _, ok := s.setNames[modes[s.mode].id]; ok || s.setNamesLoading[modes[s.mode].id] {
+		t.Fatalf("作废的结果不该留下：%v", s.setNames)
+	}
+	h.Hold = false
+	s.setTitles(h)
+	if names := s.setTitles(h); names["support"][3] != "旧名" {
+		t.Errorf("下次画重读：%v", names)
+	}
+}

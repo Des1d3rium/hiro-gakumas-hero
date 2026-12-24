@@ -560,7 +560,13 @@ def _hif_summary(p: dict) -> str:
         return "继续 H.I.F 培育" + (f" · {idol_name(p['idol'])}" if p.get("idol") else "") + _search_suffix(p)
     event = " · 活动模式" if p.get("event") == "on" else ""
     if (p.get("mode") or "qualify") == "main":
-        return "H.I.F 本战" + ("（接选拔）" if p.get("chained") else "") + event + _times_suffix(p) + _search_suffix(p)
+        return (
+            "H.I.F 本战"
+            + ("（接选拔）" if p.get("chained") else "")
+            + event
+            + _times_suffix(p.get("again") or p)
+            + _search_suffix(p)
+        )
     return (
         "H.I.F 选拔"
         + (" → 本战" if p.get("then_main") else "")
@@ -1088,6 +1094,7 @@ class Job:
         # （原来 control("stop") 先起线程再写 stopping，进程退得快时 _pump 已写 stopped，又被盖回 stopping，一直停在「停止中」）
         self._end_lock = threading.Lock()
         self._ended = False
+        self.stop_requested = False  # 点过停止（含进程已退出、还在收尾时）：服务不再接着开本战 / 下一局
         self._seq = 0
         self._events = self.dir / "events.jsonl"
         self._events_lost, self._events_lost_why = 0, ""  # 写不进 events.jsonl 丢掉的条数（emit）
@@ -1543,7 +1550,10 @@ class Job:
     def request_stop(self) -> bool:
         """标成停止中（同步，给接口立刻回状态用）；任务已经结束返回 False。真正发信号、等退出在 stop() 里。"""
         with self._end_lock:
-            if self._ended or not self.proc or self.proc.poll() is not None:
+            if self._ended:
+                return False
+            self.stop_requested = True
+            if not self.proc or self.proc.poll() is not None:
                 return False
             self.state = "stopping"
             return True

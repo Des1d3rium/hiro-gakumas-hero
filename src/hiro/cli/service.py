@@ -229,8 +229,8 @@ class Manager:
             if job.state not in LIVE + ("stopping",):
                 break
             time.sleep(0.1)
-        if job.state != "done":  # 收尾那几秒里点了停止（stopped）/ 等不到结束：不开
-            job.emit("log", f"选拔任务没有正常结束（{job.state}），不接着开本战")
+        if job.state != "done" or job.stop_requested:  # 点了停止（含进程已退出、还在收尾时）/ 等不到结束：不开
+            job.emit("log", f"选拔任务没有正常结束（{job.state}）或点了停止，不接着开本战")
             return
         res = self.start("hif", params, llm_env=job._llm_env)
         if not res.get("ok"):
@@ -244,8 +244,8 @@ class Manager:
             if job.state not in LIVE + ("stopping",):
                 break
             time.sleep(0.1)
-        if job.state != "done":
-            job.emit("log", f"这一局没有正常结束（{job.state}），连跑停在这里")
+        if job.state != "done" or job.stop_requested:
+            job.emit("log", f"这一局没有正常结束（{job.state}）或点了停止，连跑停在这里")
             return
         res = self.start(job.kind.name, params, llm_env=job._llm_env)
         if not res.get("ok"):

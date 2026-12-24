@@ -69,7 +69,7 @@ func (s *state) drawFormSet(c *ui.Context, h plugin.Host) {
 			setSelect(c, "memory", "回忆编成", &f.Memory, names["memory"])
 		})
 		if e := s.setTitleErr[modes[s.mode].id]; e != "" {
-			kit.Note(c, "读不到编成名，只显示号码："+e)
+			kit.Note(c, "读不到编成名，先只显示号码；跑完一个任务后会自动重读。").Tooltip(e)
 		}
 		if !validSet(f.Support) || !validSet(f.Memory) {
 			kit.Note(c, "选好支援卡、回忆各用第几号编成。")
@@ -93,10 +93,14 @@ func (s *state) setTitles(h plugin.Host) map[string]map[int]string {
 		s.setNamesLoading, s.setNames, s.setTitleErr = map[string]bool{}, map[string]map[string]map[int]string{}, map[string]string{}
 	}
 	s.setNamesLoading[mode] = true
+	gen := s.setNamesGen
 	h.Go(func() func() {
 		names, err := plan.SlotTitles(context.Background(), h, mode)
 		return func() {
 			s.setNamesLoading[mode] = false
+			if gen != s.setNamesGen { // 读的途中有任务结束了：结果可能是旧的，丢掉，下次画重读（审查 #668）
+				return
+			}
 			s.setNames[mode] = names // 读失败也记下（nil），不每帧重读；跑完任务（写编成、扫描）后清空重读
 			if err != nil {
 				s.setTitleErr[mode] = err.Error()

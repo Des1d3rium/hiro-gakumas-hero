@@ -110,6 +110,7 @@ type state struct {
 	// 「用游戏里现成的编成」下拉框上的编成名（formset.go），按模式：support / memory → 号 → 名字
 	setNames        map[string]map[string]map[int]string
 	setNamesLoading map[string]bool
+	setNamesGen     int // 任务结束一次加一：在这之前发出的编成名读取，结果回来不用
 	setTitleErr     map[string]string
 	// 「连跑」输入框（times.go）：timesFor 是输入框现在对应的模式键
 	timesText string
@@ -297,11 +298,8 @@ func New() *plugin.Plugin {
 				s.pick.Reload()
 			}
 			s.recentAt = time.Time{} // 「最近几局」也重读
-			for mode := range s.setNames {
-				if !s.setNamesLoading[mode] {
-					delete(s.setNames, mode) // 编成名也重读（写编成、读编成位后会变）
-				}
-			}
+			s.setNamesGen++          // 编成名也重读（写编成、读编成位后会变），还在读的那次结果作废
+			clear(s.setNames)
 		},
 		Explain: func(h plugin.Host, p hiroapi.Pending) (plugin.Explained, bool) {
 			return s.explain(h, cat, p)
