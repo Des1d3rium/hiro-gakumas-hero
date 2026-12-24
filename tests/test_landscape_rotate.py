@@ -192,3 +192,32 @@ def test_leftover_black_landscape_window_turns_back_without_rotating(env):
     assert not g.rotated and win.frame == (1159, 80, 428, 789)
     feed(g, now, PORTRAIT, 15)
     assert not g.rotated and win.frame == (1159, 80, 428, 789) and len(win.sets) == 1
+
+
+def test_adopted_window_restore_retry_keeps_target(env, monkeypatch):
+    """接管的横向窗口第一次还原没确认到位：重试用同一个竖向目标，不按已经转回竖向的窗口重算成横向。"""
+    now, win, _ = env
+    win.frame = (1159, 80, 761, 456)
+    g = landscape.LandscapeGuard()
+    feed(g, now, LIVE, 2)
+    assert g.rotated and g.saved_frame is None
+    waits = iter([False, True])
+    monkeypatch.setattr(landscape.LandscapeGuard, "_wait_size", staticmethod(lambda pid, target: next(waits)))
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)
+    assert g.rotated and g.saved_frame == (1159, 80, 428, 789) and win.frame == (1159, 80, 428, 789)
+    feed(g, now, np.zeros((720, 1280, 3), np.uint8), 9)
+    assert not g.rotated and win.frame == (1159, 80, 428, 789)
+
+
+def test_rotate_fails_survive_portrait_frames_until_live_ends(env):
+    """还原后的竖屏画面不清零失败次数（不然同一场反复转、到不了切全屏）；退出全屏（这一场结束）才清零。"""
+    now, _, _ = env
+    g = landscape.LandscapeGuard()
+    feed(g, now, BLACK, 6)
+    feed(g, now, PORTRAIT, 11)
+    assert not g.rotated and g.rotate_fails == 1
+    feed(g, now, PORTRAIT, 3)
+    assert g.rotate_fails == 1
+    g.fullscreen = True
+    g._exit()
+    assert g.rotate_fails == 0

@@ -257,8 +257,6 @@ class LandscapeGuard:
                 return self._rotate_enter() or self._enter()
             if black and now - self.black_since >= self.BLACK_S:
                 return self._enter()
-            if not black:
-                self.rotate_fails = 0
             return False
         # 全屏中：LIVE 结束后游戏回竖屏 → 横向全屏窗口又是黑的
         if black and now - self.black_since >= self.EXIT_BLACK_S and now - self.entered_at > 30:
@@ -351,7 +349,10 @@ class LandscapeGuard:
         state = window_state(pid) if pid is not None else None
         acted = ok = False
         if state is not None:
-            target = self.saved_frame or rotated_frame(state[0], _visible_area())
+            # 接管的横向窗口：第一次还原时定下目标，没确认到位的重试接着用它，不按已改过的窗口重算
+            if self.saved_frame is None:
+                self.saved_frame = rotated_frame(state[0], _visible_area())
+            target = self.saved_frame
             acted = _set_frame(pid, target, size_first=True)
             ok = acted and self._wait_size(pid, target)
             logger.warning("%s：还原窗口 %s → %s（%s）", why, state[0], target, "成功" if ok else "失败，稍后重试")
@@ -415,6 +416,7 @@ class LandscapeGuard:
         ok = pid is not None and _click_menu(pid, EXIT)
         logger.warning("LIVE 结束：退出全屏（%s）", "成功" if ok else "失败")
         self.fullscreen, self.black_since = False, None
+        self.rotate_fails = 0  # 这一场结束：下一场重新试旋转
         if self.prev_front is not None and int(self.prev_front.processIdentifier()) != pid:
             self.prev_front.activateWithOptions_(0)
         self.prev_front = None
