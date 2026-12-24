@@ -51,6 +51,8 @@ type startPrefs struct {
 
 	// FormationSets 是「用游戏里现成的编成」（formset.go），键是「模式/偶像卡」
 	FormationSets map[string]formSet `json:"formation_sets,omitempty"`
+	// Times 是连跑几局（times.go），键是模式（H.I.F 分 hif/qualify、hif/main）
+	Times map[string]int `json:"times,omitempty"`
 }
 
 // searchState 是「考试出牌」的选择（按组、按场次）和存盘位置。
@@ -63,6 +65,7 @@ type searchState struct {
 	thenMain *bool // H.I.F 选拔「打完接着打本战」（thenmain.go）
 
 	formSets map[string]formSet // 用游戏里现成的编成（formset.go），键是「模式/偶像卡」
+	times    map[string]int     // 连跑几局（times.go）
 }
 
 func (ss *searchState) load(h plugin.Host) {
@@ -84,6 +87,7 @@ func (ss *searchState) load(h plugin.Host) {
 		ss.event = p.Event
 		ss.thenMain = p.ThenMain
 		ss.formSets = p.FormationSets
+		ss.times = p.Times
 	}
 }
 
@@ -91,7 +95,7 @@ func (ss *searchState) save() {
 	if ss.path == "" {
 		return
 	}
-	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event, ThenMain: ss.thenMain, FormationSets: ss.formSets}, "", "  ")
+	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event, ThenMain: ss.thenMain, FormationSets: ss.formSets, Times: ss.times}, "", "  ")
 	if err == nil {
 		_ = os.WriteFile(ss.path, b, 0o644)
 	}

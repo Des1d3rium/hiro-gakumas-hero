@@ -536,6 +536,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := thenMainRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
+	if row, ok := timesRow(r.Flags); ok {
+		e.Rows = append(e.Rows, row)
+	}
 	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
@@ -675,6 +678,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 	}
 	if s.formSetShown() {
 		s.drawFormSet(c, h)
+	}
+	if s.timesShown() {
+		s.drawTimes(c, h)
 	}
 	if m.id == "daily" {
 		s.dailyChecklist(c, h)
@@ -978,7 +984,16 @@ func (s *state) args() ([]string, string) {
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}
-	return a, "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
+	times, ok := s.timesArgs()
+	if !ok {
+		return nil, "连跑要用游戏里现成的编成：勾上并选好编成号"
+	}
+	label := "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
+	if len(times) > 0 {
+		a = append(a, times...)
+		label += " · 连跑 " + times[1] + " 局"
+	}
+	return a, label
 }
 
 // ---- 上下文 ----

@@ -48,6 +48,9 @@ func StartArgv(kind string, params map[string]any) []string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		if k == "times" || k == "round" || k == "again" {
+			continue // 连跑（start/times.go）：重发只打一局；round / again 是服务接着开下一局时加的，run start 不认
+		}
 		flag := "--" + strings.ReplaceAll(k, "_", "-")
 		switch x := params[k].(type) {
 		case nil:
