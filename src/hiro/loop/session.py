@@ -49,6 +49,20 @@ def _default_extract(scene: str, img) -> tuple[dict | None, float]:
     return extract(scene, img)
 
 
+SETTLE_TRIES, SETTLE_GAP = 4, 0.3  # 等画面停稳：最多再读几帧、隔多久
+# 同一个画面两帧也会有点出入、不影响决策的读数
+SETTLE_NOISE = frozenset({"confidence", "margin", "score", "scores", "center", "rect", "box", "boxes", "art", "mean", "upgrade_red_px"})  # fmt: skip
+
+
+def settle_key(value):
+    """观测字段里影响决策的部分（去掉置信度、坐标这类每帧都会抖的），用来比两帧读得是不是一样。"""
+    if isinstance(value, dict):
+        return tuple(sorted((str(k), settle_key(v)) for k, v in value.items() if k not in SETTLE_NOISE))
+    if isinstance(value, (list, tuple)):
+        return tuple(settle_key(v) for v in value)
+    return repr(value)
+
+
 class Session:
     def __init__(self, trace: TraceWriter, *, shoot: Callable | None = None, classify: Callable | None = None,
                  extract: Callable | None = None, sleep: Callable[[float], None] = time.sleep, clock=time.monotonic):  # fmt: skip
@@ -237,18 +251,32 @@ class Session:
                             seq=seq or (self.last.seq if self.last else None))  # fmt: skip
 
     def observe_complete(self, scene: str, required: list[str] | tuple[str, ...], *, tries: int = 5, interval: float = 0.5,
-                         fields: bool | dict = True) -> Observation:  # fmt: skip
-        """缺字段恢复：required 全读到且 complete 不为 False 才返回；否则等一帧重试，用尽后带着缺字段返回并记 recover:missing_fields。"""
+                         fields: bool | dict = True, settled: bool = False) -> Observation:  # fmt: skip
+        """缺字段恢复：required 全读到且 complete 不为 False 才返回；否则等一帧重试，用尽后带着缺字段返回并记 recover:missing_fields。
+        settled=True：读全了还要等画面停稳（连着两帧关键内容一样）。要按读数花 P、删卡、换卡的页面用：
+        整页淡入到一半时也能「读全」，但「+」没读到、按钮读成不能用（12-25 相談连拍）。"""
         obs = None
         for i in range(tries):
             obs = self.observe(scene=scene, fields=fields)
             missing = obs.missing(required)
             if not missing and obs.fields.get("complete", True) is not False:
-                return obs
+                return self._settle(scene, obs, required) if settled else obs
             if i < tries - 1:
                 self.sleep(interval)
         assert obs is not None
         self.recover("missing_fields", f"{scene} 连续 {tries} 帧缺 {obs.missing(required)}，带缺字段继续")
+        return obs
+
+    def _settle(self, scene: str, obs: Observation, required: list[str] | tuple[str, ...]) -> Observation:
+        """再观测，直到连着两帧关键内容一样（settle_key）；SETTLE_TRIES 次还不一样就用最后一帧，记一条说明。"""
+        for _ in range(SETTLE_TRIES):
+            self.sleep(SETTLE_GAP)
+            now = self.observe(scene=scene)
+            same = not now.missing(required) and settle_key(now.fields) == settle_key(obs.fields)
+            obs = now
+            if same:
+                return obs
+        self.recover("missing_fields", f"{scene} 连读 {SETTLE_TRIES + 1} 帧都不一样，按最后一帧继续")
         return obs
 
     def left_page(self, scene: str, obs: Observation, required: list[str] | tuple[str, ...]) -> str | None:

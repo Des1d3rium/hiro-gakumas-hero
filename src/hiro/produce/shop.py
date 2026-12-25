@@ -160,6 +160,17 @@ def dialog_mismatch(item: dict, dialog: dict | None) -> str | None:
     return None
 
 
+def settled_mismatch(r, item: dict, reader, img) -> str | None:
+    """同 dialog_mismatch，但读到不一致时隔一会儿再读一次：弹窗还在弹出来时商品会认错，别因为一帧就取消。"""
+    if dialog_mismatch(item, reader(img)) is None:
+        return None
+    r.sleep(CONFIRM_REREAD_S)
+    return dialog_mismatch(item, reader(r.shoot()))
+
+
+CONFIRM_REREAD_S = 0.5
+
+
 def _read_dialog(img):
     from hiro.vision.deck import read_confirm_dialog
 
@@ -243,7 +254,7 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     if not ok:
         return r.result(False, f"点「交換する」后 {DIALOG_TIMEOUT:.0f}s 内没出现「交換確認」弹窗")
     if confirm_reader is not None and (item.get("card_id") or item.get("drink_id")):  # noqa: SIM102
-        if why := dialog_mismatch(item, confirm_reader(img)):
+        if why := settled_mismatch(r, item, confirm_reader, img):
             closed = cancel_exchange_dialog(r, own=True)
             tail = "没读到「キャンセル」，没点" if closed is None else "已取消" if closed else "没关掉"
             return r.result(False, f"货架第 {index} 格：{why}，{tail}")

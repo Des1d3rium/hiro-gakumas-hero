@@ -24,7 +24,10 @@ def test_twin_of_finds_other_cell_read_as_chosen():
 def _rig(monkeypatch, reads):
     from hiro.vision import deck, ui_templates
 
-    clicks, seq = [], list(reads)
+    clicks = []
+    for d in reads:  # 识别给的行列号；这里都当一排排满的
+        for k, c in enumerate(d["cards"]):
+            c.update(row=k // 4, col=k % 4)
     monkeypatch.setattr(card_ops, "_poll", lambda cond, timeout: True)
     monkeypatch.setattr(card_ops, "_sleep", lambda s: None)
     monkeypatch.setattr(card_ops, "CHANGE_STAGE_TIMEOUT", 5.0)
@@ -36,8 +39,10 @@ def _rig(monkeypatch, reads):
     monkeypatch.setattr(ui_templates, "tpl", lambda name: type("T", (), {"exists": staticmethod(lambda img: False)})())
     monkeypatch.setattr(card_ops, "device", type("D", (), {"screenshot": staticmethod(lambda: "img"),
                                                            "click": staticmethod(lambda x, y: clicks.append((x, y)))})())  # fmt: skip
-    monkeypatch.setattr(deck, "read_card_dialog", lambda img, area, **kw: seq.pop(0) if seq else seq_last[0])
-    seq_last = [reads[-1]]
+    monkeypatch.setattr(
+        deck, "read_card_dialog", lambda img, area, **kw: reads[min(len(clicks), len(reads) - 1)]
+    )  # 点一下换一份读数
+    monkeypatch.setattr(deck, "dialog_scroll", lambda img, area: {"scrollable": False, "at_top": True})
     card_ops._STAGE2_CANCELS.clear()
     return clicks
 

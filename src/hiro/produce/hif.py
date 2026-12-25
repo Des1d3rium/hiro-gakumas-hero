@@ -27,7 +27,7 @@ from hiro.devices.active import Loop, device, sleep
 from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import HandBack, ResumeBlocked
-from hiro.loop.session import Session
+from hiro.loop.session import Session, settle_key
 from hiro.produce import ops
 from hiro.produce.ops import button_text
 from hiro.recorder import Recorder
@@ -747,11 +747,17 @@ class HifCore:
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
-            o = None
+            o, before = None, None
+            reads: list[int | None] = []  # 等停稳时每一帧读到的「あと N枚」：最后一帧没读到时，前面读到的不能丢
             for _w in range(12):
                 o = self.s.observe(scene="SPECIAL_GUIDANCE")
-                if self.s.state.page_fields.get("cards"):
-                    break
+                reads.append(o.fields.get("cards_left"))
+                if grid := self.s.state.page_fields.get("cards"):
+                    if settle_key(grid) == before:  # 连着两帧卡格一样才算停稳（淡入时能不能定制、「+」会读错）
+                        break
+                    before = settle_key(grid)
+                    sleep(0.3)
+                    continue
                 # 续跑 / 定制后停在菜单页或提示上（q12-r1：菜单页读不到卡格，决策判「卡未识别」直接结束，少做一次定制）：先退回一览
                 if not sg._to_grid(sg._runner(None, None, None, time.monotonic, sleep, None, True), tries=3):
                     sleep(1.0)
@@ -762,15 +768,15 @@ class HifCore:
             assert ses is not None
             # 「あと N枚」只认这几帧读到的：state.page_fields 里没读到的字段会留着上一帧的旧值
             expect, last = limit if left is None else left, None
-            for _w in range(3):
-                read = (o.fields if o is not None else {}).get("cards_left")
+            for _w in range(len(reads) + 2):
+                if _w >= len(reads):
+                    sleep(0.5)
+                    o = ses.observe(scene="SPECIAL_GUIDANCE")
+                read = reads[_w] if _w < len(reads) else (o.fields if o is not None else {}).get("cards_left")
                 if read is not None and (expect is None or read >= expect or read == last):
                     left = read if left is None else min(left, read)  # 刚做完可能还显示旧数字：不往回加
                     break
                 last = read  # 没读到，或比算出来的少（可能读错，读成 0 会直接结束）：再看一帧，连着两帧一样才认
-                if _w < 2:
-                    sleep(0.5)
-                    o = ses.observe(scene="SPECIAL_GUIDANCE")
             left = expect if left is None else left
             seen = ses.state.page_fields.get("cards") or []
             pf = ses.state.page_fields
@@ -2675,7 +2681,10 @@ class HifCore:
             logger.warning("%s 整副扫描出错：%r", page, e)
             return False
         if scan["screens"] <= 1:
-            self.s.state.page_fields = {**pf, "deck_complete": True, "deck_screens": 1}
+            # 扫描等画面停稳、补过漏格，比进页时那一帧可靠：认出的不比它少就用扫描的（执行侧也这么读，格子号对得上）
+            known = lambda cs: sum(bool(c.get("card_id")) for c in cs)  # noqa: E731
+            cards = scan["cards"] if known(scan["cards"]) >= known(pf["cards"]) else pf["cards"]
+            self.s.state.page_fields = {**pf, "cards": cards, "deck_complete": True, "deck_screens": 1}
             return False
         if scan["complete"]:
             self.s.state.page_fields = {
@@ -2931,7 +2940,7 @@ class HifCore:
         streak = 0
         for step in range(self.MAX_SHOP_STEPS):
             t0 = time.monotonic()
-            obs = self.s.observe_complete("CONSULT", ("shelf",), tries=4, interval=0.8)
+            obs = self.s.observe_complete("CONSULT", ("shelf",), tries=4, interval=0.8, settled=True)
             if (gone := self.s.left_page("CONSULT", obs, ("shelf",))) is not None:
                 logger.warning("相談：画面已经是 %s，退出相談循环（不按沿用的旧货架继续点）", gone)
                 return True
@@ -3111,7 +3120,9 @@ class HifCore:
 
         def observe() -> dict:
             t = time.monotonic()
-            cur["obs"] = self.s.observe_complete("HIF_ROUND_INTERVAL", ("interval",), tries=4, interval=0.8)
+            cur["obs"] = self.s.observe_complete(
+                "HIF_ROUND_INTERVAL", ("interval",), tries=4, interval=0.8, settled=True
+            )
             if (gone := self.s.left_page("HIF_ROUND_INTERVAL", cur["obs"], ("interval",))) is not None:
                 raise PageLeft(gone)
             cur["t0"] = time.monotonic()

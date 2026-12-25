@@ -1,0 +1,248 @@
+"""决策前的读数要等画面停稳：连着两帧关键内容一样才算。
+
+12-25 连拍（本战）：相談整页还在淡入时货架已经「读全」，但卡名后面的「+」没读到、「削除」读成不能用；
+换卡页点了卡以后光圈盖住类别字母，那一格整个不见；列表滑动中被切掉一半的卡认成了别的卡。"""
+
+from types import SimpleNamespace as NS
+
+from hiro.contracts import TraceWriter
+from hiro.loop.session import Session, settle_key
+from hiro.produce import card_ops, shop
+from hiro.vision import deck
+
+import numpy as np
+import pytest
+from test_deck_scan_gaps import DeckList
+
+pytestmark = pytest.mark.synthetic
+CHANGE = card_ops.CHANGE2_CARD_AREA
+
+
+# ---------------------------------------------------------------- 会话：连着两帧一样
+def _consult(plus, delete, conf=0.9):
+    return {
+        "shelf": [{"index": 0, "card_id": "x", "upgrade": plus, "confidence": conf, "center": [1, 2]}],
+        "services": {"delete": {"available": delete}},
+    }
+
+
+def _session(tmp_path, frames):
+    from hiro.vision import observe as ob
+
+    now, q = [0.0], list(frames)
+
+    def sleep(s):
+        now[0] += s
+
+    s = Session(TraceWriter(root=tmp_path, name="t"), shoot=lambda: np.zeros((1280, 720, 3), np.uint8), sleep=sleep,
+                extract=lambda scene, img: (q.pop(0) if len(q) > 1 else q[0], 1.0), clock=lambda: now[0])  # fmt: skip
+    ob.register_adapter("DEMO_SHELF", dict)
+    return s, now, q
+
+
+@pytest.fixture(autouse=True)
+def _no_adapter_left():
+    yield
+    from hiro.vision import observe as ob
+
+    ob.FIELD_ADAPTERS.pop("DEMO_SHELF", None)
+
+
+def test_fading_page_is_read_again_until_two_frames_agree(tmp_path):
+    fading = [_consult(0, False), _consult(1, False)]
+    s, now, _ = _session(tmp_path, [*fading, _consult(1, True), _consult(1, True, conf=0.8)])
+    obs = s.observe_complete("DEMO_SHELF", ("shelf",), settled=True)
+    assert obs.fields["shelf"][0]["upgrade"] == 1 and obs.fields["services"]["delete"]["available"] is True
+    assert s.state.page_fields["services"]["delete"]["available"] is True and now[0] < 3
+
+
+def test_never_settling_page_goes_on_with_a_note(tmp_path):
+    frames = [_consult(i, True) for i in range(40)]
+    s, now, q = _session(tmp_path, frames)
+    obs = s.observe_complete("DEMO_SHELF", ("shelf",), settled=True)
+    assert obs.fields["shelf"] and len(q) > 30 and now[0] < 5  # 有上限，不会一直等
+    assert s.recoveries["missing_fields"] == 1
+
+
+def test_not_settled_by_default(tmp_path):
+    s, _, _ = _session(tmp_path, [_consult(0, False), _consult(1, True)])
+    assert s.observe_complete("DEMO_SHELF", ("shelf",)).fields["shelf"][0]["upgrade"] == 0
+
+
+def test_settle_key_ignores_noise_only():
+    a, b = _consult(1, True, 0.9), _consult(1, True, 0.7)
+    b["shelf"][0]["center"] = [3, 4]
+    assert settle_key(a) == settle_key(b)
+    assert settle_key(a) != settle_key(_consult(0, True)) and settle_key(a) != settle_key(_consult(1, False))
+
+
+@pytest.mark.parametrize(
+    "method, page", [("_consult_visit", "CONSULT"), ("on_hif_round_interval", "HIF_ROUND_INTERVAL")]
+)
+def test_shop_pages_ask_for_settled_reads(method, page):
+    import inspect
+
+    from hiro.produce.hif import HifCore
+
+    src = inspect.getsource(getattr(HifCore, method))
+    call = " ".join(src.split("observe_complete(", 1)[1].split())[:120]
+    assert call.startswith(f'"{page}"') and "settled=True" in call
+
+
+# ---------------------------------------------------------------- 卡格：连着两次一样
+def test_moving_grid_misread_is_not_taken(monkeypatch):
+    """滑动刚停时读得「全认出」，但有一格认成了别的卡：再读一次不一样就不算。"""
+
+    def grid(first):
+        return [{"index": i, "row": 0, "col": i, "card_id": c, "upgrade": 0, "customized": False, "rect": (81 + 147 * i, 700, 118, 118)}
+                for i, c in enumerate([first, "b", "c", "d"])]  # fmt: skip
+
+    frames = [grid("第一印象"), grid("a"), grid("a")]
+    n = [0]
+
+    def shoot():
+        n[0] += 1
+        return min(n[0], 3) - 1
+
+    monkeypatch.setattr(deck, "read_card_dialog", lambda im, region, **k: {"cards": frames[im], "selected": None})
+    _, d = card_ops.read_loaded(shoot, CHANGE, lambda s: None, gaps=True)
+    assert d["cards"][0]["card_id"] == "a"
+
+
+# ---------------------------------------------------------------- 换卡 / 事件页：读整副
+def _patch(monkeypatch, d):
+    monkeypatch.setattr(deck, "read_card_dialog", d.read)
+    monkeypatch.setattr(
+        deck, "dialog_scroll", lambda im, region, *a: {"scrollable": d.max_off > 0, "thumb": None, "at_top": d.off < 5}
+    )
+    monkeypatch.setattr(card_ops, "_save_scan_frames", lambda *a: None)
+    return d
+
+
+def _scan(monkeypatch, d, expected=True):
+    _patch(monkeypatch, d)
+    return card_ops.scan_dialog_deck(
+        d.region, expected=d.n if expected else None, shoot=lambda: None, swipe=d.swipe, sleep=d.sleep
+    )
+
+
+@pytest.mark.parametrize("kind", ["change", "remove", "enhance"])
+@pytest.mark.parametrize("n", [19, 24, 30])
+@pytest.mark.parametrize("fling", [1.0, 1.6, 2.2])
+def test_scan_reads_whole_deck_and_returns_to_top(monkeypatch, kind, n, fling):
+    d = DeckList(n, kind=kind, fling=fling)
+    out = _scan(monkeypatch, d)
+    assert out["complete"] and [c["card_id"] for c in out["cards"]] == [f"c{i}" for i in range(n)] and d.off < 5
+    assert [c["index"] for c in out["cards"]] == list(range(n))
+
+
+@pytest.mark.parametrize("kind", ["change", "remove"])
+def test_scan_with_a_covered_cell(monkeypatch, kind):
+    d = DeckList(19, kind=kind)
+    x, y = d.cells()[7]["center"]
+    d.covers = [(x, y, 0, 1.0)]
+    out = _scan(monkeypatch, d)
+    assert out["complete"] and [c["card_id"] for c in out["cards"]] == [f"c{i}" for i in range(19)]
+
+
+# ---------------------------------------------------------------- 换卡阶段 2：点哪一格
+def _change(monkeypatch, d, card_id, **kw):
+    from hiro.vision import ui_templates
+
+    _patch(monkeypatch, d)
+    clicks, gone = [], []
+
+    def click(x, y):
+        clicks.append((x, y))
+        d.click(x, y)
+
+    monkeypatch.setattr(card_ops, "_poll", lambda cond, timeout: True)
+    monkeypatch.setattr(card_ops, "_sleep", d.sleep)
+    monkeypatch.setattr(card_ops, "_change_run", lambda: NS(snap=lambda *a, **k: None))
+    monkeypatch.setattr(card_ops, "change2_layout", lambda img: {"event": False, "area": d.region})
+    monkeypatch.setattr(card_ops, "protected_card_ids", lambda: set())
+    monkeypatch.setattr(card_ops, "confirm_change_dialog", lambda img, run=None: False)
+    monkeypatch.setattr(card_ops, "_tap_change2_confirm", lambda img, event: gone.append(d.nth) and False)
+    monkeypatch.setattr(card_ops, "rank_by_target_art", lambda *a, **k: [])
+    monkeypatch.setattr(card_ops, "guess_unread_target", lambda *a, **k: None)
+    monkeypatch.setattr(ui_templates, "tpl", lambda name: NS(exists=lambda img: False))
+    monkeypatch.setattr(card_ops, "device", NS(screenshot=lambda: np.zeros((1280, 720, 3), np.uint8), click=click,
+                                               swipe=lambda *a, **k: d.swipe(*a)))  # fmt: skip
+    card_ops._STAGE2_CANCELS.clear()
+    ok = card_ops.change_stage2(None, 0, card_id=card_id, **kw)
+    return ok, (gone[0] if gone else None), clicks
+
+
+def test_change_covered_target_is_still_found(monkeypatch):
+    """要换的那格被光圈盖住一会儿：等它露出来再点，不当成找不到。"""
+    d = DeckList(12, kind="change")
+    d.covers = [(*d.cells()[6]["center"], 0, 1.0)]
+    ok, nth, clicks = _change(monkeypatch, d, "c6")
+    assert ok and nth == 6 and card_ops.CHANGE_CANCEL_TAP not in clicks
+
+
+@pytest.mark.parametrize("other", [("x", 1, False), ("x", 0, True)])
+def test_change_looks_further_for_the_exact_copy(monkeypatch, other):
+    """第一屏的同名卡强化过 / 定制过，决策要换的普通那张在下面：翻下去找，不拿第一屏的顶替、也不取消。"""
+    d = DeckList(24, kind="change", cards={2: other, 21: ("x", 0, False)})
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert ok and nth == 21
+
+
+def test_change_never_takes_a_customized_copy(monkeypatch):
+    d = DeckList(24, kind="change", cards={2: ("x", 0, True)})
+    ok, nth, clicks = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert not ok and nth is None and clicks[-1] == card_ops.CHANGE_CANCEL_TAP
+
+
+def test_change_selected_customized_copy_is_not_confirmed(monkeypatch):
+    """点歪了、选中的是定制过的同名卡：不点「チェンジ」。"""
+    d = DeckList(12, kind="change", cards={2: ("x", 0, True), 6: ("x", 0, False)})
+    click = d.click
+
+    def off(x, y):
+        click(x, y)
+        d.nth = 2 if d.nth == 6 else d.nth
+
+    d.click = off
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert not ok and nth is None
+
+
+# ---------------------------------------------------------------- 购买确认框
+def test_confirm_dialog_misread_once_is_read_again():
+    item, wrong = {"card_id": "a", "name": "A"}, {"kind": "exchange", "item": {"card_id": "b", "name": "B"}}
+    right = {"kind": "exchange", "item": {"card_id": "a"}}
+    r = NS(shoot=lambda: "img", sleep=lambda s: None)
+    for reads, bad in (([wrong, right], False), ([wrong, wrong], True), ([right], False)):
+        q = list(reads)
+        assert bool(shop.settled_mismatch(r, item, lambda im, q=q: q.pop(0), "img")) is bad
+
+
+# ---------------------------------------------------------------- 特別指導：卡格停稳才决策
+def test_guidance_decides_on_a_settled_grid(monkeypatch):
+    """进页淡入时第一帧把能定制的卡读成不能：等连着两帧一样再决策。"""
+    from hiro.contracts import Action, ActionKind
+    from hiro.produce import hif
+    from hiro.produce import special_guidance as sg
+
+    grids = [[{"index": 0, "card_id": "a", "available": ok}] for ok in (False, True)]
+    n, seen = [0], []
+    core = hif.HifCore.__new__(hif.HifCore)
+    core.s = NS(state=NS(page_fields={}), left_page=lambda *a: None, record=lambda *a, **k: None, note=lambda *a: None)
+
+    def observe(**k):
+        core.s.state.page_fields["cards"] = grids[min(n[0], 1)]
+        n[0] += 1
+        return NS(fields={"cards": core.s.state.page_fields["cards"], "cards_left": 1})
+
+    def decide(page, st):
+        seen.append(st.page_fields["cards"][0]["available"])
+        return NS(action=Action(ActionKind.CUSTOMIZE_END, {}), source="rule", reason="")
+
+    core.s.observe = observe
+    core.deciders = NS(decide=decide)
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
+    core._special_guidance(None, entered=True)
+    assert seen == [True]

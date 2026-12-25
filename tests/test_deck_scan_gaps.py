@@ -25,7 +25,8 @@ class DeckList:
 
     def __init__(self, n, covers=(), fling=1.0, unreadable=(), kind="remove", cards=None):
         self.cards = cards or {}  # {第几张: (card_id, upgrade, customized)}
-        self.kind, self.region = kind, card_ops.CARD_OP_REGION[kind]
+        self.kind = kind
+        self.region = card_ops.CHANGE2_CARD_AREA if kind == "change" else card_ops.CARD_OP_REGION[kind]
         self.top = self.region[1] + TOP - REGION[1]
         self.n, self.covers, self.fling, self.unreadable = n, covers, fling, set(unreadable)
         self.off, self.t, self.chosen, self.nth, self.taps, self.swipes = 0.0, 0.0, None, None, [], 0

@@ -235,7 +235,8 @@ def test_cards_left_not_taken_from_stale_frame(monkeypatch):
     assert _left_run(monkeypatch, [2, 2], [ok()]) == [2, 1]  # 做完还读到旧数字：同上
     assert _left_run(monkeypatch, [2, None], [_res(False, done=0, on_grid=True)]) == [2, 2]  # 没做成不减
     assert _left_run(monkeypatch, [2, 0, 1], [ok()]) == [2, 1]  # 比算出来的少：再看一帧，两帧一致才认
-    assert _left_run(monkeypatch, [2, 0, 0], [ok()]) == [2, 0]
+    assert _left_run(monkeypatch, [2, 2, 0, 1], [ok()]) == [2, 1]  # 每一轮先读两帧等卡格停稳，两帧都算
+    assert _left_run(monkeypatch, [2, 2, 0, 0], [ok()]) == [2, 0]
     assert _left_run(monkeypatch, [None], []) == [None]  # 中途重进、一直没读到：不知道
 
 
