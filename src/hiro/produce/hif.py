@@ -591,27 +591,35 @@ class HifCore:
 
         if not self._guidance_unseen(cards):
             return []
-        screens = [fill_grid_gaps(cards)]
-        merged = merge_dialog_screens(screens)
-        for _ in range(self.GUIDANCE_SWIPES):
-            more = fill_grid_gaps(self._guidance_scroll(True))
-            merged = merge_dialog_screens([*screens, more])
-            back = not merged["overlap"]
-            if back:  # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
-                more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX))
-                merged = merge_dialog_screens([*screens, more])
-            screens.append(more)
-            if (
-                not more
-                or (not merged["new_rows"][-1] and not back)
-                or any(c.get("available") is False for c in screens[-1])
-            ):
+        screens, merged = [], {"cards": []}
+        for attempt in range(2):
+            screens = [fill_grid_gaps(cards)]
+            merged, why = merge_dialog_screens(screens), None
+            for _ in range(self.GUIDANCE_SWIPES):
+                more = fill_grid_gaps(self._guidance_scroll(True))
+                got, back = merge_dialog_screens([*screens, more]), 0
+                while not got["overlap"] and back < 2:
+                    # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
+                    back += 1
+                    more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX))
+                    got = merge_dialog_screens([*screens, more])
+                if not more or not got["complete"]:
+                    why = got["problems"][:2] or ["一格都没读到"]  # 接不上：前面接好的几屏照用
+                    break
+                screens.append(more)
+                merged = got
+                if (not got["new_rows"][-1] and not back) or any(c.get("available") is False for c in more):
+                    break
+            if not self._guidance_to_top():
+                logger.warning("特別指導：卡格没滑回最上面")
+            if why is None:
                 break
-        if not self._guidance_to_top():
-            logger.warning("特別指導：卡格没滑回最上面")
-        if not merged["complete"]:
-            logger.warning("特別指導：下面几屏的卡没拼上，只用第一屏：%s", merged["problems"][:2])
-            return []
+            logger.warning("特別指導：第 %d 屏的卡没拼上，%s：%s", len(screens) + 1,
+                           "用前面拼好的" if len(screens) > 1 else "只用第一屏" if attempt else "从头再读一次", why)  # fmt: skip
+            if len(screens) > 1:
+                break
+            assert self.s is not None
+            cards = self.s.state.page_fields.get("cards") or cards  # 第一屏可能漏了一格：用刚重新读的
         out = []
         for c in merged["cards"]:
             src = next((x for x in screens[c["screen"]] if c["card_id"] and x.get("card_id") == c["card_id"] and x.get("col") == c["col"]), None)  # fmt: skip

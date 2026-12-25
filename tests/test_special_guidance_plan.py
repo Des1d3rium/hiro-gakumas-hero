@@ -640,3 +640,31 @@ def test_guidance_cell_covered_by_ring_does_not_break_the_scan(monkeypatch):
     first = g.observe().fields["cards"]
     grid.miss = set()
     assert [c["card_id"] for c in core._guidance_all_cards(first)] == ["c8", "c9", "c10"]
+
+
+def test_last_cell_of_first_screen_missing_is_read_again(monkeypatch):
+    """第一屏最右下那格没读到：从排列上看不出来，拼不上就回到最上面重新读第一屏。"""
+    ids = [f"c{i}" for i in range(11)] + ["dim0"]
+    grid = _PixelGrid(ids, miss=["c7"])
+    core, g = _scroll_core(monkeypatch, ids, grid)
+    first = g.observe().fields["cards"]
+    scroll = g.scroll
+
+    def clear(*a, **k):
+        g.miss = set()
+        scroll(*a, **k)
+
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(card_ops, "_dialog_swipe", clear)
+    assert [c["card_id"] for c in core._guidance_all_cards(first)] == ["c8", "c9", "c10"] and g.off == 0
+
+
+@pytest.mark.parametrize("fling", [1.0, 1.25, 1.5, 1.56])
+@pytest.mark.parametrize("n", [12, 16, 20, 24, 28])
+def test_many_customizable_cards_keep_what_was_joined(monkeypatch, n, fling):
+    """能定制的卡很多、中途有一屏接不上：前面接好的照用，不退回只用第一屏。"""
+    ids = [f"c{i}" for i in range(n)]
+    core, g = _scroll_core(monkeypatch, ids, _PixelGrid(ids, fling))
+    got = [c["card_id"] for c in core._guidance_all_cards(g.observe().fields["cards"])]
+    assert got == ids[8 : 8 + len(got)] and len(got) >= min(n, 16) - 8 and g.off == 0
