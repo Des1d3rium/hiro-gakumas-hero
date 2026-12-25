@@ -67,7 +67,7 @@ def _run(monkeypatch, frames):
 def test_empty_first_frame_then_candidates(monkeypatch):
     st, ctx, seen, committed = _run(monkeypatch, [{"candidates": []}, {"candidates": CANDS}])
     st.on_select_drink(ctx)
-    assert seen == [3] and committed == ["a"] and st.s.n == 2
+    assert seen == [3] and committed == ["a"] and st.s.n == 3  # 读到以后再看一帧，两帧一样
 
 
 def test_still_empty_after_retries_stops(monkeypatch):
@@ -96,7 +96,7 @@ def test_obs_has_candidates_but_state_debouncing_retries(monkeypatch):
     st, ctx, seen, committed = _run(monkeypatch, [{"candidates": CANDS}])
     st.s = DebounceSession([{"candidates": CANDS}], lag=2)
     st.on_select_drink(ctx)
-    assert seen == [3] and committed == ["a"] and st.s.n == 3
+    assert seen == [3] and committed == ["a"] and st.s.n == 4
 
 
 # ---------------------------------------------------------------- 饮料溢出页：决策异常不交给 KAA 默认（第十八局 20:23:29）

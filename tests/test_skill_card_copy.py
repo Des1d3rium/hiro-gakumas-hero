@@ -41,7 +41,12 @@ def _core(monkeypatch, pick: int, select_reads, stuck: bool = False, cards=CARDS
             state["done"] = not stuck
 
     monkeypatch.setattr(
-        deck, "read_card_dialog", lambda img, *a, **k: {"cards": cards, "selected_card": state["selected"]}
+        deck,
+        "read_card_dialog",
+        lambda img, *a, **k: {
+            "cards": [{**c, "row": k // 4, "col": k % 4} for k, c in enumerate(cards)],
+            "selected_card": state["selected"],
+        },
     )
     button = [NS(text="コピー", rect=NS(center=NS(x=360, y=1160)))]
     monkeypatch.setattr(ocr, "screen_texts", lambda img: [] if state["done"] else button)

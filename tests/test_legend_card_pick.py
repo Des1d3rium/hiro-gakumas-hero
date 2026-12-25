@@ -29,7 +29,8 @@ def _core(monkeypatch, pick: int, select_reads, stuck: bool = False):
     state = {"selected": None, "acquired": False}
 
     def read_card_dialog(img, *a, **k):
-        return {"cards": CARDS, "selected_card": state["selected"]}
+        cards = [{**c, "row": k // 4, "col": k % 4} for k, c in enumerate(CARDS)]
+        return {"cards": cards, "selected_card": state["selected"]}
 
     def click(x, y):
         clicks.append((x, y))

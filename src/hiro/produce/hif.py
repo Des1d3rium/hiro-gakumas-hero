@@ -27,7 +27,7 @@ from hiro.devices.active import Loop, device, sleep
 from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import HandBack, ResumeBlocked
-from hiro.loop.session import Session, settle_key
+from hiro.loop.session import SETTLE_GAP, SETTLE_TRIES, Session, settle_key
 from hiro.produce import ops
 from hiro.produce.ops import button_text
 from hiro.recorder import Recorder
@@ -433,7 +433,7 @@ class HifCore:
 
         t0 = time.monotonic()
         self._maybe_probe_schedule()
-        obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED)
+        obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
         # 先等选行动页读完整（淡入结束、能点了）再开牌组一览（第二十局开局：页面刚出来就点，一览很晚才弹）
         self._maybe_review_deck()
         buttons = self._with_page_buttons(available_actions(device.screenshot()))
@@ -445,7 +445,7 @@ class HifCore:
                 break
             sleep(self.SELECT_RETRY_WAIT)
             device.screenshot()
-            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED)
+            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
             buttons = self._with_page_buttons(available_actions(device.screenshot()))
             d = self.deciders.decide("ACTION_SELECT", self.s.state)
         if d.action.kind is ActionKind.WAIT:
@@ -1007,6 +1007,22 @@ class HifCore:
     PDRINK_CONFIRM_WAIT_TRIES = 6  # 点过「残す」后重入：等「報酬スキップ」确认几拍
     PDRINK_DECIDE_RETRIES = 2  # 饮料溢出页决策没给出 DiscardDrink（异常兜底成 Wait）时重新观测再决策几次
 
+    def _observe_settled(self, scene: str, required: str | None = None, tries: int = SETTLE_TRIES):
+        """观测到连着两帧读得一样（且 required 不空）再返回；tries 次还不行就用最后一帧。弹窗还在淡入 / 弹跳时也读得出东西，
+        只是会认错、漏读（12-25 连拍）。比的是决策实际读的 state.page_fields，不是 obs.fields：页面切换还在防抖时
+        obs 有候选但字段没进 state（第十八局本战 22:02）。"""
+        assert self.s is not None
+        obs, before = self.s.observe(scene=scene), None
+        for _ in range(tries):
+            now = self.s.state.page_fields or {}
+            key = settle_key(now) if required is None or now.get(required) else None
+            if key is not None and key == before:
+                break
+            before = key
+            sleep(SETTLE_GAP)
+            obs = self.s.observe(scene=scene)
+        return obs
+
     def on_select_card(self, ctx=None):
         """三选一选卡：候选位置 / 卡 / おすすめ 用 hiro.vision.card_select（替换 KAA CardSelectContext），提交用 card_ops.card_select_commit。"""
         from hiro.produce.card_ops import card_select_commit
@@ -1037,26 +1053,31 @@ class HifCore:
             self.s.recover("missing_fields", "三选一页没找到候选卡，回主循环重新观测")
             logger.warning("三选一页没找到候选卡，跳过本次，等下一轮")
             return
-        rec_index = recommended_index(img, options)
-        recommend = options[rec_index] if rec_index is not None else None
         raw, _ = extract("SELECT_CARD", img)
 
         def known(r) -> int:  # extract 给的是 options（candidates 是换算后的观测字段，以前查错了键，每次都白等 4 轮）
             opts = (r or {}).get("options") or []
             return sum(1 for o in opts if o.get("card_id")) if opts else -1
 
-        best = (known(raw), raw, img)
+        def cards(r) -> list:
+            return [(o.get("card_id"), o.get("upgrade")) for o in (r or {}).get("options") or []]
+
+        best, steady = (known(raw), raw, img, options), False
         for _ in range(self.SELECT_RETRIES):
-            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读，取认出最多的那次
-            if best[0] >= len(best[1].get("options") or []) > 0:
+            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读，取认出最多的那次。
+            # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张（12-25 连拍）
+            full = best[0] >= len((best[1] or {}).get("options") or []) > 0
+            if full and steady:
                 break
-            sleep(self.SELECT_RETRY_WAIT)
+            sleep(SETTLE_GAP if full else self.SELECT_RETRY_WAIT)
             frame = device.screenshot()
-            options = select_card_options(frame) or options
             again, _ = extract("SELECT_CARD", frame)
-            if known(again) > best[0]:
-                best = (known(again), again, frame)
-        _, raw, img = best
+            steady = cards(again) == cards(best[1])
+            if known(again) >= best[0]:
+                best = (known(again), again, frame, select_card_options(frame) or best[3])
+        _, raw, img, options = best
+        rec_index = recommended_index(img, options)
+        recommend = options[rec_index] if rec_index is not None else None
         raw = dict(raw or {})
         ids = tuple(o.get("card_id") for o in raw.get("options") or [])
         last = getattr(self, "_last_pick", None)
@@ -1188,20 +1209,19 @@ class HifCore:
         """初 LEGEND 中間後的「SELECT 獲得」：几张卡（11-28 实机 5 张 SSR「完全無欠」「天下無双」…）里选一张拿。
         卡格和选中核对同相談删卡弹窗（hiro.vision.deck.read_card_dialog）；选哪张交给选卡决策器（同三选一，只能拿、不能刷新 / 禁用）。
         候选没认全重读；决策没给出能拿的、点了以后选中的不是那张、「獲得」没找到：都停下交给人，不选第一个（用户规则 3c）。"""
-        from hiro.vision.deck import read_card_dialog
+        from hiro.produce.card_ops import read_loaded
+        from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
         from hiro.vision.ocr import screen_texts
 
         s = self.s
         assert s is not None
         t0 = time.monotonic()
-        img = device.screenshot()
-        dlg = read_card_dialog(img)
+        img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         for _ in range(self.LEGEND_PICK_READS):
             if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
                 break
             sleep(1.0)
-            img = device.screenshot()
-            dlg = read_card_dialog(img)
+            img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         cards = dlg["cards"]
         if not cards:
             s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
@@ -1288,20 +1308,19 @@ class HifCore:
         卡格 / 选中核对同删卡弹窗（read_card_dialog，删卡版式）；「重複不可」的卡复制不了，先排除；剩下的交给选卡决策器（同三选一，
         复制 = 再拿一张这张卡）。点「コピー」后直接 toast「○○を1枚コピーしました」，没有确认框。
         没有能复制的卡、决策没给出、选中的不是那张、「コピー」键没找到：停下交给人，不乱点。"""
-        from hiro.vision.deck import read_card_dialog
+        from hiro.produce.card_ops import read_loaded
+        from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
         from hiro.vision.ocr import screen_texts
 
         s = self.s
         assert s is not None
         t0 = time.monotonic()
-        img = device.screenshot()
-        dlg = read_card_dialog(img)
+        img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         for _ in range(self.LEGEND_PICK_READS):
             if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
                 break
             sleep(1.0)
-            img = device.screenshot()
-            dlg = read_card_dialog(img)
+            img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         cards = [c for c in dlg["cards"] if c.get("card_id") and not self._no_dup(str(c["card_id"]))]
         if not cards:
             self._stop(
@@ -1466,7 +1485,7 @@ class HifCore:
         if not any("所持上限" in t.text for t in boxes):
             return False
         t0 = time.monotonic()
-        obs = self.s.observe(scene="SELECT_DRINK")
+        obs = self._observe_settled("SELECT_DRINK", "candidates")
         # 用户规则（2026-11-01）：饮料满不能默认放弃新饮料，要走换饮料决策。新饮料不比持有的强 → 决策不收（勾受け取らない）；
         # 新饮料更好 → 需要先在底栏丢一瓶再领取，这一步还没有执行器 → 停下；持有 / 新饮料认不出 → 停下
         from dataclasses import replace as dc_replace
@@ -1967,19 +1986,14 @@ class HifCore:
             logger.info("选饮料：刚决定不拿，「報酬スキップ」确认已经盖在上面，交给确认处理")
             return self.on_pdrink_max_confirm(ctx)
         t0 = time.monotonic()
+        # 弹窗淡入时读的帧候选为空（第十八局选拔第 1 天差し入れ：读到空 → 决策 Wait → 停机；同一画面稍后三瓶都认得出），
+        # 或认错一瓶（12-25 连拍：センブリソーダ → ほうじ茶）：等两帧一样再决策
+        obs = self._observe_settled("SELECT_DRINK", "candidates", tries=self.SELECT_RETRIES + SETTLE_TRIES)
         can_skip = drink_select_can_skip(device.screenshot())
-        obs = self.s.observe(scene="SELECT_DRINK")
-        for _ in range(self.SELECT_RETRIES):
-            # 弹窗淡入时读的帧候选为空（第十八局选拔第 1 天差し入れ：读到空 → 决策 Wait → 停机；同一画面稍后三瓶都认得出）：等一下重读。
-            # 判断用决策实际读的 state.page_fields，不用 obs.fields：页面切换还在防抖时 obs 有候选但字段没进 state（第十八局本战 22:02）
-            if self.s.state.page_fields.get("candidates"):
-                break
-            sleep(self.SELECT_RETRY_WAIT)
-            can_skip = drink_select_can_skip(device.screenshot())
-            obs = self.s.observe(scene="SELECT_DRINK")
         if not self.s.state.page_fields.get("candidates"):
             self.s.recover(
-                "missing_fields", f"SELECT_DRINK 重读 {self.SELECT_RETRIES} 次候选仍为空（或页面防抖未结束）"
+                "missing_fields",
+                f"SELECT_DRINK 重读 {self.SELECT_RETRIES + SETTLE_TRIES} 次候选仍为空（或页面防抖未结束）",
             )
         n = len(DRINK_SELECT_BOXES)
         overflow_before = getattr(self.deciders, "overflow_skip", None)
@@ -2025,7 +2039,7 @@ class HifCore:
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
     def _event_page(self, page: str, commit_index, n_options: int | None = None, page_kind: str | None = None):
         t0 = time.monotonic()
-        obs = self.s.observe(scene=page)
+        obs = self._observe_settled(page)
         # 决策层据此决定没 LLM 时的兜底（N222 只管 INITIAL_CHOICE）
         if page_kind is not None and self.s is not None and self.s.state.page_fields is not None:
             self.s.state.page_fields["page_kind"] = page_kind
