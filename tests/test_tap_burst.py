@@ -187,12 +187,13 @@ def test_next_action_really_stops_the_burst(on, monkeypatch, act):
     else:
         dev.close()
     first.join(1)
-    assert not first.is_alive() and _full(on)[0] is False
+    assert not first.is_alive()
     shots = dev.shots
     dev.close()
     b.thread.join(1)
     time.sleep(0.1)
     assert dev.shots <= shots + 1  # 关了以后不再截
+    assert not any(_full(on))  # 都停了再读：后台可能正在写第二次的 tap.json
 
 
 def test_entering_exam_stops_the_burst(on, monkeypatch):
