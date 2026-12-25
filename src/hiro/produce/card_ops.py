@@ -74,6 +74,7 @@ CARD_OP_DONE_TIMEOUT = 10.0
 # 相邻两屏对不上「没有重叠的行」、拼出 38 张；第 3 次卡图已缓存才拼对）。有格子认不出就隔一会儿重读，直到全认出或不再变好
 GAP_FILL_MAX = 4  # 漏读的格子最多补这么多（一行）
 CARD_ART_WAIT_S, CARD_ART_POLL, CARD_ART_STALL = 4.0, 0.4, 3
+CARD_SETTLE_READS = 5  # 等列表停稳最多再读几次（回弹约 0.5–1 秒）
 # 点卡后先等选中框 / 上方详情切过去再核对，且至少看 3 帧（第二十三局录像时读一次卡格数秒：5 秒里只看了点完立刻截的一帧，
 # 读到的总是上一张选中的卡，连续 3 次「选中不符」停机——画面上其实已经选中了目标）
 CARD_OP_PICK_SETTLE, CARD_OP_PICK_CHECKS = 0.6, 3
@@ -137,7 +138,7 @@ def read_loaded(
 
     t0, stall, waited = clock(), 0, False
     if gaps and d["cards"]:
-        for _ in range(CARD_ART_STALL):  # 先等列表停稳：连着两次一样
+        for _ in range(CARD_SETTLE_READS):  # 先等列表停稳：连着两次一样
             sleep(CARD_ART_POLL / 2)
             im2 = shoot()
             d2 = read(im2, region)
@@ -146,12 +147,20 @@ def read_loaded(
                 img, d = im2, d2
             if settled:
                 break
+        else:
+            logger.info("卡格连读 %d 次都不一样，先按最后一次", CARD_SETTLE_READS + 1)
     while (unknown(d) or missing(d)) and stall < CARD_ART_STALL and clock() - t0 < timeout:
         sleep(CARD_ART_POLL)
         waited = True
         im2 = shoot()
         d2 = read(im2, region)
-        if better(d2, d):
+        ok = better(d2, d)
+        if ok and gaps:  # 看起来更好的一帧也要再看一次：回弹中认错的卡也会显得「认出更多」
+            sleep(CARD_ART_POLL / 2)
+            im3 = shoot()
+            d3 = read(im3, region)
+            ok, im2, d2 = same(d2, d3), im3, d3
+        if ok:
             img, d, stall = im2, d2, 0
         else:
             stall += 1
@@ -303,6 +312,18 @@ def protected_card_ids() -> set[str]:
     return from_knowledge()  # 决策-07：名单由 knowledge 维护（含 protect 标记的 がむしゃら 与 CORE_CARDS）
 
 
+COPY_UNSURE = 1
+
+
+def copy_rank(c: dict, upgrade: int | None) -> int:
+    """同名卡里有多像决策要换的那张，越小越像：0 = 强化次数对得上，COPY_UNSURE = 「+」没认准，再大 = 明确不符（强化越多越大）。
+    upgrade 为 None（决策没说 / 没读清）时按没强化的找：换掉强化过的更亏。"""
+    up = c.get("upgrade")
+    if up == (upgrade or 0):
+        return 0
+    return COPY_UNSURE if up is None else COPY_UNSURE + 1 + up
+
+
 def pick_change_target(cards: list[dict], index: int = 0, card_id: str | None = None, protected: set[str] | None = None,
                        remove_index: int | None = None, remove_upgrade: int | None = None):  # fmt: skip
     """阶段 2 卡格里选要换掉的卡。返回 (卡, 说明)；不该换 / 认不出时卡为 None。
@@ -313,32 +334,31 @@ def pick_change_target(cards: list[dict], index: int = 0, card_id: str | None = 
         same = [c for c in cards if c.get("card_id") == card_id]
         if not same:
             return None, f"卡格里没找到决策要换的 {card_id}"
+        same = [c for c in same if not c.get("customized")]  # 决策不换定制过的：只剩定制过的就是没找到
+        if not same:
+            return None, f"卡格里的 {card_id} 是定制过的，不是要换的那张"
         hit = next((c for c in same if remove_index is not None and c.get("index") == remove_index
                     and (remove_upgrade is None or c.get("upgrade") in (remove_upgrade, None))), None)  # fmt: skip
         if hit is not None:
             return hit, f"按决策 card_id + 格子 {remove_index}"
-        same = [c for c in same if not c.get("customized")]  # 决策不换定制过的：只剩定制过的就是没找到
-        if not same:
-            return None, f"卡格里的 {card_id} 是定制过的，不是要换的那张"
-        if remove_upgrade is not None:
-            hit = next((c for c in same if c.get("upgrade") == remove_upgrade), None)
-            if hit is not None:
-                return hit, f"按决策 card_id + 强化 {remove_upgrade}"
-            # 强化次数认不准（None：「+」位置的红色像素在阈值之间）的那张就是候选：其余几张都明确认出了别的强化次数。
-            # DMM dmm1m：4 张 ゆるふわおしゃべり 实为 +1 / +1 / +1 / 0，没强化那张卡面橙色描边在「+」区域里有零星红色，
-            # 原图读成 None（存下的 JPEG 读成 0）；整副扫描过、不按格子号找时，以前只认强化恰好 0 的，取消后绕回阶段 1 十几分钟
-            unsure = [c for c in same if c.get("upgrade") is None]
-            if unsure:
-                return unsure[0], f"按决策 card_id，强化 {remove_upgrade} 没有明确认出，取强化认不准的那张"
-            if len(same) > 1:
-                return None, f"{card_id} 有 {len(same)} 张，没有强化 {remove_upgrade} 的那张"
-        return same[0], "按决策 card_id"
+        best = min(same, key=lambda c: copy_rank(c, remove_upgrade))
+        rank = copy_rank(best, remove_upgrade)
+        if rank == 0:
+            return best, "按决策 card_id" + ("" if remove_upgrade is None else f" + 强化 {remove_upgrade}")
+        # 强化次数认不准（None：「+」位置的红色像素在阈值之间）的那张也是候选：其余几张都明确认出了别的强化次数。
+        # DMM dmm1m：4 张 ゆるふわおしゃべり 实为 +1 / +1 / +1 / 0，没强化那张卡面橙色描边在「+」区域里有零星红色，
+        # 原图读成 None（存下的 JPEG 读成 0）；整副扫描过、不按格子号找时，以前只认强化恰好 0 的，取消后绕回阶段 1 十几分钟
+        if rank == COPY_UNSURE:
+            return best, f"按决策 card_id，强化 {remove_upgrade} 没有明确认出，取强化认不准的那张"
+        if remove_upgrade is None:  # 决策没说（或没读清）强化几次：取强化最低的
+            return best, "按决策 card_id，取强化最低的"
+        return None, f"{card_id} 有 {len(same)} 张，没有强化 {remove_upgrade} 的那张"
     known = [c for c in cards if c.get("card_id")]
     if not known:
         return None, "卡格一张都认不出"
     start = max(0, min(index, len(cards) - 1))
     for c in cards[start:] + cards[:start]:
-        if c.get("card_id") and c["card_id"] not in protected:
+        if c.get("card_id") and c["card_id"] not in protected and not c.get("customized"):
             return c, "跳过保护卡后的第一张" if c is not cards[start] else "默认位置"
     return None, "可见的卡全是保护卡"
 
@@ -598,6 +618,23 @@ def _settle_target(area, target: dict, read_card_dialog) -> dict:
     return last
 
 
+def picked_customized(img, dialog: dict, center) -> bool:
+    """点过以后选中的那一格（没认出选中框就按点的位置）是不是定制过的卡。那格卡名没认出时直接看图上的定制标记。"""
+    from hiro.vision.deck import _customized
+
+    cards, at = dialog.get("cards") or [], dialog.get("selected")
+    cell = next((c for c in cards if at is not None and c.get("index") == at), None)
+    if cell is None:
+        cell = min((c for c in cards if c.get("center")),
+                   key=lambda c: abs(c["center"][0] - center[0]) + abs(c["center"][1] - center[1]), default=None)  # fmt: skip
+    if cell is None:
+        return False
+    if cell.get("customized") is None and cell.get("rect") and hasattr(img, "shape"):
+        x, y, w, h = cell["rect"]
+        return _customized(img[y : y + h, x : x + w])
+    return bool(cell.get("customized"))
+
+
 _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2 因找不到那张而取消的次数
 
 
@@ -677,56 +714,59 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     target, why = (None, "决策判定不换") if cancel else pick_change_target(dialog["cards"], index, card_id, remove_index=remove_index,
                                                                          remove_upgrade=remove_upgrade)  # fmt: skip
 
-    def exact(cards) -> dict | None:
-        """决策要换的就是这一张：没定制过，强化次数（知道时）也一样。"""
-        return next((c for c in cards if c.get("card_id") == card_id and not c.get("customized")
-                     and (remove_upgrade is None or c.get("upgrade") == remove_upgrade)), None)  # fmt: skip
-
     from hiro.vision.deck import dialog_scroll
 
-    chosen_here = target is not None and remove_index is not None and target.get("index") == remove_index
-    if not cancel and card_id and not chosen_here and exact(dialog["cards"]) is None and dialog_scroll(img, area)["scrollable"]:  # fmt: skip
-        # 牌组一屏放不下、要换的那张不在这一屏（决策按整副选的）：往下、再往上翻屏找。先只认完全对得上的（第一屏的同名卡可能是
-        # 强化 / 定制过的）；整副都没有、但见过强化次数认不准的，再翻一遍取它
-        swipe = lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=CARD_OP_SWIPE_DURATION)  # noqa: E731
-        maybe, target = target is not None, None
-        for strict in (True, False):
-            if not strict and not maybe:
-                break
+    key = (card_id, remove_upgrade)
+    # 阶段 1 没有取消键，阶段 2 取消只会回到阶段 1 再选同一张：同一张卡已取消 STAGE2_MAX_CANCELS 次，
+    # 改换这张卡强化次数最低的那份（DMM 版 2026-11-10 dmm1m：4 张 ゆるふわおしゃべり 都认成已强化，转了十几分钟）
+    loose = remove_upgrade is None or _STAGE2_CANCELS.get(key, 0) >= STAGE2_MAX_CANCELS
+
+    def best_copy(cards) -> tuple[int, dict] | None:
+        """这一屏里最像决策要换的那张（没定制过的）：(copy_rank, 卡)。"""
+        same = [(copy_rank(c, remove_upgrade), k) for k, c in enumerate(cards)
+                if c.get("card_id") == card_id and not c.get("customized")]  # fmt: skip
+        return (min(same)[0], cards[min(same)[1]]) if same else None
+
+    seen_rank: int | None = None  # 翻过的几屏里最像的那张的 copy_rank；None = 没见过没定制过的同名卡
+    if not cancel and card_id:
+        first = best_copy(dialog["cards"])
+        seen_rank = first[0] if first else None
+        by_index = target is not None and remove_index is not None and target.get("index") == remove_index
+        if not by_index and seen_rank != 0 and dialog_scroll(img, area)["scrollable"]:
+            # 牌组一屏放不下、完全对得上的那张不在这一屏（决策按整副选的）：先往下翻到底，只认完全对得上的（这一屏的同名卡可能是
+            # 强化 / 定制过的），顺便记下见过的最像的；再往上翻，整副都没有完全对得上的，就在路过时取最像的那张
+            swipe = lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=CARD_OP_SWIPE_DURATION)  # noqa: E731
+            target = None
             for down in (True, False):
-                seen, still = None, 0
-                for _ in range(CARD_OP_MAX_SCREENS):
-                    _dialog_swipe(area, down, swipe)
-                    _sleep(CARD_OP_SCROLL_SETTLE)
-                    img, dialog = read_loaded(device.screenshot, area, _sleep, gaps=True)
-                    hit, how = pick_change_target(dialog["cards"], index, card_id, remove_upgrade=remove_upgrade)
-                    maybe = maybe or hit is not None
-                    if hit is not None and (not strict or exact(dialog["cards"]) is not None):
-                        target, why = hit, f"{how}（翻屏找到）"
-                        break
+                before, still = None, 0
+                for n in range(CARD_OP_MAX_SCREENS + 1):
+                    if down or n:  # 掉头往上时先看最底下这一屏
+                        _dialog_swipe(area, down, swipe)
+                        _sleep(CARD_OP_SCROLL_SETTLE)
+                        img, dialog = read_loaded(device.screenshot, area, _sleep, gaps=True)
+                    here = best_copy(dialog["cards"])
+                    if here is not None:
+                        seen_rank = here[0] if seen_rank is None else min(seen_rank, here[0])
+                        good = here[0] <= COPY_UNSURE or loose
+                        if here[0] == 0 or (not down and good and here[0] <= seen_rank):
+                            target, why = here[1], f"按决策 card_id，强化 {here[1].get('upgrade')}（翻屏找到）"
+                            break
                     ids = [(c.get("card_id"), c.get("upgrade")) for c in dialog["cards"]]
-                    still = still + 1 if ids == seen else 0
+                    still = still + 1 if ids == before else 0
                     if still >= 2 or (not down and dialog_scroll(img, area).get("at_top")):
                         break  # 到底（连着两次没变：只看一次的话，滑动丢了也像到底）/ 到顶
-                    seen = ids
+                    before = ids
                 if target is not None:
                     break
+            run.snap(img, "stage2-scrolled")
             if target is not None:
-                break
-        run.snap(img, "stage2-scrolled")
-        if target is not None:
-            settled = _settle_target(area, target, read_card_dialog)
-            if settled["center"] != target["center"]:
-                why += f"（停稳后位置 {target['center']} → {settled['center']}）"
-            target = settled
-    key = (card_id, remove_upgrade)
-    if target is None and not cancel and card_id and _STAGE2_CANCELS.get(key, 0) >= STAGE2_MAX_CANCELS:
-        # 阶段 1 没有取消键，阶段 2 取消只会回到阶段 1 再选同一张：同一张卡已取消 STAGE2_MAX_CANCELS 次，
-        # 改换这张卡强化次数最低的那份（DMM 版 2026-11-10 dmm1m：4 张 ゆるふわおしゃべり 都认成已强化，转了十几分钟）
-        same = [c for c in dialog["cards"] if c.get("card_id") == card_id and not c.get("customized")]
-        if same:
-            # 认不准（None）排在明确 0 之后、明确 +1 之前：认不准的多半是没强化的（「+」区域只有零星红色），别换掉强化过的
-            target = min(same, key=lambda c: 0.5 if c.get("upgrade") is None else c["upgrade"])
+                settled = _settle_target(area, target, read_card_dialog)
+                if settled["center"] != target["center"]:
+                    why += f"（停稳后位置 {target['center']} → {settled['center']}）"
+                target = settled
+        elif target is None and first is not None and loose:
+            target = first[1]
+        if target is not None and copy_rank(target, remove_upgrade) > COPY_UNSURE and _STAGE2_CANCELS.get(key):
             why = f"{why}；已取消 {_STAGE2_CANCELS[key]} 次，改换强化最低的那张（{target.get('upgrade')}）"
     if target is None and not cancel and card_id:
         guess = guess_unread_target(img, dialog["cards"], card_id, remove_upgrade)
@@ -742,11 +782,14 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         for c in unread_cells(dialog["cards"], exclude=set())[:UNREAD_PROBE_MAX]:
             device.click(*c["center"])
             _sleep(CHANGE_POLL)
-            got = read_card_dialog(device.screenshot(), area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            shot = device.screenshot()
+            got = read_card_dialog(shot, area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
             sel = got.get("selected_card") or {}
             if got.get("agree") is False:
                 sel = got.get("detail") or {}
             cid, up = sel.get("card_id"), sel.get("upgrade")
+            if picked_customized(shot, got, c["center"]):
+                continue
             logger.info(
                 "换卡阶段 2：卡格里没认出要换的 %s，点认不出的格子 %s，详情栏读到 %s", card_id, c.get("index"), cid
             )
@@ -757,8 +800,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     if target is None:
         if card_id and not cancel:
             _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
-            if not any(c.get("card_id") == card_id for c in dialog["cards"]):
-                # 只在卡格里根本没有这张时记：同名卡在、只是强化次数对不上的，留给上面「改换强化最低的那张」兜底（12-08 review）
+            if seen_rank is None:
+                # 整副翻过都没有这张（或只剩定制过的）才记：同名卡在、只是强化次数对不上的，留给上面「改换强化最低的那张」兜底（12-08 review）
                 LAST_MISSING = card_id
         if layout["event"]:
             # 事件样式没有「キャンセル」：点那里是空白，只会绕回同一个决策（11-29 N.I.A 连转 3 次停机）。不点，写清楚交回主循环
@@ -780,7 +823,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     _sleep(CHANGE_POLL)
     from hiro.vision.deck import CHANGE2_DETAIL_BOX
 
-    picked = read_card_dialog(device.screenshot(), area, expect=target["card_id"] if target.get("guessed") else None,
+    shot = device.screenshot()
+    picked = read_card_dialog(shot, area, expect=target["card_id"] if target.get("guessed") else None,
                               detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))  # fmt: skip
     run.snap(device.screenshot(), "stage2-picked")
     sel = picked.get("selected_card") or {}
@@ -802,15 +846,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         return False
 
     want_id, want_up = target["card_id"], target.get("upgrade")
-    at = picked.get("selected")
-    cell = picked["cards"][at] if at is not None and at < len(picked.get("cards") or []) else {}
-    if cell.get("card_id") == want_id and cell.get("customized") and not target.get("customized"):
-        # 详情栏看不出定制：选中的是定制过的同名卡，换掉就没了
-        logger.warning("换卡阶段 2：选中的 %s 是定制过的，不是要换的那张，点「キャンセル」", target.get("name"))
-        _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
-        if not layout["event"]:
-            device.click(*CHANGE_CANCEL_TAP)
-        return False
+    customized = picked_customized(shot, picked, target["center"])
 
     def _wrong(cid, up) -> bool:
         return bool(cid) and (cid != want_id or (want_up is not None and up is not None and up != want_up))
@@ -837,16 +873,19 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         for alt in tries:
             device.click(*alt["center"])
             _sleep(CHANGE_POLL)
-            again = read_card_dialog(device.screenshot(), area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            shot = device.screenshot()
+            again = read_card_dialog(shot, area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
             sel2 = again.get("selected_card") or {}
             if again.get("agree") is False:
                 sel2 = again.get("detail") or {"card_id": "?"}
             logger.info("换卡阶段 2：选中 %s 不是要换的，改点格子 %s（%s），详情栏读到 %s", chosen, alt.get("index"),
                         "卡图认作详情栏那张" if alt is twin else f"卡图像要换的 {alt.get('art')}" if alt.get("art") else "认不出的格子", sel2.get("card_id"))  # fmt: skip
             if sel2.get("card_id") and not _wrong(sel2.get("card_id"), sel2.get("upgrade")):
+                if picked_customized(shot, again, alt["center"]):
+                    continue
                 why = f"{why}；格子 {target.get('index')} 认错了，改点 {alt.get('index')} 核对是要换的"
                 target = {**target, "center": alt["center"], "index": alt.get("index")}
-                chosen, chosen_up = sel2.get("card_id"), sel2.get("upgrade")
+                chosen, chosen_up, customized = sel2.get("card_id"), sel2.get("upgrade"), False
                 break
     if _wrong(chosen, chosen_up):
         logger.warning("换卡阶段 2：选中的是 %s（强化 %s），不是要换的 %s（强化 %s），点「キャンセル」", chosen, chosen_up, target["card_id"],
@@ -857,6 +896,14 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
             if chosen != want_id:  # 卡名都不对才记找不到；只差强化次数的走强化最低兜底（12-08 review）
                 LAST_MISSING = card_id
+        if not layout["event"]:
+            device.click(*CHANGE_CANCEL_TAP)
+        return False
+    if customized:
+        # 详情栏看不出定制：选中的是定制过的同名卡，换掉就没了。记成找不到，调用方改换别的卡，不绕回同一个决策
+        logger.warning("换卡阶段 2：选中的 %s 是定制过的，不是要换的那张，点「キャンセル」", target.get("name"))
+        _STAGE2_CANCELS[key] = _STAGE2_CANCELS.get(key, 0) + 1
+        LAST_MISSING = card_id
         if not layout["event"]:
             device.click(*CHANGE_CANCEL_TAP)
         return False

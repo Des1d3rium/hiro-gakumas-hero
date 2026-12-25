@@ -50,8 +50,9 @@ def _default_extract(scene: str, img) -> tuple[dict | None, float]:
 
 
 SETTLE_TRIES, SETTLE_GAP = 4, 0.3  # 等画面停稳：最多再读几帧、隔多久
-# 同一个画面两帧也会有点出入、不影响决策的读数
-SETTLE_NOISE = frozenset({"confidence", "margin", "score", "scores", "center", "rect", "box", "boxes", "art", "mean", "upgrade_red_px"})  # fmt: skip
+# 同一个画面两帧也会有点出入的读数：坐标、置信度，和时有时无的文字（建议百分比、弹窗正文、饮料上限）
+SETTLE_NOISE = frozenset({"confidence", "margin", "score", "scores", "center", "rect", "box", "boxes", "art", "mean", "upgrade_red_px",
+                          "advice", "body", "drink_capacity"})  # fmt: skip
 
 
 def settle_key(value):
@@ -260,18 +261,18 @@ class Session:
             obs = self.observe(scene=scene, fields=fields)
             missing = obs.missing(required)
             if not missing and obs.fields.get("complete", True) is not False:
-                return self._settle(scene, obs, required) if settled else obs
+                return self._settle(scene, obs, required, fields) if settled else obs
             if i < tries - 1:
                 self.sleep(interval)
         assert obs is not None
         self.recover("missing_fields", f"{scene} 连续 {tries} 帧缺 {obs.missing(required)}，带缺字段继续")
         return obs
 
-    def _settle(self, scene: str, obs: Observation, required: list[str] | tuple[str, ...]) -> Observation:
+    def _settle(self, scene: str, obs: Observation, required: list[str] | tuple[str, ...], fields: bool | dict) -> Observation:  # fmt: skip
         """再观测，直到连着两帧关键内容一样（settle_key）；SETTLE_TRIES 次还不一样就用最后一帧，记一条说明。"""
         for _ in range(SETTLE_TRIES):
             self.sleep(SETTLE_GAP)
-            now = self.observe(scene=scene)
+            now = self.observe(scene=scene, fields=fields)
             same = not now.missing(required) and settle_key(now.fields) == settle_key(obs.fields)
             obs = now
             if same:

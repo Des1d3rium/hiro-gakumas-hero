@@ -76,17 +76,37 @@ def test_settle_key_ignores_noise_only():
     assert settle_key(a) != settle_key(_consult(0, True)) and settle_key(a) != settle_key(_consult(1, False))
 
 
-@pytest.mark.parametrize(
-    "method, page", [("_consult_visit", "CONSULT"), ("on_hif_round_interval", "HIF_ROUND_INTERVAL")]
-)
-def test_shop_pages_ask_for_settled_reads(method, page):
-    import inspect
+class _Decided(Exception):
+    pass
 
-    from hiro.produce.hif import HifCore
 
-    src = inspect.getsource(getattr(HifCore, method))
-    call = " ".join(src.split("observe_complete(", 1)[1].split())[:120]
-    assert call.startswith(f'"{page}"') and "settled=True" in call
+@pytest.mark.parametrize("page", ["CONSULT", "HIF_ROUND_INTERVAL"])
+def test_shop_pages_decide_on_settled_reads(tmp_path, monkeypatch, page):
+    """相談 / 轮间：淡入那帧货架已经读全，决策拿到的要是停稳以后的。"""
+    from hiro.produce import hif
+
+    def raw(up, ok):
+        f = _consult(up, ok)
+        return f if page == "CONSULT" else {"interval": f}
+
+    s, _, _ = _session(tmp_path, [raw(0, False), raw(1, True), raw(1, True)])
+    from hiro.vision import observe as ob
+
+    monkeypatch.setitem(ob.FIELD_ADAPTERS, page, dict)
+    monkeypatch.setattr(hif, "sleep", lambda t: None)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: np.zeros((1280, 720, 3), np.uint8), click=lambda *a: None))
+    got = []
+
+    def decide(p, st, **k):
+        got.append(st.page_fields)
+        raise _Decided
+
+    core = hif.HifCore.__new__(hif.HifCore)
+    core.s, core.deciders, core.rec = s, NS(decide=decide), NS(log=lambda *a, **k: None)
+    with pytest.raises(_Decided):
+        core._consult_visit(None) if page == "CONSULT" else core.on_hif_round_interval()
+    f = got[0] if page == "CONSULT" else got[0]["interval"]
+    assert f["shelf"][0]["upgrade"] == 1 and f["services"]["delete"]["available"] is True
 
 
 # ---------------------------------------------------------------- 卡格：连着两次一样
@@ -103,6 +123,25 @@ def test_moving_grid_misread_is_not_taken(monkeypatch):
     def shoot():
         n[0] += 1
         return min(n[0], 3) - 1
+
+    monkeypatch.setattr(deck, "read_card_dialog", lambda im, region, **k: {"cards": frames[im], "selected": None})
+    _, d = card_ops.read_loaded(shoot, CHANGE, lambda s: None, gaps=True)
+    assert d["cards"][0]["card_id"] == "a"
+
+
+def test_better_looking_frame_needs_a_second_look(monkeypatch):
+    """有格子没加载好时，一帧回弹中认错的「全认出」不能直接用。"""
+
+    def grid(first):
+        return [{"index": i, "row": 0, "col": i, "card_id": c, "upgrade": 0, "customized": False, "rect": (81 + 147 * i, 700, 118, 118)}
+                for i, c in enumerate([first, "b", "c", "d"])]  # fmt: skip
+
+    frames = [grid(None), grid(None), grid("第一印象"), grid(None), grid("a")]
+    n = [-1]
+
+    def shoot():
+        n[0] += 1
+        return min(n[0], 4)
 
     monkeypatch.setattr(deck, "read_card_dialog", lambda im, region, **k: {"cards": frames[im], "selected": None})
     _, d = card_ops.read_loaded(shoot, CHANGE, lambda s: None, gaps=True)
@@ -209,14 +248,81 @@ def test_change_selected_customized_copy_is_not_confirmed(monkeypatch):
     assert not ok and nth is None
 
 
+X0, X1, XN, XC = ("x", 0, False), ("x", 1, False), ("x", None, False), ("x", 0, True)
+
+
+@pytest.mark.parametrize(
+    "n, cards, up, want",
+    [
+        (24, {2: XN, 14: X1}, 0, 2),  # 「+」认不准的那张，不是下面明确强化过的
+        (24, {2: X1, 21: XN}, 0, 21),
+        (24, {2: X1, 21: XN}, None, 21),  # 决策选的那张「+」没读清：不拿第一张强化过的顶替
+        (24, {2: X1}, 0, None),  # 只有强化过的：先不换
+        (12, {2: X1}, 0, None),
+        (12, {2: X1}, None, 2),  # 没说强化几次、又只有这一张
+        (24, {14: X1}, None, 14),
+    ],
+)
+def test_change_picks_the_right_copy(monkeypatch, n, cards, up, want):
+    d = DeckList(n, kind="change", cards=cards)
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=up)
+    assert (ok, nth) == (want is not None, want)
+    assert card_ops.LAST_MISSING is None  # 同名卡在，只是强化对不上：不算「找不到」
+    assert d.swipes <= 12
+
+
+def test_change_takes_lowest_upgrade_after_repeated_cancels(monkeypatch):
+    """一直只有强化过的：取消满次数后换强化最低的那张，即使它在下面几屏。"""
+    d = DeckList(24, kind="change", cards={2: ("x", 2, False), 21: X1})
+    monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})({("x", 0): 9}))
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert ok and nth == 21
+
+
+@pytest.mark.parametrize("n", [12, 24])
+def test_only_customized_copy_is_reported_missing(monkeypatch, n):
+    """只剩定制过的同名卡：记成找不到，调用方才会改换别的卡，不然每次都取消、绕回同一个决策。"""
+    ok, nth, _ = _change(monkeypatch, DeckList(n, kind="change", cards={2: XC}), "x", remove_upgrade=0)
+    assert not ok and nth is None and card_ops.LAST_MISSING == "x"
+
+
+def test_change_index_pointing_at_customized_copy(monkeypatch):
+    d = DeckList(12, kind="change", cards={2: XC, 6: X0})
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0, remove_index=2)
+    assert ok and nth == 6
+
+
+def test_change_retry_never_lands_on_customized_copy(monkeypatch):
+    """点第 6 格、详情栏说是别的卡，改点到定制过的同名卡上：详情栏看不出定制，也不能换。"""
+    d = DeckList(12, kind="change", cards={2: XC, 6: X0})
+    real = d.read
+
+    def read(img, region, **kw):
+        out = real(img, region, **kw)
+        if d.nth == 6:
+            out["selected_card"] = {"card_id": "c2", "upgrade": 0}
+        return out
+
+    d.read = read
+    c2 = d.cells()[2]
+    monkeypatch.setattr(card_ops, "twin_of", lambda *a, **k: c2)
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert not ok and nth is None
+
+
 # ---------------------------------------------------------------- 购买确认框
-def test_confirm_dialog_misread_once_is_read_again():
-    item, wrong = {"card_id": "a", "name": "A"}, {"kind": "exchange", "item": {"card_id": "b", "name": "B"}}
-    right = {"kind": "exchange", "item": {"card_id": "a"}}
+@pytest.mark.parametrize(
+    "reads, bad",
+    [("ba", False), ("bb", True), ("a", False), ("b-a", False), ("b---", True), ("b???", True), ("-", False)],
+)
+def test_confirm_dialog_misread_once_is_read_again(reads, bad):
+    """第一帧认成别的商品：要再正面读到是要买的才点；一直读不出（-：没有框，?：没读到商品）就取消。"""
+    item = {"card_id": "a", "name": "A"}
+    look = {"a": {"kind": "exchange", "item": {"card_id": "a"}}, "b": {"kind": "exchange", "item": {"card_id": "b"}},
+            "-": None, "?": {"kind": "exchange", "item": None}}  # fmt: skip
+    q = list(reads)
     r = NS(shoot=lambda: "img", sleep=lambda s: None)
-    for reads, bad in (([wrong, right], False), ([wrong, wrong], True), ([right], False)):
-        q = list(reads)
-        assert bool(shop.settled_mismatch(r, item, lambda im, q=q: q.pop(0), "img")) is bad
+    assert bool(shop.settled_mismatch(r, item, lambda im: look[q.pop(0)], "img")) is bad
 
 
 # ---------------------------------------------------------------- 特別指導：卡格停稳才决策
@@ -246,3 +352,19 @@ def test_guidance_decides_on_a_settled_grid(monkeypatch):
     monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
     core._special_guidance(None, entered=True)
     assert seen == [True]
+
+
+def test_single_screen_scan_replaces_first_read(monkeypatch):
+    """一屏放得下：进页那帧漏读一格时，决策用扫描到的整副；扫描认出的更少就留着原来的。"""
+    from hiro.produce import hif
+
+    d = _patch(monkeypatch, DeckList(12, kind="change"))
+    monkeypatch.setattr(card_ops, "_sleep", d.sleep)
+    monkeypatch.setattr(card_ops, "device", NS(screenshot=lambda: None))
+    core = hif.HifCore.__new__(hif.HifCore)
+    core._deck_size = lambda: 12
+    full = d.cells()
+    for first, n in ((full[:7] + full[8:], 12), ([*full, {"index": 12, "card_id": "extra"}], 13)):
+        core.s = NS(state=NS(page_fields={"cards": first}))
+        assert core._scan_change_deck(region=CHANGE) is False
+        assert len(core.s.state.page_fields["cards"]) == n and core.s.state.page_fields["deck_complete"]
