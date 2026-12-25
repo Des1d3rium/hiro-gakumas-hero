@@ -655,3 +655,22 @@ def test_capture_stuck_forever_raises_and_does_not_pile_up_threads(monkeypatch):
         assert len(api.captures) == 1
     finally:
         api.release.set()
+
+
+def test_hung_only_looks_and_tap_burst_works_on_the_real_class(monkeypatch, tmp_path):
+    """连拍（HIRO_TAP_BURST）接在真的 DMM 后端类上：点击里自己会截图（锁要能重入），点完存得下帧；无响应时只看一眼、不等。"""
+    import hiro.devices.tap_burst as tb
+
+    monkeypatch.setenv("HIRO_TAP_BURST", "1")
+    monkeypatch.setenv("HIRO_CALIB_DIR", str(tmp_path))
+    monkeypatch.setattr(tb, "SECONDS", 0.2)
+    monkeypatch.setattr(tb, "INTERVAL_S", 0.03)
+    api = FakeWin32()
+    dev = device(api)
+    tb.attach(dev, lambda: "CONSULT")
+    dev.tap(360, 640)
+    dev._tap_burst.thread.join(3)
+    assert len(list(tmp_path.glob("tap-burst/*/[0-9]*.*"))) >= 2 and not dev._tap_burst.off
+    assert not dev.hung()
+    api.is_hung = lambda hwnd: True
+    assert dev.hung()

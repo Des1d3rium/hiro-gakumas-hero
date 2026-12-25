@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from hiro import outcome
+from hiro.devices import tap_burst
 from hiro.loop import pause_flag
 from hiro.loop.errors import DriveTimeoutError, HandBack, ResumeBlocked
 from hiro.progress import report as report_progress
@@ -223,6 +224,7 @@ class Runtime:
         self._exec: list | None = None
         self._handbacks: dict[str, int] = {}  # 本局各类 HandBack 的累计次数
         self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
+        tap_burst.attach(self.raw_device, self._page_now)  # 开发者用，缺省关
         self.flow.watcher.session = self.session
         self._unknown_since: float | None = None
         self._download_pct: float | None = None  # 资源下载页上次读到的百分比
@@ -249,6 +251,11 @@ class Runtime:
             yield
         finally:
             self._step_depth -= 1
+
+    def _page_now(self) -> str:
+        """现在在哪一页：处理器里是那一页，否则是主循环最近判的页；开局等多步流程（drive）里没有页名，记 main。"""
+        ex = self._exec  # 连拍线程也会调：先取出来，免得判断完被主线程置 None
+        return ex[0] if ex else self._progress_page or "main"
 
     def checkpoint(self) -> None:
         """暂停检查点：录屏暂停旗标在（pause_flag.Watcher 置的）就等到恢复；处理器里的执行层没有进展太久就打断（_check_exec）。
