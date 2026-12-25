@@ -356,6 +356,28 @@ def test_detail_showing_upgraded_copy_is_not_changed(monkeypatch):
     assert not ok and nth is None and card_ops.LAST_MISSING is None
 
 
+@pytest.mark.parametrize(
+    "n, cards, upgraded, tries, want",
+    [
+        (24, {2: X0, 21: X0}, {2}, 2, 21),  # 第一屏那张漏读了「+」：第二次往下翻，换真正没强化的
+        (24, {2: XN, 21: XN}, {21}, 2, 2),  # 「+」都没认准、分在两屏：被详情栏否掉的不再选
+        (12, {2: X0}, {2}, 3, 2),  # 只有这一张：取消满次数后放宽，不会一直取消
+    ],
+)
+def test_detail_verdict_is_remembered_within_one_change(monkeypatch, n, cards, upgraded, tries, want):
+    kept, learnt = {}, {}
+    monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", kept)
+    monkeypatch.setattr(card_ops, "_STAGE2_SEEN_UP", learnt)
+    for k in range(tries):
+        before = dict(kept), dict(learnt)
+        monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})(before[0]))
+        d = _detail_says_upgraded(DeckList(n, kind="change", cards=cards), upgraded)
+        ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+        kept = card_ops._STAGE2_CANCELS
+        assert ok is (k == tries - 1)
+    assert nth == want
+
+
 def test_ring_on_the_picked_cell_does_not_blame_its_neighbour(monkeypatch):
     """点完以后光圈盖住那一格、读数里没有它：不拿旁边定制过的卡当成选中的。"""
     d = DeckList(12, kind="change", cards={2: ("c2", 0, True), 6: X0})

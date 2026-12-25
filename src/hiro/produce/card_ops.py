@@ -673,6 +673,29 @@ def picked_customized(img, dialog: dict, center) -> bool:
     return bool(cell.get("customized"))
 
 
+_STAGE2_SEEN_UP: dict = {}  # 同一次换卡里点过、详情栏看清了强化次数的格子：(card_id, 列, 这一行的卡) → 强化次数
+
+
+def forget_stage2() -> None:
+    """换成了 / 到了另一次换卡：取消次数、详情栏看清过的强化次数都重新算。"""
+    _STAGE2_CANCELS.clear()
+    _STAGE2_SEEN_UP.clear()
+
+
+def _cell_key(cards: list[dict], c: dict) -> tuple:
+    """牌组里的哪一格：翻屏后格子号会变，用列和同一行的卡认。"""
+    return c.get("card_id"), c.get("col"), tuple(x.get("card_id") for x in cards if x.get("row") == c.get("row"))
+
+
+def _with_seen_upgrades(dialog: dict) -> dict:
+    """卡格的「+」会漏读：这次换卡里详情栏看清过的格子按详情栏的强化次数算。"""
+    cards = dialog["cards"]
+    seen = [_STAGE2_SEEN_UP.get(_cell_key(cards, c)) for c in cards] if _STAGE2_SEEN_UP else []
+    if not any(up is not None for up in seen):
+        return dialog
+    return {**dialog, "cards": [c if up is None else {**c, "upgrade": up} for c, up in zip(cards, seen, strict=True)]}
+
+
 _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2 因找不到那张而取消的次数
 
 
@@ -748,6 +771,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     area = layout["area"]
     if dialog["cards"]:  # 阶段 1 那一下的光圈盖住的格子、还在加载的卡图：等它们出来
         img, dialog = read_loaded(device.screenshot, area, _sleep, img, gaps=True)
+    dialog = _with_seen_upgrades(dialog)
     run.snap(img, "stage2-deck")
     target, why = (None, "决策判定不换") if cancel else pick_change_target(dialog["cards"], index, card_id, remove_index=remove_index,
                                                                          remove_upgrade=remove_upgrade)  # fmt: skip
@@ -782,6 +806,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                         _dialog_swipe(area, down, swipe)
                         _sleep(CARD_OP_SCROLL_SETTLE)
                         img, dialog = read_loaded(device.screenshot, area, _sleep, gaps=True)
+                        dialog = _with_seen_upgrades(dialog)
                     here = best_copy(dialog["cards"])
                     if here is not None:
                         seen_rank = here[0] if seen_rank is None else min(seen_rank, here[0])
@@ -885,14 +910,21 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         want_up = remove_upgrade  # 卡格「+」没认准：详情栏写清楚了就按决策要的强化次数核对
     customized = picked_customized(shot, picked, target["center"])
 
+    def _learn(dialog_now: dict, center, cid, up) -> None:
+        """卡名对、强化次数不符：记住这一格的实际强化次数，下次不再选它。"""
+        hit = _picked_cell(dialog_now, center)
+        if hit is not None and cid == want_id == hit.get("card_id") and up is not None and _wrong(cid, up):
+            _STAGE2_SEEN_UP[_cell_key(dialog_now["cards"], hit)] = up
+
     def _wrong(cid, up) -> bool:
         return bool(cid) and (cid != want_id or (want_up is not None and up is not None and up != want_up))
 
+    _learn(picked, target["center"], chosen, chosen_up)
     if _wrong(chosen, chosen_up) and not target.get("guessed"):
         # 12-08 Windows DMM H.I.F：同屏两张卡面一样的精神系卡（落ち着きの基本+ / 気合十分！）卡图认反了，点「要换的」那格
         # 详情栏是另一张，连着 3 次绕回阶段 1、看门狗停机。同屏另一格被认成了详情栏这张时，多半就是认反的那格：改点它，
         # 详情栏核对是要换的才往下换，不是照旧取消
-        cards_now = picked.get("cards") or dialog["cards"]
+        cards_now = _with_seen_upgrades(picked)["cards"] if picked.get("cards") else dialog["cards"]
         twin = twin_of(cards_now, chosen, picked.get("selected"), target.get("index"))
         # 12-08 第二次续跑：同屏没有另一格认作详情栏那张（真正要换的那格认成了别的 / 认不出）。再按卡图和要换的那张最像的
         # 格子排，最多再试 ART_RETRY_MAX 格；每格都按详情栏核对，对了才往下换（阶段 2 点格子只是选中，「チェンジ」前不生效）
@@ -918,6 +950,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                 sel2 = again.get("detail") or {"card_id": "?"}
             logger.info("换卡阶段 2：选中 %s 不是要换的，改点格子 %s（%s），详情栏读到 %s", chosen, alt.get("index"),
                         "卡图认作详情栏那张" if alt is twin else f"卡图像要换的 {alt.get('art')}" if alt.get("art") else "认不出的格子", sel2.get("card_id"))  # fmt: skip
+            _learn(again, alt["center"], sel2.get("card_id"), sel2.get("upgrade"))
             if sel2.get("card_id") and not _wrong(sel2.get("card_id"), sel2.get("upgrade")):
                 if picked_customized(shot, again, alt["center"]):
                     continue
@@ -967,7 +1000,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                 run.snap(img, "stage2-done")
                 up = target.get("upgrade")
                 LAST_CHANGED = {"card_id": target["card_id"], "upgrade": chosen_up if up is None else up}
-                _STAGE2_CANCELS.clear()  # 下一次换卡重新算
+                forget_stage2()
                 return True
     logger.warning("换卡阶段 2：%.0fs 内确认框没有关闭", CHANGE_STAGE_TIMEOUT)
     return False
