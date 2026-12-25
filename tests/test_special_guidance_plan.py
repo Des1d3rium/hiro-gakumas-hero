@@ -162,8 +162,11 @@ def _box(text, x1, y1, x2, y2):
 class _Menu:
     """有 3 个定制项的假画面。lost：第几次点定制项丢了（从 1 数）。做完一项后它还选中着、「実行する」还亮着。"""
 
-    def __init__(self, lost=()):
+    levels = 1  # 每项能做几级
+
+    def __init__(self, lost=(), silent=(), dead=()):
         self.page, self.toast, self.sel, self.t = "grid", False, None, 0.0
+        self.silent, self.dead, self.execs = set(silent), set(dead), 0  # 第几次「実行する」生效但没提示 / 完全没生效
         self.spent, self.taps, self.lost = [], 0, set(lost)
 
     def ocr(self, img):
@@ -172,7 +175,8 @@ class _Menu:
         out = [_box("カスタマイズメニュー", 200, 740, 520, 770), _box("一覧に戻る", 140, 1066, 290, 1100), _box("実行する", 450, 1066, 545, 1100)]  # fmt: skip
         for i, x in enumerate(sg.MENU_COLS):
             out.append(_box(f"項目{'あいう'[i]}", x - 40, 821, x + 40, 849))
-            if i in self.spent:
+            out.append(_box("40", x - 10, 871, x + 20, 895))
+            if self.spent.count(i) >= self.levels:
                 out.append(_box("カスタマイズ上限", x - 60, 900, x + 60, 916))
         return [*out, _box("カードをカスタマイズしました", 120, 976, 600, 1000)] if self.toast else out
 
@@ -180,8 +184,10 @@ class _Menu:
         if (x, y) == sg.CUSTOMIZE_TAP:
             self.page = "menu"
         elif (x, y) == sg.EXEC_TAP and self.sel is not None:
-            self.spent.append(self.sel)
-            self.toast = True
+            self.execs += 1
+            if self.execs not in self.dead:
+                self.spent.append(self.sel)
+                self.toast = self.execs not in self.silent
         elif (x, y) == sg.TOAST_TAP:
             self.toast = False
         elif (x, y) == sg.BACK_TAP and not self.toast:
@@ -231,6 +237,121 @@ def test_selected_item_reads_orange_corners():
         for y in (y1, y2):
             img[y - 12 : y + 12, x - 12 : x + 12] = (30, 150, 250)
     assert sg.selected_item(img) == 1
+
+
+class _Menu3(_Menu):
+    levels = 3
+
+
+def _settle(m, cz, before=400):
+    """外层核对：选卡页上读到的 P = 开始时的 P − 实际花掉的。"""
+    core = hif.HifCore.__new__(hif.HifCore)
+    core.s = NS(observe=lambda **k: NS(fields={"produce_point": before - 40 * len(m.spent)}))
+    core._settle_uncertain(cz, before)
+    return cz
+
+
+TWO = [{"item_index": 0, "levels": 2}]
+
+
+@pytest.mark.parametrize(
+    ("kw", "spent", "done_items", "again"),
+    [({"silent": {2}}, 2, [[0, 2]], None), ({"dead": {2}}, 1, [[0, 1]], 1)],
+)
+def test_unconfirmed_level_is_checked_against_p(monkeypatch, kw, spent, done_items, again):
+    """第 2 级点了「実行する」没看到提示：P 少了 = 已生效，记上、绝不再做；P 没少 = 没生效，才放回去再做一次。"""
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    m = _Menu3(**kw)
+    r, cz = m.run(monkeypatch, TWO)
+    assert not r.ok and cz["uncertain"] == [0, 40] and cz["done_items"] == [[0, 1]] and len(m.spent) == spent
+    _settle(m, cz)
+    assert cz["uncertain"] is None and cz["done_items"] == done_items
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    cards = [_card(0, A, _opt(0, [40, 40, 70]))]
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 2))))
+    dec.decide("SPECIAL_GUIDANCE", _state(cards, 400, 1))
+    dec.retry_customize(A, cz)
+    assert dec.decide("SPECIAL_GUIDANCE", _state(cards, 320, 0)).action.args.get("levels") == again
+
+
+def test_unconfirmed_level_is_never_redone_when_p_unknown(monkeypatch):
+    """核对不了 P（弹了演出、没回到选卡页，或读数对不上）：这一项不重做，别的项照做。"""
+    cz = {"done": 1, "done_items": [[0, 1]], "uncertain": [0, 40], "spent": 40, "on_grid": False}
+    assert _settle(NS(spent=[0, 0]), cz)["uncertain"] == [0, 40]
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    assert _settle(NS(spent=[0] * 5), {**cz, "on_grid": True})["uncertain"] == [0, 40]
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    cards = [_card(0, A, _opt(0, [40, 40, 70]), _opt(1, [70]))]
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 2), (1, 1))))
+    dec.decide("SPECIAL_GUIDANCE", _state(cards, 400, 1))
+    dec.retry_customize(A, cz)
+    assert dec.decide("SPECIAL_GUIDANCE", _state(cards, 320, 0)).action.args["item_index"] == 1
+
+
+def test_several_levels_then_switch_item(monkeypatch):
+    m = _Menu3()
+    r, cz = m.run(monkeypatch, [{"item_index": 0, "levels": 2}, {"item_index": 1, "levels": 1}])
+    assert r.ok and m.spent == [0, 0, 1] and cz["done_items"] == [[0, 2], [1, 1]] and cz["spent"] == 120
+
+
+# ---- 审查意见
+TABLE = ("p_card-02-act-3_039", "p_card-02-act-2_062", "p_card-02-act-1_037")
+
+
+def _table_card(i, cid, **kw):
+    key = "p_card-02-act-1_037-enc" if cid == TABLE[2] else "lesson_depend_block_add"
+    return _card(i, cid, {"id": f"p_card_custom-040-{key}", "item_index": 0, "price": 40}, **kw)
+
+
+def test_table_moves_on_to_next_card_after_failures():
+    """没有 LLM：前两张各失败两次，还有名额就接着做表里第三张；画面上找不到的也一样。"""
+    cards = [_table_card(i, c) for i, c in enumerate(TABLE)]
+    dec, got = ProduceDeciders(CAMPUS_HIRO, None), []
+    for _ in range(5):
+        got.append(dec.decide("SPECIAL_GUIDANCE", _state(cards)).action.args.get("card_id"))
+        dec.retry_customize(got[-1], {"done": 0, "done_items": []})
+    assert got == [TABLE[0], TABLE[0], TABLE[1], TABLE[1], TABLE[2]]
+    dec = ProduceDeciders(CAMPUS_HIRO, None)
+    dec.decide("SPECIAL_GUIDANCE", _state(cards))
+    rest = [cards[0], cards[2]]
+    assert dec.decide("SPECIAL_GUIDANCE", _state(rest, left=1)).action.args["card_id"] == TABLE[2]
+
+
+def test_must_be_full_card_is_dropped_when_not_affordable(monkeypatch):
+    """えいえいおー 只有做满 3 级才值：P 不够时 LLM 要 3 级也不做半截；够就做满。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    opt = {"id": "p_card_custom-040_040_070-g_effect-aggressive_add-1", "item_index": 1, "price": 40, "levels": [40, 40, 70]}  # fmt: skip
+    cards = [_card(0, "p_card-02-men-1_031", opt), _card(1, B, _opt(0, [20]))]
+    for p, want in ((100, B), (150, "p_card-02-men-1_031")):
+        dec, llm = _dec(monkeypatch, _plan((0, (0, 3)), (1, (0, 1))))
+        monkeypatch.setattr("hiro.brain.deciders.card_value", lambda cid, up: 1 if cid != B else 0)
+        d = dec.decide("SPECIAL_GUIDANCE", _state(cards, p))
+        assert d.action.args["card_id"] == want
+        assert "做满 3 级" in json.loads(llm.calls[0][1])["可定制的卡"][0]["定制项"][0]["注意"]
+
+
+def test_same_name_card_picks_the_uncustomized_one_after_shift(monkeypatch):
+    """两张同名卡，方案要做没定制过的那张：前面的卡消失、序号前移后，不能按旧序号点到定制过的那张。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 2)
+    monkeypatch.setattr("hiro.brain.deciders.card_value", lambda cid, up: 1 if cid == B else 0)
+    fresh, used = _card(1, A, _opt(0, [70]), customized=False), _card(2, A, _opt(0, [70]), customized=True)
+    dec, llm = _dec(monkeypatch, _plan((0, (0, 1)), (1, (0, 1))))
+    assert dec.decide("SPECIAL_GUIDANCE", _state([_card(0, B, _opt(0, [20])), fresh, used])).action.args["card_id"] == B
+    assert "备注" not in json.loads(llm.calls[0][1])["可定制的卡"][1]
+    d = dec.decide("SPECIAL_GUIDANCE", _state([{**fresh, "index": 0}, {**used, "index": 1}], 380, 1))
+    assert d.action.args["card_index"] == 0
+
+
+def test_offers_ledger_not_applied_to_uncustomized_twin(monkeypatch):
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    card = _card(0, A, _opt(0, [40, 40, 70]), customized=False)
+    (o,) = gp.offers([card], [NS(card_id=A, customize={"p_card_custom-t0": 2})])
+    assert (o["room"], o["opts"][0]["costs"]) == (3, [40, 40, 70])
+
+
+def test_infinity_in_plan_does_not_crash(monkeypatch):
+    off = _offers(monkeypatch, _card(0, A, _opt(0, [40])))
+    assert gp.check([{"card": float("inf"), "items": []}], off, 400, 2)[0] is None
 
 
 # ---- 记账
@@ -297,6 +418,25 @@ def test_does_not_scroll_when_everything_is_visible(monkeypatch):
     core, g = _scroll_core(monkeypatch, [f"c{i}" for i in range(6)] + ["dim0", "dim1", "dim2"])
     monkeypatch.setattr(core, "_guidance_scroll", lambda down: pytest.fail("不该滑"))
     assert core._guidance_all_cards(g.observe().fields["cards"]) == []
+
+
+def test_p_needs_two_equal_frames(monkeypatch):
+    core, g = _scroll_core(monkeypatch, ["c0"])
+    reads = [770, 770]
+    g.observe = lambda **k: NS(fields={"produce_point": reads.pop(0)})
+    assert core._guidance_p(NS(fields={"produce_point": 77})) == 770
+
+
+def test_reentry_reads_from_the_top(monkeypatch):
+    """做完下面一屏的卡、弹演出后重进，卡格停在下面：先滑回最上面再读，上面的卡不会当成找不到。"""
+    core, g = _scroll_core(monkeypatch, [f"c{i}" for i in range(9)])
+    g.top, seen = 1, []
+    g.left_page, g.record, g.recover, g.note = (lambda *a: None), (lambda *a, **k: None), (lambda *a: None), (lambda *a: None)  # fmt: skip
+    core.deciders = NS(decide=lambda page, st: seen.append([c["card_id"] for c in st.page_fields["cards"]])
+                       or NS(action=Action(ActionKind.CUSTOMIZE_END, {}), source="rule", reason=""))  # fmt: skip
+    monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
+    core._special_guidance(None, entered=True)
+    assert seen == [[f"c{i}" for i in range(9)]]
 
 
 def test_card_below_first_screen_is_customized_at_its_real_position(monkeypatch):

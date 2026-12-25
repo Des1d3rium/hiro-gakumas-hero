@@ -464,7 +464,8 @@ def customize(
     card_name：给了（或 cards 里有 name）就核对菜单页上的卡名。某级之前色块已「カスタマイズ上限」/ 没次数就停在已做的级数。
     ok=True 表示 levels 级全做完；部分完成时 ok=False，error 写做了几级。结束时回到选卡页（可继续下一张或 leave）。
     点过卡之后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否在选卡页，没做成也能接着做别的卡）；
-    done_items = [[item_index, 做成几级]]，maxed = 画面上已做满的项。
+    done_items = [[item_index, 做成几级]]，maxed = 画面上已做满的项，spent = 做成的几级在菜单上的价格合计（有一级没读到就是 None），
+    uncertain = [item_index, 价格]：点过「実行する」但没看到结果的那一级（可能已经生效，不能直接重做；没有就是 None）。
     """
     steps = [(int(it["item_index"]), int(it.get("levels") or 1)) for it in items or []] or [(item_index, levels)]
     item_index, levels = steps[0][0], sum(n for _, n in steps)
@@ -509,6 +510,8 @@ def customize(
         return not_started(f"菜单页的卡不是「{name}」，退回一览")
     done, tapped = 0, None  # tapped：上一次点的是第几项（它可能还选中着）
     done_items: dict[int, int] = {}
+    prices: list[int | None] = []
+    uncertain: list | None = None
     maxed: list[int] = []
     skip: set[int] = set()
     for level, item_index in enumerate(i for i, n in steps for _ in range(n)):
@@ -544,6 +547,7 @@ def customize(
             skip.add(item_index)
             continue
         r.tap(EXEC_TAP)
+        uncertain = [item_index, it["price"]]
         if not _exec_confirm(r, level):
             break
         # 先等提示真的出现（q12：确认框关掉后有一段菜单帧，提示还没出来就判「回到菜单」，之后的「一覧に戻る」被吞）
@@ -572,13 +576,23 @@ def customize(
         if not toast:  # 提示没看到，但正常回到了菜单
             done += 1
         done_items[item_index] = done_items.get(item_index, 0) + 1
+        prices.append(it["price"])
+        uncertain = None
         if not ok:
             break
         logger.info(
             "特別指導：「%s」第 %d 项「%s」第 %d 级", name or card_index, item_index, it["name"], done_items[item_index]
         )
     back = _to_grid(r)
-    act.args["customize"].update(done=done, done_items=[list(x) for x in done_items.items()], maxed=maxed, on_grid=back)
+    known = [x for x in prices if x is not None]
+    act.args["customize"].update(
+        done=done,
+        done_items=[list(x) for x in done_items.items()],
+        maxed=maxed,
+        on_grid=back,
+        spent=sum(known) if len(known) == len(prices) else None,
+        uncertain=uncertain,
+    )
     r.snap(r.shoot(), "back-to-grid" if back else "not-back")
     if done < levels:
         return r.result(False, f"定制只做了 {done}/{levels} 级" + ("" if back else "；没回到一览"), page_after=PAGE)

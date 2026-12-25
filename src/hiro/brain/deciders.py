@@ -1828,8 +1828,10 @@ class ProduceDeciders:
             return
         done = {int(i): int(n) for i, n in (result or {}).get("done_items") or []}
         maxed = set((result or {}).get("maxed") or [])
+        if unsure := (result or {}).get("uncertain"):  # 点过「実行する」、不知道有没有生效：不能重做，会多花一次 P
+            maxed.add(unsure[0])
         rest = [
-            {**it, "levels": it["levels"] - n, "costs": it["costs"][n:]}
+            {**it, "levels": it["levels"] - n, "costs": it["costs"][n:], "full": 0 if n else it.get("full")}
             for it in cur["items"]
             if (n := done.get(it["item_index"], 0)) < it["levels"] and it["item_index"] not in maxed
         ]
@@ -1844,6 +1846,12 @@ class ProduceDeciders:
         if m["n"] > 1:
             seen[card_id] = {**m, "n": m["n"] - 1}
         self._customized_here = seen
+
+    def guidance_card_missing(self) -> None:
+        """刚给的那张滑着也没找到：LLM 的方案重定一次（一次特別指導只重定一次）；优先表的方案会自己换下一张。"""
+        plan = getattr(self, "_guidance_plan", None)
+        if plan is not None and plan["source"] == "llm" and not getattr(self, "_guidance_replanned", False):
+            self._guidance_replanned, self._guidance_plan = True, None
 
     def _mark_customized(self, cards: list[dict], card: dict) -> None:
         """记下这次特別指導定制了 card：card_id → 做了几张、第一次做时列表里有几张同名卡、最后做的格子序号。"""
@@ -1963,32 +1971,63 @@ class ProduceDeciders:
                                 return {"card": card, "card_id": card_id, "index": card.get("index"), "items": [it], "why": text}  # fmt: skip
             return None
 
-        def make_plan() -> dict:
-            """定下这一次特別指導剩下要做的（按名额和 P）。"""
+        def full_levels(off: dict, x: dict) -> int:
+            """必须做满才值的卡（还没开始过）：这一项至少要做几级；没有要求是 0。"""
+            cid = off["card"].get("card_id")
+            target, must = CUSTOMIZE_LEVELS.get(cid, (1, False))
+            keys = next((k for c, _, k, _ in CUSTOMIZE_PRIORITY if c == cid), [])
+            if not must or off["card"].get("customized") or not any(k in _customize_text(x["opt"]["id"]) for k in keys):
+                return 0
+            return target
+
+        def make_plan(ask: bool = True) -> dict:
+            """定下这一次特別指導剩下要做的（按名额和 P）。ask=False：只按优先表。"""
             made = sum(m["n"] for m in (getattr(self, "_customized_here", None) or {}).values())
             slots = cards_left if cards_left is not None else max(0, gp.DEFAULT_SLOTS - made)
+            offer_list = gp.offers(todo, ps.deck if ps is not None else None)
             pool, left_p, table = list(todo), p, []
             while len(table) < slots and (e := table_pick(pool, left_p)) is not None:
-                table.append(e)
                 pool = [c for c in pool if c is not e["card"]]
+                off = next((o for o in offer_list if o["card"] is e["card"]), None)
+                if e["card"].get("customized"):  # 以前做过几级：级数和价格从下一级算，和给 LLM 看的一致
+                    it = e["items"][0]
+                    x = next((x for x in (off or {}).get("opts", []) if x["opt"]["id"] == it["customize_id"]), None)
+                    if off is None or x is None:
+                        continue  # 这一项已经做满
+                    n = min(it["levels"], len(x["costs"]), off["room"])
+                    e["items"] = _affordable_items(e["card"], [gp.item(x, n, it)], left_p)
+                    if not e["items"]:
+                        continue
+                    n, costs = e["items"][0]["levels"], e["items"][0]["costs"]
+                    e["why"] = f"{e['why'].rsplit('（', 1)[0]}（{'+'.join(map(str, costs))}P，{n} 级）；已定制过，升级"
+                table.append(e)
                 if left_p is not None:
                     left_p -= sum(c for it in e["items"] for c in it["costs"] if c)
             out = {"entries": table, "source": "rule", "reason": "", "warnings": [], "llm": [], "line": ""}
-            offer_list = gp.offers(todo, ps.deck if ps is not None else None)
             if p is not None:
                 offer_list = [o for o in offer_list if any(x["costs"][0] <= p for x in o["opts"])]
-            if p is None or slots <= 0 or not offer_list or not llm_path_on("special_guidance") or self.llm is None:
+            if (
+                not ask
+                or p is None
+                or slots <= 0
+                or not offer_list
+                or not llm_path_on("special_guidance")
+                or self.llm is None
+            ):
                 return out
-            return self._ask_guidance_plan(state, out, offer_list, p, slots)
+            return self._ask_guidance_plan(state, out, offer_list, p, slots, full_levels)
 
-        for _ in range(2):  # 方案里的卡在画面上对不上：重定一次
+        for _ in range(3):  # LLM 方案里的卡在画面上对不上：重定一次；优先表的方案做完还有名额：按现在的画面再算一次
             if plan is None:
                 plan = self._guidance_plan = make_plan()
             while plan["entries"]:
                 entry = plan["entries"].pop(0)
                 pool = cards if entry.get("resume") else todo
                 same = [c for c in pool if c.get("card_id") == entry["card_id"]]
-                card = next((c for c in same if c.get("index") == entry["index"]), same[0] if same else None)
+                # 做满的卡会消失、后面的往前移：先看是不是同一种状态（定制过没有、强化），再看序号
+                want = entry["card"]
+                card = min(same, key=lambda c: (not entry.get("resume") and bool(c.get("customized")) != bool(want.get("customized")),
+                                                c.get("upgrade") != want.get("upgrade"), c.get("index") != entry["index"]), default=None)  # fmt: skip
                 items = _affordable_items(card, entry["items"], p) if card is not None else []
                 if card is None or not items:
                     why = "画面上找不到了" if card is None else "P 不够或这几项做不了了"
@@ -2014,8 +2053,11 @@ class ProduceDeciders:
                              warnings=warn + plan["warnings"], line=plan["line"], llm=plan["llm"], decider="special_guidance")  # fmt: skip
                 plan["warnings"], plan["llm"], plan["line"] = [], [], ""  # LLM 记录和提醒只记在第一张上
                 return d
-            if plan is not None:
+            if plan is None:
+                continue
+            if plan["source"] == "llm" or not (more := make_plan(ask=False)["entries"]):
                 break
+            plan["entries"] = more
         assert plan is not None
         self.begin_special_guidance()  # 离开特別指導：下一次重新定方案
         if plan.get("given"):
@@ -2026,10 +2068,13 @@ class ProduceDeciders:
         return Decision(end, why, source, {"rule": 0.6, "fallback": 0.3}.get(source), cands, warnings=warn + plan["warnings"],
                         line=plan["line"], llm=plan["llm"], decider="special_guidance")  # fmt: skip
 
-    def _ask_guidance_plan(self, state: GameState, default: dict, offer_list: list[dict], p: int, slots: int) -> dict:
-        """把能选的卡、定制项、逐级价格全给 LLM，一次问出整份方案。default：优先表算出的方案（建议；LLM 输出无效时用它）。"""
+    def _ask_guidance_plan(
+        self, state: GameState, default: dict, offer_list: list[dict], p: int, slots: int, full
+    ) -> dict:
+        """把能选的卡、定制项、逐级价格全给 LLM，一次问出整份方案。default：优先表算出的方案（建议；LLM 输出无效时用它）。
+        full(offer, 定制项) → 至少要做几级才值得做（0 = 没有要求）。"""
         from hiro.brain import guidance_plan as gp
-        from hiro.state.knowledge import CUSTOMIZE_LEVELS, SELECTION_GUIDANCE_DAY
+        from hiro.state.knowledge import SELECTION_GUIDANCE_DAY
 
         offer_list = sorted(
             offer_list, key=lambda o: -card_value(o["card"].get("card_id"), o["card"].get("upgrade") or 0)
@@ -2044,6 +2089,8 @@ class ProduceDeciders:
                 opts.append({"序号": j, "每级": [
                     {"说明": texts[k] if k < len(texts) else _customize_desc(x["opt"]["id"]), "花P": cost}
                     for k, cost in enumerate(x["costs"])]})  # fmt: skip
+                if n := full(o, x):
+                    opts[-1]["注意"] = f"做满 {n} 级才值，做不满就不要做"
             row = {"序号": i, "卡": _card_label(c), "效果": gp.card_effect(c.get("card_id"), c.get("upgrade")),
                    "还能做几级": o["room"], "定制项": opts}  # fmt: skip
             if c.get("customized"):
@@ -2057,8 +2104,6 @@ class ProduceDeciders:
             ids = [x["opt"]["id"] for x in offer_list[i]["opts"]]
             row = {"card": i, "items": [{"item": ids.index(it["customize_id"]), "levels": it["levels"]}
                                         for it in e["items"] if it["customize_id"] in ids], "依据": e["why"]}  # fmt: skip
-            if CUSTOMIZE_LEVELS.get(e["card_id"], (1, False))[1]:
-                row["注意"] = "做满才值"
             wanted.append(row)
         prod = state.produce or {}
         # H.I.F 选拔的 P 带不进本战，第 19 天是最后一次花的机会
@@ -2070,7 +2115,7 @@ class ProduceDeciders:
             state,
         )  # fmt: skip
         traces = [llm_trace_from_call(c) for c in calls]
-        got, notes = gp.check((data or {}).get("plan"), offer_list, p, slots)
+        got, notes = gp.check((data or {}).get("plan"), offer_list, p, slots, full)
         if got is None:
             bad = data if data is not None else (calls[-1].get("error") if calls else None)
             return {**default, "source": "fallback", "llm": traces,
@@ -2080,7 +2125,7 @@ class ProduceDeciders:
         entries = []
         for o, items in got:
             c = o["card"]
-            its = [gp.item(x, n, _customize_args(c, x["opt"])) for x, n in items]
+            its = [gp.item(x, n, _customize_args(c, x["opt"])) | {"full": full(o, x)} for x, n in items]
             what = " + ".join(f"{gp.reached_text(x, n)}（{n} 级）" for x, n in items)
             cost = sum(sum(it["costs"]) for it in its)
             entries.append({"card": c, "card_id": c.get("card_id"), "index": c.get("index"), "items": its,
@@ -5587,7 +5632,7 @@ def _affordable_items(card: dict, items: list[dict], p: int | None) -> list[dict
                     break
                 p -= cost
             n += 1
-        if n:
+        if n and n >= (it.get("full") or 0):
             out.append({**it, "levels": n, "costs": it["costs"][:n]})
     return out
 

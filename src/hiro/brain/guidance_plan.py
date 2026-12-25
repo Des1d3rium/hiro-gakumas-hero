@@ -109,7 +109,8 @@ def offers(cards: list[dict], deck: list | None = None) -> list[dict]:
     out = []
     for card in cards:
         known: dict = {}
-        for c in deck or []:
+        # 画面上明确没定制过的卡不套用记账（两张同名卡只定制过一张）
+        for c in (deck or []) if card.get("customized") is not False else []:
             if c.card_id == card.get("card_id") and c.customize:
                 known = c.customize
                 break
@@ -140,13 +141,14 @@ def _index(value, n: int) -> int | None:
         return None
     try:
         i = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return i if 0 <= i < n else None
 
 
-def check(raw, offer_list: list[dict], p: int | None, slots: int) -> tuple[list[tuple[dict, list[tuple[dict, int]]]] | None, list[str]]:  # fmt: skip
+def check(raw, offer_list: list[dict], p: int | None, slots: int, full=None) -> tuple[list[tuple[dict, list[tuple[dict, int]]]] | None, list[str]]:  # fmt: skip
     """LLM 的 plan → ([(offer, [(offer 里的定制项, 级数)])], 改动说明)。按顺序收，超出张数 / 这张卡的次数 / 这一项的级数 / P 的部分去掉。
+    full(offer, 定制项) → 这一项至少要做几级才值得做（没有要求给 0）：做不到就整项去掉。
     格式不对、或者写了东西却没有一项能用时返回 None（调用方用默认方案）；空表是「一张都不做」。"""
     if not isinstance(raw, list):
         return None, ["plan 不是列表"]
@@ -175,12 +177,16 @@ def check(raw, offer_list: list[dict], p: int | None, slots: int) -> tuple[list[
             continue
         items, room = [], off["room"]
         for oi, want in wants.items():
-            o, n = off["opts"][oi], 0
+            o, n, left = off["opts"][oi], 0, p
             for cost in o["costs"][: min(want, room)]:
-                if p is not None and cost > p:
+                if left is not None and cost > left:
                     break
-                p = None if p is None else p - cost
+                left = None if left is None else left - cost
                 n += 1
+            if full is not None and n < full(off, o):
+                notes.append(f"{name} 第 {oi} 项要做满才值，做不满就不做")
+                continue
+            p = left
             if n < want:
                 notes.append(f"{name} 第 {oi} 项只能做 {n} 级（要 {want} 级）")
             if n:

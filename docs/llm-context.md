@@ -140,7 +140,7 @@ P 点、体力、饮料栏、牌组仍从 `GameState.produce` 取（`produce_poi
 
 - `index` 是选卡页的格子序号（只列可定制的卡，不是牌组下标），`customizations[].id` 是 master `ProduceCardCustomize.id`，`price` 是画面实付价。
 - 第一次调用时定下整份方案（哪几张卡、每张做哪几项几级），之后每次调用给出方案里的下一张卡，做完给 `CustomizeEnd`；中途不再问 LLM，
-  只有方案里的卡在画面上找不到时重定一次。优先表算出的是默认方案：有 LLM 时把能选的卡、逐级价格和每张卡还能做几级（主数据
+  只有 LLM 方案里的卡在画面上找不到时重定一次；优先表的方案有卡没做成、还有名额时，按当时的画面换下一张。优先表算出的是默认方案：有 LLM 时把能选的卡、逐级价格和每张卡还能做几级（主数据
   `maxCustomizeCount` 减去记账的级数）全给它（提示词 `guidance_plan.md`），由它决定；输出无效时用默认方案。
 - 输出 `CustomizeCard{card_index, card_id, customize_id, item_index, levels}`；同一张卡做几项时另带
   `items: [{customize_id, item_index, levels}]`（前面几个字段等于第一项），在同一个菜单里做完。`resume: true` = 这张上次没做完，接着做，不占新名额。
