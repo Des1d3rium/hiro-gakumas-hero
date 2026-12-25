@@ -605,7 +605,7 @@ class HifCore:
         screens, merged = [], {"cards": []}
         for attempt in range(2):
             screens = [fill_grid_gaps(cards)]
-            merged, why = merge_dialog_screens(screens), None
+            merged, why, still = merge_dialog_screens(screens), None, 0
             for _ in range(self.GUIDANCE_SWIPES):
                 more = fill_grid_gaps(self._guidance_scroll(True))
                 got, back = merge_dialog_screens([*screens, more]), 0
@@ -619,7 +619,8 @@ class HifCore:
                     break
                 screens.append(more)
                 merged = got
-                if (not got["new_rows"][-1] and not back) or any(c.get("available") is False for c in more):
+                still = 0 if got["new_rows"][-1] or back else still + 1
+                if still >= 2 or any(c.get("available") is False for c in more):  # 只看一次的话，滑动丢了也会当成到底
                     break
             if not self._guidance_to_top():
                 logger.warning("特別指導：卡格没滑回最上面")

@@ -660,6 +660,27 @@ def test_last_cell_of_first_screen_missing_is_read_again(monkeypatch):
     assert [c["card_id"] for c in core._guidance_all_cards(first)] == ["c8", "c9", "c10"] and g.off == 0
 
 
+@pytest.mark.parametrize(
+    "n, fling, lost", [(12, 1.4, 1), (16, 1.4, 1), (20, 1.4, 1), (16, 1.4, 3), (20, 1.4, 3), (20, 0.8, 0)]
+)
+def test_one_lost_swipe_is_not_the_bottom(monkeypatch, n, fling, lost):
+    """滑动丢了一次 / 走得不到一行，这一屏没有新行：再滑一次确认，不当成到底。"""
+    from hiro.produce import card_ops
+
+    ids = [f"c{i}" for i in range(n)]
+    core, g = _scroll_core(monkeypatch, ids, _PixelGrid(ids, fling))
+    scroll, count = card_ops._dialog_swipe, []
+
+    def drop(*a, **k):
+        count.append(1)
+        if len(count) != lost:
+            scroll(*a, **k)
+
+    monkeypatch.setattr(card_ops, "_dialog_swipe", drop)
+    got = [c["card_id"] for c in core._guidance_all_cards(g.observe().fields["cards"])]
+    assert got == ids[8:n] and g.off == 0
+
+
 @pytest.mark.parametrize("fling", [1.0, 1.25, 1.5, 1.56])
 @pytest.mark.parametrize("n", [12, 16, 20, 24, 28])
 def test_many_customizable_cards_keep_what_was_joined(monkeypatch, n, fling):
