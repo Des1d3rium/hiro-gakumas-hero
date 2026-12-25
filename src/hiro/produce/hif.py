@@ -524,6 +524,7 @@ class HifCore:
             logger.warning("日程列表探针出错：%s", e)
 
     MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
+    _guidance_pending: dict | None = None  # 没看到结果就弹走的那一级：{cz, p, args}，回到选卡页再核对
     GUIDANCE_SWIPES = 4  # 特別指導卡格最多往下滑几次（一次约 1 行）
 
     def on_special_guidance(self, ctx=None):
@@ -611,7 +612,7 @@ class HifCore:
         return out
 
     def _guidance_p(self, o) -> int | None:
-        """连着两帧读到一样的 P（漏读一位会按错的 P 定整份方案）；一直不一致给最后读到的，没读到给 None。"""
+        """连着两帧读到一样的 P（漏读一位会按错的 P 定方案、核对）；一直不一致 / 没读到给 None。"""
         assert self.s is not None
         p = (o.fields if o is not None else {}).get("produce_point")
         for _ in range(3):
@@ -619,27 +620,49 @@ class HifCore:
             o = self.s.observe(scene="SPECIAL_GUIDANCE")
             q = (o.fields if o is not None else {}).get("produce_point")
             if q is not None and q == p:
-                break
-            p = q if q is not None else p
-        return p
+                return q
+            p = q
+        return None
+
+    @staticmethod
+    def _uncertain_took(cz: dict, p_before: int | None, after: int | None) -> bool | None:
+        """点过「実行する」但没看到结果的那一级有没有生效：P 正好少了它的价 = 有；一点没少 = 没有；对不上 / 没读到 = 不知道（None）。"""
+        item, price = cz["uncertain"]
+        if p_before is None or after is None or price is None or cz.get("spent") is None:
+            return None
+        extra = p_before - cz["spent"] - after
+        took = True if extra == price else False if extra == 0 else None
+        logger.info("特別指導：第 %d 项没看到结果，P %s → %s：%s", item, p_before, after,
+                    {True: "已生效", False: "没生效"}.get(took, "对不上，不重做"))  # fmt: skip
+        return took
 
     def _settle_uncertain(self, cz: dict, p_before: int | None) -> None:
-        """点过「実行する」但没看到结果的那一级：看 P 少了多少。少了它的价 = 做成了（补记）；没少 = 没做（可以重做）；对不上就留着，不重做。"""
-        item, price = cz["uncertain"]
-        if not cz.get("on_grid") or p_before is None or price is None or cz.get("spent") is None:
+        """回到选卡页后核对没看到结果的那一级：做成了就补记，没做成就可以重做，不知道就留着（不重做）。"""
+        if not cz.get("on_grid"):
             return
-        after = self._guidance_p(None)
-        if after is None:
-            return
-        extra = p_before - cz["spent"] - after
-        if extra == price:
+        took = self._uncertain_took(cz, p_before, self._guidance_p(None))
+        if took:
+            item = cz["uncertain"][0]
             got = dict(cz.get("done_items") or [])
             got[item] = got.get(item, 0) + 1
-            cz.update(done=cz["done"] + 1, done_items=[list(x) for x in got.items()], uncertain=None)
-        elif extra == 0:
+            cz.update(done=cz["done"] + 1, done_items=[list(x) for x in got.items()])
+        if took is not None:
             cz["uncertain"] = None
-        logger.info("特別指導：第 %d 项没看到结果，P %s → %s：%s", item, p_before, after,
-                    "已生效" if extra == price else "没生效" if extra == 0 else "对不上，不重做")  # fmt: skip
+
+    def _settle_after_popup(self, p: int | None) -> None:
+        """上一张最后一级没看到结果、画面又弹走了：回到选卡页后按 P 核对，做成了就补一条记账（剩下的不重做）。"""
+        from hiro.loop.events import events_from_step
+
+        pend, self._guidance_pending = self._guidance_pending, None
+        if pend is None or not self._uncertain_took(pend["cz"], pend["p"], p):
+            return
+        assert self.s is not None
+        args = pend["args"]
+        item = pend["cz"]["uncertain"][0]
+        it = next((x for x in args.get("items") or [args] if x.get("item_index") == item), args)
+        one = {"card_id": args.get("card_id"), "customize_id": it.get("customize_id"), "levels": 1}
+        for ev in events_from_step("SPECIAL_GUIDANCE", {"kind": "CustomizeCard", "args": one}, True, {}, None, seq=self.s.last.seq if self.s.last else 0):  # fmt: skip
+            self.s.emit(ev)
 
     def _guidance_locate(self, card_id: str | None, customized: bool | None = None) -> int | None:
         """这一屏没有的卡：从最上面往下滑着找，返回它在当前屏的格子序号；找不到 None。customized：给了就只认徽章一致的（同名卡）。"""
@@ -670,6 +693,7 @@ class HifCore:
 
         if not entered:  # 中途重进（entered）还是同一次特別指導，做过的卡不能忘
             self.deciders.begin_special_guidance()
+            self._guidance_pending = None
         res = sg.enter(dict(self.s.state.page_fields)) if not entered else None
         if res is not None and not res.ok:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
@@ -707,19 +731,20 @@ class HifCore:
                     o = ses.observe(scene="SPECIAL_GUIDANCE")
             left = expect if left is None else left
             seen = ses.state.page_fields.get("cards") or []
+            pf = ses.state.page_fields
+            if full is None and pf.get("scrollable") and pf.get("at_top") is False:
+                self._guidance_to_top()  # 中途重进时可能停在下面：从头读全，不然上面的卡会当成找不到
+                seen = ses.state.page_fields.get("cards") or seen
+            # 这一轮真正读到、两帧一致的 P；page_fields 里没读到时会留着上一张之前的旧值，不能拿来核对
+            p_now = self._guidance_p(o) if o is not None and "produce_point" in o.fields else None
+            seen = ses.state.page_fields.get("cards") or seen
+            self._settle_after_popup(p_now)
             if full is None:
-                if ses.state.page_fields.get("scrollable") and ses.state.page_fields.get("at_top") is False:
-                    self._guidance_to_top()  # 中途重进时可能停在下面：从头读全，不然上面的卡会当成找不到
-                    seen = ses.state.page_fields.get("cards") or seen
-                if o is not None and "produce_point" in o.fields:
-                    ses.state.page_fields["produce_point"] = self._guidance_p(o)
-                    seen = ses.state.page_fields.get("cards") or seen
-                p_read = ses.state.page_fields.get("produce_point")
                 below = self._guidance_all_cards(seen)
                 seen = ses.state.page_fields.get("cards") or seen
                 full = [*seen, *below]
-                if p_read is not None:  # 滑动时又观测过几帧：P 还用两帧一致的那个
-                    ses.state.page_fields["produce_point"] = p_read
+            if p_now is not None:  # 滑动时又观测过几帧：P 还用两帧一致的那个
+                ses.state.page_fields["produce_point"] = p_now
             here = {c.get("card_id") for c in seen}
             hidden = [
                 {**c, "index": 100 + k, "center": None} for k, c in enumerate(full) if c.get("card_id") not in here
@@ -739,17 +764,19 @@ class HifCore:
             # 同一张卡做几项时带 items，在同一个菜单里换着做
             many = {"items": a["items"]} if a.get("items") else {}
             card_index = int(card_index)
+            ses._decision_state = ses.state  # 之后滑动、核对 P 还会观测：记录里用决策那一刻的局面
             if card_index >= 100:  # 不在这一屏：滑过去再点
                 want = next((c for c in ses.state.page_fields["cards"] if c["index"] == card_index), {})
-                at = self._guidance_locate(a.get("card_id"), None if a.get("resume") else want.get("customized"))
+                at = self._guidance_locate(a.get("card_id"), True if a.get("resume") else want.get("customized"))
                 if at is None:
                     logger.warning("特別指導：滑着没找到 %s，跳过这张", a.get("card_id"))
                     ses.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
                     full = [c for c in full if c.get("card_id") != a.get("card_id")]
-                    self.deciders.guidance_card_missing()
+                    if not a.get("resume"):
+                        self.deciders.guidance_card_missing()
+                    ses._decision_state = None
                     continue
                 card_index = at
-            p_before = ses.state.page_fields.get("produce_point")
             r = sg.customize(
                 card_index,
                 int(item_index),
@@ -758,7 +785,10 @@ class HifCore:
                 **many,
             )
             if (r.action.args.get("customize") or {}).get("uncertain"):
-                self._settle_uncertain(r.action.args["customize"], p_before)
+                cz = r.action.args["customize"]
+                self._settle_uncertain(cz, p_now)
+                if cz.get("uncertain"):
+                    self._guidance_pending = {"cz": dict(cz), "p": p_now, "args": a}
             self.s.record(o, decision=d, execution=r, timings_ms={"total": (time.monotonic() - t0) * 1000})
             result = r.action.args.get("customize") or {}
             if left is not None and result.get("done") and not a.get("resume"):  # 接着做的那张已经算过名额

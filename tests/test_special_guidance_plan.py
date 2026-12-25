@@ -342,6 +342,40 @@ def test_same_name_card_picks_the_uncustomized_one_after_shift(monkeypatch):
     assert d.action.args["card_index"] == 0
 
 
+def test_resume_stays_on_the_started_card(monkeypatch):
+    """两张同名卡，第 0 张做了一半（「カスタマイズ中」盖住，强化读成 0，12-24 seq 1136）：接着做还是第 0 张，不会花到另一张上。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 2)
+    opts = [_opt(0, [70]), _opt(1, [70])]
+    cards = [_card(0, A, *opts, customized=False), _card(1, A, *opts, customized=False)]
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 1), (1, 1))))
+    assert dec.decide("SPECIAL_GUIDANCE", _state(cards)).action.args["card_index"] == 0
+    dec.retry_customize(A, {"done": 1, "done_items": [[0, 1]]})
+    now = [{**cards[0], "upgrade": 0, "customized": True}, cards[1]]
+    a = dec.decide("SPECIAL_GUIDANCE", _state(now, 330, 1)).action.args
+    assert (a["card_index"], a["item_index"], a["resume"]) == (0, 1, True)
+
+
+def test_uncertain_first_item_keeps_the_rest_even_with_no_cards_left(monkeypatch):
+    """第 1 项可能已生效（没核对出来）、第 2 项没做：画面「あと0枚」也接着做第 2 项，第 1 项不重做。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 2)
+    cards = [_card(0, A, _opt(0, [70]), _opt(1, [70]))]
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 1), (1, 1))))
+    dec.decide("SPECIAL_GUIDANCE", _state(cards, 400, 1))
+    dec.retry_customize(A, {"done": 0, "done_items": [], "uncertain": [0, 70]})
+    a = dec.decide("SPECIAL_GUIDANCE", _state(cards, 330, 0)).action.args
+    assert a["item_index"] == 1 and "items" not in a and a["resume"] is True
+
+
+def test_replans_once_when_scrolling_cannot_find_the_card(monkeypatch):
+    dec, llm = _dec(monkeypatch, _plan((0, (0, 1))), _plan((0, (0, 1))), _plan((0, (0, 1))))
+    cards = [_card(0, A, _opt(0, [70])), _card(1, B, _opt(0, [70])), _card(2, "p_card-03-men-3_058", _opt(0, [70]))]
+    for _ in range(2):
+        dec.decide("SPECIAL_GUIDANCE", _state(cards))
+        dec.guidance_card_missing()
+    assert len(llm.calls) == 2
+    assert dec.decide("SPECIAL_GUIDANCE", _state(cards)).action.kind is ActionKind.CUSTOMIZE_END and len(llm.calls) == 2
+
+
 def test_offers_ledger_not_applied_to_uncustomized_twin(monkeypatch):
     monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
     card = _card(0, A, _opt(0, [40, 40, 70]), customized=False)
@@ -420,11 +454,47 @@ def test_does_not_scroll_when_everything_is_visible(monkeypatch):
     assert core._guidance_all_cards(g.observe().fields["cards"]) == []
 
 
-def test_p_needs_two_equal_frames(monkeypatch):
+@pytest.mark.parametrize(
+    ("reads", "want"), [([77, 770, 770], 770), ([680, None, 750, 760], None), ([None] * 4, None), ([5, None, 5, 5], 5)]
+)
+def test_p_needs_two_equal_frames_in_a_row(monkeypatch, reads, want):
     core, g = _scroll_core(monkeypatch, ["c0"])
-    reads = [770, 770]
-    g.observe = lambda **k: NS(fields={"produce_point": reads.pop(0)})
-    assert core._guidance_p(NS(fields={"produce_point": 77})) == 770
+    rest = reads[1:]
+    g.observe = lambda **k: NS(fields={"produce_point": rest.pop(0)})
+    assert core._guidance_p(NS(fields={"produce_point": reads[0]})) == want
+
+
+@pytest.mark.parametrize(("p_after", "recorded"), [(330, ["b"]), (400, []), (365, [])])
+def test_level_hidden_by_popup_is_settled_on_reentry(monkeypatch, p_after, recorded):
+    """整个循环：点了「実行する」就弹获得演出，没看到提示也没回到选卡页。主循环点过后重进，按 P 核对：少了它的价才补一条记账。"""
+    core, g = _scroll_core(monkeypatch, ["c0"])
+    p, page, events = [400], [None, "ACQUIRE", None], []
+    observe = g.observe
+
+    def obs(**k):
+        o = observe(**k)
+        o.fields["produce_point"] = g.state.page_fields["produce_point"] = p[0]
+        return o
+
+    def customize(ci, ii, levels=1, cards=None, items=None):
+        p[0] = p_after
+        cz = {"done": 0, "done_items": [], "maxed": [], "spent": 0, "uncertain": [2, 70], "on_grid": False}
+        return ExecutionResult(action=Action(ActionKind.CONTINUE, {"customize": cz}), ok=False, page_after=sg.PAGE)
+
+    args = {"card_index": 0, "card_id": "c0", "customize_id": "b", "item_index": 2, "levels": 1}
+    todo = [Action(ActionKind.CUSTOMIZE_CARD, args)]
+    g.observe, g.last, g.emit = obs, None, events.append
+    g.left_page, g.record, g.recover, g.note = (lambda *a: page.pop(0)), (lambda *a, **k: None), (lambda *a: None), (lambda *a: None)  # fmt: skip
+    core.deciders = NS(begin_special_guidance=lambda: None, retry_customize=lambda *a: None,
+                       decide=lambda *a: NS(action=todo.pop() if todo else Action(ActionKind.CUSTOMIZE_END, {}), source="rule", reason=""))  # fmt: skip
+    monkeypatch.setattr(sg, "enter", lambda pf: NS(ok=True, error=None))
+    monkeypatch.setattr(sg, "customize", customize)
+    monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
+    monkeypatch.setattr(core, "_guidance_card_limit", lambda: 2)
+    assert core._special_guidance(None) is True and events == []  # 换页了，交回主循环
+    core._special_guidance(None, entered=True)
+    assert [(e.kind, e.args["customize_id"], e.args["levels"]) for e in events] == [("CARD_CUSTOMIZE", c, 1) for c in recorded]  # fmt: skip
+    assert core._guidance_pending is None
 
 
 def test_reentry_reads_from_the_top(monkeypatch):

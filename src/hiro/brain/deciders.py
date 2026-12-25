@@ -1828,7 +1828,8 @@ class ProduceDeciders:
             return
         done = {int(i): int(n) for i, n in (result or {}).get("done_items") or []}
         maxed = set((result or {}).get("maxed") or [])
-        if unsure := (result or {}).get("uncertain"):  # 点过「実行する」、不知道有没有生效：不能重做，会多花一次 P
+        unsure = (result or {}).get("uncertain")
+        if unsure:  # 点过「実行する」、不知道有没有生效：不能重做，会多花一次 P
             maxed.add(unsure[0])
         rest = [
             {**it, "levels": it["levels"] - n, "costs": it["costs"][n:], "full": 0 if n else it.get("full")}
@@ -1838,7 +1839,7 @@ class ProduceDeciders:
         if not rest:
             return
         self._customize_retried = retried | {card_id}
-        started = any(done.values()) or bool(cur.get("resume"))
+        started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
         plan["entries"].insert(0, {**cur, "items": rest, "resume": started})
         if started:  # 已经占了一个名额：这张还算「做过」，不能再当成一张新卡
             return
@@ -1966,7 +1967,14 @@ class ProduceDeciders:
                                 )  # 做满的卡已开始过：P 能付几级做几级
                                 costs = (opt.get("levels") or [price] * n)[:n]
                                 args = _customize_args(card, opt)
-                                it = {"customize_id": args["customize_id"], "item_index": args["item_index"], "levels": n, "costs": costs}  # fmt: skip
+                                it = {
+                                    "customize_id": args["customize_id"],
+                                    "item_index": args["item_index"],
+                                    "levels": n,
+                                    "costs": costs,
+                                }
+                                target, must = CUSTOMIZE_LEVELS.get(card_id, (1, False))
+                                it["full"] = target if must and not card.get("customized") else 0  # fmt: skip
                                 text = f"定制 {name}：{why}（{'+'.join(map(str, costs))}P，{n} 级）{'；已定制过，升级' if card.get('customized') else ''}"  # fmt: skip
                                 return {"card": card, "card_id": card_id, "index": card.get("index"), "items": [it], "why": text}  # fmt: skip
             return None
@@ -2023,18 +2031,33 @@ class ProduceDeciders:
             while plan["entries"]:
                 entry = plan["entries"].pop(0)
                 pool = cards if entry.get("resume") else todo
-                same = [c for c in pool if c.get("card_id") == entry["card_id"]]
-                # 做满的卡会消失、后面的往前移：先看是不是同一种状态（定制过没有、强化），再看序号
-                want = entry["card"]
-                card = min(same, key=lambda c: (not entry.get("resume") and bool(c.get("customized")) != bool(want.get("customized")),
-                                                c.get("upgrade") != want.get("upgrade"), c.get("index") != entry["index"]), default=None)  # fmt: skip
+                same = [c for c in pool if c.get("card_id") == entry["card_id"] and c.get("available") is not False]
+                want, resume, index = entry["card"], bool(entry.get("resume")), entry["index"]
+
+                def match(c, resume=resume, want=want, index=index) -> tuple:
+                    # 接着做的那张带定制徽章；它标着「カスタマイズ中」，强化会读错（12-24 seq 1136），不比强化
+                    if resume:
+                        return (not c.get("customized"), c.get("index") != index)
+                    # 做满的卡会消失、后面的往前移：先看是不是同一种状态（定制过没有、强化），再看序号
+                    return (
+                        bool(c.get("customized")) != bool(want.get("customized")),
+                        c.get("upgrade") != want.get("upgrade"),
+                        c.get("index") != index,
+                    )
+
+                card = min(same, key=match, default=None)
                 items = _affordable_items(card, entry["items"], p) if card is not None else []
                 if card is None or not items:
                     why = "画面上找不到了" if card is None else "P 不够或这几项做不了了"
                     plan["warnings"].append(
                         f"方案里的 {_card_label({'card_id': entry['card_id'], 'upgrade': 1})} {why}，跳过"
                     )
-                    if card is None and plan["source"] == "llm" and not getattr(self, "_guidance_replanned", False):
+                    if (
+                        card is None
+                        and not entry.get("resume")
+                        and plan["source"] == "llm"
+                        and not getattr(self, "_guidance_replanned", False)
+                    ):
                         self._guidance_replanned, plan = True, None
                         break
                     continue
