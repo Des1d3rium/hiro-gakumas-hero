@@ -67,10 +67,12 @@ CARD_OP_LABEL = {"remove": "删除", "enhance": "强化"}
 CARD_OP_TIMEOUT = 5.0  # 等卡格出现 / 选中
 CARD_OP_SCROLL_PX = 160  # 卡格内一次滑约 1 行多（行距 147）：露 3 行时相邻两屏重叠 2 行。
 # 以前滑 294（2 行），第十六、十七局轮间强化都滑过了头，「第 2 屏和上一屏没有重叠的行」→ 拼接不可信
+CARD_OP_BACK_PX = 80  # 滑过了头时往回滑的距离：约半行
 CARD_OP_SWIPE_DURATION, CARD_OP_SCROLL_SETTLE, CARD_OP_MAX_SCREENS = 1.0, 0.8, 10
 CARD_OP_DONE_TIMEOUT = 10.0
 # 卡图延迟加载（DMM 版 2026-11-10 dmm1m 相談删 眠気：对话框刚打开 / 刚滑出来的几行卡面还是白色占位，认不出 →
 # 相邻两屏对不上「没有重叠的行」、拼出 38 张；第 3 次卡图已缓存才拼对）。有格子认不出就隔一会儿重读，直到全认出或不再变好
+GAP_FILL_MAX = 4  # 漏读的格子最多补这么多（一行）
 CARD_ART_WAIT_S, CARD_ART_POLL, CARD_ART_STALL = 4.0, 0.4, 3
 # 点卡后先等选中框 / 上方详情切过去再核对，且至少看 3 帧（第二十三局录像时读一次卡格数秒：5 秒里只看了点完立刻截的一帧，
 # 读到的总是上一张选中的卡，连续 3 次「选中不符」停机——画面上其实已经选中了目标）
@@ -97,10 +99,14 @@ def read_loaded(
     clock=time.monotonic,
     timeout: float = CARD_ART_WAIT_S,
     geometry: str | None = None,
+    gaps: bool = False,
 ) -> tuple:
     """read_card_dialog，但有格子认不出（卡图还在加载）时隔 CARD_ART_POLL 秒重截重读：全认出、连续 CARD_ART_STALL 次
-    没变好（真认不出的卡）或到 timeout 就停，返回认得最全的那一次 (img, dialog)。geometry 同 read_card_dialog。"""
-    from hiro.vision.deck import read_card_dialog
+    没变好（真认不出的卡）或到 timeout 就停，返回认得最全的那一次 (img, dialog)。geometry 同 read_card_dialog。
+    gaps=True：排列上看得出漏了格（deck.grid_gaps：点击光圈盖住类别字母等）也照样等、重读，最后还缺的补成「认不出」的占位
+    （缺得比一行还多就不补：多半是被弹窗盖着，不是整齐的卡格）。
+    只给「从牌组里选一张」的整齐卡格用。"""
+    from hiro.vision.deck import fill_grid_gaps, grid_gaps, read_card_dialog
 
     read = partial(read_card_dialog, geometry=geometry) if geometry else read_card_dialog
 
@@ -110,18 +116,35 @@ def read_loaded(
     def unknown(dd):
         return sum(c.get("card_id") is None for c in dd["cards"])
 
+    def missing(dd):
+        return len(grid_gaps(dd["cards"])) if gaps else 0
+
+    def better(new, old):
+        if not gaps:
+            return unknown(new) < unknown(old) or len(new["cards"]) > len(old["cards"])
+        # 先比认出几张：丢了整行的帧看起来没有缺口，不能当成更好
+        return (len(new["cards"]) - unknown(new), -missing(new)) > (len(old["cards"]) - unknown(old), -missing(old))
+
     t0, stall, waited = clock(), 0, False
-    while unknown(d) and stall < CARD_ART_STALL and clock() - t0 < timeout:
+    while (unknown(d) or missing(d)) and stall < CARD_ART_STALL and clock() - t0 < timeout:
         sleep(CARD_ART_POLL)
         waited = True
         im2 = shoot()
         d2 = read(im2, region)
-        if unknown(d2) < unknown(d) or len(d2["cards"]) > len(d["cards"]):
+        if better(d2, d):
             img, d, stall = im2, d2, 0
         else:
             stall += 1
     if waited:
-        logger.info("卡格等卡图加载 %.1fs：还有 %d 格认不出", clock() - t0, unknown(d))
+        logger.info("卡格等卡图加载 %.1fs：还有 %d 格认不出%s", clock() - t0, unknown(d),
+                    f"、漏了 {grid_gaps(d['cards'])}（行, 列）" if missing(d) else "")  # fmt: skip
+    if 0 < missing(d) <= GAP_FILL_MAX:
+        cards = fill_grid_gaps(d["cards"])
+        sel = d.get("selected")
+        if sel is not None:  # 选中的还是原来那一格，序号跟着补位往后挪
+            at = (d["cards"][sel]["col"], d["cards"][sel].get("rect"))
+            sel = next((c["index"] for c in cards if (c["col"], c.get("rect")) == at and c["card_id"]), None)
+        d = {**d, "cards": cards, "selected": sel}
     return img, d
 
 
@@ -353,10 +376,54 @@ def _save_scan_frames(frames, problems) -> None:
         logger.warning("牌组拼接存帧失败：%s", e)
 
 
-def _dialog_swipe(region, down: bool, swipe) -> None:
-    """卡格内滑 CARD_OP_SCROLL_PX（down=True 往下看）。"""
+def scan_screens(
+    first: tuple, move, read, *, expected: int | None = None, max_screens: int | None = None
+) -> tuple[dict, list]:
+    """从最上面往下一屏屏读到底，拼成整副 → (merge_dialog_screens 的结果, 每屏的截图)。最后停在最下面。
+
+    first：已经读好的第一屏 (截图, cards)；move(down, px)：滑动并等停稳；read() -> (截图, cards)。
+    - 两屏没有重叠（滑动带惯性，滑过了头）：往回滑半行再读，用新读的顶替这一屏；
+    - 拼出来还是不可信（有格子漏读，从排列上看不出来）：滑回最上面整副重扫一次。
+    回最上面按滑过的次数算，不看滚动条：实机首屏在最上面也会读成不在（12-24）。"""
+    from hiro.vision.deck import merge_dialog_screens
+
+    max_screens = max_screens or CARD_OP_MAX_SCREENS
+    merged, frames, why = {}, [], ""
+    for attempt in range(2):
+        if attempt:
+            why = f"第一次：{merged['problems']}；"
+            logger.warning("牌组拼接不可信（%d 张，%s），滑回最上面重扫一次", len(merged["cards"]), merged["problems"])
+            for _ in range(len(frames)):
+                move(False, CARD_OP_SCROLL_PX)
+            first = read()
+        frames, screens = [first[0]], [first[1]]
+        for _ in range(max_screens):
+            move(True, CARD_OP_SCROLL_PX)
+            im, cards = read()
+            merged = merge_dialog_screens([*screens, cards], expected=expected)
+            back = not merged["overlap"]
+            if back:
+                move(False, CARD_OP_BACK_PX)
+                im, cards = read()
+                merged = merge_dialog_screens([*screens, cards], expected=expected)
+                logger.info("第 %d 屏和上一屏接不上，往回滑半行再读：%s", len(screens) + 1, "接上了" if merged["overlap"] else "还是接不上")  # fmt: skip
+            frames.append(im)
+            screens.append(cards)
+            if merged["new_rows"][-1] == 0 and not back:  # 往回滑过的不算：可能只是退回了原处，不是到底
+                break
+        if merged["complete"]:
+            break
+    if not merged["complete"]:
+        merged = {**merged, "problems": [f"重扫后仍不可信（{why}这次如下）", *merged["problems"]]}
+        _save_scan_frames(frames, merged["problems"])
+    return merged, frames
+
+
+def _dialog_swipe(region, down: bool, swipe, px: int | None = None) -> None:
+    """卡格内滑 px（缺省 CARD_OP_SCROLL_PX；down=True 往下看）。"""
+    px = CARD_OP_SCROLL_PX if px is None else px
     y = region[3] - 60 if down else region[1] + 60
-    swipe(360, y, 360, y - CARD_OP_SCROLL_PX if down else y + CARD_OP_SCROLL_PX)
+    swipe(360, y, 360, y - px if down else y + px)
 
 
 def _change_run():
@@ -861,7 +928,8 @@ def _card_op(
 
     ok, img = run.until(has_cards, CARD_OP_TIMEOUT)
     if ok:
-        img, got["d"] = read_loaded(run.shoot, region, sleep, img)  # 卡图还在加载的格子等它出来
+        # 卡图还在加载的格子等它出来；点「削除」的光圈盖住的格子等光圈散掉
+        img, got["d"] = read_loaded(run.shoot, region, sleep, img, gaps=True)
     run.snap(img, "deck")
     cards = got.get("d", {}).get("cards") or []
     can_cancel = shop.cancel_visible(img)
@@ -884,24 +952,23 @@ def _card_op(
     scrollable = dialog_scroll(img, region)["scrollable"]
 
     def scroll(up: bool):
-        """卡格内滑约 2 行（up=True 往下看），等停稳后读这一屏。"""
-        y = region[3] - 60 if up else region[1] + 60
-        swipe(360, y, 360, y - CARD_OP_SCROLL_PX if up else y + CARD_OP_SCROLL_PX)
+        """卡格内滑约 1 行（up=True 往下看），等停稳后读这一屏。"""
+        move(up, CARD_OP_SCROLL_PX)
+        return read()
+
+    def move(down: bool, px: int):
+        _dialog_swipe(region, down, swipe, px)
         sleep(CARD_OP_SCROLL_SETTLE)
-        im, d = read_loaded(run.shoot, region, sleep)
+
+    def read():
+        im, d = read_loaded(run.shoot, region, sleep, gaps=True)
         return im, d["cards"]
 
     deck_cards = cards
     need_deck = not card_id and choose is not None  # 决策要在整副牌里挑：先读完整副，拼接可信才交给它
     if scrollable and need_deck:
-        screens = [cards]
-        for _ in range(CARD_OP_MAX_SCREENS):
-            im, more = scroll(True)
-            screens.append(more)
-            merged = merge_dialog_screens(screens, expected=expected_size)
-            if merged["new_rows"][-1] == 0:
-                break
-        run.snap(im, "deck-bottom")
+        merged, frames = scan_screens((img, cards), move, read, expected=expected_size)
+        run.snap(frames[-1], "deck-bottom")
         deck_cards = merged["cards"]
         if merged["problems"]:
             logger.warning("%s：牌组拼接有问题 %s", label, merged["problems"])
@@ -909,7 +976,7 @@ def _card_op(
             return give_up(
                 f"牌组拼接不可信（{len(deck_cards)} 张，{merged['problems']}），不交决策"
             )  # 第十四局拼成 36 张
-        logger.info("%s：牌组 %d 屏共 %d 张", label, len(screens), len(deck_cards))
+        logger.info("%s：牌组 %d 屏共 %d 张", label, len(frames), len(deck_cards))
     if not card_id and choose is not None:
         card_id = choose(deck_cards)
         run.action.args[f"card_{kind}"] = card_id
@@ -926,8 +993,7 @@ def _card_op(
         target = find(cards)
     elif need_deck:
         # 已滑到底：从当前屏往回滑找目标所在的那一屏
-        screen_cards = read_card_dialog(run.shoot(), region)["cards"]
-        target = find(screen_cards)
+        target = find(read()[1])
         for _ in range(CARD_OP_MAX_SCREENS if target is None else 0):
             _, screen_cards = scroll(False)
             target = find(screen_cards)
