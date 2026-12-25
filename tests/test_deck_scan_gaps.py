@@ -67,7 +67,7 @@ class DeckList:
     def sleep(self, s):
         self.t += s
 
-    def run(self, monkeypatch, card_id=None, choose=None, expected=True):
+    def run(self, monkeypatch, card_id=None, choose=None, expected=True, **kw):
         monkeypatch.setattr(deck, "read_card_dialog", self.read)
         monkeypatch.setattr(
             deck,
@@ -84,7 +84,7 @@ class DeckList:
         monkeypatch.setattr(card_ops, "_save_scan_frames", lambda f, p: self.saved.append((len(f), p)))
         card_ops._card_op(self.kind, card_id, shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=self.click,
                           clock=lambda: self.t, sleep=self.sleep, ocr=lambda im: [], calib=False, swipe=self.swipe,
-                          choose=pick if choose else None, expected_size=self.n if expected else None)  # fmt: skip
+                          choose=pick if choose else None, expected_size=self.n if expected else None, **kw)  # fmt: skip
         return self
 
 
@@ -157,6 +157,57 @@ def test_given_id_with_same_name_cards_takes_the_plain_one(monkeypatch, kind):
     for first in (("x", 1, False), ("x", 1, True)):
         d = DeckList(19, cards={2: first, 5: ("x", 0, False)}, kind=kind).run(monkeypatch, card_id="x")
         assert d.nth == 5
+
+
+@pytest.mark.parametrize("n", [19, 30])
+@pytest.mark.parametrize("other", [("x", 0, True), ("x", 1, False)])
+def test_same_name_card_recognised_only_after_the_scan(monkeypatch, n, other):
+    """扫描时第 3 张没认出、点之前又认出来了（定制过 / 强化过的同名卡）：还是只点决策选的第 17 张。"""
+    d = DeckList(n, unreadable=[2], cards={16: ("x", 0, False)})
+
+    def pick(cs):
+        d.cards[2] = other
+        return cs[16]
+
+    d.run(monkeypatch, choose=pick)
+    assert d.nth in (16, None) and (n == 30 or d.nth == 16)
+
+
+@pytest.mark.parametrize("customized, plain", [(22, 26), (2, 26), (2, 5)])
+def test_remove_by_id_never_takes_a_customized_card(monkeypatch, customized, plain):
+    """删卡事件只给 card_id：定制过的同名卡排在前面、普通的在下面几屏，也不能点定制过的。"""
+    cards = {customized: ("x", 0, True), plain: ("x", 0, False)}
+    assert DeckList(30, cards=cards).run(monkeypatch, card_id="x").nth == plain
+    assert DeckList(30, cards={customized: ("x", 0, True)}).run(monkeypatch, card_id="x").nth is None
+
+
+def test_event_page_passes_the_chosen_card(monkeypatch):
+    """事件页把决策选中的那张一起给（pick）：强化过的那张是目标时，不点没强化的。"""
+    cards = {2: ("x", 0, False), 26: ("x", 1, False)}
+    want = {"card_id": "x", "upgrade": 1, "customized": False}
+    assert DeckList(30, cards=cards).run(monkeypatch, card_id="x", pick=want).nth == 26
+
+
+def test_enhance_by_id_skips_the_already_enhanced_one(monkeypatch):
+    cards = {2: ("x", 1, False), 21: ("x", 0, False)}
+    assert DeckList(24, cards=cards, kind="enhance").run(monkeypatch, card_id="x").nth == 21
+
+
+@pytest.mark.parametrize("lost", [1, 2, 3])
+def test_lost_swipe_is_not_the_top(monkeypatch, lost):
+    """没有记账张数、从最下面开始，回顶时丢一次滑动：不能把后半副当成整副。"""
+    d = DeckList(24, kind="enhance")
+    d.off = d.max_off
+    swipe, count = d.swipe, []
+
+    def drop(*a):
+        count.append(1)
+        if len(count) != lost:
+            swipe(*a)
+
+    d.swipe = drop
+    d.run(monkeypatch, choose="c1", expected=False)
+    assert d.seen == [f"c{i}" for i in range(24)]
 
 
 def test_same_name_cards_that_cannot_be_told_apart_are_left_alone(monkeypatch):

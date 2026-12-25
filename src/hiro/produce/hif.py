@@ -163,6 +163,17 @@ REWARD_SKIP_CANCEL = (218, 1160)  # 「報酬スキップ」左下「キャン�
 REWARD_SKIP_CONFIRM_AREA = (360, 1000, 360, 280)  # 「決定」在右下（x, y, w, h），和「キャンセル」左右对称
 
 
+def card_of_decision(cards: list[dict], args: dict) -> dict:
+    """决策的 card_id / index / upgrade 指的是 cards 里哪一张（同名卡可能有几张）；没给 index 时不挑定制过的。找不到给 {}。"""
+    cid, at, up = args.get("card_id"), args.get("index"), args.get("upgrade")
+    same = [c for c in cards if cid and c.get("card_id") == cid]
+    return (
+        next((c for c in same if at is not None and c.get("index") == at), None)
+        or next((c for c in same if up in (None, c.get("upgrade")) and not c.get("customized")), None)
+        or next(iter(same), {})
+    )
+
+
 class UnhandledPage(ResumeBlocked):
     """我们没有接管的页面 / 钩子，或读不出、决策不合法：停下、存帧、报警（不重试，不交给 KAA 默认）。"""
 
@@ -2570,7 +2581,9 @@ class HifCore:
         execute = getattr(card_ops, executor_name, None)
         if execute is None:
             self._stop(page, f"执行器 {executor_name} 还没有（游戏执行-06）", obs=obs, decision=d)
-        done = execute(ctx, card_id)
+        assert self.s is not None
+        pick = card_of_decision(self.s.state.page_fields.get("cards") or [], {**d.action.args, "card_id": card_id})
+        done = execute(ctx, card_id, pick=pick)
         result = self.s.verify(d.action, page_before=page, taps=[], retries=0)
         result = replace(result, ok=bool(done), error=None if done else f"{executor_name} 未完成")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
@@ -3073,13 +3086,7 @@ class HifCore:
         state = replace(self.s.state, page_fields={**self.s.state.page_fields, "cards": cards})
         d = self.deciders.decide(page, state)
         cid = d.action.args.get("card_id")
-        same = [c for c in cards if cid and c.get("card_id") == cid]
-        at, up = d.action.args.get("index"), d.action.args.get("upgrade")
-        card = (
-            next((c for c in same if at is not None and c.get("index") == at), None)
-            or next((c for c in same if c.get("upgrade") == up and not c.get("customized")), None)
-            or next(iter(same), {})
-        )
+        card = card_of_decision(cards, d.action.args)
         type(self).last_dialog_pick = (kind, cid, card.get("upgrade"), card.get("name"))
         logger.info(
             "相談%s选卡 %s ← %s：%s",

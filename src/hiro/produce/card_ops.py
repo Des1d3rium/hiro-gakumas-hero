@@ -392,12 +392,18 @@ def scan_screens(
 
     def to_top(cur: tuple) -> tuple:
         def places(cards):
-            return [(c["row"], c["col"], c.get("card_id"), c.get("rect")) for c in cards]
+            return [(c["row"], c["col"], c.get("card_id")) for c in cards], [
+                c["rect"][1] for c in cards if c.get("rect")
+            ]
 
+        same = 0
         for _ in range(max_screens):
             move(False, CARD_OP_SCROLL_PX)
             prev, cur = cur, read()
-            if cur[1] and places(cur[1]) == places(prev[1]):
+            (now, ys), (was, before) = places(cur[1]), places(prev[1])
+            still = bool(now) and now == was and all(abs(a - b) <= 3 for a, b in zip(ys, before, strict=False))
+            same = same + 1 if still else 0
+            if same >= 2:  # 只看一次的话，滑动丢了也会当成到顶
                 break
         return cur
 
@@ -915,6 +921,7 @@ def _card_op(
     ocr=None,
     calib: bool = True,
     choose=None,
+    pick: dict | None = None,
     swipe=None,
     expected_size: int | None = None,
 ) -> bool:
@@ -924,7 +931,8 @@ def _card_op(
     事件 / 授業给的删卡页（KAA screenshot_remove_skill_card.png）和强化页（screenshot_skill_card_enhance_dialog*.png）
     底部只有一个按钮，没有取消。card_id 为 None、找不到、或点了没选中时：有取消键就点取消，没有就不点任何卡，返回 False。
     choose(cards) -> 选中的那张（cards 里的一项）/ card_id / None：card_id 没给时，读出卡格后交给它（决策 enhance_card / remove_card）选。
-    同名卡有几张、强化或定制不一样时，只点和选中的那张一样的；分不清就取消（删错收不回）。
+    pick：card_id 已经给了时，决策选中的是哪一张（强化 / 定制）。
+    同名卡只点和选中的那张一样的，分不清就取消（删错收不回）；没说是哪一张时，删卡不点定制过的，强化不点强化过的。
     卡格区按版式定：上方有两格「スキルカードが選択されていません」= 强化版式（卡格 y≥690），一格 = 删卡版式（y≥380）——
     相談的强化页没有样本，靠这个判断自适应。
     牌组一屏放不下（右侧有滚动条，强化对话框只露约 3 行）时：先往下滑着把整副读完（deck.merge_dialog_screens 拼接，
@@ -987,7 +995,7 @@ def _card_op(
         im, d = read_loaded(run.shoot, region, sleep, gaps=True)
         return im, d["cards"]
 
-    deck_cards, pick = cards, {}
+    deck_cards, pick = cards, pick or {}
     need_deck = not card_id and choose is not None  # 决策要在整副牌里挑：先读完整副，拼接可信才交给它
     if scrollable and need_deck:
         merged, frames = scan_screens((img, cards), move, read, expected=expected_size)
@@ -1012,19 +1020,26 @@ def _card_op(
         return c.get("upgrade"), c.get("customized")
 
     copies = [c for c in deck_cards if c.get("card_id") == card_id]
-    twins = len({form(c) for c in copies}) > 1  # 同名卡不止一种样子：必须和选中的那张完全一样
-    if twins and not pick:  # 只给了 card_id：没定制过的里面强化最低的（定制过的不删，强化过的不用再强化）
-        plain = [c for c in copies if c.get("customized") is False and c.get("upgrade") is not None]
-        pick = min(plain, key=lambda c: c["upgrade"], default={})
-    chosen = pick or next(iter(copies), {})
-    want = chosen.get("upgrade")
-    if twins and (not pick or None in form(chosen)):
-        return give_up(f"牌组里有几张不一样的「{chosen.get('name')}」，分不清要哪一张")
+    twins = len({form(c) for c in copies}) > 1  # 读到了几张不一样的同名卡
+    if twins and pick and None in form(pick):
+        return give_up(f"牌组里有几张不一样的「{pick.get('name')}」，分不清要哪一张")
+    if pick:
+        want, custom = pick.get("upgrade"), pick.get("customized", False)
+    elif kind == "enhance":
+        want, custom = 0, None
+    else:
+        plain = [c["upgrade"] for c in copies if c.get("customized") is False and c.get("upgrade") is not None]
+        want, custom = min(plain, default=None), False
 
     def same_card(c) -> bool:
+        """是不是要操作的那张。扫描时没认出的格子可能就是另一张同名卡，所以不管读到几张都要核对强化和定制。"""
         if c.get("card_id") != card_id:
             return False
-        return form(c) == form(chosen) if twins else want is None or c.get("upgrade") in (want, None)
+        if custom is not None and c.get("customized", False) != custom:
+            return False
+        return (
+            want is None or c.get("upgrade") == want or (c.get("upgrade") is None and kind == "enhance" and not twins)
+        )
 
     def find(cs):
         return next((c for c in cs if same_card(c)), None)
@@ -1074,11 +1089,10 @@ def _card_op(
         d = read_card_dialog(im, region)
         got["sel"] = d
         sel = (d.get("selected_card") or {}).get("card_id")
-        if twins:  # 详情栏看不出定制：按选中的那一格核对
-            return d.get("selected") is not None and same_card(d["cards"][d["selected"]]) and sel in (card_id, None)
-        return sel == card_id or (
-            sel is None and d.get("selected") is not None and d["cards"][d["selected"]].get("card_id") == card_id
-        )
+        cell = d["cards"][d["selected"]] if d.get("selected") is not None else {}
+        if cell.get("card_id"):  # 详情栏看不出定制：选中的那一格认得出时按它核对
+            return same_card(cell) and sel in (card_id, None)
+        return sel == card_id and not (twins and kind == "remove")
 
     sleep(CARD_OP_PICK_SETTLE)
     ok, img = run.until(picked, CARD_OP_TIMEOUT, min_checks=CARD_OP_PICK_CHECKS)
