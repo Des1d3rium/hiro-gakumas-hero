@@ -292,7 +292,7 @@ def _gap_rows(cards: list[dict]) -> list[tuple[dict[int, dict], int | None]]:
         y = rect[1] if rect else None
         prev = out[-1][1] if out else None
         if rect and y is not None and prev is not None:
-            pitch = next((g["row_pitch"] for g in GEOMETRY.values() if g["cell"] == rect[2]), None)
+            pitch = next((float(g["row_pitch"]) for g in GEOMETRY.values() if g["cell"] == rect[2]), 0.0)
             for k in range(1, round((y - prev) / pitch) if pitch else 0):
                 out.append(({}, round(prev + k * pitch)))
         out.append((rows[r], y))
