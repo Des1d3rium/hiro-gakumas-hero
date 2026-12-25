@@ -548,13 +548,13 @@ class HifCore:
             return None
         return int(rows[0]["n"]) if rows else None
 
-    def _guidance_scroll(self, down: bool) -> list[dict]:
-        """特別指導卡格滑一次（约 1 行）再观测，返回这一屏的卡。"""
+    def _guidance_scroll(self, down: bool, px: int | None = None) -> list[dict]:
+        """特別指導卡格滑一次（缺省约 1 行）再观测，返回这一屏的卡。"""
         from hiro.produce.card_ops import _dialog_swipe
         from hiro.vision.customize import SCROLL_REGION
 
         assert self.s is not None
-        _dialog_swipe(SCROLL_REGION, down, lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=1.0))
+        _dialog_swipe(SCROLL_REGION, down, lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=1.0), px)
         sleep(0.8)
         o = self.s.observe(scene="SPECIAL_GUIDANCE")
         return (o.fields if o is not None else {}).get("cards") or []
@@ -586,16 +586,26 @@ class HifCore:
 
     def _guidance_all_cards(self, cards: list[dict]) -> list[dict]:
         """往下滑着把能定制的卡读全，再滑回最上面 → 只在下面几屏出现的卡（index 从 100 起，点之前要滑过去找）。读不顺就只用这一屏。"""
-        from hiro.vision.deck import merge_dialog_screens
+        from hiro.produce.card_ops import CARD_OP_BACK_PX
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
 
         if not self._guidance_unseen(cards):
             return []
-        screens = [cards]
+        screens = [fill_grid_gaps(cards)]
         merged = merge_dialog_screens(screens)
         for _ in range(self.GUIDANCE_SWIPES):
-            screens.append(self._guidance_scroll(True))
-            merged = merge_dialog_screens(screens)
-            if not screens[-1] or not merged["new_rows"][-1] or any(c.get("available") is False for c in screens[-1]):
+            more = fill_grid_gaps(self._guidance_scroll(True))
+            merged = merge_dialog_screens([*screens, more])
+            back = not merged["overlap"]
+            if back:  # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
+                more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX))
+                merged = merge_dialog_screens([*screens, more])
+            screens.append(more)
+            if (
+                not more
+                or (not merged["new_rows"][-1] and not back)
+                or any(c.get("available") is False for c in screens[-1])
+            ):
                 break
         if not self._guidance_to_top():
             logger.warning("特別指導：卡格没滑回最上面")
@@ -668,14 +678,16 @@ class HifCore:
             self.s.emit(ev)
 
     def _guidance_locate(self, card_id: str | None, customized: bool | None = None) -> int | None:
-        """这一屏没有的卡：从最上面往下滑着找，返回它在当前屏的格子序号；找不到 None。customized：给了就只认徽章一致的（同名卡）。"""
+        """这一屏没有的卡：从最上面往下滑着找，返回它在当前屏的格子序号；找不到 None。customized：给了就只认徽章一致的（同名卡）。
+        一步滑过了头会跳过一整行：到底还没找到，就半行半行往回找。"""
+        from hiro.produce.card_ops import CARD_OP_BACK_PX
+
         assert self.s is not None
-        self._guidance_to_top()
-        cards = self.s.state.page_fields.get("cards") or []
-        for k in range(self.GUIDANCE_SWIPES + 1):
-            hit = next(
+
+        def find(cards: list[dict]) -> int | None:
+            return next(
                 (
-                    c
+                    int(c["index"])
                     for c in cards
                     if c.get("card_id") == card_id
                     and c.get("available") is not False
@@ -684,11 +696,18 @@ class HifCore:
                 ),
                 None,
             )
-            if hit is not None:
-                return int(hit["index"])
-            if k < self.GUIDANCE_SWIPES:
-                cards = self._guidance_scroll(True)
-        return None
+
+        self._guidance_to_top()
+        at = find(self.s.state.page_fields.get("cards") or [])
+        for _ in range(self.GUIDANCE_SWIPES):
+            if at is not None:
+                return at
+            at = find(self._guidance_scroll(True))
+        for _ in range(self.GUIDANCE_SWIPES * 2):
+            if at is not None or self.s.state.page_fields.get("at_top"):
+                break
+            at = find(self._guidance_scroll(False, CARD_OP_BACK_PX))
+        return at
 
     def _special_guidance(self, obs, *, entered: bool = False) -> bool:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""

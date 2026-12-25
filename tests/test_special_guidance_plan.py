@@ -470,14 +470,42 @@ class _Grid:
         self.state.page_fields.update(f)
         return NS(fields=f)
 
-    def scroll(self, region, down, swipe):
+    def scroll(self, region, down, swipe, px=None):
         self.top = max(0, min(len(self.rows) - 2, self.top + (1 if down else -1)))
 
 
-def _scroll_core(monkeypatch, ids):
+class _PixelGrid(_Grid):
+    """按像素算的卡格：行距 160、整格在卡格区里才读得到（customize.GRID_REGION）；fling：滑动带惯性，实际走的是手指的几倍。"""
+
+    def __init__(self, ids, fling=1.0, miss=()):
+        super().__init__(ids)
+        self.off, self.fling, self.miss = 0.0, fling, set(miss)
+        self.max_off = max(0, 637 + 160 * len(self.rows) - 19 - 1000)
+
+    def observe(self, **k):
+        cards, seen = [], {}
+        for r, row in enumerate(self.rows):
+            y = 637 + 160 * r - self.off
+            if y < 596 or y + 141 > 1008:
+                continue
+            for c, cid in enumerate(row):
+                if cid in self.miss:
+                    continue
+                cards.append({"index": len(cards), "row": seen.setdefault(r, len(seen)), "col": c, "card_id": cid, "name": cid,
+                              "upgrade": 1, "available": not cid.startswith("dim"), "center": [c, y], "customizations": []})  # fmt: skip
+        f = {"cards": cards, "scrollable": self.max_off > 0, "at_top": self.off == 0, "cards_left": 2}
+        self.state.page_fields.update(f)
+        return NS(fields=f)
+
+    def scroll(self, region, down, swipe, px=None):
+        d = (px or 160) * self.fling
+        self.off = max(0, min(self.max_off, self.off + (d if down else -d)))
+
+
+def _scroll_core(monkeypatch, ids, grid=None):
     from hiro.produce import card_ops
 
-    g = _Grid(ids)
+    g = grid or _Grid(ids)
     monkeypatch.setattr(card_ops, "_dialog_swipe", g.scroll)
     monkeypatch.setattr(hif, "sleep", lambda s: None)
     core = hif.HifCore.__new__(hif.HifCore)
@@ -582,3 +610,33 @@ def test_card_below_first_screen_is_customized_at_its_real_position(monkeypatch)
     g.state.produce = {}
     core._special_guidance(None)
     assert calls == ["c8"]
+
+
+@pytest.mark.parametrize("fling", [1.0, 1.3, 1.4, 1.55])
+def test_overshoot_on_guidance_page_still_reads_the_rest(monkeypatch, fling):
+    """12-24 选拔：滑一次走了 200–250 像素，第 2 屏只剩第 3 行、和第 1 屏没有重叠 → 只用了第一屏的 8 张。往回滑半行就接得上。"""
+    ids = [f"c{i}" for i in range(11)] + ["dim0"] + [f"dim{i}" for i in range(1, 9)]
+    core, g = _scroll_core(monkeypatch, ids, _PixelGrid(ids, fling))
+    first = g.observe().fields["cards"]
+    assert [c["card_id"] for c in first] == ids[:8]
+    assert [c["card_id"] for c in core._guidance_all_cards(first)] == ["c8", "c9", "c10"] and g.off == 0
+    for cid in ("c8", "c5", "c10"):
+        at = core._guidance_locate(cid)
+        assert at is not None and g.state.page_fields["cards"][at]["card_id"] == cid
+
+
+def test_locate_finds_a_row_that_every_big_step_jumps_over(monkeypatch):
+    ids = [f"c{i}" for i in range(28)]
+    core, g = _scroll_core(monkeypatch, ids, _PixelGrid(ids, 2.3))
+    for i in range(20):
+        at = core._guidance_locate(f"c{i}")
+        assert at is not None and g.state.page_fields["cards"][at]["card_id"] == f"c{i}"
+
+
+def test_guidance_cell_covered_by_ring_does_not_break_the_scan(monkeypatch):
+    ids = [f"c{i}" for i in range(11)] + ["dim0"]
+    grid = _PixelGrid(ids, miss=["c6"])
+    core, g = _scroll_core(monkeypatch, ids, grid)
+    first = g.observe().fields["cards"]
+    grid.miss = set()
+    assert [c["card_id"] for c in core._guidance_all_cards(first)] == ["c8", "c9", "c10"]
