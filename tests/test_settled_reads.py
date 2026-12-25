@@ -42,7 +42,9 @@ def _session(tmp_path, frames):
 
 @pytest.fixture(autouse=True)
 def _no_adapter_left():
+    card_ops.forget_stage2()
     yield
+    card_ops.forget_stage2()
     from hiro.vision import observe as ob
 
     ob.FIELD_ADAPTERS.pop("DEMO_SHELF", None)
@@ -365,17 +367,50 @@ def test_detail_showing_upgraded_copy_is_not_changed(monkeypatch):
     ],
 )
 def test_detail_verdict_is_remembered_within_one_change(monkeypatch, n, cards, upgraded, tries, want):
-    kept, learnt = {}, {}
+    kept, learnt = {}, []
     monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", kept)
     monkeypatch.setattr(card_ops, "_STAGE2_SEEN_UP", learnt)
     for k in range(tries):
-        before = dict(kept), dict(learnt)
-        monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})(before[0]))
+        monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})(kept))
         d = _detail_says_upgraded(DeckList(n, kind="change", cards=cards), upgraded)
         ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
         kept = card_ops._STAGE2_CANCELS
         assert ok is (k == tries - 1)
     assert nth == want
+
+
+@pytest.mark.parametrize("gone", ["unread", "missing"])
+def test_detail_verdict_survives_a_misread_neighbour(monkeypatch, gone):
+    """点完那一帧邻格没认出 / 整格没读到：记住的强化次数照样对得上号。"""
+    kept: dict = {}
+    for k in range(3):
+        monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})(kept))
+        d = _detail_says_upgraded(DeckList(12, kind="change", cards={2: X0}), {2})
+        cells = d.cells
+
+        def picked(d=d, cells=cells):
+            if d.nth is None:
+                return cells()
+            if gone == "unread":
+                return [{**c, "card_id": None} if c["nth"] == 3 else c for c in cells()]
+            return [{**c, "index": i} for i, c in enumerate(x for x in cells() if x["nth"] != 3)]
+
+        d.cells = picked
+        ok, _nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+        kept = card_ops._STAGE2_CANCELS
+        assert ok is (k == 2)
+
+
+def test_never_cancels_forever_when_the_cell_cannot_be_matched(monkeypatch):
+    """记住的格子怎么都对不上号：放宽以后还不行就报找不到，调用方改换别的卡。"""
+    monkeypatch.setattr(card_ops, "_seen_upgrade", lambda *a: None)
+    monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", type("D", (dict,), {"clear": lambda self: None})())
+    missing = []
+    for _ in range(3):
+        d = _detail_says_upgraded(DeckList(12, kind="change", cards={2: X0}), {2})
+        assert not _change(monkeypatch, d, "x", remove_upgrade=0)[0]
+        missing.append(card_ops.LAST_MISSING)
+    assert missing == [None, None, "x"]
 
 
 def test_ring_on_the_picked_cell_does_not_blame_its_neighbour(monkeypatch):

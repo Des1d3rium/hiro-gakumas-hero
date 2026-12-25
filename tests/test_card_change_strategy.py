@@ -436,3 +436,18 @@ def test_missing_cleared_after_change_and_on_new_day(monkeypatch):
     st.s.recover, st.s.records = old.recover, old.records
     st.on_skill_card_change(ctx)  # 新的一天：不按旧名单停机，照决策试 ghost，找不到再记
     assert ctx.calls[-1] == ("s2", ghost, False) and st._change_missing == {ghost: 1}
+
+
+def test_new_change_event_forgets_stage2_memory():
+    """换到另一次换卡（日期变了）：执行侧的取消次数、看清过的强化次数都清掉；同一次里绕回来不清。"""
+    from hiro.produce import card_ops
+
+    ghost = "p_card-00-men-1_005"
+    st, ctx = _missing_rig([{"index": 0, "card_id": BASIC, "upgrade": 0}], ghost)
+    st.on_skill_card_change(ctx)
+    card_ops._STAGE2_CANCELS[(ghost, 1)] = 2
+    st.on_skill_card_change(ctx)
+    assert card_ops._STAGE2_CANCELS
+    st._change_missing_key = "另一天"
+    st.on_skill_card_change(ctx)
+    assert not card_ops._STAGE2_CANCELS
