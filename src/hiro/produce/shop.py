@@ -161,18 +161,22 @@ def dialog_mismatch(item: dict, dialog: dict | None) -> str | None:
 
 
 def settled_mismatch(r, item: dict, reader, img) -> str | None:
-    """同 dialog_mismatch，但第一帧读成别的商品时再看几次：弹窗还在弹出来时商品会认错，别因为一帧就取消。
-    已经怀疑过了，所以要正面读到就是要买的（dialog_unverified）才放行；又读成别的、或一直读不出都算不一致。"""
-    why = dialog_mismatch(item, reader(img))
-    if why is None:
+    """同 dialog_mismatch，但第一帧没正面读到要买的商品时再看几次：弹窗还在弹出来时会认错、读不出。
+    正面读到就是要买的（dialog_unverified）才马上放行；两次读成别的、或读成别的以后一直读不出，算不一致。
+    从头到尾都读不出（没见过别的商品）照旧放行：认不出名字的商品不能永远买不到。"""
+    dialog = reader(img)
+    if dialog_unverified(item, dialog) is None:
         return None
+    why = dialog_mismatch(item, dialog)
     for _ in range(CONFIRM_REREADS):
         r.sleep(CONFIRM_REREAD_S)
         dialog = reader(r.shoot())
         if dialog_unverified(item, dialog) is None:
             return None
-        if again := dialog_mismatch(item, dialog):
+        again = dialog_mismatch(item, dialog)
+        if again and why:
             return again
+        why = why or again
     return why
 
 

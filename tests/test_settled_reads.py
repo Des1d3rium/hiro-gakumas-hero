@@ -148,6 +148,26 @@ def test_better_looking_frame_needs_a_second_look(monkeypatch):
     assert d["cards"][0]["card_id"] == "a"
 
 
+@pytest.mark.parametrize("every, read_s", [(0.15, 0.0), (0.2, 0.2), (0.1, 0.2)])
+def test_art_loading_one_by_one_is_waited_for(monkeypatch, every, read_s):
+    """卡图一张张出来：每次读都比上次多几张，要一直等到出全，不能当成「没停稳」放弃。"""
+    t = [0.0]
+
+    def read(im, region, **k):
+        now = im
+        t[0] += read_s
+        return {"selected": None, "cards": [
+            {"index": i, "row": i // 4, "col": i % 4, "card_id": f"c{i}" if now >= i * every else None, "upgrade": 0,
+             "customized": False, "rect": (81 + 147 * (i % 4), 400 + 147 * (i // 4), 118, 118)} for i in range(20)]}  # fmt: skip
+
+    def sleep(s):
+        t[0] += s
+
+    monkeypatch.setattr(deck, "read_card_dialog", read)
+    _, d = card_ops.read_loaded(lambda: t[0], CHANGE, sleep, clock=lambda: t[0], gaps=True)
+    assert sum(c["card_id"] is not None for c in d["cards"]) == 20
+
+
 # ---------------------------------------------------------------- 换卡 / 事件页：读整副
 def _patch(monkeypatch, d):
     monkeypatch.setattr(deck, "read_card_dialog", d.read)
@@ -310,13 +330,88 @@ def test_change_retry_never_lands_on_customized_copy(monkeypatch):
     assert not ok and nth is None
 
 
+def _detail_says_upgraded(d, nths):
+    """卡格「+」没认准、详情栏明确写着强化过的格子。"""
+    real = d.read
+
+    def read(img, region, **kw):
+        out = real(img, region, **kw)
+        if d.nth in nths:
+            out["selected_card"] = {"card_id": "x", "upgrade": 1}
+        return out
+
+    d.read = read
+    return d
+
+
+def test_detail_showing_upgraded_copy_moves_on_to_the_next(monkeypatch):
+    d = _detail_says_upgraded(DeckList(12, kind="change", cards={2: XN, 6: XN}), {2})
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert ok and nth == 6
+
+
+def test_detail_showing_upgraded_copy_is_not_changed(monkeypatch):
+    d = _detail_says_upgraded(DeckList(12, kind="change", cards={2: XN}), {2})
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert not ok and nth is None and card_ops.LAST_MISSING is None
+
+
+def test_ring_on_the_picked_cell_does_not_blame_its_neighbour(monkeypatch):
+    """点完以后光圈盖住那一格、读数里没有它：不拿旁边定制过的卡当成选中的。"""
+    d = DeckList(12, kind="change", cards={2: ("c2", 0, True), 6: X0})
+    click = d.click
+
+    def ring(x, y):
+        click(x, y)
+        d.covers = [(x, y, d.t, d.t + 1.0)]
+
+    d.click = ring
+    ok, nth, _ = _change(monkeypatch, d, "x", remove_upgrade=0)
+    assert ok and nth == 6 and card_ops.LAST_MISSING is None
+
+
+@pytest.mark.parametrize("green", [True, False])
+def test_picked_cell_without_a_name_is_judged_by_its_picture(green):
+    """卡名没认出的格子（customized 是 None）、整格没读到的：直接看那块图上的定制标记。"""
+    img = np.zeros((1280, 720, 3), np.uint8)
+    if green:
+        img[700:818, 81:199] = (0, 200, 0)
+    cell = {"index": 0, "card_id": None, "customized": None, "rect": (81, 700, 118, 118), "center": (140, 759)}
+    far = {**cell, "index": 1, "customized": not green, "rect": (81, 553, 118, 118), "center": (140, 612)}
+    assert card_ops.picked_customized(img, {"cards": [cell], "selected": 0}, (140, 759)) is green
+    assert card_ops.picked_customized(img, {"cards": [far], "selected": None}, (140, 759)) is green
+
+
+def test_cancel_count_is_forgotten_after_a_change(monkeypatch):
+    """换成一次以后，下一次换卡重新按「强化对得上」的找，不沿用上次的放宽。"""
+    d = DeckList(12, kind="change", cards={6: X0})
+    keep = type("D", (dict,), {})({("x", 0): 2})
+    monkeypatch.setattr(card_ops, "_STAGE2_CANCELS", keep)
+    clear = keep.clear
+    calls = []
+    keep.clear = lambda: calls.append(1) or (clear() if len(calls) > 1 else None)  # 第一次是 _change 里的准备动作
+    assert _change(monkeypatch, d, "x", remove_upgrade=0)[0] and not keep
+
+
 # ---------------------------------------------------------------- 购买确认框
 @pytest.mark.parametrize(
     "reads, bad",
-    [("ba", False), ("bb", True), ("a", False), ("b-a", False), ("b---", True), ("b???", True), ("-", False)],
+    [
+        ("ba", False),
+        ("bb", True),
+        ("a", False),
+        ("b-a", False),
+        ("b---", True),
+        ("b???", True),
+        ("----", False),
+        ("-bb", True),
+        ("-ba", False),
+        ("?bb", True),
+    ],
 )
 def test_confirm_dialog_misread_once_is_read_again(reads, bad):
-    """第一帧认成别的商品：要再正面读到是要买的才点；一直读不出（-：没有框，?：没读到商品）就取消。"""
+    """第一帧认成别的商品：要再正面读到是要买的才点，之后一直读不出（-：没有框，?：没读到商品）就取消。
+    从头到尾都读不出、没见过别的商品：照点（认不出名字的商品不能永远买不到）。"""
     item = {"card_id": "a", "name": "A"}
     look = {"a": {"kind": "exchange", "item": {"card_id": "a"}}, "b": {"kind": "exchange", "item": {"card_id": "b"}},
             "-": None, "?": {"kind": "exchange", "item": None}}  # fmt: skip

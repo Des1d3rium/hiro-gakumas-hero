@@ -136,6 +136,20 @@ def read_loaded(
         ya, yb = ([c["rect"][1] for c in dd["cards"] if c.get("rect")] for dd in (a, b))
         return key(a) == key(b) and all(abs(p - q) <= 3 for p, q in zip(ya, yb, strict=False))
 
+    def agrees(a, b):
+        """a 里认出的卡在 b 里都还在原位、还是同一张（b 可以多认出几张：卡图一张张加载）。"""
+
+        def at(dd):
+            return {
+                (c["col"], c["rect"][1] // 8 if c.get("rect") else c.get("row")): c.get("card_id") for c in dd["cards"]
+            }
+
+        now = at(b)
+        for (col, y), cid in at(a).items():
+            if cid is not None and cid not in (now.get((col, y)), now.get((col, y - 1)), now.get((col, y + 1))):
+                return False
+        return True
+
     t0, stall, waited = clock(), 0, False
     if gaps and d["cards"]:
         for _ in range(CARD_SETTLE_READS):  # 先等列表停稳：连着两次一样
@@ -159,7 +173,7 @@ def read_loaded(
             sleep(CARD_ART_POLL / 2)
             im3 = shoot()
             d3 = read(im3, region)
-            ok, im2, d2 = same(d2, d3), im3, d3
+            ok, im2, d2 = agrees(d2, d3), im3, d3
         if ok:
             img, d, stall = im2, d2, 0
         else:
@@ -618,17 +632,41 @@ def _settle_target(area, target: dict, read_card_dialog) -> dict:
     return last
 
 
-def picked_customized(img, dialog: dict, center) -> bool:
-    """点过以后选中的那一格（没认出选中框就按点的位置）是不是定制过的卡。那格卡名没认出时直接看图上的定制标记。"""
-    from hiro.vision.deck import _customized
+PICK_CELL = 118  # 对话框卡格边长：没读到那一格时按点的位置裁图
 
+
+def _picked_cell(dialog: dict, center) -> dict | None:
+    """点过以后选中的那一格；没认出选中框就取点的位置上的格子。那格没读到（光圈盖住字母）返回 None，不拿旁边的顶替。"""
     cards, at = dialog.get("cards") or [], dialog.get("selected")
     cell = next((c for c in cards if at is not None and c.get("index") == at), None)
     if cell is None:
-        cell = min((c for c in cards if c.get("center")),
-                   key=lambda c: abs(c["center"][0] - center[0]) + abs(c["center"][1] - center[1]), default=None)  # fmt: skip
+        near = [c for c in cards if c.get("center") and max(abs(c["center"][0] - center[0]), abs(c["center"][1] - center[1])) < PICK_CELL / 2]  # fmt: skip
+        cell = near[0] if near else None
+    return cell
+
+
+def _read_picked(read, center):
+    """点了一格以后读选中的卡：光圈还盖着那一格（读数里没有它）时隔一会儿重读。返回 (截图, 读数)。"""
+    for _ in range(PICK_REREADS + 1):
+        _sleep(CHANGE_POLL)
+        img = device.screenshot()
+        got = read(img)
+        if not got.get("cards") or _picked_cell(got, center) is not None:
+            break
+    return img, got
+
+
+PICK_REREADS = 3
+
+
+def picked_customized(img, dialog: dict, center) -> bool:
+    """点过以后选中的那一格是不是定制过的卡。卡名没认出 / 那格没读到时直接看那块图上的定制标记。"""
+    from hiro.vision.deck import _customized
+
+    cell = _picked_cell(dialog, center)
     if cell is None:
-        return False
+        x, y = int(center[0]) - PICK_CELL // 2, int(center[1]) - PICK_CELL // 2
+        cell = {"customized": None, "rect": (max(x, 0), max(y, 0), PICK_CELL, PICK_CELL)}
     if cell.get("customized") is None and cell.get("rect") and hasattr(img, "shape"):
         x, y, w, h = cell["rect"]
         return _customized(img[y : y + h, x : x + w])
@@ -768,6 +806,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             target = first[1]
         if target is not None and copy_rank(target, remove_upgrade) > COPY_UNSURE and _STAGE2_CANCELS.get(key):
             why = f"{why}；已取消 {_STAGE2_CANCELS[key]} 次，改换强化最低的那张（{target.get('upgrade')}）"
+    from hiro.vision.deck import CHANGE2_DETAIL_BOX
+
+    read_picked = partial(read_card_dialog, region=area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
     if target is None and not cancel and card_id:
         guess = guess_unread_target(img, dialog["cards"], card_id, remove_upgrade)
         if guess is not None:
@@ -777,13 +818,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             )
     if target is None and not cancel and card_id:
         # 12-08 0cfd：卡图猜也猜不出（相似度不够）。认不出的格子挨个点，详情栏核对是要换的那张才往下（点格子只是选中）
-        from hiro.vision.deck import CHANGE2_DETAIL_BOX
-
         for c in unread_cells(dialog["cards"], exclude=set())[:UNREAD_PROBE_MAX]:
             device.click(*c["center"])
-            _sleep(CHANGE_POLL)
-            shot = device.screenshot()
-            got = read_card_dialog(shot, area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            shot, got = _read_picked(read_picked, c["center"])
             sel = got.get("selected_card") or {}
             if got.get("agree") is False:
                 sel = got.get("detail") or {}
@@ -820,13 +857,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         run.snap(device.screenshot(), "stage2-cancel")
         return False
     device.click(*target["center"])
-    _sleep(CHANGE_POLL)
-    from hiro.vision.deck import CHANGE2_DETAIL_BOX
-
-    shot = device.screenshot()
-    picked = read_card_dialog(shot, area, expect=target["card_id"] if target.get("guessed") else None,
-                              detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))  # fmt: skip
-    run.snap(device.screenshot(), "stage2-picked")
+    expect = target["card_id"] if target.get("guessed") else None
+    shot, picked = _read_picked(partial(read_picked, expect=expect), target["center"])
+    run.snap(shot, "stage2-picked")
     sel = picked.get("selected_card") or {}
     if picked.get("agree") is False:
         # 卡格和详情栏对不上时 selected_card 是 None，下面两道核对会都跳过、直接点「チェンジ」（CodeRabbit #236）：
@@ -846,6 +879,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         return False
 
     want_id, want_up = target["card_id"], target.get("upgrade")
+    if want_up is None and _STAGE2_CANCELS.get(key, 0) < STAGE2_MAX_CANCELS:
+        want_up = remove_upgrade  # 卡格「+」没认准：详情栏写清楚了就按决策要的强化次数核对
     customized = picked_customized(shot, picked, target["center"])
 
     def _wrong(cid, up) -> bool:
@@ -861,6 +896,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         # 格子排，最多再试 ART_RETRY_MAX 格；每格都按详情栏核对，对了才往下换（阶段 2 点格子只是选中，「チェンジ」前不生效）
         tries = [twin] if twin is not None else []
         tried = {target.get("index"), picked.get("selected")}
+        # 卡名对、只是详情栏的强化次数不符：同屏「+」没认准的同名卡接着试
+        tries += [c for c in cards_now if c.get("card_id") == want_id and not c.get("customized") and c.get("center")
+                  and copy_rank(c, want_up) <= COPY_UNSURE and c.get("index") not in tried | {t.get("index") for t in tries}]  # fmt: skip
         for c in rank_by_target_art(
             device.screenshot(), cards_now, want_id, exclude=tried | {t.get("index") for t in tries}
         ):
@@ -872,9 +910,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         tries += unread_cells(cards_now, exclude=tried, near=target.get("center"))[:UNREAD_PROBE_MAX]
         for alt in tries:
             device.click(*alt["center"])
-            _sleep(CHANGE_POLL)
-            shot = device.screenshot()
-            again = read_card_dialog(shot, area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+            shot, again = _read_picked(read_picked, alt["center"])
             sel2 = again.get("selected_card") or {}
             if again.get("agree") is False:
                 sel2 = again.get("detail") or {"card_id": "?"}
@@ -885,6 +921,7 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
                     continue
                 why = f"{why}；格子 {target.get('index')} 认错了，改点 {alt.get('index')} 核对是要换的"
                 target = {**target, "center": alt["center"], "index": alt.get("index")}
+                target["upgrade"] = sel2.get("upgrade") if target.get("upgrade") is None else target["upgrade"]
                 chosen, chosen_up, customized = sel2.get("card_id"), sel2.get("upgrade"), False
                 break
     if _wrong(chosen, chosen_up):
@@ -926,7 +963,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             gone += 1
             if gone >= 2:  # 连续两帧阶段 2 标题和确认框都不在：换完了
                 run.snap(img, "stage2-done")
-                LAST_CHANGED = {"card_id": target["card_id"], "upgrade": target.get("upgrade")}
+                up = target.get("upgrade")
+                LAST_CHANGED = {"card_id": target["card_id"], "upgrade": chosen_up if up is None else up}
+                _STAGE2_CANCELS.clear()  # 下一次换卡重新算
                 return True
     logger.warning("换卡阶段 2：%.0fs 内确认框没有关闭", CHANGE_STAGE_TIMEOUT)
     return False

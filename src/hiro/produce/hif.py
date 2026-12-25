@@ -2844,6 +2844,9 @@ class HifCore:
         step = (self.s.state.produce or {}).get("step") if self.s is not None else None
         if getattr(self, "_change_missing_key", object()) != step:
             self._change_missing_key, self._change_missing = step, {}
+            from hiro.produce.card_ops import _STAGE2_CANCELS
+
+            _STAGE2_CANCELS.clear()  # 「取消几次后放宽」也只在同一次换卡里算
         missing = getattr(self, "_change_missing", None) or {}
         if card_id and card_id in missing:
             # 12-08 Windows DMM H.I.F 94c3…8f17：账本把第二张 落ち着きの基本+ 读成了 気合十分！（卡面几乎一样），决策每次都换出它，
