@@ -157,7 +157,8 @@ def check(raw, offer_list: list[dict], p: int | None, slots: int) -> tuple[list[
         if ci is None:
             notes.append(f"没有这张卡：{e}")
             continue
-        for it in e.get("items") if isinstance(e.get("items"), list) else []:
+        items = e.get("items")
+        for it in items if isinstance(items, list) else []:
             oi = _index(it.get("item"), len(offer_list[ci]["opts"])) if isinstance(it, dict) else None
             n = _index(it.get("levels", 1), 100) if isinstance(it, dict) else None
             if oi is None or not n:

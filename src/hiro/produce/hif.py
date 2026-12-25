@@ -700,7 +700,7 @@ class HifCore:
                 at = self._guidance_locate(a.get("card_id"))
                 if at is None:
                     logger.warning("特別指導：滑着没找到 %s，跳过这张", a.get("card_id"))
-                    self.s.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
+                    ses.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
                     continue
                 card_index = at
             r = sg.customize(
