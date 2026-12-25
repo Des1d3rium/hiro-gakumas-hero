@@ -204,7 +204,17 @@ _CHANGE_IN: dict = {}
 def executed_action(action: Action, execution: ExecutionResult) -> tuple[dict, bool]:
     """记账用的（动作, 是否生效）。特別指導只做成一部分级数时执行结果是失败，但做成的那几级已经生效：按实际级数记。"""
     d, ok = action.to_dict(), bool(execution.ok)
-    done = (execution.action.args.get("customize") or {}).get("done")
+    cz = execution.action.args.get("customize") or {}
+    done = cz.get("done")
+    if (
+        action.kind is ActionKind.CUSTOMIZE_CARD
+        and done
+        and d["args"].get("items")
+        and cz.get("done_items") is not None
+    ):
+        got = {int(i): int(n) for i, n in cz["done_items"]}  # 一张卡做几项：每一项按实际级数记
+        items = [{**it, "levels": got[it["item_index"]]} for it in d["args"]["items"] if got.get(it["item_index"])]
+        return ({**d, "args": {**d["args"], **items[0], "items": items}}, True) if items else (d, ok)
     if action.kind is ActionKind.CUSTOMIZE_CARD and not ok and done:
         return {**d, "args": {**d["args"], "levels": done}}, True
     return d, ok
@@ -307,8 +317,9 @@ def events_from_step(
             E("PITEM_CUSTOMIZE", item_id=new, replaces=old)
     elif page == "SPECIAL_GUIDANCE" and kind == "CustomizeCard" and args.get("customize_id"):
         # 记下定制了哪一项、几级（任务 ②：搜索起点要知道卡的定制，原来只记「定制过」）
-        E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=args.get("card_index"), customize_id=args["customize_id"],
-          levels=int(args.get("levels") or 1))  # fmt: skip
+        for it in args.get("items") or [args]:  # 同一张卡可能做了几项
+            E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=args.get("card_index"), customize_id=it["customize_id"],
+              levels=int(it.get("levels") or 1))  # fmt: skip
     elif page == "PDRINK_MAX" and kind == "DiscardDrink" and args.get("receive") and args.get("discard"):
         E("DRINK_DISCARD", index=args["discard"][0])
     return ev

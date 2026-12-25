@@ -328,18 +328,9 @@ def test_guidance_off_table_ends_by_rule(monkeypatch):
     assert d.action.kind.name == "CUSTOMIZE_END" and d.source == "rule" and not llm.calls
 
 
-def test_guidance_off_table_llm_can_customize_once(monkeypatch):
-    monkeypatch.setenv("HIRO_PRODUCE_LLM", "special_guidance")
-    llm = MockLLM(replies=[{"choice": 1, "reason": "便宜，加点防"}])
-    dec = ProduceDeciders(CAMPUS_HIRO, llm)
-    d = dec.decide("SPECIAL_GUIDANCE", _guidance())
-    assert d.source == "llm" and d.action.kind.name == "CUSTOMIZE_CARD" and d.action.args["card_index"] == 3
-    names = [o["名字"] for o in __import__("json").loads(llm.calls[0][1])["候选"]]
-    assert names[0].startswith("结束") and len(names) == 3
-    d2 = dec.decide("SPECIAL_GUIDANCE", _guidance(160))  # 定制完回到这页：这张做过了，没有别的可做，结束
-    assert d2.action.kind.name == "CUSTOMIZE_END" and len(llm.calls) == 1
-    dec.decide("SPECIAL_GUIDANCE", _guidance())  # 走到「结束」就清了标记：下一次特別指導重新问
-    assert len(llm.calls) == 2
+def _plan(*cards):
+    """LLM 的整份方案：每张卡 (卡序号, (定制项序号, 级数), ...)。"""
+    return {"plan": [{"card": c, "items": [{"item": i, "levels": n} for i, n in items]} for c, *items in cards]}
 
 
 def _guidance2(p=200, left=2, *, mode="produce-005", step=21):
@@ -358,47 +349,60 @@ def _guidance_dec(monkeypatch, replies):
     return ProduceDeciders(CAMPUS_HIRO, llm), llm
 
 
-def _options(llm, i=0):
-    return [o["名字"] for o in __import__("json").loads(llm.calls[i][1])["候选"]]
+def _asked(llm, i=0):
+    return __import__("json").loads(llm.calls[i][1])
 
 
-def test_guidance_llm_asked_again_while_cards_left(monkeypatch):
-    """一次能定制 2 张：第一张由 LLM 选，还剩 1 张且 P 够时再问一次，做过的那张不再出现；名额用完就结束、不再问。"""
-    dec, llm = _guidance_dec(monkeypatch, [{"choice": 1}, {"choice": 1}, {"choice": 1}])
+def _kinds(dec, *states):
+    return [dec.decide("SPECIAL_GUIDANCE", st).action.kind.name for st in states]
+
+
+def test_guidance_whole_plan_from_one_call(monkeypatch):
+    """两张卡一次问出来：之后每次只给方案里的下一张，不再问；名额用完结束。下一次特別指導重新问。"""
+    dec, llm = _guidance_dec(monkeypatch, [_plan((0, (0, 1)), (1, (1, 1)))] * 2)
     d1 = dec.decide("SPECIAL_GUIDANCE", _guidance2(200, 2))
     d2 = dec.decide("SPECIAL_GUIDANCE", _guidance2(160, 1))
-    assert [d.action.kind.name for d in (d1, d2)] == ["CUSTOMIZE_CARD"] * 2 and len(llm.calls) == 2
+    assert d1.source == d2.source == "llm" and d1.llm and not d2.llm
     assert {d1.action.args["card_index"], d2.action.args["card_index"]} == {3, 4}
-    dec.begin_special_guidance()  # 名额判断不靠「做过」标记
-    d3 = dec.decide("SPECIAL_GUIDANCE", _guidance2(120, 0))
-    assert d3.action.kind.name == "CUSTOMIZE_END" and len(llm.calls) == 2
+    assert (d1.action.args["item_index"], d2.action.args["item_index"]) == (0, 1)
+    assert _kinds(dec, _guidance2(90, 0)) == ["CUSTOMIZE_END"] and len(llm.calls) == 1
+    assert _kinds(dec, _guidance2()) == ["CUSTOMIZE_CARD"] and len(llm.calls) == 2
+    user = _asked(llm)
+    assert (
+        user["P点"] == 200 and user["最多定制几张卡"] == 2 and [len(c["定制项"]) for c in user["可定制的卡"]] == [2, 2]
+    )
 
 
-def test_guidance_llm_asked_once_when_cards_left_unread(monkeypatch):
-    """「あと N枚」没读到：不知道还有没有名额，照旧只问一次。"""
-    dec, llm = _guidance_dec(monkeypatch, [{"choice": 1}, {"choice": 1}])
-    assert dec.decide("SPECIAL_GUIDANCE", _guidance2(200, None)).action.kind.name == "CUSTOMIZE_CARD"
-    assert dec.decide("SPECIAL_GUIDANCE", _guidance2(160, None)).action.kind.name == "CUSTOMIZE_END"
+def test_guidance_plan_finishes_when_cards_left_unread(monkeypatch):
+    """「あと N枚」没读到：方案照样一次定好，做完就结束，不再问。"""
+    dec, llm = _guidance_dec(monkeypatch, [_plan((0, (0, 1)))])
+    assert _kinds(dec, _guidance2(200, None), _guidance2(160, None)) == ["CUSTOMIZE_CARD", "CUSTOMIZE_END"]
     assert len(llm.calls) == 1
 
 
-def test_guidance_done_card_tracked_when_grid_shifts(monkeypatch):
-    """做满的卡会从选卡页消失、后面的卡往前移（12-14 seq 1201 → 1625）：两张同名卡，做完前一张后，移到它序号上的另一张还能做；
-    做过的卡只是换了序号时不再给 LLM 选。"""
-    dec, _ = _guidance_dec(monkeypatch, [{"choice": 1}] * 3)
+def test_guidance_empty_plan_means_do_nothing(monkeypatch):
+    dec, _ = _guidance_dec(monkeypatch, [{"plan": [], "reason": "留着 P"}])
+    d = dec.decide("SPECIAL_GUIDANCE", _guidance2())
+    assert d.action.kind.name == "CUSTOMIZE_END" and d.source == "llm" and d.reason == "留着 P"
+
+
+def test_guidance_same_name_cards_after_grid_shifts(monkeypatch):
+    """做满的卡会从选卡页消失、后面的卡往前移（12-14 seq 1201 → 1625）：方案里两张同名卡，移过来的那张还能做。
+    方案只有一张时，做过的卡只是换了序号，不会再做。"""
+    dec, _ = _guidance_dec(monkeypatch, [_plan((0, (0, 1)), (1, (0, 1)))])
     st = _guidance2(200, 2)
     base = st.page_fields["cards"][0]
     st.page_fields["cards"] = [{**base, "index": 0}, {**base, "index": 1}]
     assert dec.decide("SPECIAL_GUIDANCE", st).action.args["card_index"] == 0
     st.page_fields.update(cards=[{**base, "index": 0}], cards_left=1)
-    assert dec.decide("SPECIAL_GUIDANCE", st).action.kind.name == "CUSTOMIZE_CARD"
+    assert _kinds(dec, st) == ["CUSTOMIZE_CARD"]
 
-    dec, _ = _guidance_dec(monkeypatch, [{"choice": 1}] * 3)
+    dec, _ = _guidance_dec(monkeypatch, [_plan((0, (0, 1)))])
     st = _guidance2(200, 2)
     st.page_fields["cards"] = [{**base, "index": 3}]
     assert dec.decide("SPECIAL_GUIDANCE", st).action.args["card_index"] == 3
     st.page_fields.update(cards=[{**base, "index": 5}], cards_left=1)
-    assert dec.decide("SPECIAL_GUIDANCE", st).action.kind.name == "CUSTOMIZE_END"
+    assert _kinds(dec, st) == ["CUSTOMIZE_END"]
 
 
 def test_guidance_rule_path_does_two_cards_and_retries_once(monkeypatch):
@@ -425,7 +429,7 @@ def test_guidance_rule_path_does_two_cards_and_retries_once(monkeypatch):
 
 def test_guidance_flags_do_not_leak_into_next_visit(monkeypatch):
     """12-14 / 12-20 N.I.A：上一次特別指導没走到「结束」就离开，下一次（510P、345P）没问 LLM 就直接结束。"""
-    dec, llm = _guidance_dec(monkeypatch, [{"choice": 1}, {"choice": 1}])
+    dec, llm = _guidance_dec(monkeypatch, [_plan((0, (0, 1)))] * 2)
     d1 = dec.decide("SPECIAL_GUIDANCE", _guidance2(200, None))
     dec.begin_special_guidance()
     d2 = dec.decide("SPECIAL_GUIDANCE", _guidance2(510, None))
@@ -436,11 +440,11 @@ def test_guidance_flags_do_not_leak_into_next_visit(monkeypatch):
     ("mode", "step", "wasted"),
     [("produce-007", 19, True), ("produce-007", 1, False), ("produce-005", 19, False)],
 )
-def test_guidance_end_option_says_whether_p_is_wasted(monkeypatch, mode, step, wasted):
+def test_guidance_says_whether_p_is_wasted(monkeypatch, mode, step, wasted):
     """H.I.F 选拔第 19 天是最后一次花 P 的机会（剩的带不进本战）；第 1 天和 N.I.A 后面还能花。"""
-    dec, llm = _guidance_dec(monkeypatch, [{"choice": 0}])
+    dec, llm = _guidance_dec(monkeypatch, [{"plan": []}])
     dec.decide("SPECIAL_GUIDANCE", _guidance2(mode=mode, step=step))
-    assert ("作废" in _options(llm)[0]) is wasted
+    assert ("作废" in _asked(llm)["剩下的P"]) is wasted
 
 
 def test_pitem_color_only_slot_not_scored_as_pouch():

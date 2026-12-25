@@ -523,7 +523,8 @@ class HifCore:
         except Exception as e:  # noqa: BLE001  采样失败不影响这一局
             logger.warning("日程列表探针出错：%s", e)
 
-    MAX_CUSTOMIZE_STEPS = 4
+    MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
+    GUIDANCE_SWIPES = 4  # 特別指導卡格最多往下滑几次（一次约 1 行）
 
     def on_special_guidance(self, ctx=None):
         """新主循环看到 特別指導 定制选卡页（已经在里面：定制中途的获得演出点过回来、或续跑）：接着按决策定制 / 结束。"""
@@ -546,6 +547,89 @@ class HifCore:
             return None
         return int(rows[0]["n"]) if rows else None
 
+    def _guidance_scroll(self, down: bool) -> list[dict]:
+        """特別指導卡格滑一次（约 1 行）再观测，返回这一屏的卡。"""
+        from hiro.produce.card_ops import _dialog_swipe
+        from hiro.vision.customize import SCROLL_REGION
+
+        assert self.s is not None
+        _dialog_swipe(SCROLL_REGION, down, lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=1.0))
+        sleep(0.8)
+        o = self.s.observe(scene="SPECIAL_GUIDANCE")
+        return (o.fields if o is not None else {}).get("cards") or []
+
+    def _guidance_to_top(self) -> bool:
+        """特別指導卡格滑回最上面。"""
+        assert self.s is not None
+        for _ in range(self.GUIDANCE_SWIPES + 1):
+            if self.s.state.page_fields.get("at_top"):
+                return True
+            self._guidance_scroll(False)
+        return bool(self.s.state.page_fields.get("at_top"))
+
+    def _guidance_unseen(self, cards: list[dict]) -> bool:
+        """这一屏下面还可能有能定制的卡：列表能滑、这一屏没有压暗的（能定制的排在前面），记账的牌组里也有这一屏没出现的可定制卡。"""
+        from hiro.vision.customize import master_offers
+
+        assert self.s is not None
+        pf = self.s.state.page_fields
+        if not pf.get("scrollable") or not pf.get("at_top") or any(c.get("available") is False for c in cards):
+            return False
+        deck = (getattr(self.s.state, "produce", None) or {}).get("deck")
+        if not deck:
+            return True
+        seen = {c.get("card_id") for c in cards}
+        return any(
+            c.get("card_id") not in seen and master_offers(c.get("card_id"), int(c.get("upgrade") or 0)) for c in deck
+        )
+
+    def _guidance_all_cards(self, cards: list[dict]) -> list[dict]:
+        """往下滑着把能定制的卡读全，再滑回最上面 → 只在下面几屏出现的卡（index 从 100 起，点之前要滑过去找）。读不顺就只用这一屏。"""
+        from hiro.vision.deck import merge_dialog_screens
+
+        if not self._guidance_unseen(cards):
+            return []
+        screens = [cards]
+        merged = merge_dialog_screens(screens)
+        for _ in range(self.GUIDANCE_SWIPES):
+            screens.append(self._guidance_scroll(True))
+            merged = merge_dialog_screens(screens)
+            if not screens[-1] or not merged["new_rows"][-1] or any(c.get("available") is False for c in screens[-1]):
+                break
+        if not self._guidance_to_top():
+            logger.warning("特別指導：卡格没滑回最上面")
+        if not merged["complete"]:
+            logger.warning("特別指導：下面几屏的卡没拼上，只用第一屏：%s", merged["problems"][:2])
+            return []
+        out = []
+        for c in merged["cards"]:
+            src = next((x for x in screens[c["screen"]] if c["card_id"] and x.get("card_id") == c["card_id"] and x.get("col") == c["col"]), None)  # fmt: skip
+            if c["row"] >= len({x["row"] for x in cards}) and src is not None and src.get("available"):
+                out.append({**src, "index": 100 + c["deck_index"], "center": None})
+        if out:
+            logger.info("特別指導：往下滑又读到 %d 张能定制的卡：%s", len(out), [c.get("name") for c in out])
+        return out
+
+    def _guidance_locate(self, card_id: str | None) -> int | None:
+        """这一屏没有的卡：从最上面往下滑着找，返回它在当前屏的格子序号；找不到 None。"""
+        assert self.s is not None
+        self._guidance_to_top()
+        cards = self.s.state.page_fields.get("cards") or []
+        for k in range(self.GUIDANCE_SWIPES + 1):
+            hit = next(
+                (
+                    c
+                    for c in cards
+                    if c.get("card_id") == card_id and c.get("available") is not False and int(c["index"]) < 100
+                ),
+                None,
+            )
+            if hit is not None:
+                return int(hit["index"])
+            if k < self.GUIDANCE_SWIPES:
+                cards = self._guidance_scroll(True)
+        return None
+
     def _special_guidance(self, obs, *, entered: bool = False) -> bool:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""
         from hiro.produce import special_guidance as sg
@@ -559,6 +643,7 @@ class HifCore:
             return False
         # 还能定制几张：left 是读到 / 算出来的，limit 是这个模式的上限（只在一直没读到时用）；中途重进不知道做过几张
         left, limit = None, None if entered else self._guidance_card_limit()
+        full: list[dict] | None = None  # 第一次读到的能定制的卡（含下面几屏），滑动后不在这一屏的从这里补给决策
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
@@ -587,6 +672,17 @@ class HifCore:
                     sleep(0.5)
                     o = ses.observe(scene="SPECIAL_GUIDANCE")
             left = expect if left is None else left
+            seen = ses.state.page_fields.get("cards") or []
+            if full is None:
+                below = self._guidance_all_cards(seen)
+                seen = ses.state.page_fields.get("cards") or seen
+                full = [*seen, *below]
+            here = {c.get("card_id") for c in seen}
+            hidden = [
+                {**c, "index": 100 + k, "center": None} for k, c in enumerate(full) if c.get("card_id") not in here
+            ]
+            # 滑到下面以后，上面做满消失的卡也会算进来：决策按「这次做过哪些」去掉
+            ses.state.page_fields["cards"] = [*seen, *hidden] if ses.state.page_fields.get("scrollable") else seen
             ses.state.page_fields["cards_left"] = left
             d = self.deciders.decide("SPECIAL_GUIDANCE", self.s.state)
             logger.info("特別指導 %s ← %s：%s", d.action, d.source, d.reason)
@@ -597,24 +693,36 @@ class HifCore:
             card_index = a.get("card_index", a.get("index"))
             item_index = a.get("item_index", 0)
             # 一张卡一次特別指導只能实行一次（之后回不来升级），多级目标在菜单里一次做完（第十五局 えいえいおー 只做了 1 级）
+            # 同一张卡做几项时带 items，在同一个菜单里换着做
+            many = {"items": a["items"]} if a.get("items") else {}
+            card_index = int(card_index)
+            if card_index >= 100:  # 不在这一屏：滑过去再点
+                at = self._guidance_locate(a.get("card_id"))
+                if at is None:
+                    logger.warning("特別指導：滑着没找到 %s，跳过这张", a.get("card_id"))
+                    self.s.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
+                    continue
+                card_index = at
             r = sg.customize(
-                int(card_index),
+                card_index,
                 int(item_index),
                 levels=int(a.get("levels") or 1),
                 cards=self.s.state.page_fields.get("cards"),
+                **many,
             )
             self.s.record(o, decision=d, execution=r, timings_ms={"total": (time.monotonic() - t0) * 1000})
             result = r.action.args.get("customize") or {}
-            if left is not None and result.get("done"):
+            if left is not None and result.get("done") and not a.get("resume"):  # 接着做的那张已经算过名额
                 left = max(0, left - 1)
             if not r.ok:
                 self.s.recover("tap_no_effect", f"特別指導 定制失败：{r.error}")
                 if r.page_after != "SPECIAL_GUIDANCE":
                     return True  # 执行器已退出
-                if result.get("on_grid"):
-                    if not result.get("done"):  # 多半是点击丢了：这张可以再试一次，别把名额让给更差的卡
-                        self.deciders.retry_customize(a.get("card_id"))
-                    continue  # 这张没做满 / 没做成，但在选卡页：还有名额就接着做下一张（做过的卡决策不会再选）
+                if result.get("on_grid") or result.get("done"):
+                    # 没做完的部分再试一次（多半是点击丢了，或者中途弹了获得演出），别把名额让给更差的卡；
+                    # 做成过、但不在选卡页：回到开头重新观测，已经换页就交回主循环
+                    self.deciders.retry_customize(a.get("card_id"), result)
+                    continue
                 break
         out = sg.leave()
         if not out.ok:

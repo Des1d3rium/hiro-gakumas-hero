@@ -363,6 +363,21 @@ def leave(
     )
 
 
+MENU_HEADER_Y = 771  # 菜单页「カスタマイズメニュー」标题的 y（12-24 实机帧），定制项的位置按它算
+
+
+def selected_item(img) -> int | None:
+    """菜单页上选中的是第几个定制项（四角橙色角框）；都没选中给 None。"""
+    from hiro.vision import customize as vc
+
+    import cv2
+
+    orange = vc._orange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV))
+    px = [vc._corner_px(orange, x1 + 8, MENU_HEADER_Y + 22, x2 - 8, MENU_HEADER_Y + 140) for x1, x2 in vc.MENU_COLS]
+    best = max(range(len(px)), key=lambda i: px[i])
+    return best if px[best] >= 400 else None
+
+
 CONFIRM_TAPS = 2  # 「実行する」最多点几次（第一下没落上、框还在就再点）
 CONFIRM_GONE_S = 3.0  # 点完等确认框消失 / 出提示的时间，过了框还在（按钮也还读得到）才再点
 # 点「実行する」后等确认框出现 / 停稳的时间。第 2 级起上一级扣 P 的数字动画还在播，框要 3 s 多才弹出（12-13 Windows 第 88 张
@@ -430,6 +445,7 @@ def customize(
     item_index: int,
     *,
     levels: int = 1,
+    items: list[dict] | None = None,
     cards: list[dict] | None = None,
     card_name: str | None = None,
     shoot: Callable[[], np.ndarray] | None = None,
@@ -441,11 +457,17 @@ def customize(
 ) -> ExecutionResult:
     """特別指導：选第 card_index 张 →「カスタマイズ」→ 第 item_index 个色块（从左到右）做 levels 级 →「一覧に戻る」。
 
+    items：同一张卡要做几项时给 [{item_index, levels}]，按顺序在同一个菜单里做完再退出（退回一览后不一定还能再进），
+      这时 item_index / levels 不用。某一项做满了 / 点不亮就接着做下一项；换一项时先核对选中的是它再点「実行する」。
+
     cards：识别 SPECIAL_GUIDANCE 的 cards[{index, card_id, name, center, ...}]：带 center 就点它，否则按未滚动的网格位置。
     card_name：给了（或 cards 里有 name）就核对菜单页上的卡名。某级之前色块已「カスタマイズ上限」/ 没次数就停在已做的级数。
     ok=True 表示 levels 级全做完；部分完成时 ok=False，error 写做了几级。结束时回到选卡页（可继续下一张或 leave）。
-    点过卡之后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否在选卡页，没做成也能接着做别的卡）。
+    点过卡之后，结果的 action.args["customize"] 带 done（实际做成几级，记账用）和 on_grid（是否在选卡页，没做成也能接着做别的卡）；
+    done_items = [[item_index, 做成几级]]，maxed = 画面上已做满的项。
     """
+    steps = [(int(it["item_index"]), int(it.get("levels") or 1)) for it in items or []] or [(item_index, levels)]
+    item_index, levels = steps[0][0], sum(n for _, n in steps)
     act = Action(
         ActionKind.CONTINUE, {"customize": {"card_index": card_index, "item_index": item_index, "levels": levels}}
     )
@@ -469,7 +491,7 @@ def customize(
     name = card_name or (entry or {}).get("name")
 
     def not_started(error: str) -> ExecutionResult:
-        act.args["customize"].update(done=0, on_grid=_to_grid(r))
+        act.args["customize"].update(done=0, done_items=[], maxed=[], on_grid=_to_grid(r))
         return r.result(False, error)
 
     base_val = button_sv(img, CUSTOMIZE_BTN_ROI)[1]
@@ -485,20 +507,42 @@ def customize(
         return not_started("点「カスタマイズ」后没进定制菜单")
     if name and not _menu_name_ok(r, img, boxes, name):
         return not_started(f"菜单页的卡不是「{name}」，退回一览")
-    done = 0
-    for level in range(levels):
-        items = menu_items(boxes)
-        if not 0 <= item_index < len(items):
-            break
-        it = items[item_index]
+    done, tapped = 0, None  # tapped：上一次点的是第几项（它可能还选中着）
+    done_items: dict[int, int] = {}
+    maxed: list[int] = []
+    skip: set[int] = set()
+    for level, item_index in enumerate(i for i, n in steps for _ in range(n)):
+        if item_index in skip:
+            continue
+        menu = menu_items(boxes)
+        if not 0 <= item_index < len(menu):
+            skip.add(item_index)
+            continue
+        it = menu[item_index]
         if it["maxed"] or it["left"] == 0:
-            logger.info("特別指導：第 %d 项「%s」已做满（做了 %d 级）", item_index, it["name"], done)
-            break
-        r.tap(it["center"])
-        ok, img = r.until(lambda im: orange_lit(im, EXEC_BTN_ROI), STEP_TIMEOUT)
+            logger.info(
+                "特別指導：第 %d 项「%s」已做满（做了 %d 级）", item_index, it["name"], done_items.get(item_index, 0)
+            )
+            maxed.append(item_index)
+            skip.add(item_index)
+            continue
+        # 换了一项：上一项可能还选中、「実行する」还亮着，没点中就按会给上一项再花一次 P，所以要看到选中的是这一项
+        switched = tapped is not None and tapped != item_index
+
+        def ready(im, want=item_index, check=switched):
+            return orange_lit(im, EXEC_BTN_ROI) and (not check or selected_item(im) == want)
+
+        for _ in range(2 if switched else 1):
+            r.tap(it["center"])
+            tapped = item_index
+            ok, img = r.until(ready, STEP_TIMEOUT)
+            if ok:
+                break
         r.snap(img, f"item-{level}")
         if not ok:
-            break
+            logger.warning("特別指導：第 %d 项「%s」点了没选中 / 「実行する」没亮，跳过", item_index, it["name"])
+            skip.add(item_index)
+            continue
         r.tap(EXEC_TAP)
         if not _exec_confirm(r, level):
             break
@@ -523,13 +567,18 @@ def customize(
 
         ok, img = r.until(menu_back, DONE_TIMEOUT, tick=dismiss)
         boxes = got.get("b", [])
-        if not ok:
+        if not ok and not toast:
             break
         if not toast:  # 提示没看到，但正常回到了菜单
             done += 1
-        logger.info("特別指導：「%s」第 %d 项「%s」第 %d 级", name or card_index, item_index, it["name"], done)
+        done_items[item_index] = done_items.get(item_index, 0) + 1
+        if not ok:
+            break
+        logger.info(
+            "特別指導：「%s」第 %d 项「%s」第 %d 级", name or card_index, item_index, it["name"], done_items[item_index]
+        )
     back = _to_grid(r)
-    act.args["customize"].update(done=done, on_grid=back)
+    act.args["customize"].update(done=done, done_items=[list(x) for x in done_items.items()], maxed=maxed, on_grid=back)
     r.snap(r.shoot(), "back-to-grid" if back else "not-back")
     if done < levels:
         return r.result(False, f"定制只做了 {done}/{levels} 级" + ("" if back else "；没回到一览"), page_after=PAGE)

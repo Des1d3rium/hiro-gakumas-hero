@@ -139,12 +139,17 @@ P 点、体力、饮料栏、牌组仍从 `GameState.produce` 取（`produce_poi
 ```
 
 - `index` 是选卡页的格子序号（只列可定制的卡，不是牌组下标），`customizations[].id` 是 master `ProduceCardCustomize.id`，`price` 是画面实付价。
-- 输出 `CustomizeCard{card_index, card_id, customize_id, item_index}`（一次一项，执行后重新观测再调用）或 `CustomizeEnd`。
+- 第一次调用时定下整份方案（哪几张卡、每张做哪几项几级），之后每次调用给出方案里的下一张卡，做完给 `CustomizeEnd`；中途不再问 LLM，
+  只有方案里的卡在画面上找不到时重定一次。优先表算出的是默认方案：有 LLM 时把能选的卡、逐级价格和每张卡还能做几级（主数据
+  `maxCustomizeCount` 减去记账的级数）全给它（提示词 `guidance_plan.md`），由它决定；输出无效时用默认方案。
+- 输出 `CustomizeCard{card_index, card_id, customize_id, item_index, levels}`；同一张卡做几项时另带
+  `items: [{customize_id, item_index, levels}]`（前面几个字段等于第一项），在同一个菜单里做完。`resume: true` = 这张上次没做完，接着做，不占新名额。
+  `card_index` ≥ 100 = 这张卡不在当前屏（执行层滑动读到的），点之前要滑过去找。
   `item_index` 是定制项在画面上从上到下的序号（游戏执行 `special_guidance.customize(card_index, item_index)` 用它）：
   page_fields 的 `customizations[]` 可直接带 `item_index`；不带时取它在列表里的位置（识别应按画面顺序给出）。
   master 推出时按 `produceCardCustomizeIds` 的顺序，**假设与画面顺序一致，尚未用实机截图核对**。
   优先顺序见 `knowledge.CUSTOMIZE_PRIORITY`（届いて！ パラメータ+ > せのびの魔法 元気 > デイドリーミング 持续 > 紙吹雪 パラメータ+ > ワクワク 开局入手 > えいえいおー やる気+ …）。
-- `cards_left`（画面「あと N枚」）：0 就结束；大于 0 时优先表外的定制可以继续问 LLM；没有时只问一次。执行层没读到时按上次的数减去做成的张数、
+- `cards_left`（画面「あと N枚」）：0 就结束（有没做完的卡时先接着做完）；方案最多定这么多张。执行层没读到时按上次的数减去做成的张数、
   再没有就按主数据这个模式一次能定制几张算。
 - `cards` 缺失且牌组已知时，按 master 定制项与基础价推出（customize_id 后附 grow effect，执行器以画面为准）。
 

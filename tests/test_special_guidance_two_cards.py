@@ -34,7 +34,7 @@ def _core(monkeypatch, results, calls, enter_ok=True):
     core.deciders = NS(
         decide=lambda page, st: decisions.pop(0) if decisions else end,
         begin_special_guidance=lambda: calls.append("begin"),
-        retry_customize=lambda cid: calls.append("retry"),
+        retry_customize=lambda cid, result=None: calls.append("retry"),
     )
     return core
 
@@ -43,15 +43,25 @@ def test_partial_first_card_still_does_second(monkeypatch):
     calls = []
     core = _core(monkeypatch, [_res(False, done=1, on_grid=True), _res(True, done=2, on_grid=True)], calls)
     assert core._special_guidance(None) is True
-    assert calls == ["begin", "enter", 0, 1, "leave"]
+    assert calls == ["begin", "enter", 0, "retry", 1, "leave"]  # 没做完的部分交回决策层，决策层再给下一步
 
 
-@pytest.mark.parametrize("res", [_res(False, done=1, on_grid=False), _res(False)])
+@pytest.mark.parametrize("res", [_res(False, done=0, on_grid=False), _res(False)])
 def test_not_back_on_grid_or_not_started_leaves(monkeypatch, res):
     calls = []
     core = _core(monkeypatch, [res, _res(True)], calls)
     core._special_guidance(None)
     assert calls == ["begin", "enter", 0, "leave"]
+
+
+def test_partial_then_acquire_popup_goes_back_to_main_loop(monkeypatch):
+    """做成 1 级后弹获得演出、剩下的没做：不点「終了」，把没做的部分交回决策层，重新观测发现换了页就交回主循环。"""
+    calls = []
+    core = _core(monkeypatch, [_res(False, done=1, on_grid=False)], calls)
+    pages = [None, "ACQUIRE"]
+    core.s.left_page = lambda *a: pages.pop(0)
+    assert core._special_guidance(None) is True
+    assert calls == ["begin", "enter", 0, "retry"]
 
 
 def test_card_that_did_not_start_may_be_retried(monkeypatch):
