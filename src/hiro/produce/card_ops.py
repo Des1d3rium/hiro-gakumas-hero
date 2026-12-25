@@ -647,13 +647,13 @@ def _picked_cell(dialog: dict, center) -> dict | None:
 
 def _read_picked(read, center):
     """点了一格以后读选中的卡：光圈还盖着那一格（读数里没有它）时隔一会儿重读。返回 (截图, 读数)。"""
-    for _ in range(PICK_REREADS + 1):
+    for n in range(PICK_REREADS + 1):
         _sleep(CHANGE_POLL)
         img = device.screenshot()
         got = read(img)
-        if not got.get("cards") or _picked_cell(got, center) is not None:
-            break
-    return img, got
+        if n >= PICK_REREADS or not got.get("cards") or _picked_cell(got, center) is not None:
+            return img, got
+    raise AssertionError("不会走到")
 
 
 PICK_REREADS = 3
@@ -808,7 +808,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             why = f"{why}；已取消 {_STAGE2_CANCELS[key]} 次，改换强化最低的那张（{target.get('upgrade')}）"
     from hiro.vision.deck import CHANGE2_DETAIL_BOX
 
-    read_picked = partial(read_card_dialog, region=area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX))
+    def read_picked(im, **kw):
+        return read_card_dialog(im, area, detail_box=layout.get("detail_box", CHANGE2_DETAIL_BOX), **kw)
+
     if target is None and not cancel and card_id:
         guess = guess_unread_target(img, dialog["cards"], card_id, remove_upgrade)
         if guess is not None:
