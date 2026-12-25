@@ -75,7 +75,7 @@ def test_remove_failure_visible_to_later_consult_dialog(monkeypatch):
     h = _core(monkeypatch, [_pick(k, "x"), _cancel(k), _pick(k, "x")], seen)
     monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: False)
     h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")
-    assert h._choose_dialog_card("remove", [{"card_id": "x"}, {"card_id": "y"}]) == "x"
+    assert h._choose_dialog_card("remove", [{"card_id": "x"}, {"card_id": "y"}]) == {"card_id": "x"}
     assert seen[-1] == ["x", "y"]
 
 

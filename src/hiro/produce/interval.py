@@ -340,7 +340,7 @@ def execute_interval(
     confirm_reader=shop._read_dialog,
     ocr=None,
     calib: bool = True,
-    choose_card: Callable[[str, list], str | None] | None = None,
+    choose_card: Callable[[str, list], dict | str | None] | None = None,
     deck_size: int | None = None,
 ) -> ExecutionResult:
     """执行一个轮间动作。page_fields 是识别给的字段（page_fields["interval"]）。ok=True 表示观察到生效。

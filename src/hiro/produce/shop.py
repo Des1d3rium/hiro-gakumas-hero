@@ -658,7 +658,7 @@ def execute_shop(
     purchased: Callable[[np.ndarray, list], bool] = ocr_purchased,
     ocr=None,
     calib: bool = True,
-    choose_card: Callable[[str, list], str | None] | None = None,
+    choose_card: Callable[[str, list], dict | str | None] | None = None,
     deck_size: int | None = None,
 ) -> ExecutionResult:
     """执行一个相談动作。deck_size：状态机记账的牌组张数（选卡对话框多屏拼接核对用，拼出张数差太多就取消、不交决策；None = 不核对）。page_fields 是识别给的 CONSULT 字段（shelf / services）。ok=True 表示观察到生效。

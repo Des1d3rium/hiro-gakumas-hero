@@ -23,11 +23,12 @@ LAST = (580, 1045)  # 第 5 行第 4 格
 class DeckList:
     """一副 n 张的牌组列表。covers：[(x, y, 从第几秒, 到第几秒)]，盖住的卡格整格读不到；fling：滑动距离放大几倍。"""
 
-    def __init__(self, n, covers=(), fling=1.0, unreadable=(), kind="remove"):
+    def __init__(self, n, covers=(), fling=1.0, unreadable=(), kind="remove", cards=None):
+        self.cards = cards or {}  # {第几张: (card_id, upgrade, customized)}
         self.kind, self.region = kind, card_ops.CARD_OP_REGION[kind]
         self.top = self.region[1] + TOP - REGION[1]
         self.n, self.covers, self.fling, self.unreadable = n, covers, fling, set(unreadable)
-        self.off, self.t, self.chosen, self.taps, self.swipes = 0.0, 0.0, None, [], 0
+        self.off, self.t, self.chosen, self.nth, self.taps, self.swipes = 0.0, 0.0, None, None, [], 0
         rows = (n + 3) // 4
         # 实机 17–19 张（5 行）：首屏 5 行都在，只能再滑约 10 像素
         self.max_off = max(0.0, self.top + rows * G["row_pitch"] - 14 - self.region[3])
@@ -41,15 +42,15 @@ class DeckList:
                 continue
             if any(abs(cx - x - 59) < 60 and abs(cy - y - 59) < 74 and a <= self.t < b for cx, cy, a, b in self.covers):
                 continue
-            name = None if i in self.unreadable else f"c{i}"
+            name, up, custom = self.cards.get(i, (None if i in self.unreadable else f"c{i}", 0, False))
             out.append({"index": len(out), "row": rows.setdefault(r, len(rows)), "col": c, "card_id": name, "name": name,
-                        "upgrade": 0 if name else None, "customized": False, "dimmed": False,
+                        "upgrade": up if name else None, "customized": custom, "dimmed": False, "nth": i,
                         "rect": (x, y, G["cell"], G["cell"]), "center": (x + 59, y + 59)})  # fmt: skip
         return out
 
     def read(self, img, region, **kw):
         cards = self.cells()
-        sel = next((c["index"] for c in cards if c["card_id"] and c["card_id"] == self.chosen), None)
+        sel = next((c["index"] for c in cards if c["nth"] == self.nth), None)
         card = cards[sel] if sel is not None else None
         return {"cards": cards, "selected": sel, "selected_card": card, "detail": None, "agree": None}
 
@@ -61,12 +62,12 @@ class DeckList:
         self.taps.append((x, y))
         for c in self.cells():
             if abs(c["center"][0] - x) < 59 and abs(c["center"][1] - y) < 59:
-                self.chosen = c["card_id"]
+                self.chosen, self.nth = c["card_id"], c["nth"]
 
     def sleep(self, s):
         self.t += s
 
-    def run(self, monkeypatch, card_id=None, choose=None):
+    def run(self, monkeypatch, card_id=None, choose=None, expected=True):
         monkeypatch.setattr(deck, "read_card_dialog", self.read)
         monkeypatch.setattr(
             deck,
@@ -77,13 +78,13 @@ class DeckList:
 
         def pick(cards):
             self.seen = [c["card_id"] for c in cards]
-            return choose
+            return choose(cards) if callable(choose) else choose
 
         self.saved = []
         monkeypatch.setattr(card_ops, "_save_scan_frames", lambda f, p: self.saved.append((len(f), p)))
         card_ops._card_op(self.kind, card_id, shoot=lambda: np.zeros((1280, 720, 3), np.uint8), click=self.click,
                           clock=lambda: self.t, sleep=self.sleep, ocr=lambda im: [], calib=False, swipe=self.swipe,
-                          choose=pick if choose else None, expected_size=self.n)  # fmt: skip
+                          choose=pick if choose else None, expected_size=self.n if expected else None)  # fmt: skip
         return self
 
 
@@ -133,6 +134,97 @@ def test_going_back_to_the_same_place_is_not_the_bottom(monkeypatch):
     d.swipe = sticky
     d.run(monkeypatch, choose="c37")
     assert d.seen == [f"c{i}" for i in range(38)] and not d.saved
+
+
+TWINS = [
+    {2: ("x", 1, True), 16: ("x", 1, False)},  # 第 3 张定制过
+    {2: ("x", 1, False), 16: ("x", 0, False)},  # 第 3 张强化过
+    {2: ("x", None, False), 16: ("x", 0, False)},  # 第 3 张的「+」看不清
+]
+
+
+@pytest.mark.parametrize("cards", TWINS)
+@pytest.mark.parametrize("n", [19, 30])
+def test_same_name_cards_the_chosen_one_is_removed(monkeypatch, cards, n):
+    """牌组里有两张同名卡，决策选的是第 17 张：不能按卡名点到第 3 张（定制 / 强化过的），删了收不回。"""
+    d = DeckList(n, cards=cards).run(monkeypatch, choose=lambda cs: cs[16])
+    assert d.nth == 16
+
+
+@pytest.mark.parametrize("kind", ["remove", "enhance"])
+def test_given_id_with_same_name_cards_takes_the_plain_one(monkeypatch, kind):
+    """只给了 card_id（轮间 / 相談强化）：点没定制、没强化的那张，不点排在前面的强化 / 定制过的。"""
+    for first in (("x", 1, False), ("x", 1, True)):
+        d = DeckList(19, cards={2: first, 5: ("x", 0, False)}, kind=kind).run(monkeypatch, card_id="x")
+        assert d.nth == 5
+
+
+def test_same_name_cards_that_cannot_be_told_apart_are_left_alone(monkeypatch):
+    """点的时候那张读不清是不是定制过：不点。"""
+    d = DeckList(19, cards={2: ("x", 1, True), 16: ("x", 1, False)})
+
+    def pick(cs):
+        d.cards[16] = ("x", 1, None)
+        return cs[16]
+
+    d.run(monkeypatch, choose=pick)
+    assert d.nth is None
+
+
+def test_same_name_wrong_one_selected_is_not_confirmed(monkeypatch):
+    """点歪了、选中的是另一张同名卡：核对不过，不点「削除」。"""
+    d = DeckList(19, cards={2: ("x", 1, True), 16: ("x", 1, False)})
+    click = d.click
+
+    def off(x, y):
+        click(x, y)
+        if d.nth == 16:
+            d.nth = 2
+
+    d.click = off
+    d.run(monkeypatch, choose=lambda cs: cs[16])
+    assert all(y < 1100 for _, y in d.taps)
+
+
+@pytest.mark.parametrize("n, kind", [(24, "enhance"), (38, "enhance"), (30, "remove")])
+@pytest.mark.parametrize("expected", [True, False])
+def test_dialog_that_starts_at_the_bottom(monkeypatch, n, kind, expected):
+    """续跑等情况一开始就停在最下面：要回到真正的最上面再读；没有记账张数时也不能把后半副当成整副。"""
+    d = DeckList(n, kind=kind)
+    d.off = d.max_off
+    d.run(monkeypatch, choose="c1", expected=expected)
+    assert d.seen == [f"c{i}" for i in range(n)] and d.chosen == "c1"
+
+
+@pytest.mark.parametrize("lost", range(1, 6))
+def test_one_lost_swipe_is_not_the_bottom(monkeypatch, lost):
+    d = DeckList(30)
+    swipe = d.swipe
+
+    def drop(*a):
+        if d.swipes == lost - 1:
+            d.swipes += 1
+            return
+        swipe(*a)
+
+    d.swipe = drop
+    d.run(monkeypatch, choose="c5")
+    assert d.seen == [f"c{i}" for i in range(30)] and d.chosen == "c5"
+
+
+def test_empty_screen_is_not_the_bottom(monkeypatch):
+    """滑动后弹了东西、一格都没读到：不算到底，不把前半副交给决策。"""
+    d = DeckList(30)
+    cells = d.cells
+    d.cells = lambda: [] if d.off > 0 else cells()
+    d.run(monkeypatch, choose="c5")
+    assert d.seen is None and d.chosen is None
+
+
+def test_finds_targets_in_the_middle_after_overshoot(monkeypatch):
+    for i in range(0, 38, 3):
+        d = DeckList(38, fling=1.55, kind="enhance").run(monkeypatch, choose=f"c{i}")
+        assert d.chosen == f"c{i}"
 
 
 def test_given_card_hidden_by_ring_is_still_found(monkeypatch):

@@ -381,25 +381,43 @@ def scan_screens(
 ) -> tuple[dict, list]:
     """从最上面往下一屏屏读到底，拼成整副 → (merge_dialog_screens 的结果, 每屏的截图)。最后停在最下面。
 
-    first：已经读好的第一屏 (截图, cards)；move(down, px)：滑动并等停稳；read() -> (截图, cards)。
+    first：已经读好的当前屏 (截图, cards)；move(down, px)：滑动并等停稳；read() -> (截图, cards)。
     - 两屏没有重叠（滑动带惯性，滑过了头）：往回滑半行再读，用新读的顶替这一屏；
-    - 拼出来还是不可信（有格子漏读，从排列上看不出来）：滑回最上面整副重扫一次。
-    回最上面按滑过的次数算，不看滚动条：实机首屏在最上面也会读成不在（12-24）。"""
+    - 没有新行 = 到底，但滑动可能丢了：张数和记账对不上时再滑一次确认；
+    - 拼出来还是不可信（有格子漏读、一开始不在最上面）：滑回最上面整副重扫一次。
+    最上面 = 往上滑了画面不变，不看滚动条：实机首屏在最上面也会读成不在（12-24）。没有记账张数时先确认在最上面，不然后半副会当成整副。"""
     from hiro.vision.deck import merge_dialog_screens
 
     max_screens = max_screens or CARD_OP_MAX_SCREENS
-    merged, frames, why = {}, [], ""
+
+    def to_top(cur: tuple) -> tuple:
+        def places(cards):
+            return [(c["row"], c["col"], c.get("card_id"), c.get("rect")) for c in cards]
+
+        for _ in range(max_screens):
+            move(False, CARD_OP_SCROLL_PX)
+            prev, cur = cur, read()
+            if cur[1] and places(cur[1]) == places(prev[1]):
+                break
+        return cur
+
+    merged, frames, screens, why = {}, [first[0]], [first[1]], ""
     for attempt in range(2):
         if attempt:
             why = f"第一次：{merged['problems']}；"
             logger.warning("牌组拼接不可信（%d 张，%s），滑回最上面重扫一次", len(merged["cards"]), merged["problems"])
-            for _ in range(len(frames)):
-                move(False, CARD_OP_SCROLL_PX)
-            first = read()
-        frames, screens = [first[0]], [first[1]]
+            first = to_top((frames[-1], screens[-1]))
+        elif expected is None:
+            first = to_top(first)
+        frames, screens, still = [first[0]], [first[1]], 0
         for _ in range(max_screens):
             move(True, CARD_OP_SCROLL_PX)
             im, cards = read()
+            if not cards:  # 弹了东西 / 过渡帧：不是到底，不知道漏了什么
+                merged = merge_dialog_screens(screens, expected=expected)
+                merged = {**merged, "complete": False, "problems": [f"第 {len(screens) + 1} 屏一格都没读到", *merged["problems"]]}  # fmt: skip
+                frames.append(im)
+                break
             merged = merge_dialog_screens([*screens, cards], expected=expected)
             back = not merged["overlap"]
             if back:
@@ -409,7 +427,11 @@ def scan_screens(
                 logger.info("第 %d 屏和上一屏接不上，往回滑半行再读：%s", len(screens) + 1, "接上了" if merged["overlap"] else "还是接不上")  # fmt: skip
             frames.append(im)
             screens.append(cards)
-            if merged["new_rows"][-1] == 0 and not back:  # 往回滑过的不算：可能只是退回了原处，不是到底
+            if merged["new_rows"][-1] or back:  # 往回滑过的不算到底：可能只是退回了原处
+                still = 0
+                continue
+            still += 1
+            if still >= 2 or len(merged["cards"]) == expected:
                 break
         if merged["complete"]:
             break
@@ -901,7 +923,8 @@ def _card_op(
     取消键：只有相談里点「削除」进的删卡页有「キャンセル」（数据集 20261029-224103 第 141–148 帧）；
     事件 / 授業给的删卡页（KAA screenshot_remove_skill_card.png）和强化页（screenshot_skill_card_enhance_dialog*.png）
     底部只有一个按钮，没有取消。card_id 为 None、找不到、或点了没选中时：有取消键就点取消，没有就不点任何卡，返回 False。
-    choose(cards) -> card_id | None：card_id 没给时，读出卡格后交给它（决策 enhance_card / remove_card）选。
+    choose(cards) -> 选中的那张（cards 里的一项）/ card_id / None：card_id 没给时，读出卡格后交给它（决策 enhance_card / remove_card）选。
+    同名卡有几张、强化或定制不一样时，只点和选中的那张一样的；分不清就取消（删错收不回）。
     卡格区按版式定：上方有两格「スキルカードが選択されていません」= 强化版式（卡格 y≥690），一格 = 删卡版式（y≥380）——
     相談的强化页没有样本，靠这个判断自适应。
     牌组一屏放不下（右侧有滚动条，强化对话框只露约 3 行）时：先往下滑着把整副读完（deck.merge_dialog_screens 拼接，
@@ -964,12 +987,12 @@ def _card_op(
         im, d = read_loaded(run.shoot, region, sleep, gaps=True)
         return im, d["cards"]
 
-    deck_cards = cards
+    deck_cards, pick = cards, {}
     need_deck = not card_id and choose is not None  # 决策要在整副牌里挑：先读完整副，拼接可信才交给它
     if scrollable and need_deck:
         merged, frames = scan_screens((img, cards), move, read, expected=expected_size)
         run.snap(frames[-1], "deck-bottom")
-        deck_cards = merged["cards"]
+        deck_cards = [{**c, "index": c["deck_index"]} for c in merged["cards"]]
         if merged["problems"]:
             logger.warning("%s：牌组拼接有问题 %s", label, merged["problems"])
         if not merged["complete"]:
@@ -978,16 +1001,33 @@ def _card_op(
             )  # 第十四局拼成 36 张
         logger.info("%s：牌组 %d 屏共 %d 张", label, len(frames), len(deck_cards))
     if not card_id and choose is not None:
-        card_id = choose(deck_cards)
+        got_pick = choose(deck_cards)
+        pick = got_pick if isinstance(got_pick, dict) else {}
+        card_id = got_pick.get("card_id") if isinstance(got_pick, dict) else got_pick
         run.action.args[f"card_{kind}"] = card_id
     if not card_id:
         return give_up("决策没有给 card_id")
-    want = next((c.get("upgrade") for c in deck_cards if c.get("card_id") == card_id), None)
+
+    def form(c):
+        return c.get("upgrade"), c.get("customized")
+
+    copies = [c for c in deck_cards if c.get("card_id") == card_id]
+    twins = len({form(c) for c in copies}) > 1  # 同名卡不止一种样子：必须和选中的那张完全一样
+    if twins and not pick:  # 只给了 card_id：没定制过的里面强化最低的（定制过的不删，强化过的不用再强化）
+        plain = [c for c in copies if c.get("customized") is False and c.get("upgrade") is not None]
+        pick = min(plain, key=lambda c: c["upgrade"], default={})
+    chosen = pick or next(iter(copies), {})
+    want = chosen.get("upgrade")
+    if twins and (not pick or None in form(chosen)):
+        return give_up(f"牌组里有几张不一样的「{chosen.get('name')}」，分不清要哪一张")
+
+    def same_card(c) -> bool:
+        if c.get("card_id") != card_id:
+            return False
+        return form(c) == form(chosen) if twins else want is None or c.get("upgrade") in (want, None)
 
     def find(cs):
-        return next(
-            (c for c in cs if c.get("card_id") == card_id and (want is None or c.get("upgrade") in (want, None))), None
-        )
+        return next((c for c in cs if same_card(c)), None)
 
     if not scrollable:
         target = find(cards)
@@ -1034,6 +1074,8 @@ def _card_op(
         d = read_card_dialog(im, region)
         got["sel"] = d
         sel = (d.get("selected_card") or {}).get("card_id")
+        if twins:  # 详情栏看不出定制：按选中的那一格核对
+            return d.get("selected") is not None and same_card(d["cards"][d["selected"]]) and sel in (card_id, None)
         return sel == card_id or (
             sel is None and d.get("selected") is not None and d["cards"][d["selected"]].get("card_id") == card_id
         )

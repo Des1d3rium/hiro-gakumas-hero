@@ -3056,15 +3056,22 @@ class HifCore:
     op_failed: dict = {}  # noqa: RUF012
     last_dialog_pick: tuple | None = None
 
-    def _choose_dialog_card(self, kind: str, cards: list) -> str | None:
-        """相談 / 轮间的強化 / 削除对话框：把整副卡格交给决策 enhance_card / remove_card，返回要点的 card_id（None = 不选，执行器点キャンセル）。"""
+    def _choose_dialog_card(self, kind: str, cards: list) -> dict | None:
+        """相談 / 轮间的強化 / 削除对话框：把整副卡格交给决策 enhance_card / remove_card，返回要点的那张（None = 不选，执行器点キャンセル）。
+        返回整张卡而不只是 card_id：同名卡有几张时，执行器要知道是强化 / 定制过的还是没有的那张。"""
         page = "SKILL_CARD_ENHANCE" if kind == "enhance" else "SKILL_CARD_REMOVAL"
         failed = type(self).op_failed.setdefault(kind, set())
         cards = [c for c in cards if c.get("card_id") not in failed]
         state = replace(self.s.state, page_fields={**self.s.state.page_fields, "cards": cards})
         d = self.deciders.decide(page, state)
         cid = d.action.args.get("card_id")
-        card = next((c for c in cards if c.get("card_id") == cid), {})
+        same = [c for c in cards if cid and c.get("card_id") == cid]
+        at, up = d.action.args.get("index"), d.action.args.get("upgrade")
+        card = (
+            next((c for c in same if at is not None and c.get("index") == at), None)
+            or next((c for c in same if c.get("upgrade") == up and not c.get("customized")), None)
+            or next(iter(same), {})
+        )
         type(self).last_dialog_pick = (kind, cid, card.get("upgrade"), card.get("name"))
         logger.info(
             "相談%s选卡 %s ← %s：%s",
@@ -3073,7 +3080,7 @@ class HifCore:
             d.source,
             d.reason,
         )
-        return None if d.action.args.get("cancel") else d.action.args.get("card_id")
+        return None if d.action.args.get("cancel") or not cid else (card or {"card_id": cid})
 
     MAX_INTERVAL_STEPS = 12
 
