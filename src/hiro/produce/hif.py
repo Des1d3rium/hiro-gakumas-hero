@@ -653,8 +653,11 @@ class HifCore:
         """上一张最后一级没看到结果、画面又弹走了：回到选卡页后按 P 核对，做成了就补一条记账（剩下的不重做）。"""
         from hiro.loop.events import events_from_step
 
-        pend, self._guidance_pending = self._guidance_pending, None
-        if pend is None or not self._uncertain_took(pend["cz"], pend["p"], p):
+        pend = self._guidance_pending
+        if pend is None or p is None:  # P 还没读稳（数字在滚）：留到下一轮，做下一张之前还没读到才放弃
+            return
+        self._guidance_pending = None
+        if not self._uncertain_took(pend["cz"], pend["p"], p):
             return
         assert self.s is not None
         args = pend["args"]
@@ -764,7 +767,7 @@ class HifCore:
             # 同一张卡做几项时带 items，在同一个菜单里换着做
             many = {"items": a["items"]} if a.get("items") else {}
             card_index = int(card_index)
-            ses._decision_state = ses.state  # 之后滑动、核对 P 还会观测：记录里用决策那一刻的局面
+            decided = ses.state  # 之后滑动、核对 P 还会观测（观测会清掉 _decision_state）：记录时用决策那一刻的局面
             if card_index >= 100:  # 不在这一屏：滑过去再点
                 want = next((c for c in ses.state.page_fields["cards"] if c["index"] == card_index), {})
                 at = self._guidance_locate(a.get("card_id"), True if a.get("resume") else want.get("customized"))
@@ -774,9 +777,9 @@ class HifCore:
                     full = [c for c in full if c.get("card_id") != a.get("card_id")]
                     if not a.get("resume"):
                         self.deciders.guidance_card_missing()
-                    ses._decision_state = None
                     continue
                 card_index = at
+            self._guidance_pending = None  # 再花 P 就对不清上一张的了
             r = sg.customize(
                 card_index,
                 int(item_index),
@@ -789,6 +792,7 @@ class HifCore:
                 self._settle_uncertain(cz, p_now)
                 if cz.get("uncertain"):
                     self._guidance_pending = {"cz": dict(cz), "p": p_now, "args": a}
+            ses._decision_state = decided
             self.s.record(o, decision=d, execution=r, timings_ms={"total": (time.monotonic() - t0) * 1000})
             result = r.action.args.get("customize") or {}
             if left is not None and result.get("done") and not a.get("resume"):  # 接着做的那张已经算过名额

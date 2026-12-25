@@ -366,6 +366,54 @@ def test_uncertain_first_item_keeps_the_rest_even_with_no_cards_left(monkeypatch
     assert a["item_index"] == 1 and "items" not in a and a["resume"] is True
 
 
+def test_uncertain_card_with_a_twin_is_not_resumed(monkeypatch):
+    """不确定做没做成（没有徽章可认）、又有一张以前定制过的同名卡：剩下的项不做，不会花到那张上。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 2)
+    opts = [_opt(0, [70]), _opt(1, [70])]
+    cards = [_card(0, A, *opts, customized=False), _card(1, A, *opts, customized=True)]
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 1), (1, 1))))
+    dec.decide("SPECIAL_GUIDANCE", _state(cards, left=1))
+    dec.retry_customize(A, {"done": 0, "done_items": [], "uncertain": [0, 70]})
+    assert dec.decide("SPECIAL_GUIDANCE", _state(cards, 400, 1)).action.kind is ActionKind.CUSTOMIZE_END
+
+
+def test_popup_settle_waits_for_a_steady_p(monkeypatch):
+    core, g = _scroll_core(monkeypatch, ["c0"])
+    events, g.last = [], None
+    g.emit = events.append
+    args = {"card_id": "c0", "customize_id": "b", "item_index": 2, "levels": 1}
+    core._guidance_pending = {"cz": {"spent": 0, "uncertain": [2, 70]}, "p": 400, "args": args}
+    core._settle_after_popup(None)
+    assert not events and core._guidance_pending is not None
+    core._settle_after_popup(330)
+    assert len(events) == 1 and core._guidance_pending is None
+
+
+def test_record_uses_the_state_at_decision_time(monkeypatch):
+    """滑过去找卡会再观测几帧：记录里的局面还是决策那一刻的。观测会清掉 _decision_state（同真的 Session）。"""
+    core, g = _scroll_core(monkeypatch, [f"c{i}" for i in range(9)])
+    observe, recorded, decided = g.observe, [], []
+
+    def obs(**k):
+        g._decision_state, g.state = None, NS(page_fields=dict(g.state.page_fields), produce={})
+        return observe(**k)
+
+    def decide(page, st):
+        decided.append(st)
+        c = next(c for c in st.page_fields["cards"] if c["card_id"] == "c8")
+        act = Action(ActionKind.CUSTOMIZE_CARD, {"card_index": c["index"], "card_id": "c8", "item_index": 0})
+        return NS(action=act if len(decided) == 1 else Action(ActionKind.CUSTOMIZE_END, {}), source="rule", reason="")
+
+    res = ExecutionResult(action=Action(ActionKind.CONTINUE, {"customize": {"done": 1}}), ok=True, page_after=sg.PAGE)
+    g.observe, g.left_page, g.note = obs, (lambda *a: None), (lambda *a: None)
+    g.record = lambda *a, execution=None, **k: recorded.append(g._decision_state) if execution else None
+    core.deciders = NS(decide=decide)
+    monkeypatch.setattr(sg, "customize", lambda *a, **k: res)
+    monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
+    core._special_guidance(None, entered=True)
+    assert recorded == [decided[0]] and recorded[0] is decided[0]
+
+
 def test_replans_once_when_scrolling_cannot_find_the_card(monkeypatch):
     dec, llm = _dec(monkeypatch, _plan((0, (0, 1))), _plan((0, (0, 1))), _plan((0, (0, 1))))
     cards = [_card(0, A, _opt(0, [70])), _card(1, B, _opt(0, [70])), _card(2, "p_card-03-men-3_058", _opt(0, [70]))]

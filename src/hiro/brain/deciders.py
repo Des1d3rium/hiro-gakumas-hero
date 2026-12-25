@@ -1840,7 +1840,9 @@ class ProduceDeciders:
             return
         self._customize_retried = retried | {card_id}
         started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
-        plan["entries"].insert(0, {**cur, "items": rest, "resume": started})
+        plan["entries"].insert(
+            0, {**cur, "items": rest, "resume": started, "sure": any(done.values()) or bool(cur.get("sure"))}
+        )
         if started:  # 已经占了一个名额：这张还算「做过」，不能再当成一张新卡
             return
         m = seen.pop(card_id)
@@ -2046,6 +2048,8 @@ class ProduceDeciders:
                     )
 
                 card = min(same, key=match, default=None)
+                if resume and not entry.get("sure") and len(same) > 1:
+                    card = None  # 不确定做没做成、又有同名卡：分不清是哪张，剩下的不做
                 items = _affordable_items(card, entry["items"], p) if card is not None else []
                 if card is None or not items:
                     why = "画面上找不到了" if card is None else "P 不够或这几项做不了了"
