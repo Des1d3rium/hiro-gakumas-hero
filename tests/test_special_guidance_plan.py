@@ -667,4 +667,4 @@ def test_many_customizable_cards_keep_what_was_joined(monkeypatch, n, fling):
     ids = [f"c{i}" for i in range(n)]
     core, g = _scroll_core(monkeypatch, ids, _PixelGrid(ids, fling))
     got = [c["card_id"] for c in core._guidance_all_cards(g.observe().fields["cards"])]
-    assert got == ids[8 : 8 + len(got)] and len(got) >= min(n, 16) - 8 and g.off == 0
+    assert got == ids[8:n] and g.off == 0

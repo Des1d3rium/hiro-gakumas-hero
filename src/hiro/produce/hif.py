@@ -525,7 +525,7 @@ class HifCore:
 
     MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
     _guidance_pending: dict | None = None  # 没看到结果就弹走的那一级：{cz, p, args}，回到选卡页再核对
-    GUIDANCE_SWIPES = 4  # 特別指導卡格最多往下滑几次（一次约 1 行）
+    GUIDANCE_SWIPES = 8  # 特別指導卡格最多往下滑几次（一次约 1 行；到底或出现压暗的卡就提前停）
 
     def on_special_guidance(self, ctx=None):
         """新主循环看到 特別指導 定制选卡页（已经在里面：定制中途的获得演出点过回来、或续跑）：接着按决策定制 / 结束。"""
@@ -601,7 +601,7 @@ class HifCore:
                 while not got["overlap"] and back < 2:
                     # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
                     back += 1
-                    more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX))
+                    more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX // back))
                     got = merge_dialog_screens([*screens, more])
                 if not more or not got["complete"]:
                     why = got["problems"][:2] or ["一格都没读到"]  # 接不上：前面接好的几屏照用
