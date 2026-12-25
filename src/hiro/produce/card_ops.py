@@ -1023,6 +1023,8 @@ def _card_op(
     twins = len({form(c) for c in copies}) > 1  # 读到了几张不一样的同名卡
     if twins and pick and None in form(pick):
         return give_up(f"牌组里有几张不一样的「{pick.get('name')}」，分不清要哪一张")
+    if kind == "remove" and pick and pick.get("upgrade") is None and any(not c.get("card_id") for c in deck_cards):
+        return give_up(f"「{pick.get('name')}」的「+」没读清，牌组里还有没认出的卡，怕删错同名卡")
     if pick:
         want, custom = pick.get("upgrade"), pick.get("customized", False)
     elif kind == "enhance":
@@ -1090,6 +1092,14 @@ def _card_op(
         got["sel"] = d
         sel = (d.get("selected_card") or {}).get("card_id")
         cell = d["cards"][d["selected"]] if d.get("selected") is not None else {}
+        detail = d.get("detail") or {}
+        if (
+            kind == "remove"
+            and want is not None
+            and detail.get("card_id") == card_id
+            and (detail.get("upgrade") or 0) > want
+        ):
+            return False  # 卡格上的「+」会漏读；详情栏写着强化过，就不是要删的那张（反过来不拦：详情栏的「+」也常漏读）
         if cell.get("card_id"):  # 详情栏看不出定制：选中的那一格认得出时按它核对
             return same_card(cell) and sel in (card_id, None)
         return sel == card_id and not (twins and kind == "remove")

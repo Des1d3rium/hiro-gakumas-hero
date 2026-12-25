@@ -108,9 +108,11 @@ def test_hook_forced_page_rereads_on_wait_then_executes(monkeypatch):
     pick = Decision(Action(ActionKind.ENHANCE_CARD, {"card_id": "x", "index": 0, "upgrade": 0}), "强化 x", "rule", 0.7)
     h, clicks, stops, _records, seen = _hook(monkeypatch, cancel_btn=False, decision=[wait, pick])
     done = []
-    monkeypatch.setattr(card_ops, "enhance_card", lambda ctx, cid, **kw: done.append(cid) or True, raising=False)
+    monkeypatch.setattr(
+        card_ops, "enhance_card", lambda ctx, cid, pick=None: done.append((cid, pick["card_id"])) or True, raising=False
+    )
     h._card_event("SKILL_CARD_ENHANCE", None, "enhance_card")
-    assert seen["cancelable"] == [False, False] and done == ["x"] and not stops and clicks == []
+    assert seen["cancelable"] == [False, False] and done == [("x", "x")] and not stops and clicks == []
 
 
 def test_hook_recognition_cancelable_wins_and_falls_back_to_fixed_cancel(monkeypatch):

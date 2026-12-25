@@ -52,7 +52,13 @@ class DeckList:
         cards = self.cells()
         sel = next((c["index"] for c in cards if c["nth"] == self.nth), None)
         card = cards[sel] if sel is not None else None
-        return {"cards": cards, "selected": sel, "selected_card": card, "detail": None, "agree": None}
+        return {
+            "cards": cards,
+            "selected": sel,
+            "selected_card": card,
+            "detail": getattr(self, "details", {}).get(self.nth),
+            "agree": None,
+        }
 
     def swipe(self, x1, y1, x2, y2):
         self.swipes += 1
@@ -170,7 +176,27 @@ def test_same_name_card_recognised_only_after_the_scan(monkeypatch, n, other):
         return cs[16]
 
     d.run(monkeypatch, choose=pick)
-    assert d.nth in (16, None) and (n == 30 or d.nth == 16)
+    assert d.nth == 16
+
+
+def test_unknown_upgrade_with_unrecognised_cells_is_not_removed(monkeypatch):
+    """决策选的那张「+」读不清，整副里又有没认出的格子（可能是另一张同名卡）：不删。"""
+    d = DeckList(19, unreadable=[2], cards={16: ("x", None, False)})
+
+    def pick(cs):
+        d.cards[2] = ("x", 1, False)
+        return cs[16]
+
+    d.run(monkeypatch, choose=pick)
+    assert d.nth is None
+
+
+def test_detail_says_enhanced_is_not_removed(monkeypatch):
+    """卡格上的「+」没读出来、详情栏读到了「x+」：选中的不是要删的那张，不点「削除」。"""
+    d = DeckList(19, cards={2: ("x", 0, False), 16: ("x", 0, False)})
+    d.details = {2: {"card_id": "x", "name": "x", "upgrade": 1}}
+    d.run(monkeypatch, choose=lambda cs: cs[16])
+    assert d.nth == 2 and all(y < 1100 or x < 360 for x, y in d.taps)
 
 
 @pytest.mark.parametrize("customized, plain", [(22, 26), (2, 26), (2, 5)])
