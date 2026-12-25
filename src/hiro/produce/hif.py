@@ -633,7 +633,7 @@ class HifCore:
         extra = p_before - cz["spent"] - after
         took = True if extra == price else False if extra == 0 else None
         logger.info("特別指導：第 %d 项没看到结果，P %s → %s：%s", item, p_before, after,
-                    {True: "已生效", False: "没生效"}.get(took, "对不上，不重做"))  # fmt: skip
+                    "已生效" if took else "没生效" if took is False else "对不上，不重做")  # fmt: skip
         return took
 
     def _settle_uncertain(self, cz: dict, p_before: int | None) -> None:
