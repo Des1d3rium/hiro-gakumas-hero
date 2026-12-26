@@ -1020,7 +1020,16 @@ class HifCore:
     PDRINK_DECIDE_RETRIES = 2  # 饮料溢出页决策没给出 DiscardDrink（异常兜底成 Wait）时重新观测再决策几次
 
     SAME_PAGE = {"EVENT_CHOICE": ("INITIAL_CHOICE",)}  # noqa: RUF012  观测用的页面名和判页给的不一样的
-    GONE_MAX = 3  # 连着这么多次「等停稳后不是这一页」还被交过来，就不再信这里的判页
+    VAGUE_PAGES = ("IDLE", "unknown")  # 说不清是什么页
+    GONE_MAX = 3  # 连着这么多次「等停稳后说不清是什么页」还被交过来，就不再信这里的判页
+
+    def _page_now(self) -> str | None:
+        """现在画面是哪一页，判法和名字同主循环（Session.classify 会把一些页名换成旧名，事件选项页变成 IDLE）。替身会话不判。"""
+        if not hasattr(self.s, "classify"):
+            return None
+        from hiro.vision.classify import classify_scene
+
+        return classify_scene(device.screenshot()).name
 
     def _observe_settled(self, scene: str, required: str, tries: int = SETTLE_TRIES):
         """观测到连着两帧读得一样（required 不空、文字读全）再返回 (观测, 页面走了没有)；tries 次还不行就用最后一帧。
@@ -1053,12 +1062,13 @@ class HifCore:
                 break
             before = key
         # 换了页 required 也不一定是空的：饮料固定三格、什么画面都会认成某一瓶，授業固定三行。所以决策前总要重新判一次页
-        classify = getattr(s, "classify", None)
-        now_page = classify()[0] if callable(classify) else scene
+        now_page = self._page_now() or scene
         gone = now_page not in (scene, *self.SAME_PAGE.get(scene, ()))
-        self._gone_streak = getattr(self, "_gone_streak", 0) + 1 if gone else 0
-        if gone and self._gone_streak > self.GONE_MAX:
-            gone, self._gone_streak = False, 0  # 主循环一直交过来、只有这里判得不一样：照样往下做，别来回空转
+        last, n = getattr(self, "_gone_streak", (None, 0))
+        self._gone_streak = ((scene, now_page), n + 1 if last == (scene, now_page) else 1) if gone else (None, 0)
+        if gone and now_page in self.VAGUE_PAGES and self._gone_streak[1] > self.GONE_MAX:
+            # 主循环一直交过来、这里却总说不清是什么页：照样往下做，别来回空转。明确判成别的页时不放行（会点到那一页上）
+            gone, self._gone_streak = False, (None, 0)
         if gone or (had and not seen):
             s.recover("page_misjudged", f"{scene} 等画面停稳后判成 {now_page}（{required} {'还在' if seen else '没了'}），交回主循环重新判页")  # fmt: skip
             return obs, True
@@ -1114,30 +1124,36 @@ class HifCore:
             cards = [(o.get("card_id"), o.get("upgrade")) for o in r.get("options") or []]
             return known(r), r, frame, opts, rec, (cards, rec, r.get("rerolls_left"), r.get("excludes_left"))
 
+        def size(x) -> tuple[int, int]:
+            return len(x[1].get("options") or []), x[0]
+
+        def fewer(x, than) -> bool:
+            """比见过的少了几张、剩下的都是那几张里的（闪光盖住一张）；出现了没见过的卡就是换了一页，不算。"""
+            ids = {o.get("card_id") for o in x[1].get("options") or []} - {None}
+            return size(x)[0] < size(than)[0] and ids <= {o.get("card_id") for o in than[1].get("options") or []}
+
         cur = best = look(img, raw, options)
         same = 0  # 最后这一帧和前面连着几帧一样
         for _ in range(self.SELECT_RETRIES):
             # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读。
             # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张、おすすめ 晚出来（12-25 连拍；没有おすすめ 时多看一帧）
-            # 比见过的少一张（闪光盖住）也不算停稳
-            full = cur[0] >= len(cur[1].get("options") or []) >= max(1, len(best[1].get("options") or []))
+            full = cur[0] >= size(cur)[0] > 0 and not fewer(cur, best)
             if full and same >= (1 if cur[4] is not None else 2):
                 break
             sleep(SETTLE_GAP if full else self.SELECT_RETRY_WAIT)
             frame = device.screenshot()
             prev, cur = cur, look(frame, extract("SELECT_CARD", frame)[0], select_card_options(frame))
             same = same + 1 if cur[5] == prev[5] else 0
-            if cur[0] >= best[0]:
+            if size(cur) >= size(best):
                 best = cur
         if best[0] >= 0 and cur[0] < 0:
             if self.s is not None:
                 self.s.recover("page_misjudged", "选卡页等画面停稳时候选没了，交回主循环重新判页")
             return STAY
-        fewer = len(cur[1].get("options") or []) < len(best[1].get("options") or [])
-        if fewer and overlaid(cur[2]):
+        if size(cur)[0] < size(best)[0] and overlaid(cur[2]):
             return
         _, raw, img, options, rec_index, _ = (
-            cur if same and not fewer else best
+            cur if same and not fewer(cur, best) else best
         )  # 停稳了用停稳的，一直在变才用认出最多的那次
         options = options or best[3] or select_card_options(img)
         recommend = options[rec_index] if rec_index is not None else None

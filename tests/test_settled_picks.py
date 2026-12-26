@@ -107,8 +107,15 @@ def _live(tmp_path, monkeypatch, page, frames, *, then=None, start=None):
 
     core, _ = _core(monkeypatch, [{}], page)
     monkeypatch.setitem(ob.FIELD_ADAPTERS, page, dict)
-    s = Session(TraceWriter(root=tmp_path, name="t"), shoot=lambda: IMG, classify=lambda: (then or page, "produce"),
-                extract=extract, sleep=sleep, clock=lambda: now[0])  # fmt: skip
+    # 真的缺省判页（vision.scene 会把一些页名换成旧名）；只把看图那一步换掉
+    judged = then if isinstance(then, list) else [then or page]
+    judge = lambda im: NS(name=judged.pop(0) if len(judged) > 1 else judged[0], area="produce")  # noqa: E731
+    monkeypatch.setattr("hiro.vision.classify.classify_scene", judge)
+    monkeypatch.setattr("hiro.vision.scene.classify_scene", judge)
+    monkeypatch.setattr("hiro.vision.scene.device", NS(screenshot=lambda: IMG))
+    s = Session(
+        TraceWriter(root=tmp_path, name="t"), shoot=lambda: IMG, extract=extract, sleep=sleep, clock=lambda: now[0]
+    )
     if start is not None:
         monkeypatch.setitem(ob.FIELD_ADAPTERS, start[0], dict)
         s.observe(scene=start[0], fields=start[1])
@@ -177,10 +184,28 @@ def test_page_judged_differently_only_here_does_not_spin(tmp_path, monkeypatch):
     assert outs == [STAY] * hif.HifCore.GONE_MAX and len(got) == 1
 
 
+def test_page_clearly_judged_as_another_is_never_overridden(tmp_path, monkeypatch):
+    """明确判成选卡页：不管交过来几次都不按选饮料点（三瓶饮料和三张卡在同一位置）。"""
+    from hiro.runtime.loop import STAY
+
+    run, _, good = RUN["SELECT_DRINK"]
+    core, got = _live(tmp_path, monkeypatch, "SELECT_DRINK", [good], then="SELECT_CARD")
+    assert [run(core) for _ in range(9)] == [STAY] * 9 and not got
+
+
+def test_gone_count_is_kept_per_page(tmp_path, monkeypatch):
+    from hiro.runtime.loop import STAY
+
+    run, _, good = RUN["SELECT_DRINK"]
+    core, got = _live(tmp_path, monkeypatch, "SELECT_DRINK", [good], then=["IDLE", "IDLE", "IDLE", "unknown"])
+    assert [run(core) for _ in range(4)] == [STAY] * 4 and not got
+
+
 def test_event_choice_page_goes_by_another_name(tmp_path, monkeypatch):
-    """事件选项页判页叫 INITIAL_CHOICE、观测叫 EVENT_CHOICE：是同一页。"""
+    """事件选项页判页叫 INITIAL_CHOICE、观测叫 EVENT_CHOICE，缺省判页还会换成旧名 IDLE：都是同一页，第一次就决策。"""
     good = {"choices": [{"index": 0, "text": "x"}], "complete": True}
     core, _ = _live(tmp_path, monkeypatch, "EVENT_CHOICE", [good], then="INITIAL_CHOICE")
+    assert core.s.classify()[0] == "IDLE"
     assert core._observe_settled("EVENT_CHOICE", "choices")[1] is False
 
 
@@ -293,6 +318,25 @@ def test_card_choice_prefers_two_equal_frames_over_one_fuller_frame(monkeypatch)
 def test_card_choice_keeps_reading_when_a_card_goes_missing(monkeypatch):
     """读到过三张、之后连着两帧少一张（闪光盖住）：不在两张里选。"""
     core, got, _ = _pick_card(monkeypatch, [_cards(1, 1, 1), _cards(1, 1)])
+    with pytest.raises(_Decided):
+        core.on_select_card()
+    assert len(got[0]["candidates"]) == 3
+
+
+def test_card_choice_new_page_with_fewer_cards(monkeypatch):
+    """第一帧是上一页残留的三张，之后稳定是另外两张：用新的两张，不按已经不在的卡选。"""
+    new = {"options": [{"slot": i, "card_id": c, "upgrade": 0} for i, c in enumerate("xy")]}
+    core, got, _ = _pick_card(monkeypatch, [_cards(1, 1, 1), new])
+    with pytest.raises(_Decided):
+        core.on_select_card()
+    assert [c["card_id"] for c in got[0]["candidates"]] == ["x", "y"]
+
+
+def test_card_choice_unread_card_is_not_dropped(monkeypatch):
+    """三张里有一张没认出，之后稳定只读到另外两张：还是按三张选。"""
+    three = _cards(1, 1, 1)
+    three["options"][2]["card_id"] = None
+    core, got, _ = _pick_card(monkeypatch, [three, _cards(1, 1)])
     with pytest.raises(_Decided):
         core.on_select_card()
     assert len(got[0]["candidates"]) == 3
