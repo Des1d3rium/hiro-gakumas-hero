@@ -1019,6 +1019,9 @@ class HifCore:
     PDRINK_CONFIRM_WAIT_TRIES = 6  # 点过「残す」后重入：等「報酬スキップ」确认几拍
     PDRINK_DECIDE_RETRIES = 2  # 饮料溢出页决策没给出 DiscardDrink（异常兜底成 Wait）时重新观测再决策几次
 
+    SAME_PAGE = {"EVENT_CHOICE": ("INITIAL_CHOICE",)}  # noqa: RUF012  观测用的页面名和判页给的不一样的
+    GONE_MAX = 3  # 连着这么多次「等停稳后不是这一页」还被交过来，就不再信这里的判页
+
     def _observe_settled(self, scene: str, required: str, tries: int = SETTLE_TRIES):
         """观测到连着两帧读得一样（required 不空、文字读全）再返回 (观测, 页面走了没有)；tries 次还不行就用最后一帧。
         弹窗还在淡入 / 弹跳时也读得出东西，只是会认错、漏读（12-25 连拍）。这一帧的字段和决策实际读的 state.page_fields 一起比：
@@ -1047,16 +1050,19 @@ class HifCore:
             obs, seen, key = look()
             had = had or seen
             if key is not None and key == before:
-                return obs, False
+                break
             before = key
-        if seen:
-            return obs, False
-        left = getattr(s, "left_page", None)
-        if left is not None and left(scene, obs, (required,)) is not None:
+        # 换了页 required 也不一定是空的：饮料固定三格、什么画面都会认成某一瓶，授業固定三行。所以决策前总要重新判一次页
+        classify = getattr(s, "classify", None)
+        now_page = classify()[0] if callable(classify) else scene
+        gone = now_page not in (scene, *self.SAME_PAGE.get(scene, ()))
+        self._gone_streak = getattr(self, "_gone_streak", 0) + 1 if gone else 0
+        if gone and self._gone_streak > self.GONE_MAX:
+            gone, self._gone_streak = False, 0  # 主循环一直交过来、只有这里判得不一样：照样往下做，别来回空转
+        if gone or (had and not seen):
+            s.recover("page_misjudged", f"{scene} 等画面停稳后判成 {now_page}（{required} {'还在' if seen else '没了'}），交回主循环重新判页")  # fmt: skip
             return obs, True
-        if had:
-            s.recover("page_misjudged", f"{scene} 等画面停稳时 {required} 没了，交回主循环重新判页")
-        return obs, had
+        return obs, False
 
     def on_select_card(self, ctx=None):
         """三选一选卡：候选位置 / 卡 / おすすめ 用 hiro.vision.card_select（替换 KAA CardSelectContext），提交用 card_ops.card_select_commit。"""
@@ -1113,7 +1119,8 @@ class HifCore:
         for _ in range(self.SELECT_RETRIES):
             # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读。
             # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张、おすすめ 晚出来（12-25 连拍；没有おすすめ 时多看一帧）
-            full = cur[0] >= len(cur[1].get("options") or []) > 0
+            # 比见过的少一张（闪光盖住）也不算停稳
+            full = cur[0] >= len(cur[1].get("options") or []) >= max(1, len(best[1].get("options") or []))
             if full and same >= (1 if cur[4] is not None else 2):
                 break
             sleep(SETTLE_GAP if full else self.SELECT_RETRY_WAIT)
@@ -1123,11 +1130,15 @@ class HifCore:
             if cur[0] >= best[0]:
                 best = cur
         if best[0] >= 0 and cur[0] < 0:
-            self.s.recover("page_misjudged", "选卡页等画面停稳时候选没了，交回主循环重新判页")
+            if self.s is not None:
+                self.s.recover("page_misjudged", "选卡页等画面停稳时候选没了，交回主循环重新判页")
             return STAY
-        if len(cur[1].get("options") or []) < len(best[1].get("options") or []) and overlaid(cur[2]):
+        fewer = len(cur[1].get("options") or []) < len(best[1].get("options") or [])
+        if fewer and overlaid(cur[2]):
             return
-        _, raw, img, options, rec_index, _ = cur if same else best  # 停稳了用停稳的，一直在变才用认出最多的那次
+        _, raw, img, options, rec_index, _ = (
+            cur if same and not fewer else best
+        )  # 停稳了用停稳的，一直在变才用认出最多的那次
         options = options or best[3] or select_card_options(img)
         recommend = options[rec_index] if rec_index is not None else None
         raw = dict(raw or {})
@@ -1531,15 +1542,18 @@ class HifCore:
     DRINK_FULL_SOURCES = ("rule", "sim")
     DRINK_SKIP_TRIES = 2  # 勾「受け取らない」→ 点按钮后画面没变，再来几次
 
-    def _drink_full_skip(self) -> bool:
-        """饮料已满（「Pドリンク所持上限」，「受け取る」不可点）：勾「受け取らない」再按按钮。返回是否走了这条路。"""
+    def _drink_full_skip(self):
+        """饮料已满（「Pドリンク所持上限」，「受け取る」不可点）：勾「受け取らない」再按按钮。返回是否走了这条路；
+        页面中途走掉时返回 STAY。"""
+        from hiro.runtime.loop import STAY
+
         boxes = screen_texts(device.screenshot())
         if not any("所持上限" in t.text for t in boxes):
             return False
         t0 = time.monotonic()
         obs, gone = self._observe_settled("SELECT_DRINK", "candidates")
         if gone:
-            return True  # 页面已经走了：不再当选饮料页处理，交回主循环
+            return STAY  # 页面已经走了：不再当选饮料页处理，交回主循环
         boxes = screen_texts(device.screenshot()) or boxes  # 弹窗停稳后的位置，下面按它点「受け取らない」
         # 用户规则（2026-11-01）：饮料满不能默认放弃新饮料，要走换饮料决策。新饮料不比持有的强 → 决策不收（勾受け取らない）；
         # 新饮料更好 → 需要先在底栏丢一瓶再领取，这一步还没有执行器 → 停下；持有 / 新饮料认不出 → 停下
@@ -2033,8 +2047,8 @@ class HifCore:
         """选饮料三选一（差し入れ / 活動支給 等）：识别 → 决策 → 选第 i 瓶或不拿（card_ops.drink_select_*，替换 KAA DrinkSelectContext）。"""
         from hiro.produce.card_ops import DRINK_SELECT_BOXES, drink_select_can_skip, drink_select_commit
 
-        if self._drink_full_skip():
-            return
+        if full := self._drink_full_skip():
+            return None if full is True else full
         if getattr(self, "_skip_incoming_drink", False) and _confirm_on_top(device.screenshot()):
             # N192（12-03 Mac 十王星南 初 MASTER）：刚决定不拿、点过「受け取らない」，「報酬スキップ」确认框盖上来，背景又判成选饮料页：
             # 交给确认处理，不重新决策（原来重新提交找不到「受け取らない」抛异常）。同 on_pdrink_max 的处理

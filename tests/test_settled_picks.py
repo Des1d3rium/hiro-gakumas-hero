@@ -88,8 +88,8 @@ def test_event_choices_wait_for_the_page(monkeypatch):
 
 
 # ---------------------------------------------------------------- 真的会话：防抖、页面中途换掉
-def _live(tmp_path, monkeypatch, page, frames, *, then="LOADING", start=None):
-    """真的 Session 按帧给字段；不指定页面观测（重新判页）时判成 then。start：进来之前状态里的页和字段。"""
+def _live(tmp_path, monkeypatch, page, frames, *, then=None, start=None):
+    """真的 Session 按帧给字段；重新判页时判成 then（缺省还是这一页）。start：进来之前状态里的页和字段。"""
     from hiro.contracts import TraceWriter
     from hiro.loop.session import Session
     from hiro.vision import observe as ob
@@ -107,7 +107,7 @@ def _live(tmp_path, monkeypatch, page, frames, *, then="LOADING", start=None):
 
     core, _ = _core(monkeypatch, [{}], page)
     monkeypatch.setitem(ob.FIELD_ADAPTERS, page, dict)
-    s = Session(TraceWriter(root=tmp_path, name="t"), shoot=lambda: IMG, classify=lambda: (then, "produce"),
+    s = Session(TraceWriter(root=tmp_path, name="t"), shoot=lambda: IMG, classify=lambda: (then or page, "produce"),
                 extract=extract, sleep=sleep, clock=lambda: now[0])  # fmt: skip
     if start is not None:
         monkeypatch.setitem(ob.FIELD_ADAPTERS, start[0], dict)
@@ -134,16 +134,63 @@ RUN = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("page", RUN)
-@pytest.mark.parametrize("then", ["LOADING", "same"])
-def test_page_gone_while_settling_goes_back_to_main_loop(tmp_path, monkeypatch, page, then):
-    """第一帧是残留 / 随后被弹窗盖住：等停稳时内容没了，不拿空的去决策（会停机），交回主循环重新判页。"""
-    run, key, good = RUN[page]
-    core, got = _live(tmp_path, monkeypatch, page, [good, {**good, key: []}], then=page if then == "same" else then)
-    out = run(core)
+def _nothing(text):
+    return {"choices": [{"index": i, "text": text} for i in range(3)], "complete": bool(text)}
+
+
+# 真实识别在别的画面上读出来的样子：饮料固定三格、怎么都会认成某一瓶；授業固定三行，读不到字时 text 是 None，也可能读到杂字
+@pytest.mark.parametrize(
+    "page, after",
+    [
+        ("SELECT_DRINK", {"candidates": [{"index": i, "drink_id": f"junk{i}"} for i in range(3)]}),
+        ("STUDY", _nothing(None)),
+        ("STUDY", _nothing("杂字")),
+        ("ACTION_SELECT", {**STATS, "options": []}),
+    ],
+)
+def test_page_gone_while_settling_goes_back_to_main_loop(tmp_path, monkeypatch, page, after):
+    """第一帧是残留画面、随后换成别的页 / 被弹窗盖住：不按这一页去决策和点击（会点到下一页的卡上），交回主循环重新判页。"""
     from hiro.runtime.loop import STAY
 
-    assert not got and out is STAY and core.now[0] < 15
+    run, _, good = RUN[page]
+    core, got = _live(tmp_path, monkeypatch, page, [good, after], then="SELECT_CARD")
+    assert run(core) is STAY and not got and core.now[0] < 15
+
+
+def test_content_gone_but_page_still_judged_the_same(tmp_path, monkeypatch):
+    from hiro.runtime.loop import STAY
+
+    run, _, good = RUN["ACTION_SELECT"]
+    core, got = _live(tmp_path, monkeypatch, "ACTION_SELECT", [good, {**STATS, "options": []}])
+    assert run(core) is STAY and not got
+
+
+def test_page_judged_differently_only_here_does_not_spin(tmp_path, monkeypatch):
+    """主循环一直把这一页交过来、这里重新判页却总说不是：几次以后照样决策，不来回空转到停机。"""
+    from hiro.runtime.loop import STAY
+
+    run, _, good = RUN["SELECT_DRINK"]
+    core, got = _live(tmp_path, monkeypatch, "SELECT_DRINK", [good], then="IDLE")
+    outs = [run(core) for _ in range(hif.HifCore.GONE_MAX)]
+    with pytest.raises(_Decided):
+        run(core)
+    assert outs == [STAY] * hif.HifCore.GONE_MAX and len(got) == 1
+
+
+def test_event_choice_page_goes_by_another_name(tmp_path, monkeypatch):
+    """事件选项页判页叫 INITIAL_CHOICE、观测叫 EVENT_CHOICE：是同一页。"""
+    good = {"choices": [{"index": 0, "text": "x"}], "complete": True}
+    core, _ = _live(tmp_path, monkeypatch, "EVENT_CHOICE", [good], then="INITIAL_CHOICE")
+    assert core._observe_settled("EVENT_CHOICE", "choices")[1] is False
+
+
+def test_full_drink_page_gone_while_settling(tmp_path, monkeypatch):
+    from hiro.runtime.loop import STAY
+
+    core, got = _live(tmp_path, monkeypatch, "SELECT_DRINK", [_drinks("b")], then="SELECT_CARD")
+    del core._drink_full_skip
+    monkeypatch.setattr(hif, "screen_texts", lambda *a, **k: [NS(text="Pドリンク所持上限")])
+    assert core.on_select_drink() is STAY and not got
 
 
 @pytest.mark.parametrize("page", RUN)
@@ -241,6 +288,14 @@ def test_card_choice_prefers_two_equal_frames_over_one_fuller_frame(monkeypatch)
     with pytest.raises(_Decided):
         core.on_select_card()
     assert got[0]["candidates"][2]["card_id"] is None
+
+
+def test_card_choice_keeps_reading_when_a_card_goes_missing(monkeypatch):
+    """读到过三张、之后连着两帧少一张（闪光盖住）：不在两张里选。"""
+    core, got, _ = _pick_card(monkeypatch, [_cards(1, 1, 1), _cards(1, 1)])
+    with pytest.raises(_Decided):
+        core.on_select_card()
+    assert len(got[0]["candidates"]) == 3
 
 
 def test_card_choice_gone_while_settling(monkeypatch):
