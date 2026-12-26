@@ -1024,7 +1024,7 @@ class HifCore:
     GONE_MAX = 3  # 连着这么多次「等停稳后说不清是什么页」还被交过来，就不再信这里的判页
 
     def _page_now(self) -> str | None:
-        """现在画面是哪一页，判法和名字同主循环（Session.classify 会把一些页名换成旧名，事件选项页变成 IDLE）。替身会话不判。"""
+        """现在画面是哪一页，页名同主循环（判法少一道快速判页；Session.classify 会把一些页名换成旧名，事件选项页变成 IDLE）。替身会话不判。"""
         if not hasattr(self.s, "classify"):
             return None
         from hiro.vision.classify import classify_scene
