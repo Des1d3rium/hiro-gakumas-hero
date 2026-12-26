@@ -99,8 +99,8 @@ def test_box_cut_by_the_image_edge():
         assert mod.dialog_card_upgraded(img, Box(x, y, x + 5, y + 14))[0] is False
 
 
-def test_every_card_art_with_and_without_plus():
-    """仓库里的卡面抽查：没贴「+」的都不算强化，贴了的都算。"""
+def test_sampled_card_art_with_and_without_plus():
+    """仓库里的卡面每 12 张抽 1 张：没贴「+」的都不算强化，贴了的都算（贴的就是模板那张「+」，真截图上的字形靠离线对比）。"""
     cards, sprites = assets.card_art_dir(), assets.sprites_dir()
     if cards is None or sprites is None:
         pytest.skip("没有卡面素材")
@@ -110,11 +110,11 @@ def test_every_card_art_with_and_without_plus():
     for png in sorted(cards.glob("*.png"))[::12]:
         rc = _from_name(png.stem)
         if rc is None or rc[1] not in card_icon_render.CATEGORY:
-            continue
+            rc = ("Ssr", "ActiveSkill")  # 偶像固有卡等名字里看不出类别的
         art = cv2.imdecode(np.fromfile(str(png), np.uint8), cv2.IMREAD_COLOR)
         card = render(art, rc[0], rc[1], sprites, out_size=SIZE)
         seen += 1
         for plus in (False, True):
             if mod.dialog_card_upgraded(_screen(card, plus=plus), LETTER)[0] is not plus:
                 wrong.append((png.stem, plus))
-    assert seen > 50 and not wrong
+    assert seen > 180 and not wrong

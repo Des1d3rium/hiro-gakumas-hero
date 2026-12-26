@@ -2,7 +2,7 @@
 """技能卡身份补全。
 
 KAA 用卡面插图比对出卡牌 id，但插图与强化次数无关，返回的总是未强化版本。
-强化卡的图标右上角有红色「+」，按红色像素数判断是否强化，再按 (id, upgradeCount) 查数据库得到正确的名称和效果。
+强化卡的图标右侧有红黄「+」，按样子认出它判断是否强化，再按 (id, upgradeCount) 查数据库得到正确的名称和效果。
 """
 
 import json
@@ -17,11 +17,6 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 
-UPGRADE_RED_MIN = 20  # 实测：强化 55–62，未强化 0–1
-# 红色占满检测框的比例上限：「+」只占一小块（选卡框 52–97 / 3300 px）；卡面本身偏红（DMM dmm1m 本战 ノートの端の決意 的肤色手，
-# 921 px、28%）时红色是插图不是「+」，改看高饱和红（「+」S≥150 有 40–54 px，肤色 0），至少 UPGRADE_RED_MIN 个才算强化
-UPGRADE_RED_MAX_FRAC = 0.25
-UPGRADE_PLUS_SAT = 150
 # 选卡弹窗里的「+」（红黄十字带白边）小图，透明处不比（那里是卡面，什么颜色都有）；和它左上角相对类别字母框（中心 x、上边 y）的位置，
 # 单位 720x1280 的像素
 PLUS_TEMPLATE = Path(__file__).with_name("templates") / "card_plus.png"
@@ -64,24 +59,6 @@ def _plus_template() -> tuple[np.ndarray, np.ndarray]:
     """(「+」小图, 要比的像素)，都是 float32 三通道。"""
     img = cv2.imdecode(np.fromfile(str(PLUS_TEMPLATE), np.uint8), cv2.IMREAD_UNCHANGED)[:PLUS_ROWS].astype(np.float32)
     return img[..., :3].copy(), np.repeat((img[..., 3:] > 0).astype(np.float32), 3, axis=2)
-
-
-def hand_card_upgraded(img: MatLike, letter: Rect) -> tuple[bool, int]:
-    """出牌画面手牌：红色「+」位于费用心形上方，相对卡名首字母框 x+65..95、y-55..-28（720x1280）。"""
-    cx, top = letter.x1 + letter.w // 2, letter.y1
-    return _upgraded(img, (slice(top - 55, top - 28), slice(cx + 65, cx + 95)))
-
-
-def _upgraded(img: MatLike, box: tuple[slice, slice]) -> tuple[bool, int]:
-    """检测框里的红色「+」：红色像素够数、又没把框占满（占满 = 卡面插图偏红，改数高饱和红）。返回 (是否强化, 红色像素数)。"""
-    roi = red_mask(img[box])
-    pixels = int(np.count_nonzero(roi))
-    if pixels < UPGRADE_RED_MIN:
-        return False, pixels
-    if pixels <= UPGRADE_RED_MAX_FRAC * roi.size:
-        return True, pixels
-    sat = cv2.cvtColor(img[box], cv2.COLOR_BGR2HSV)[..., 1]
-    return int(np.count_nonzero((roi > 0) & (sat >= UPGRADE_PLUS_SAT))) >= UPGRADE_RED_MIN, pixels
 
 
 @lru_cache(maxsize=512)
