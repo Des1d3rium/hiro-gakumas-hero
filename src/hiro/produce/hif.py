@@ -425,6 +425,14 @@ class HifCore:
             have.add((o["option"], o.get("attr")))
         return [*buttons, *extra]
 
+    def _action_page_gone(self):
+        """选行动页读全过、等停稳时选项又没了（弹窗盖上来 / 页面换掉）：不拿残缺的去决策（会停机），交回主循环重新判页。"""
+        from hiro.runtime.loop import STAY
+
+        assert self.s is not None
+        self.s.recover("page_misjudged", "选行动页等画面停稳时内容没了，交回主循环重新判页")
+        return STAY
+
     def on_action_select(self, ctx=None):
         """选行动：识别可点的行动按钮（hiro.vision.action_buttons，替换 KAA fetch_available_actions）→ 决策 → 提交
         （hiro.produce.action_select.action_commit）。决策和全部候选都对不上按钮时：KAA 主循环仍交给 KAA，新主循环停机。"""
@@ -434,6 +442,8 @@ class HifCore:
         t0 = time.monotonic()
         self._maybe_probe_schedule()
         obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+        if getattr(self.s, "settle_lost", False):
+            return self._action_page_gone()
         # 先等选行动页读完整（淡入结束、能点了）再开牌组一览（第二十局开局：页面刚出来就点，一览很晚才弹）
         self._maybe_review_deck()
         buttons = self._with_page_buttons(available_actions(device.screenshot()))
@@ -446,6 +456,8 @@ class HifCore:
             sleep(self.SELECT_RETRY_WAIT)
             device.screenshot()
             obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+            if getattr(self.s, "settle_lost", False):
+                return self._action_page_gone()
             buttons = self._with_page_buttons(available_actions(device.screenshot()))
             d = self.deciders.decide("ACTION_SELECT", self.s.state)
         if d.action.kind is ActionKind.WAIT:
@@ -1007,40 +1019,70 @@ class HifCore:
     PDRINK_CONFIRM_WAIT_TRIES = 6  # 点过「残す」后重入：等「報酬スキップ」确认几拍
     PDRINK_DECIDE_RETRIES = 2  # 饮料溢出页决策没给出 DiscardDrink（异常兜底成 Wait）时重新观测再决策几次
 
-    def _observe_settled(self, scene: str, required: str | None = None, tries: int = SETTLE_TRIES):
-        """观测到连着两帧读得一样（且 required 不空）再返回；tries 次还不行就用最后一帧。弹窗还在淡入 / 弹跳时也读得出东西，
-        只是会认错、漏读（12-25 连拍）。比的是决策实际读的 state.page_fields，不是 obs.fields：页面切换还在防抖时
-        obs 有候选但字段没进 state（第十八局本战 22:02）。"""
-        assert self.s is not None
-        obs, before = self.s.observe(scene=scene), None
+    def _observe_settled(self, scene: str, required: str, tries: int = SETTLE_TRIES):
+        """观测到连着两帧读得一样（required 不空、文字读全）再返回 (观测, 页面走了没有)；tries 次还不行就用最后一帧。
+        弹窗还在淡入 / 弹跳时也读得出东西，只是会认错、漏读（12-25 连拍）。这一帧的字段和决策实际读的 state.page_fields 一起比：
+        页面切换还在防抖时 obs 有候选但字段没进 state（第十八局本战 22:02），这一帧没读到的字段 state 里会留着旧值。
+        等的时候内容没了（残留画面淡出、弹窗盖上来）：页面算走了，调用方交回主循环，不拿空的去决策。"""
+        s = self.s
+        assert s is not None
+
+        def look():
+            obs = s.observe(scene=scene)
+            pf = s.state.page_fields or {}
+            now = getattr(obs, "fields", None)
+            now = now if isinstance(now, dict) else pf
+            seen = bool(now.get(required))
+            ready = seen and bool(pf.get(required)) and not _pending_only(s.state, scene)
+            if now.get("complete") is False or (
+                now.get("selected") is not None and "effect" in now and not now["effect"]
+            ):
+                ready = False  # 选项文字没读全 / 选中项的效果说明还没出来
+            return obs, seen, settle_key([now, pf]) if ready else None
+
+        obs, seen, before = look()
+        had = seen
         for _ in range(tries):
-            now = self.s.state.page_fields or {}
-            key = settle_key(now) if required is None or now.get(required) else None
-            if key is not None and key == before:
-                break
-            before = key
             sleep(SETTLE_GAP)
-            obs = self.s.observe(scene=scene)
-        return obs
+            obs, seen, key = look()
+            had = had or seen
+            if key is not None and key == before:
+                return obs, False
+            before = key
+        if seen:
+            return obs, False
+        left = getattr(s, "left_page", None)
+        if left is not None and left(scene, obs, (required,)) is not None:
+            return obs, True
+        if had:
+            s.recover("page_misjudged", f"{scene} 等画面停稳时 {required} 没了，交回主循环重新判页")
+        return obs, had
 
     def on_select_card(self, ctx=None):
         """三选一选卡：候选位置 / 卡 / おすすめ 用 hiro.vision.card_select（替换 KAA CardSelectContext），提交用 card_ops.card_select_commit。"""
         from hiro.produce.card_ops import card_select_commit
+        from hiro.runtime.loop import STAY
         from hiro.vision.card_select import recommended_index, select_card_options
         from hiro.vision.extract import extract
 
         t0 = time.monotonic()
         img = device.screenshot()
-        acquired = _acquire_overlay(img)
-        if acquired is not None:
-            # 拿完卡的获得演出（放大的卡 + 名称栏）盖住三张候选、底下「受け取る」还在，被判成又一次选卡：候选认不出，
-            # 决策只能 Wait → 停机（11-25 初レギュラー 楽観的）。点空白等演出过去，交回主循环
+
+        def overlaid(frame) -> bool:
+            """拿完卡的获得演出（放大的卡 + 名称栏）盖住三张候选、底下「受け取る」还在，被判成又一次选卡：候选认不出，
+            决策只能 Wait → 停机（11-25 初レギュラー 楽観的）。点空白等演出过去，交回主循环"""
+            acquired = _acquire_overlay(frame)
+            if acquired is None:
+                return False
             if self.s is not None:
                 self.s.recover(
                     "page_misjudged", f"选卡页上叠着获得演出（{acquired.get('name')}），点空白等它过去，不再选"
                 )
             device.click(*self.RESIDUAL_TAP)
             sleep(1.0)
+            return True
+
+        if overlaid(img):
             return
         options = select_card_options(img)
         for _ in range(3):  # 弹窗入场动画中可能一张都找不到（IDLE 补判进来时尤其常见）
@@ -1059,24 +1101,34 @@ class HifCore:
             opts = (r or {}).get("options") or []
             return sum(1 for o in opts if o.get("card_id")) if opts else -1
 
-        def cards(r) -> list:
-            return [(o.get("card_id"), o.get("upgrade")) for o in (r or {}).get("options") or []]
+        def look(frame, r, opts) -> tuple:
+            """(认出几张, 读数, 截图, 位置, おすすめ, 用来比两帧的内容)"""
+            r = r or {}
+            rec = recommended_index(frame, opts) if opts else None
+            cards = [(o.get("card_id"), o.get("upgrade")) for o in r.get("options") or []]
+            return known(r), r, frame, opts, rec, (cards, rec, r.get("rerolls_left"), r.get("excludes_left"))
 
-        best, steady = (known(raw), raw, img, options), False
+        cur = best = look(img, raw, options)
+        same = 0  # 最后这一帧和前面连着几帧一样
         for _ in range(self.SELECT_RETRIES):
-            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读，取认出最多的那次。
-            # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张（12-25 连拍）
-            full = best[0] >= len((best[1] or {}).get("options") or []) > 0
-            if full and steady:
+            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读。
+            # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张、おすすめ 晚出来（12-25 连拍；没有おすすめ 时多看一帧）
+            full = cur[0] >= len(cur[1].get("options") or []) > 0
+            if full and same >= (1 if cur[4] is not None else 2):
                 break
             sleep(SETTLE_GAP if full else self.SELECT_RETRY_WAIT)
             frame = device.screenshot()
-            again, _ = extract("SELECT_CARD", frame)
-            steady = cards(again) == cards(best[1])
-            if known(again) >= best[0]:
-                best = (known(again), again, frame, select_card_options(frame) or best[3])
-        _, raw, img, options = best
-        rec_index = recommended_index(img, options)
+            prev, cur = cur, look(frame, extract("SELECT_CARD", frame)[0], select_card_options(frame))
+            same = same + 1 if cur[5] == prev[5] else 0
+            if cur[0] >= best[0]:
+                best = cur
+        if best[0] >= 0 and cur[0] < 0:
+            self.s.recover("page_misjudged", "选卡页等画面停稳时候选没了，交回主循环重新判页")
+            return STAY
+        if len(cur[1].get("options") or []) < len(best[1].get("options") or []) and overlaid(cur[2]):
+            return
+        _, raw, img, options, rec_index, _ = cur if same else best  # 停稳了用停稳的，一直在变才用认出最多的那次
+        options = options or best[3] or select_card_options(img)
         recommend = options[rec_index] if rec_index is not None else None
         raw = dict(raw or {})
         ids = tuple(o.get("card_id") for o in raw.get("options") or [])
@@ -1485,7 +1537,10 @@ class HifCore:
         if not any("所持上限" in t.text for t in boxes):
             return False
         t0 = time.monotonic()
-        obs = self._observe_settled("SELECT_DRINK", "candidates")
+        obs, gone = self._observe_settled("SELECT_DRINK", "candidates")
+        if gone:
+            return True  # 页面已经走了：不再当选饮料页处理，交回主循环
+        boxes = screen_texts(device.screenshot()) or boxes  # 弹窗停稳后的位置，下面按它点「受け取らない」
         # 用户规则（2026-11-01）：饮料满不能默认放弃新饮料，要走换饮料决策。新饮料不比持有的强 → 决策不收（勾受け取らない）；
         # 新饮料更好 → 需要先在底栏丢一瓶再领取，这一步还没有执行器 → 停下；持有 / 新饮料认不出 → 停下
         from dataclasses import replace as dc_replace
@@ -1988,7 +2043,11 @@ class HifCore:
         t0 = time.monotonic()
         # 弹窗淡入时读的帧候选为空（第十八局选拔第 1 天差し入れ：读到空 → 决策 Wait → 停机；同一画面稍后三瓶都认得出），
         # 或认错一瓶（12-25 连拍：センブリソーダ → ほうじ茶）：等两帧一样再决策
-        obs = self._observe_settled("SELECT_DRINK", "candidates", tries=self.SELECT_RETRIES + SETTLE_TRIES)
+        obs, gone = self._observe_settled("SELECT_DRINK", "candidates", tries=self.SELECT_RETRIES + SETTLE_TRIES)
+        if gone:
+            from hiro.runtime.loop import STAY
+
+            return STAY
         can_skip = drink_select_can_skip(device.screenshot())
         if not self.s.state.page_fields.get("candidates"):
             self.s.recover(
@@ -2039,7 +2098,11 @@ class HifCore:
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
     def _event_page(self, page: str, commit_index, n_options: int | None = None, page_kind: str | None = None):
         t0 = time.monotonic()
-        obs = self._observe_settled(page)
+        obs, gone = self._observe_settled(page, "choices")
+        if gone:
+            from hiro.runtime.loop import STAY
+
+            return STAY
         # 决策层据此决定没 LLM 时的兜底（N222 只管 INITIAL_CHOICE）
         if page_kind is not None and self.s is not None and self.s.state.page_fields is not None:
             self.s.state.page_fields["page_kind"] = page_kind
@@ -2312,16 +2375,16 @@ class HifCore:
             sleep(0.1)
 
     def on_study(self, ctx=None):
-        self._event_page("STUDY", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
+        return self._event_page("STUDY", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
 
     def on_outing(self, ctx=None):
-        self._event_page("OUTING", lambda i: self._event_commit(i, outing=True), len(self._event_options()))
+        return self._event_page("OUTING", lambda i: self._event_commit(i, outing=True), len(self._event_options()))
 
     def on_event_choice(self, ctx=None):
         """新主循环：事件选项页（判页 INITIAL_CHOICE：「審査基準」+ 两个以上选项按钮、没有授業 / 外出等标题，随机事件、开局二选一等）。
         按 EVENT_CHOICE 决策（hiro.brain.event_choice：按整局培育选，算法 → LLM → 兜底，选不出就停）；点法同授業（选中再确认）。
         KAA 判到就双击第一项；原来新主循环没处理器，撞上就 3 分钟停机。"""
-        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
+        return self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
                          page_kind="INITIAL_CHOICE")  # fmt: skip
 
     def on_outing_stamina_max(self, ctx=None):

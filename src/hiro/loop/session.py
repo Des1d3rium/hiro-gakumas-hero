@@ -255,7 +255,9 @@ class Session:
                          fields: bool | dict = True, settled: bool = False) -> Observation:  # fmt: skip
         """缺字段恢复：required 全读到且 complete 不为 False 才返回；否则等一帧重试，用尽后带着缺字段返回并记 recover:missing_fields。
         settled=True：读全了还要等画面停稳（连着两帧关键内容一样）。要按读数花 P、删卡、换卡的页面用：
-        整页淡入到一半时也能「读全」，但「+」没读到、按钮读成不能用（12-25 相談连拍）。"""
+        整页淡入到一半时也能「读全」，但「+」没读到、按钮读成不能用（12-25 相談连拍）。
+        读全过、等停稳时内容又没了（弹窗盖上来 / 页面换掉）时 settle_lost 为真。"""
+        self.settle_lost = False
         obs = None
         for i in range(tries):
             obs = self.observe(scene=scene, fields=fields)
@@ -268,15 +270,23 @@ class Session:
         self.recover("missing_fields", f"{scene} 连续 {tries} 帧缺 {obs.missing(required)}，带缺字段继续")
         return obs
 
+    settle_lost = False
+
+    @staticmethod
+    def _empty(obs: Observation, required: list[str] | tuple[str, ...]) -> bool:
+        """required 里有读不到的（None 或空列表）。"""
+        return any(obs.fields.get(n) in (None, [], {}) for n in required)
+
     def _settle(self, scene: str, obs: Observation, required: list[str] | tuple[str, ...], fields: bool | dict) -> Observation:  # fmt: skip
         """再观测，直到连着两帧关键内容一样（settle_key）；SETTLE_TRIES 次还不一样就用最后一帧，记一条说明。"""
         for _ in range(SETTLE_TRIES):
             self.sleep(SETTLE_GAP)
             now = self.observe(scene=scene, fields=fields)
-            same = not now.missing(required) and settle_key(now.fields) == settle_key(obs.fields)
+            same = not self._empty(now, required) and settle_key(now.fields) == settle_key(obs.fields)
             obs = now
             if same:
                 return obs
+        self.settle_lost = self._empty(obs, required)
         self.recover("missing_fields", f"{scene} 连读 {SETTLE_TRIES + 1} 帧都不一样，按最后一帧继续")
         return obs
 
