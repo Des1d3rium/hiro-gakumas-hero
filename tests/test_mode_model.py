@@ -475,6 +475,18 @@ def test_uinet22_step_error_uses_21_for_that_step_only(models, degraded):
     ]
 
 
+def test_degraded_record_follows_the_corrected_round(models, degraded):
+    """开场标签和画面对不上、按画面改了场次后，2.2 出错的记录写改过的场次。"""
+    adv = _start(A.BenchAdvisor(CAMPUS_HIRO), "nia-mid1")
+    adv._session = SimpleNamespace(
+        state=SimpleNamespace(produce={}, exam={"pass_line": {"stage": "最終オーディション突破"}})
+    )
+    adv._check_round({})
+    assert adv.label == "nia-final"
+    models.n22.fail = True
+    assert _ask(adv) == "2.1" and degraded[-1][2]["where"] == "nia-final"
+
+
 def test_cleanup_keeps_every_model_in_use(monkeypatch, tmp_path):
     """清 2.1 旧缓存（删不认识的 gkms_uinet-*）碰不到 2.2 / 薯ki；准备 2.2 也不删 2.1（它是退路）和薯ki。"""
     for k in ("HIRO_HIF_MODEL", "HIRO_NIA_HAJIME_MODEL", "GKMS_UINET_MODEL"):

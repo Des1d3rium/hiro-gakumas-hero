@@ -219,8 +219,8 @@ def ensure_master() -> Path:
 
 # 偶像之路（tower-* 场次）的出牌算法：用户 2026-11-14 定「偶像之塔这里我们用 gnrpa 去搜索吧，这一块就不要强制性使用 uinet」。
 # HIRO_TOWER_ALGO 写法同 HIRO_BENCH_ALGO（包.模块:类名[:参数]，bench Algorithm 接口：begin(ctx) / decide(ctx) → Decision）；
-# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用 H.I.F
-# 那个算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
+# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用
+# 这一场的画面算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
 TOWER_DEFAULT_ALGO = "hiro.search.tower_algo:TowerGnrpa"
 
 
@@ -515,7 +515,7 @@ def announce_start_failure(label: str, algo: str, why: str) -> None:
 
 
 class _Waiting(Exception):
-    """实机拼编成还在等（倍率没读到）：这一步用 H.I.F 的算法，不算搜索开局失败。"""
+    """实机拼编成还在等（倍率没读到）：这一步用画面算法，不算搜索开局失败。"""
 
 
 def _tag_number(label: str | None, key: str) -> int | None:
@@ -816,7 +816,7 @@ class BenchAdvisor:
                 logger.info("持续效果记账不可用：%s: %s", type(e).__name__, e)
         self.tracker = ScreenTracker(self.deck, trend, enchants=ench, items=items)
         self.began = False
-        self._hif_began = False  # 搜索算法某步搜不了时临时用 H.I.F 的算法：它这一场 begin 过没有
+        self._hif_began = False  # 搜索算法某步搜不了时临时用画面算法（self.algo）：它这一场 begin 过没有
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
         if self.round_algo is None:
@@ -825,7 +825,7 @@ class BenchAdvisor:
             )
 
     def _pick_algo(self) -> None:
-        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
+        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用画面算法兜底，写明原因），初 / N.I.A / H.I.F 选拔开了搜索的用搜索，其余用画面算法。"""
         self.round_algo, self.round_name, self.round_note = self.algo, self._algo_name(), ""
         label = str(self.label or "").lower()
         if not enabled():
@@ -1019,6 +1019,8 @@ class BenchAdvisor:
             return
         old = self.label
         self.label = f"{fam}-{got}" + (f"#{rest}" if rest else "")
+        if isinstance(self.algo, mode_model.ModeAlgo):
+            self.algo.label = self.label  # 降级记录的出处跟着改
         keep = {k: self.exam.get(k) for k in ("idol", "produce", "plan")}
         self.exam = {
             **self.exam,
@@ -1421,7 +1423,7 @@ class BenchAdvisor:
             except Exception as e:
                 if algo is self.algo or self.algo is None:
                     raise
-                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
+                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用画面算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
                 hif_name = self._algo_name()
