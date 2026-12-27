@@ -49,6 +49,7 @@ from typing import Any
 from hiro import outcome
 from hiro.bench_bridge.advisor import (
     HIF_QUALIFY_ROUNDS,
+    deck_entries,
     items_from_enchants,
     round_key,
     uiobs_log,
@@ -651,8 +652,11 @@ class GakumasEngineAdvisor(SearchAdvisor):
             idol_id = self.profile.idol_id
 
         existing_lo = self.exam_loadout or {}
+        deck: list = self.deck
+        if all(isinstance(c, (list, tuple)) and len(c) >= 2 for c in deck):
+            deck = deck_entries([(c[0], c[1]) for c in deck], self._session)  # 带上特別指導做过的定制
         deck_cards = _normalize_deck_cards(
-            self.deck,
+            deck,
             existing_lo.get("deck_cards") or existing_lo.get("produce_cards"),
         )
         if not deck_cards:

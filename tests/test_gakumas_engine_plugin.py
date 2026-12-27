@@ -559,3 +559,13 @@ def test_waiting_for_permils_is_not_degraded_but_engine_error_is(
     adv.decide(_fake_state(), SimpleNamespace(turn=1), None, legal)
     [d] = outcome.read(tmp_path / "outcome.jsonl").degraded
     assert d["what"] == "gakumas-engine" and "boom" in next(iter(d["why"]))
+
+
+def test_loadout_from_ledger_deck_keeps_customize(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """现拼编成没有时牌组从 self.deck 拼：特別指導做过的定制要带上（引擎的 parse_loadout_card 认「/定制ID*次数」）。"""
+    adv = _make_advisor(monkeypatch, tmp_path)
+    maki, grow = "p_card-03-men-1_050", "p_card_custom-wrapper-p_card-03-men-1_050-c-01"
+    adv.label, adv.deck, adv.exam_loadout = "qualify-3", [(maki, 1), ("p_card-03-act-3_055", 0)], None
+    adv._session = _fake_session()
+    adv._session.state.produce["deck"] = [{"card_id": maki, "upgrade": 1, "customize": {grow: 3}}]
+    assert adv._build_engine_loadout({})["deck_cards"] == [f"{maki}+1/{grow}*3", "p_card-03-act-3_055"]
