@@ -794,6 +794,10 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
         # 原来接 KAA 的 _skill_card_move——双击找到的最后一张、点 ✔，盲选不经决策，和「推不出就停、不乱选」相反（CodeRabbit #473）
         if _card_move_page(device.screenshot()):
             return True
+        if not tpl("InProduce.IconTitleSkillCardMove").exists(device.screenshot()):
+            # img 是旧画面：重读的这段时间里框已经自动关掉了（开 / 关动画里读到空的）。算处理过，调用方重新截图
+            logger.info("技能卡移动框重读时已经关了，重新看画面")
+            return True
         raise ResumeBlocked("考试里出现了技能卡移动框，但没读到「移動」、认不出是哪种移动：停下交给人，不盲选")
     if _exam_dialogs(img, slow=slow, select=select):
         return True
