@@ -181,7 +181,8 @@ def _download_model(download: bool) -> Path:
 
 def _engine_on_path() -> None:
     """把考试引擎（vendor/gakumas-player 里的 gakumas_exam）放进 sys.path：hiro.sim 导入时做这件事。
-    实机开局时它早就导入了；`python -m hiro.bench_bridge setup / check` 单独跑时没有，gkbench 导入 gakumas_exam 就失败
+    实机新开局时它早就导入了；续跑停在考试画面、又用常驻 UINet（不走 load_algo）时还没有；
+    `python -m hiro.bench_bridge setup / check` 单独跑时也没有，gkbench 导入 gakumas_exam 就失败
     （Windows 上 setup 报 No module named 'gakumas_exam'，模型和主数据都没准备）。"""
     import hiro.sim  # noqa: F401
 
@@ -369,6 +370,7 @@ def _plan_number(idol: str | None) -> int | None:
     if not idol:
         return None
     try:
+        _engine_on_path()
         from hiro.search.exam_env import PLAN_TYPES
 
         from gakumas_exam.catalog import Catalog
@@ -379,12 +381,14 @@ def _plan_number(idol: str | None) -> int | None:
         finally:
             cat.db.close()
         return PLAN_TYPES.get((row or {}).get("planType") or "")
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001  没有主数据 / 主数据里没有这张偶像卡
+        logger.warning("偶像 %s 的计划查不到：%s: %s", idol, type(e).__name__, e)
         return None
 
 
 def _customize_ids():
     """(card_id, 强化次数) → 主数据的可定制列表（超过最高等级取最高）。"""
+    _engine_on_path()
     from gakumas_exam.catalog import Catalog
 
     cat = Catalog()

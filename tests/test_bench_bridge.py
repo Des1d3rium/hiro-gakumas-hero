@@ -393,6 +393,66 @@ def test_setup_puts_engine_on_path(monkeypatch):
     importlib.import_module("gakumas_exam.catalog")
 
 
+@pytest.mark.parametrize(
+    ("call", "want"),
+    [
+        ("from hiro.bench_bridge.advisor import _plan_number as f; print(f('i_card-skin-x-3-000'))", "3"),
+        ("from hiro.bench_bridge.advisor import _customize_ids as f; print(f()('p_card-x', 1))", "['cz-1']"),
+        ("from hiro.bench_bridge.enchants import Enchants; print(Enchants().cat.name)", "stub"),
+    ],
+    ids=["plan", "customize", "enchants"],
+)
+def test_catalog_reads_put_engine_on_path(tmp_path, call, want):
+    """新进程里 hiro.sim 还没导入时也查得到主数据：常驻 UINet 不走 load_algo，续跑停在考试画面时第一场的计划读成空。
+    引擎用替身目录（GAKUMAS_PLAYER），不依赖主数据。"""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import hiro
+
+    (tmp_path / "gakumas_produce").mkdir()
+    eng = tmp_path / "gakumas_exam"
+    eng.mkdir()
+    for name in ("__init__.py", "battle.py"):
+        (eng / name).write_text("", encoding="utf-8")
+    (eng / "catalog.py").write_text(
+        "class Catalog:\n"
+        "    name = 'stub'\n"
+        "    def __init__(self): self.db = self\n"
+        "    def close(self): pass\n"
+        "    def one(self, table, key, variant=None):\n"
+        "        assert key in ('i_card-x-3-000', 'p_card-x')\n"
+        "        return {'planType': 'ProducePlanType_Plan2', 'produceCardCustomizeIds': ['cz-1']}\n",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HIRO_")}
+    env |= {
+        "GAKUMAS_PLAYER": str(tmp_path),
+        "PYTHONPATH": str(Path(hiro.__file__).resolve().parents[1]),
+        "PYTHONUTF8": "1",
+        "HIRO_HOME": str(tmp_path / "home"),
+    }
+    code = f"import sys\nimport hiro.bench_bridge.advisor\nassert 'hiro.sim' not in sys.modules\n{call}"
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == want, r.stderr
+
+
+def test_plan_number_logs_why_it_failed(monkeypatch, caplog):
+    """计划查不到时写明偶像和原因，不再静默返回空。"""
+    from hiro.bench_bridge import advisor
+
+    def boom():
+        raise RuntimeError("找不到考试引擎")
+
+    monkeypatch.setattr(advisor, "_engine_on_path", boom)
+    with caplog.at_level("WARNING", logger=advisor.logger.name):
+        assert advisor._plan_number("i_card-x") is None
+    assert "i_card-x" in caplog.text and "找不到考试引擎" in caplog.text
+
+
 def test_setup_failure_prints_real_reason(monkeypatch, capsys):
     """setup 失败时打印异常类型、出错位置和按类型给的提示，不再一律猜「网络？」。"""
     from hiro.bench_bridge import __main__ as M

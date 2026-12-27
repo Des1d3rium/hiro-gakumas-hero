@@ -165,13 +165,12 @@ def current_plan() -> dict | None:
 
 def _custom_items(produce: dict | None, idol: str | None) -> tuple:
     """账本里的 P 道具；定制 P 道具按偶像的计划改正（记账时不知道偶像，一律记成ロジック）。不知道偶像时照账本。"""
-    from hiro.bench_bridge.advisor import _engine_on_path, _plan_number
+    from hiro.bench_bridge.advisor import _plan_number
     from hiro.brain import pitem
 
     items = tuple((produce or {}).get("items") or ())
     if not idol or not any(str(i).startswith("customize_pitem-") for i in items):
         return items
-    _engine_on_path()  # _plan_number 查引擎的主数据；没进 sys.path 时它只返回 None
     n = _plan_number(idol)  # 2 センス / 3 ロジック / 4 アノマリー
     if n not in (2, 3, 4):
         logger.warning("偶像 %s 的计划查不到：定制 P 道具照账本的 ID（ロジック）", idol)
