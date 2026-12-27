@@ -84,6 +84,24 @@ def ensure_model(download: bool = True, *, pinned: bool = False, limit: float | 
     return p
 
 
+def batch_logits(policy: Any, obs: list[dict]) -> list[list[float]]:
+    """gkms_uinet 的 Policy 一次算一批 UIObs，返回每个局面各合法动作的 logit。"""
+    import numpy as np  # type: ignore[import-not-found]
+
+    xs = [policy.encode(o, policy.f) for o in obs]
+    feed = {}
+    for k in policy.inputs:
+        arr = [x[k] for x in xs]
+        shape = [max(a.shape[d] for a in arr) for d in range(1, arr[0].ndim)]
+        # 补齐：a_tok 的 −2 是「没有对应的牌」，其余补 0（掩码也是 0）
+        y = np.full([len(arr), *shape], -2 if k == "a_tok" else 0, arr[0].dtype)
+        for i, a in enumerate(arr):
+            y[(i, *(slice(0, n) for n in a.shape[1:]))] = a[0]
+        feed[k] = y
+    out = policy.sess.run(["logit"], feed)[0]
+    return [[float(v) for v in row[: len(o["legal"])]] for row, o in zip(out, obs)]
+
+
 def load(*, download: bool = True, pinned: bool = False):
     """加载专用模型（保留 HIRO_BENCH_ALGO 里写的别的参数，如 threads=2）。"""
     from hiro.bench_bridge.advisor import load_algo

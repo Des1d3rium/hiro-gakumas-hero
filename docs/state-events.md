@@ -107,6 +107,7 @@
 | `DRINK_USE` | A：考试内喝 | drinks | −1 | A（考试存档可复核） |
 | `DRINK_DISCARD` | A：`PDRINK_MAX` 选了丢哪瓶 | drinks | −1 | A |
 | `PITEM_ACQUIRE` / `PITEM_CUSTOMIZE` | A：背包 / 定制选择 | items | 替换为新 ID（颜色 + 毛绒 + 装饰） | master（ProduceCustomizeItem） |
+| `PITEM_TRIGGER` | A：日程选课程 / 相談 / おでかけ / 差し入れ（身上有定制 P 道具时） | pitem_triggers | 加一条「类别@第几天」；同一天以最后一次为准，换段清空；选的那件没读到名字时为 None（不计）；旧账本补记时带 `unrecorded` | 选拔的「次の試験開始時」加成按它算份数 |
 | `WAPPEN_TRIGGER` | O：ワッペン演出 / 星星变化 | wappen_left、star | −1；星星 + 社区值 | community |
 | `EXAM_START` | O：进入 `HIF_EXAM` | exam.*（存档为真值） | 重置考试状态 | save |
 | `EXAM_RESULT` | O：`HIF_EXAM_RESULT` | star、params、produce_point、passed | 星星 `selection_star_base` / `finals_star_base` × star_permil；属性 `selection_param_split` | community（星星无精确公式→区间） |

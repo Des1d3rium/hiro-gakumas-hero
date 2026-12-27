@@ -53,6 +53,17 @@ def permanent_enchants(master, item_id):
     return out
 
 
+def skill_enchants(master, skill_id):
+    """ProduceSkill（回忆 / 支援 / 偶像）里的考试附魔（produceEffectType 60）。"""
+    sk = master.get('ProduceSkill', skill_id) or next((r for r in master.table('ProduceSkill') if r['id'] == skill_id), None)
+    out = []
+    for k in ('produceEffectId1', 'produceEffectId2', 'produceEffectId3'):
+        pe = master.get('ProduceEffect', sk.get(k)) if sk and sk.get(k) else None
+        if pe and pe.get('produceEffectType') == 60 and pe.get('produceExamStatusEnchantId'):
+            out.append(master.enchant(pe['produceExamStatusEnchantId']))
+    return out
+
+
 COUNTERS = ('fullPowerPointGetSumCount', 'blockConsumptionSumCount', 'reviewConsumptionSumCount', 'stanceChangeCount',
             'stanceFullPowerChangeCount', 'stanceConcentrationChangeCount', 'stancePreservationChangeCount', 'totalConsumeStamina',
             'totalDrawCardCount', 'currentTurnTotalAddParameter', 'currentTurnTotalConsumeStamina', 'currentTurnTotalBlock')
@@ -100,14 +111,10 @@ def new_exam(save, master, seed, deck=None, items=None, start_enchants=None, ran
             s.after_seen_count = 0
             keep.append(s)
     sc.effects = keep
-    for sid in skills or []:   # ProduceSkill（回忆 / 支援 / 偶像）里的考试附魔（produceEffectType 60）= SetUpExam 的开考附魔
-        sk = master.get('ProduceSkill', sid) or next((r for r in master.table('ProduceSkill') if r['id'] == sid), None)
-        for k in ('produceEffectId1', 'produceEffectId2', 'produceEffectId3'):
-            pe = master.get('ProduceEffect', sk.get(k)) if sk and sk.get(k) else None
-            if pe and pe.get('produceEffectType') == 60 and pe.get('produceExamStatusEnchantId'):
-                en = master.enchant(pe['produceExamStatusEnchantId'])
-                sc.TryAddTriggerEffectStatus(master.trigger(en['produceExamTriggerId']), [master.effect(i) for i in en['produceExamEffectIds']],
-                                             1, -1, -1, -1, en['id'], source={'origin': sid})
+    for sid in skills or []:   # = SetUpExam 的开考附魔
+        for en in skill_enchants(master, sid):
+            sc.TryAddTriggerEffectStatus(master.trigger(en['produceExamTriggerId']), [master.effect(i) for i in en['produceExamEffectIds']],
+                                         1, -1, -1, -1, en['id'], source={'origin': sid})
     for eid in start_enchants or []:
         en = master.enchant(eid)
         sc.TryAddTriggerEffectStatus(master.trigger(en['produceExamTriggerId']), [master.effect(i) for i in en['produceExamEffectIds']],

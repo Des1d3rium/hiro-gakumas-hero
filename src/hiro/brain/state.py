@@ -315,6 +315,9 @@ class BattleState:
     deck_count: int | None = None  # 山札张数（H.I.F 画面上没有，截图来源恒为 None）
     pitem_charges: int | None = None  # P 道具图标上的剩余发动次数（截图读数，重启后也可靠）
     statuses: list | None = None  # 状态栏 [{type, name, value, unit}]
+    stance: dict | None = (
+        None  # アノマリー 的架势 {type, step, full_power_point}（vision.stance）；别的流派 / 没读到为 None
+    )
     source: str = "screen"  # 局面来源：save（本地存档）/ screen（截图识别）
     repeat_pending: bool = False  # 复制效果待生效：下一张主动卡效果再发动一次
     repeat_target: str | None = None  # 复制效果应该接的牌（计划里的下一张主动卡）
@@ -848,7 +851,7 @@ def status_icons_missing() -> bool:
 
 _PROMPT_NAME = {"remaining_turns": "remaining_turns_including_this"}
 EXAM_FIELDS = ("remaining_turns", "hp", "genki", "motivation", "impression", "score", "buffs", "attr", "multiplier_permil",
-               "npc_scores", "my_rank_index", "deck_count", "pitem_charges", "statuses")  # fmt: skip
+               "npc_scores", "my_rank_index", "deck_count", "pitem_charges", "statuses", "stance")  # fmt: skip
 _ATTR = {"vocal": "Vo", "dance": "Da", "visual": "Vi", "Vo": "Vo", "Da": "Da", "Vi": "Vi"}
 
 

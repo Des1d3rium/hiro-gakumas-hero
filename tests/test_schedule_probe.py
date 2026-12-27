@@ -525,3 +525,45 @@ def test_hif_finals_panel_real_frames(name, want):
     if not p.exists():
         pytest.skip(f"需要实机截图 pages/{name}")
     assert read_schedule_panel(cv2.imread(str(p)))["permil"] == want
+
+
+def test_panel_survives_entering_the_exam_page():
+    """12-25 本战 R1：日程在状态还没进考试页时就读到了，进页时 exam 清空，日程和倍率整场丢失（倍率退回考前说明页没加スター性的基础值 8760）。"""
+    from types import SimpleNamespace as NS
+
+    from hiro.contracts import GameState, Observation, PageObs
+    from hiro.loop.reduce import reduce
+
+    st = GameState()
+    st.exam_session.brief_permil = {"Vo": 5230, "Da": 6920, "Vi": 8760}
+    ses = NS(state=st)
+    sp.apply_panel(
+        {"turn_types": ["Vi", "Da"], "permil": {"Vo": 20900, "Da": 27650, "Vi": 35000}}, ses, NS(attr_permil={})
+    )
+    fields = {"remaining_turns": 9, "attr": "Vi", "multiplier_permil": 35000}
+    for seq in range(1, 7):
+        st, *_ = _reduced(
+            reduce(st, Observation(seq=seq, t=float(seq), page=PageObs("HIF_EXAM", "produce", 1.0), fields=fields))
+        )
+    assert st.page.name == "HIF_EXAM"
+    assert st.exam["turn_types"] == ["Vi", "Da"]
+    assert st.exam["attr_permil"] == {"Vo": 20900, "Da": 27650, "Vi": 35000} and st.exam["multiplier_permil"] == 35000
+    assert st.sources["exam.turn_types"].origin == "screen"
+
+
+def _reduced(got):
+    return got if isinstance(got, tuple) else (got,)
+
+
+def test_panel_is_dropped_for_the_next_exam():
+    """下一场（或同一场再挑戦）开始时，上一场的日程作废：没探测到新的就当不知道，不能拿旧的用。"""
+    from types import SimpleNamespace as NS
+
+    from hiro.contracts import GameState
+
+    st = GameState()
+    sp.apply_panel({"turn_types": ["Vi"], "permil": {"Vi": 35000}}, NS(state=st), NS(attr_permil={}))
+    assert st.exam_session.panel
+    assert sp.forget_panel(NS(state=st)) is True  # 作废了一份：run_exam 据此重新探测
+    assert sp.forget_panel(NS(state=st)) is False
+    assert st.exam_session.panel is None and "turn_types" not in (st.exam or {})

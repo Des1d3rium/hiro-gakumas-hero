@@ -107,12 +107,12 @@ def _enter(s: GameState, page: str, area: str, seq: int, *, frames: int = 1) -> 
     s.hidden = {}  # 数据来源插件给的隐藏信息和页面字段一样只管当前页：上一场的牌库顺序不带进下一页的记录
     s.mode = mode_of(page, s.mode)
     if page in EXAM_PAGES and prev not in EXAM_PAGES and page == "HIF_EXAM":
-        s.exam = {}
+        s.exam = copy.deepcopy(s.exam_session.panel or {})  # 进页之前读到的审查日程面板留着
         s.exam_session.turn = 0
         s.exam_session.last_remaining = None
         s.exam_session.pending_remaining, s.exam_session.unread_remaining = None, 0
         s.exam_session.left_exam = False
-        for k in [k for k in s.sources if k.startswith("exam.")]:
+        for k in [k for k in s.sources if k.startswith("exam.") and k.split(".", 1)[1] not in s.exam]:
             del s.sources[k]
     if page in ("HIF_EXAM_RESULT", "TOWER_EXAM_RESULT"):
         s.exam_session.brief_permil = (

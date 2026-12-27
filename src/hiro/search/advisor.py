@@ -14,13 +14,14 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Any
 
 from hiro import outcome
 from hiro.bench_bridge.advisor import BenchAdvisor
 from hiro.contracts import Action, Candidate, Decision
+from hiro.search import net_search
+from hiro.search.turn_align import known_schedule
 
 logger = logging.getLogger("hiro.search")
 
@@ -88,14 +89,7 @@ def free_turns(rx) -> list[int]:
     return list(range(start, max(start, int(rx.limit_turn) - 3)))
 
 
-# 审查日程已知时按真实回合属性搜（协调 11-18 mainz4 R2 复盘②：第 3 次把两瓶ブースト喝在 T8 Vi 1916%，T9 其实是 Da 2851%）。
-# 平台读到审查日程就写进考试局面 exam.turn_types（按回合从 1 起的 ["Vo","Da",…]，长度 = 总回合数，读不全整表 None）。缺省关。
-KNOWN_TURNS_ENV = "HIRO_SEARCH_KNOWN_TURNS"
 ATTR_TYPE = {"Vo": 1, "Da": 2, "Vi": 3}
-
-
-def known_turns_on() -> bool:
-    return os.environ.get(KNOWN_TURNS_ENV, "").strip().lower() in ("1", "on", "true", "yes")
 
 
 def apply_schedule(rx, schedule) -> tuple[Any, list[int]]:
@@ -125,6 +119,8 @@ class SearchAdvisor(BenchAdvisor):
         self.round_degraded = False  # 这场记过降级没有（一步都没搜成时，结束补记一条）
         self.unaligned = 0  # 搜过之后连着几步没对齐（1 步是审查日程改回合属性的正常重新对齐，2 步起才算跟踪丢了）
         self.search_stats = {"search": 0, "fallback": 0}
+        self.net = False  # 这场用大薯ki 搜索（on_round_start 定）
+        self.fired: list | None = None  # 开考时用掉的附魔（第一次搜索时查）
         if self.rs is None:
             logger.warning("考试出牌搜索不可用（%s），用 bench 中转层", NO_RS)
 
@@ -140,6 +136,11 @@ class SearchAdvisor(BenchAdvisor):
         self.round_degraded = False
         self.unaligned = 0
         self.round_no = round_no
+        self.fired = None
+        # 这场用哪个搜索：缺省 GNRPA；HIRO_HIF_SEARCH=net 时用大薯ki（选拔那边由 exam_search_algo_spec 选）
+        self.net = self.rs is not None and self.search_expected and net_search.wanted()
+        if self.net:
+            net_search.prepare()
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, self.search_stats["search"], self.search_stats["fallback"],  # 不算降级：每步退回在 _back 记
@@ -150,6 +151,14 @@ class SearchAdvisor(BenchAdvisor):
             outcome.degraded("出牌搜索", f"这一场一步都没搜成（{NOT_ALIGNED}）", fallback="bench 中转层（UINet）",
                              where=self.label or None)  # fmt: skip
         super().on_round_end(result)
+
+    def _net_search(self, rx, free: list[int], setup) -> dict:
+        if self.fired is None:
+            self.fired = net_search.fired_at_start(getattr(setup, "items", None), skills=getattr(setup, "skills", None))
+            logger.info(
+                "[%s] 开考时用掉的附魔：%s", self.label, self.fired if setup is not None else "没有开局编成，不知道"
+            )
+        return net_search.shared_search().decide(rx, free, self.exam, seed=str(self.label), fired=self.fired)
 
     def _back(self, state, memory, previews, legal, why: str) -> Decision:
         self.search_stats["fallback"] += 1
@@ -170,6 +179,15 @@ class SearchAdvisor(BenchAdvisor):
         d.warnings = list(d.warnings) + [f"搜索没用上，退回 bench 中转层：{why}"]
         return d
 
+    def _start(self, env, rx) -> tuple[Any, list[int]]:
+        """搜索的起点局面和还没公开的回合下标。画面跟踪的局面（有 env.known_turns）已经按日程 / 画面对齐过回合属性，照用；
+        别的来源（模拟器）没有对齐过，按读到的审查日程套。"""
+        known = getattr(env, "known_turns", None)
+        if known is not None:
+            return rx.clone(), [i for i in free_turns(rx) if i not in known]
+        sched = known_schedule(getattr(self, "_session", None))
+        return apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
+
     def decide(self, state: Any, memory: Any, previews, legal: list[Action]) -> Decision:
         own = getattr(self, "round_algo", None)
         if own is not None and own is not getattr(self, "algo", None):
@@ -181,7 +199,8 @@ class SearchAdvisor(BenchAdvisor):
         if self.off_why:
             return self._back(state, memory, previews, legal, self.off_why)
         game = getattr(state, "sim_game", None)
-        rx = getattr(getattr(game, "env", None), "rx", None)
+        env = getattr(game, "env", None)
+        rx = getattr(env, "rx", None)
         if rx is None or not getattr(state, "sim_exact_exam", False):
             return self._back(state, memory, previews, legal, NOT_ALIGNED)
         why = check(rx, state, legal)
@@ -198,11 +217,13 @@ class SearchAdvisor(BenchAdvisor):
                 hash((self.label, getattr(self, "round_no", 0), int(rx.current_turn), int(rx.turn_card_play_count)))
                 & 0xFFFFFFFF
             )
-            sched = self._schedule()
-            start, free = apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
-            r = self.rs.search(
-                start, 0, free, worlds=b["worlds"], seconds=b["seconds"], threads=b["threads"], seed=seed
-            )
+            start, free = self._start(env, rx)
+            if self.net:
+                r = self._net_search(start, free, getattr(game, "setup", None))
+            else:
+                r = self.rs.search(
+                    start, 0, free, worlds=b["worlds"], seconds=b["seconds"], threads=b["threads"], seed=seed
+                )
         except Exception as e:  # noqa: BLE001
             return self._back(state, memory, previews, legal, f"搜索出错：{type(e).__name__}: {e}")
         best = r.get("best")
@@ -225,20 +246,21 @@ class SearchAdvisor(BenchAdvisor):
         for a, n, mean in r.get("votes") or []:
             ca, w = self._to_hiro(a, rx, state)
             if ca is not None:
-                cands.append(Candidate(ca, note=f"{w}：{n} 票，平均终局 {mean:,.0f}", expected=mean))
-        ws = r.get("worlds") or []
-        reason = (f"GNRPA 搜索（{len(ws)} 个世界、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
-                  f"{r['votes'][0][1]}/{len(ws)} 票，平均终局 {r['votes'][0][2]:,.0f}")  # fmt: skip
-        return Decision(action=action, reason=reason, source="search", confidence=r["votes"][0][1] / max(1, len(ws)), candidates=cands,
+                unit = "个世界" if self.net else "票"
+                cands.append(Candidate(ca, note=f"{w}：{n} {unit}，平均终局 {mean:,.0f}", expected=mean))
+        if self.net:
+            _, first = self._to_hiro(r["net"], rx, state)
+            reason = f"{r['note']}：{what}" + (f"（薯ki 首选 {first}）" if r["net"] != r["best"] else "")
+            if r["votes"]:
+                reason += f"，平均终局 {r['votes'][0][2]:,.0f}"
+            confidence = None
+        else:
+            ws = r.get("worlds") or []
+            reason = (f"GNRPA 搜索（{len(ws)} 个世界、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
+                      f"{r['votes'][0][1]}/{len(ws)} 票，平均终局 {r['votes'][0][2]:,.0f}")  # fmt: skip
+            confidence = r["votes"][0][1] / max(1, len(ws))
+        return Decision(action=action, reason=reason, source="search", confidence=confidence, candidates=cands,
                         seconds=time.monotonic() - t0, decider="battle")  # fmt: skip
-
-    def _schedule(self) -> list | None:
-        """平台读到的审查日程（考试局面 exam.turn_types）；开关没开 / 没读到 None。"""
-        if not known_turns_on():
-            return None
-        ex = getattr(getattr(getattr(self, "_session", None), "state", None), "exam", None)
-        tt = ex.get("turn_types") if isinstance(ex, dict) else getattr(ex, "turn_types", None)
-        return list(tt) if tt else None
 
     @staticmethod
     def _to_hiro(a, rx, state) -> tuple[Action | None, str]:

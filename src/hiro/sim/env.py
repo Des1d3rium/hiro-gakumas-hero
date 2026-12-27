@@ -155,6 +155,13 @@ class SimGame:
         self.hide = set(hide)
         self.public_piles = public_piles
         self.memory: ExamMemory | None = None
+        self.setup: object | None = None  # 合成开局的 R2Setup（实机跟踪时有）
+
+    def moved(self, env) -> "SimGame":
+        """同一局换成新的局面（续推 / 按画面重建）：决策记忆和开局编成接着用。"""
+        game = SimGame(env, self.exam, self.profile)
+        game.memory, game.setup = self.memory, self.setup
+        return game
 
     @property
     def ended(self) -> bool:

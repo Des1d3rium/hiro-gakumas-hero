@@ -101,6 +101,13 @@
     },
     "left_exam": {
      "type": "boolean"
+    },
+    "panel": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "additionalProperties": {}
     }
    },
    "required": [

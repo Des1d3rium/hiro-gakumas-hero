@@ -9,14 +9,16 @@
 规则的参照实现仍是 Python 版；原生版逐函数移植 对拍。
 主数据按提交号导出成 JSON（缓存在 ~/.cache/gakumas_exam_rs/），只在第一次用时生成。
 """
+import hashlib
 import json
 import os
 from pathlib import Path
 
 TABLES = ('ProduceCard', 'ProduceExamEffect', 'ProduceExamTrigger', 'ProduceCardSearch', 'ProduceExamStatusEnchant',
           'ProduceCardStatusEnchant', 'ProduceCardGrowEffect', 'ProduceCardCustomize', 'ProduceDrink', 'ProduceDrinkEffect',
-          'ExamSetting')
+          'ExamSetting', 'ProduceCardPool')
 DROP = ('produceDescriptions', 'customizeProduceDescriptions', 'playProduceDescriptions', 'playEffectProduceDescriptions')
+EXPORT = hashlib.sha256(repr((TABLES, DROP)).encode()).hexdigest()[:8]   # 导出的表一变就换缓存文件名，不会用到旧缓存
 CACHE = Path(os.environ.get('GAKUMAS_EXAM_RS_CACHE', Path.home() / '.cache/gakumas_exam_rs'))
 
 try:
@@ -34,7 +36,7 @@ def available():
 def master_path(m):
     """主数据导出成 JSON（按提交号缓存），返回路径。"""
     from .status import DEBUFF_EFFECT_TYPES, DEBUFF_STATUS_CLASSES
-    p = CACHE / f'master-{m.commit}.json'
+    p = CACHE / f'master-{m.commit}-{EXPORT}.json'
     if p.exists():
         return str(p)
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -61,7 +63,9 @@ def _effect(e):
     return {'id': e.get('id') or '', 'effectType': e.get('effectType', 0), 'effectValue1': e.get('effectValue1', 0),
             'effectValue2': e.get('effectValue2', 0), 'effectCount': e.get('effectCount', 0), 'effectTurn': e.get('effectTurn', 0),
             'produceCardSearchId': e.get('produceCardSearchId') or '', 'pickRangeType': e.get('pickRangeType', 0),
-            'pickCountMin': e.get('pickCountMin', 0), 'pickCountMax': e.get('pickCountMax', 0), 'movePositionType': e.get('movePositionType', 0),
+            'pickCountMin': e.get('pickCountMin', 0), 'pickCountMax': e.get('pickCountMax', 0),
+            'pickCountType': e.get('pickCountType', 0),
+            'pickCountReferenceProduceCardSearchId': e.get('pickCountReferenceProduceCardSearchId') or '', 'movePositionType': e.get('movePositionType', 0),
             'targetProduceCardId': e.get('targetProduceCardId') or '', 'targetUpgradeCount': e.get('targetUpgradeCount', 0),
             'produceExamStatusEnchantId': e.get('produceExamStatusEnchantId') or '',
             'chainProduceExamEffectIds': list(e.get('chainProduceExamEffectIds') or []), 'chainProduceExamEffectId': e.get('chainProduceExamEffectId') or '',

@@ -157,7 +157,7 @@ def test_apply_schedule_known_turns():
 
 
 def test_known_schedule_switch_reads_session_exam(adv, monkeypatch):
-    """开关 HIRO_SEARCH_KNOWN_TURNS 缺省关；打开后从 session.state.exam.turn_types 读，交给搜索的回合属性按日程、free 为空。"""
+    """缺省就从 session.state.exam.turn_types 读日程（12-25 起），交给搜索的回合属性按日程、free 为空；HIRO_SEARCH_KNOWN_TURNS=0 关掉。"""
     from hiro.search import advisor as sa
 
     sched = ["Da"] * 12
@@ -172,12 +172,33 @@ def test_known_schedule_switch_reads_session_exam(adv, monkeypatch):
     monkeypatch.setattr(adv, "rs", SimpleNamespace(search=spy))
     game = _game()
     state, legal = _screen(game)
-    monkeypatch.delenv("HIRO_SEARCH_KNOWN_TURNS", raising=False)
+    monkeypatch.setenv("HIRO_SEARCH_KNOWN_TURNS", "0")
     adv.decide(state, SimpleNamespace(turn=1), None, legal)
-    assert seen["free"] == sa.free_turns(game.env.rx)  # 缺省关：照旧
-    monkeypatch.setenv("HIRO_SEARCH_KNOWN_TURNS", "1")
+    assert seen["free"] == sa.free_turns(game.env.rx)  # 关掉：照旧随机
+    monkeypatch.delenv("HIRO_SEARCH_KNOWN_TURNS")
     adv.decide(state, SimpleNamespace(turn=1), None, legal)
     assert seen["types"] == [2] * 12 and seen["free"] == []
+
+
+def test_search_uses_the_tracked_turns_as_they_are(adv, monkeypatch):
+    """画面跟踪已经把日程对齐到引擎回合（env.known_turns）：搜索照用，不再按下标套一遍（重进后会错一回合、盖掉画面的当前回合）。"""
+    from hiro.search import advisor as sa
+
+    adv._session = SimpleNamespace(state=SimpleNamespace(exam={"turn_types": ["Da"] * 12}))
+    seen = {}
+    real = adv.rs.search
+
+    def spy(rx, prefix, free, **kw):
+        seen.update(types=list(rx.turn_types), free=list(free))
+        return real(rx, prefix, free, **kw)
+
+    monkeypatch.setattr(adv, "rs", SimpleNamespace(search=spy))
+    game = _game()
+    game.env.known_turns = frozenset({0, 1, 2})
+    state, legal = _screen(game)
+    adv.decide(state, SimpleNamespace(turn=1), None, legal)
+    assert seen["types"] == list(game.env.rx.turn_types)
+    assert seen["free"] == [i for i in sa.free_turns(game.env.rx) if i > 2]
 
 
 def test_single_realign_step_after_search_is_not_counted(adv, monkeypatch, tmp_path):

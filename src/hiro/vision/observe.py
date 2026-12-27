@@ -244,6 +244,8 @@ def _hif_exam_observation(fields: dict) -> dict:
     obs["multiplier_pct"] = pct  # 旧字段，契约保留
     obs["multiplier_permil"] = pct * 10 if pct is not None else None
     obs["statuses"] = statuses_observation(fields.get("statuses"))
+    stance = fields.get("stance")
+    obs["stance"] = {k: stance.get(k) for k in ("type", "step", "full_power_point")} if stance else None
     if any(not (e.get("name") or e.get("key")) for e in fields.get("statuses") or []):
         obs["buffs"] = None  # 状态栏有完全没认出的槽：buffs 不完整，不能当成「没有其他状态」
     # 识别原始结果里没有这个键 = 没读（不是读到了空）：给 None，免得和「0 张手牌 / 空状态栏」混淆
@@ -499,7 +501,7 @@ FIELD_METHODS: dict[str, dict[str, str]] = {
                       "complete": "derived", "advice": "ocr", "drinks": "template", "drink_capacity": "template"},
     "HIF_EXAM": {"remaining_turns": "digits", "hp": "digits", "genki": "digits", "score": "digits", "pitem_charges": "digits",
                  "hand": "template", "drinks": "template", "pitems": "template", "motivation": "template", "impression": "template",
-                 "buffs": "template", "drink_slots": "template", "attr": "ocr", "multiplier_pct": "ocr", "rank_line": "ocr", "participants": "ocr",
+                 "buffs": "template", "stance": "template", "drink_slots": "template", "attr": "ocr", "multiplier_pct": "ocr", "rank_line": "ocr", "participants": "ocr",
                  "unrecognized_cards": "derived", "exam_label": "derived"},
     "HIF_EXAM_RESULT": {"score": "ocr", "rank": "derived", "passed": "ocr", "exam_no": "ocr", "rank_line": "ocr",
                         "participants": "ocr", "entries": "ocr", "retry": "ocr"},
@@ -572,6 +574,8 @@ def _hif_exam_confidence(raw: dict, fields: dict) -> dict[str, tuple[float | Non
         out["score"] = (read.get("confidence"), read.get("note"))
     out["drinks"] = (_min(d.get("score") for d in raw.get("drinks") or [] if d), None)
     out["pitems"] = (_min(p.get("score") for p in raw.get("pitems") or []), None)
+    if raw.get("stance"):
+        out["stance"] = (raw["stance"].get("score"), None)
     statuses = raw.get("statuses") or []
     for key, name in STATUS_FIELD.items():
         hit = next((e for e in statuses if e.get("key") == key), None)

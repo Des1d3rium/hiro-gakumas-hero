@@ -521,7 +521,8 @@ def determinize(env, meta: dict | None, rng: random.Random):
         # 末三回合的固定属性不能当隐藏前段重排。推演里打出追加回合会让 turns 比 attrs 长（追加回合沿用最后属性），
         # 所以下标以 attrs 为界。
         offset = getattr(w, "turn_offset", 0)
-        hidden = [i for i in range(w.turn + 1, min(len(attrs), len(w.turns))) if offset + i < prefix]
+        known = getattr(w, "known_turns", ())  # 审查日程 / 画面已经公开的回合（hiro.sim.track.set_turn_attrs）
+        hidden = [i for i in range(w.turn + 1, min(len(attrs), len(w.turns))) if offset + i < prefix and i not in known]
         pool = [attrs[i] for i in hidden]
         rng.shuffle(pool)
         for i, a in zip(hidden, pool):

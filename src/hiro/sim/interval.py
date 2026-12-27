@@ -67,6 +67,9 @@ class R2Setup:
     # 応援棒补卡用的卡池 ((card_id, 权重), …)：None = 按 OUENBOU_BASICS 固定轮换（旧做法）；给了就按这个偶像流派的真实卡池按权重补
     # （ouenbou_pool，HIRO_SIM_OUENBOU_POOL=1 时 screen_source 给）
     ouenbou_pool: tuple | None = None
+    plan: int | None = (
+        None  # 偶像流派（主数据 ProducePlanType：2 / 3 / 4），考试中随机生成卡按它筛。None = 沿用模板（ロジック）
+    )
 
     def key(self) -> tuple:
         deck = tuple(sorted(tuple(tuple(x) if isinstance(x, list) else x for x in c) for c in self.deck))
@@ -83,6 +86,7 @@ class R2Setup:
             sup,
             None if self.skills is None else tuple(sorted(self.skills)),
             self.ouenbou_pool,
+            self.plan,
         )
 
 
@@ -199,6 +203,8 @@ def r2_opening(setup: R2Setup) -> dict:
     s = o["scalars"]
     s.update(stamina=min(setup.hp, setup.max_hp), maxStamina=setup.max_hp, vocalBonusPermil=setup.permil["Vo"],
              danceBonusPermil=setup.permil["Da"], visualBonusPermil=setup.permil["Vi"])  # fmt: skip
+    if setup.plan:
+        s["planType"] = setup.plan
     o["source"] = {"synthetic": True, "template": TEMPLATE}
     return o
 
@@ -565,6 +571,7 @@ def _with(s: R2Setup, **kw) -> R2Setup:
         "supports": s.supports,
         "skills": s.skills,
         "ouenbou_pool": s.ouenbou_pool,
+        "plan": s.plan,
     }
     d.update(kw)
     return R2Setup(**d)

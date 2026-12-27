@@ -447,12 +447,17 @@ impl Exam {
     }
 
     // ------------------------------------------------------------------ 生成 / 移动
+    /// 放进牌堆随机位置。fix_deck_random 开了（现在的主数据）时可以放到最底下，没开时最底下掷不到。
+    fn insert_deck_random(&mut self, c: CardId) {
+        let i = self.rng.integer(0, self.deck.len() as i64 + self.setting.fix_deck_random as i64) as usize;
+        self.deck.insert(i, c);
+    }
+
     pub fn add_card(&mut self, cards: &[CardId], p: i64, _ctx: Option<Ctx>) {
         let mut added_hand = vec![];
         for &c in cards {
             if p == mv::DeckRandom {
-                let i = self.rng.integer(0, self.deck.len() as i64) as usize;
-                self.deck.insert(i, c);
+                self.insert_deck_random(c);
             } else if p == mv::DeckFirst {
                 self.deck.insert(0, c);
             } else if p == mv::DeckLast {
@@ -541,8 +546,7 @@ impl Exam {
             } else if p == mv::DeckLast {
                 self.deck.push(c);
             } else if p == mv::DeckRandom {
-                let i = self.rng.integer(0, self.deck.len() as i64) as usize;
-                self.deck.insert(i, c);
+                self.insert_deck_random(c);
             } else if p == mv::Grave {
                 self.grave.push(c);
             } else if p == mv::Lost {

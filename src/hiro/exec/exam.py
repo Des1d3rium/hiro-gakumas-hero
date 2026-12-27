@@ -1899,7 +1899,9 @@ def _round_deck(session) -> list:
     return [tuple(x[:2]) for x in CONTEXT.get("deck") or []]
 
 
-SCHEDULE_PROBED: set[str] = set()  # 已经探测过审查日程的考试标签（再挑戦同一场不再点）
+SCHEDULE_PROBED: set[str] = (
+    set()
+)  # 已经探测过审查日程的考试标签（没读到日程的，再挑戦同一场不再点；读到过的作废后重新探）
 
 
 def _not_executed(advisor, action, why: str) -> None:
@@ -2010,6 +2012,8 @@ def run_exam(
             )
             session.note(f"读回本场考试记忆（{restored.name}）：T{memory.turn}")
     if restored is None:
+        if schedule_probe.forget_panel(session):
+            SCHEDULE_PROBED.discard(exam)  # 上次读到的日程作废了：这一场重新探一次
         stall[1] = 0  # 没有没打完的记忆可读：新的一场（同名的再挑戦），不接着上一场的没进展次数
     seed_max_hp(memory, session, rec, brain.profile)
     source.begin(
@@ -2133,6 +2137,8 @@ def run_exam(
                         memory_remaining=memory.last_remaining,
                     )
                     memory = brain.new_memory(exam)  # 画面剩余回合比记忆多：不是同一场（再挑戦 / 新开）
+                    if schedule_probe.forget_panel(session):
+                        SCHEDULE_PROBED.discard(exam)
                     seed_max_hp(memory, session, rec, brain.profile)
                     stall[1] = 0
                 restored = None

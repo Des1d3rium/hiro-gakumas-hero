@@ -209,14 +209,19 @@ class Exam:
         return z
 
     # ------------------------------------------------------------------ 生成 / 移动（ExamCardMoveController.AddCard / MoveCard）
+    def _insert_deck_random(self, card):
+        """放进牌堆随机位置。ExamSetting.fixMoveCardDeckRandomPositionEnable 开了（现在的主数据）时可以放到最底下，
+        没开时最底下掷不到（同 GKMS create_card_deck_random / insert_batch_deck_random）。"""
+        deck = self.zones['deck']
+        deck.insert(self.rng.integer(0, len(deck) + bool(self.setting.get('fixMoveCardDeckRandomPositionEnable'))), card)
+
     def AddCard(self, cards, pos, ctx=None):
-        """生成卡加入卡区。DeckRandom：每张 rng.integer(0, len(deck)) 插入（旧引擎 card_mutations.create，已对原生核对）。
+        """生成卡加入卡区。DeckRandom：逐张掷位置插入（_insert_deck_random）。
         Hand：手牌未满入手（并做支援强化判定），满则放到牌堆顶（同 InsertCardTop，待核）。"""
         added_hand = []
         for c in cards:
             if pos == MOVE['DeckRandom']:
-                i = self.rng.integer(0, len(self.zones['deck']))
-                self.zones['deck'].insert(i, c)
+                self._insert_deck_random(c)
             elif pos == MOVE['DeckFirst']:
                 self.zones['deck'].insert(0, c)
             elif pos == MOVE['DeckLast']:
@@ -284,8 +289,7 @@ class Exam:
             elif pos == MOVE['DeckLast']:
                 self.zones['deck'].append(c)
             elif pos == MOVE['DeckRandom']:
-                i = self.rng.integer(0, len(self.zones['deck']))
-                self.zones['deck'].insert(i, c)
+                self._insert_deck_random(c)
             elif pos == MOVE['Grave']:
                 self.zones['grave'].append(c)
             elif pos == MOVE['Lost']:

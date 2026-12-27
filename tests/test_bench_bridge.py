@@ -145,7 +145,7 @@ def test_from_engine_maps_statuses_and_zones():
     st = {(k, t): v for k, v, t in obs["status"]}
     assert st[("review", -1)] == 7.0  # 好印象的数量存在 turn 里
     assert st[("aggressive", -1)] == 12.0
-    assert st[("lesson_parameter_multiple", 3)] == pytest.approx(0.3)  # 千分比 → 小数；没有 passing 时画面 = turn + 1
+    assert st[("lesson_parameter_multiple", 2)] == pytest.approx(0.3)  # 千分比 → 小数；倍率层不分 passing，画面 = turn
     assert st[("stamina_consumption_down", 3)] == 1.0  # passing 时画面 = turn
     assert obs["num"]["playable"] == 2  # 追加行动算进「还能出几张」
     assert obs["ench"] == [["enchant-x", 2, -1]]  # 次数用完的不显示
@@ -1059,6 +1059,48 @@ def test_tower_align_trusts_only_seen_turn_types():
     assert set(tt[1:]) != {1}, tt  # 未来回合不再全是 Vo
 
 
+def test_unread_hand_upgrade_is_marked():
+    """手牌强化读不到时 u 按培育牌组填，要标出来（u_guess），搜索不能当成画面读数。"""
+    from hiro.bench_bridge.screen import ScreenTracker, from_screen
+
+    st, mem = _state([_card(0, "p_card-a"), _card(1, "p_card-b")], remaining=5, turn=1)
+    st.hand[0].upgrade = None
+    obs = from_screen(st, mem, st.legal_actions(), ScreenTracker([("p_card-a", 1), ("p_card-b", 0)], None), {})[0]
+    assert [c.get("u_guess") for c in obs["hand"]] == [1, None]
+
+
+@pytest.mark.sim_master
+def test_align_sets_hand_upgrades_from_screen():
+    """12-25 选拔 1：画面手牌的强化次数没写进引擎，引擎用自己随机掷的支援强化，加分忽高忽低。"""
+    rs = _tower_gnrpa_or_skip()
+    if not hasattr(getattr(rs, "Exam", object), "set_card_upgrade"):
+        pytest.skip("Rust 后端没有 set_card_upgrade")
+    from types import SimpleNamespace
+
+    from hiro.search.tower_algo import TowerGnrpa
+
+    algo = TowerGnrpa(warm=0)
+    algo.begin(SimpleNamespace(loadout=TTMR16, known_draws=None, obs=TTMR16_T1))
+    algo._align(TTMR16_T1)
+    levels = lambda: [algo.rx.card_info(g)[1] for g in algo.rx.zone("hand")]  # noqa: E731
+    base = levels()
+    assert base == [c["u"] for c in TTMR16_T1["hand"]]
+    up = dict(TTMR16_T1, hand=[dict(c, u=c["u"] + 1) for c in TTMR16_T1["hand"]])
+    algo._align(up)  # 画面多一个「+」（支援强化）
+    assert levels() == [u + 1 for u in base]
+    # 画面读不到（u 是按培育牌组猜的）：引擎里已有的强化不动
+    algo._align(dict(TTMR16_T1, hand=[dict(c, u_guess=1) for c in TTMR16_T1["hand"]]))
+    assert levels() == [u + 1 for u in base]
+    algo._align(TTMR16_T1)  # 引擎多掷了、画面没有：去掉
+    assert levels() == base
+    # 同名两张（+1、+0），左边那张读不到：读到 +1 的先挑走 +1，不会两张都变 +1
+    cid = TTMR16_T1["hand"][0]["id"]
+    two = [{"id": cid, "u": 1, "p": 1}, {"id": cid, "u": 0, "p": 1}]
+    algo._align(dict(TTMR16_T1, hand=two))
+    algo._align(dict(TTMR16_T1, hand=[dict(two[1], u_guess=1), two[0]]))
+    assert levels() == [0, 1]
+
+
 @pytest.mark.sim_master
 def test_tower_status_sync_opt_in():
     """sync_status=True 时画面上的集中 / 好調覆盖进引擎；缺省不覆盖（画面状态读数待核实）。"""
@@ -1239,7 +1281,7 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
 
     monkeypatch.setattr("hiro.search.exam_env.audition_row", ar)
     monkeypatch.setattr("hiro.search.loadout.run_loadout",
-                        lambda produce, plan: ({"items": ("pitem_k",), "supports": ({"_supportCardId": "s"},), "skills": ("hif_skill",)}, []))  # fmt: skip
+                        lambda produce, plan, idol=None: ({"items": ("pitem_k",), "supports": ({"_supportCardId": "s"},), "skills": ("hif_skill",)}, []))  # fmt: skip
     monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 12})
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1283,6 +1325,82 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
     assert algo.ctx.loadout is not lo or algo.ctx.loadout == lo  # 只拼一次（第二步用同一份）
 
 
+@pytest.mark.sim_master
+@pytest.mark.bench_on
+@pytest.mark.parametrize("late", [None, "倍率没读全", "剩余回合没读到"])  # 第一步拼不了，第二步才拼编成
+@pytest.mark.parametrize("remaining, icon, played, want", [
+    (10, True, False, ["plan", "icon"]), (10, False, False, ["plan"]), (9, True, False, ["plan"]),
+    (10, True, True, ["plan"]),  # 重进：已经出过牌，图标可能是持续效果卡
+])  # fmt: skip
+def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, played, want, late):
+    """12-25 选拔 1：开考就有回忆附魔「はじけるパッション 1回」，拼编成时却写死没有。方案里的照给；第 1 回合再按画面核对。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "all")
+    row = {"produceExamBattleConfigId": "bc", "produceExamGimmickEffectGroupId": "", "produceExamBattleNpcGroupId": "npc",
+           "rankThreshold": 1, "baseScore": 0, "forceEndScore": 0, "voteCount": 0, "isStaticNpcScore": False, "number": 1}  # fmt: skip
+    monkeypatch.setattr("hiro.search.exam_env.audition_row", lambda *a, **k: row)
+    monkeypatch.setattr("hiro.search.loadout.run_loadout",
+                        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ("plan",)}, []))  # fmt: skip
+
+    def start(planned, statuses, *, first):
+        return (*planned, *(["icon"] if first and statuses else [])), ""
+
+    monkeypatch.setattr("hiro.search.loadout.start_skills", start)
+    monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 10})
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    sess = SimpleNamespace(state=SimpleNamespace(produce={}))
+    adv.on_round_start(1, {"exam": "qualify-1", "idol": "i_card-x", "deck": [("p_card-a", 0)], "session": sess})
+    st, mem = _state([_card(0, "p_card-a")], remaining=remaining, turn=11 - remaining)
+    st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
+    icons = [{"type": None, "name": "x", "value": 1, "unit": "stack"}] if icon else []
+    st.statuses = icons
+    if played:
+        mem.history.append("play:0")
+    acts = [Action.from_legal(a) for a in st.legal_actions()]
+    if late:
+        full, st.attr_permils = st.attr_permils, {"Vo": 20000}
+        if late == "剩余回合没读到":
+            st.remaining_turns = None
+        adv.decide(st, mem, None, acts)
+        assert adv.exam_loadout is None
+        if late == "剩余回合没读到":
+            st.remaining_turns, st.statuses = remaining, icons  # 还没出过牌：下一次决策的画面照样算开考
+        else:
+            st.statuses = []  # 第二步图标已经变了
+        st.attr_permils = full
+    adv.decide(st, mem, None, acts)
+    assert algo.ctx.loadout["skills"] == want
+
+
+@pytest.mark.sim_master
+@pytest.mark.bench_on
+def test_live_qualify_loadout_has_next_exam_pitem_bonus(monkeypatch):
+    """12-25 选拔 2：ポーチ触发了 2 次「次の試験開始時、全スキルカードのパラメータ値増加+4」，搜索里一次都没有。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "all")
+    row = {"produceExamBattleConfigId": "bc", "produceExamGimmickEffectGroupId": "", "produceExamBattleNpcGroupId": "npc",
+           "rankThreshold": 1, "baseScore": 0, "forceEndScore": 0, "voteCount": 0, "isStaticNpcScore": False, "number": 1}  # fmt: skip
+    monkeypatch.setattr("hiro.search.exam_env.audition_row", lambda *a, **k: row)
+    monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 10})
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    ledger = {"items": ["customize_pitem-02-04-3-003"], "pitem_triggers": ["present@8", "lesson@9", "lesson@11"]}
+    sess = SimpleNamespace(state=SimpleNamespace(produce=ledger))
+    ctx = {"exam": "qualify-2", "idol": "i_card-shro-3-012", "deck": [("p_card-a", 0)], "session": sess}
+    adv.on_round_start(1, ctx)
+    st, mem = _state([_card(0, "p_card-a")], remaining=10, turn=1)
+    st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    lo = algo.ctx.loadout
+    assert lo["produce_item_ids"][0] == "customize_pitem-03-04-3-003"
+    assert lo["start_enchant_ids"] == ["enchant-customize_pitem-03-04-3-001-enc01"] * 2
+
+
 @pytest.mark.bench_on
 @pytest.mark.parametrize("screen, want", [
     ({"turns_total": 7, "clear_target": 40, "perfect_target": None, "level_ids": ["L"], "lesson_limit_up_score": 0}, (7, 40, 80)),
@@ -1302,7 +1420,7 @@ def test_live_lesson_from_screen(monkeypatch, screen, want):
                                                                                "resultTargetValueLimit": 80}]))  # fmt: skip
     monkeypatch.setattr(
         "hiro.search.loadout.run_loadout",
-        lambda produce, plan: ({"items": ("pitem_k",), "supports": (), "skills": ()}, []),
+        lambda produce, plan, idol=None: ({"items": ("pitem_k",), "supports": (), "skills": ()}, []),
     )
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1339,7 +1457,8 @@ def test_live_loadout_max_stamina_falls_back_for_other_idols(monkeypatch, produc
     monkeypatch.setattr(tw, "master", lambda: SimpleNamespace(rows=lambda t: [{"id": "L", "limitTurn": 7, "successThreshold": 40,
                                                                                "resultTargetValueLimit": 80}]))  # fmt: skip
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1475,7 +1594,8 @@ def test_hajime_audition_permil_screen_first(monkeypatch, params, reads, want):
     )
     monkeypatch.setattr(tw, "score_bonus_permils", lambda cid, p: asked.update(params=p) or [3060, 2710, 1990])
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
     hif, search = _Algo(("play", 0)), _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda s=None, **kw: search if s == A.EXAM_DEFAULT_ALGO else hif)
@@ -1805,7 +1925,8 @@ def test_late_loadout_passes_history_and_schedule(monkeypatch):
     )
     monkeypatch.setattr(tw, "score_bonus_permils", lambda cid, p: [2990, 3580, 2330])
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
 
     class Begin(_Algo):
@@ -2074,6 +2195,71 @@ def test_uiobs_v2_fields_and_idol_normalization():
     assert eobs["v"] == "uiobs.v2"
     assert eobs["exam"]["idol"] == "i_card-shro-3-007"
     assert eobs["timers"] == [] and eobs["costs"] == [] and eobs["pcount"] == []
+
+
+def _trig(phase, value, effects, *, enchant=None, count=0, left=1):
+    return {
+        "trigger": {"id": None, "phaseTypes": [phase], "phaseValues": [value]},
+        "effects": [{"id": e} for e in effects],
+        "turn_count": count,
+        "limit_count": left,
+        "enchant_id": enchant,
+    }
+
+
+def test_from_engine_timers_costs_pcount():
+    """预约效果 / 指定卡体力变化 / 发动次数追加：写法和 GKMS 的 uiobs.timers / costs / play_counts 一致。"""
+    timer = {"cls": "TriggerEffectStatusEffect", "turn": -1, "limited": False, "passing": False, "value": 0}
+    card = {"limited": True, "passing": False, "turn": 1}
+    state = _engine_state()
+    state["status"]["effects"] = [
+        {**timer, "trig": _trig(42, 1, ["e-end"], count=1)},  # 本回合结束时发动
+        {**timer, "trig": _trig(21, 3, ["e-late"], count=1)},
+        {**timer, "trig": _trig(21, 2, ["e-a", "e-b"], count=1)},
+        {**timer, "trig": _trig(21, 2, ["e-spent"], left=0)},  # 次数用完
+        {**timer, "trig": _trig(21, 1, ["e-memory"], enchant="enchant-memory", left=-1)},  # 真正的附魔，不是预约
+        {
+            **card,
+            "cls": "SearchPlayCardStaminaConsumptionChangeStatusEffect",
+            "value": 0,
+            "extra": {"_searchId": "s-all", "_count": 2},
+        },
+        {
+            **card,
+            "cls": "SearchPlayCardStaminaConsumptionChangeStatusEffect",
+            "value": 0,
+            "extra": {"_searchId": "s-used", "_count": 0},
+        },
+        {**card, "cls": "PlayCountBuffStatusEffect", "value": 1, "extra": {"_searchId": "s-active", "_count": 1}},
+    ]
+    obs = from_engine(state, {"produce": "produce-008", "step": "AUDITION_MID1", "plan": 3}, [("end",)])
+    assert obs["timers"] == [[1, "e-a", 0], [1, "e-b", 0], [2, "e-late", 0], [0, "e-end", 1]]
+    assert obs["costs"] == [["s-all", 0, 2]]
+    assert obs["pcount"] == [["s-active", 1, 1, 2]]
+    assert obs["ench"] == [["enchant-memory", -1, -1]]  # 预约效果不再混进附魔
+
+
+def test_from_engine_turns_left_when_just_added():
+    """本回合刚挂上（passing 为假）：增益层、姿态锁定、附魔 = turn；有无类状态和两种减益层 = turn + 1。"""
+    new = {"turn": 3, "limited": True, "passing": False, "value": 1, "extra": {}, "trig": None}
+    state = _engine_state()
+    state["status"]["effects"] = [
+        {**new, "cls": "StanceLockStatusEffect"},
+        {**new, "cls": "ReviewCountAddStatusEffect"},
+        {**new, "cls": "StaminaConsumptionAddFixStatusEffect"},
+        {**new, "cls": "LessonDebuffStatusEffect"},
+        {**new, "cls": "StaminaConsumptionDownStatusEffect"},
+        {**new, "cls": "TriggerEffectStatusEffect", "trig": _trig(2, 0, ["e"], enchant="enchant-drink", left=-1)},
+    ]
+    obs = from_engine(state, {"produce": "produce-008", "step": "AUDITION_MID1", "plan": 3}, [("end",)])
+    assert {k: t for k, _v, t in obs["status"]} == {
+        "stance_lock": 3,
+        "review_count_add": 3,
+        "stamina_consumption_add_fix": 4,
+        "lesson_debuff": 4,
+        "stamina_consumption_down": 4,
+    }
+    assert obs["ench"] == [["enchant-drink", -1, 3]]
 
 
 def test_load_algo_rejects_stale_uinet_package_for_v2_model(monkeypatch):
