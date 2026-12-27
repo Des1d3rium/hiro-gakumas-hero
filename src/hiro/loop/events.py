@@ -128,6 +128,19 @@ def _memory_upgrade(state: GameState, event: Event) -> Event:
                                note=f"回忆效果展示 {a['card_id']}+{up}：牌组里已有强化 {max(lower)} 的同一张，记成强化（不是获得）")  # fmt: skip
 
 
+def _customized_deck_index(args: dict, page_fields: dict, produce: dict | None) -> int | None:
+    """特別指導定制的是牌组里的第几张。牌组里有同名卡时：画面上没有定制徽章的，记到还没定制过的那张上（先认强化一样的）；
+    接着做 / 已经带徽章的，记到定制过的那张上。没有同名卡给画面的格子序号（记账时按卡 ID 找）。"""
+    index, cid = args.get("card_index"), args.get("card_id")
+    same = [(i, c) for i, c in enumerate((produce or {}).get("deck") or []) if c.get("card_id") == cid]
+    card = next((c for c in page_fields.get("cards") or [] if c.get("index") == index and c.get("card_id") == cid), None)  # fmt: skip
+    if len(same) < 2 or card is None:
+        return index
+    done = bool(args.get("resume") or card.get("customized"))
+    return min(same, key=lambda x: (bool(x[1].get("customize") or x[1].get("customized")) != done,
+                                    int(x[1].get("upgrade") or 0) != int(card.get("upgrade") or 0), x[0]))[0]  # fmt: skip
+
+
 def _apply_deck(s: GameState, e: Event) -> None:
     if e.kind == "DECK_REVIEW" and e.args.get("deck") is not None:
         s.produce = s.produce if s.produce is not None else {}
@@ -317,8 +330,9 @@ def events_from_step(
             E("PITEM_CUSTOMIZE", item_id=new, replaces=old)
     elif page == "SPECIAL_GUIDANCE" and kind == "CustomizeCard" and args.get("customize_id"):
         # 记下定制了哪一项、几级（任务 ②：搜索起点要知道卡的定制，原来只记「定制过」）
+        at = _customized_deck_index(args, page_fields, produce)
         for it in args.get("items") or [args]:  # 同一张卡可能做了几项
-            E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=args.get("card_index"), customize_id=it["customize_id"],
+            E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=at, customize_id=it["customize_id"],
               levels=int(it.get("levels") or 1))  # fmt: skip
     elif page == "PDRINK_MAX" and kind == "DiscardDrink" and args.get("receive") and args.get("discard"):
         E("DRINK_DISCARD", index=args["discard"][0])

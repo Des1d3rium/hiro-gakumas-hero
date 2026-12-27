@@ -145,6 +145,8 @@ P 点、体力、饮料栏、牌组仍从 `GameState.produce` 取（`produce_poi
 - 输出 `CustomizeCard{card_index, card_id, customize_id, item_index, levels}`；同一张卡做几项时另带
   `items: [{customize_id, item_index, levels}]`（前面几个字段等于第一项），在同一个菜单里做完。`resume: true` = 这张上次没做完，接着做，不占新名额。
   `card_index` ≥ 100 = 这张卡不在当前屏（执行层滑动读到的），点之前要滑过去找。
+- 同名同强化的卡有几张就列几条（下面几屏的那张要和记账的牌组张数对得上才算，不然当成滚动时读了两次）；
+  下面几屏的按 `grid_pos`（整个列表里的 [行, 列]）点，对不上就跳过，不按卡名猜。
   `item_index` 是定制项在画面上从上到下的序号（游戏执行 `special_guidance.customize(card_index, item_index)` 用它）：
   page_fields 的 `customizations[]` 可直接带 `item_index`；不带时取它在列表里的位置（识别应按画面顺序给出）。
   master 推出时按 `produceCardCustomizeIds` 的顺序，**假设与画面顺序一致，尚未用实机截图核对**。

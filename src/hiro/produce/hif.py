@@ -547,6 +547,7 @@ class HifCore:
             logger.warning("日程列表探针出错：%s", e)
 
     MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
+    _guidance_scan_ok = True  # 上一次往下滑读全卡，有没有读全
     _guidance_pending: dict | None = None  # 没看到结果就弹走的那一级：{cz, p, args}，回到选卡页再核对
     GUIDANCE_SWIPES = 8  # 特別指導卡格最多往下滑几次（一次约 1 行；到底或出现压暗的卡就提前停）
 
@@ -602,16 +603,33 @@ class HifCore:
         deck = (getattr(self.s.state, "produce", None) or {}).get("deck")
         if not deck:
             return True
-        seen = {c.get("card_id") for c in cards}
-        return any(
-            c.get("card_id") not in seen and master_offers(c.get("card_id"), int(c.get("upgrade") or 0)) for c in deck
-        )
+        seen = [c.get("card_id") for c in cards]
+        for c in deck:
+            if c.get("card_id") in seen:  # 同名卡按张数算：记账有两张、这一屏只有一张，另一张在下面
+                seen.remove(c.get("card_id"))
+            elif master_offers(c.get("card_id"), int(c.get("upgrade") or 0)):
+                return True
+        return False
 
-    def _guidance_all_cards(self, cards: list[dict]) -> list[dict]:
-        """往下滑着把能定制的卡读全，再滑回最上面 → 只在下面几屏出现的卡（index 从 100 起，点之前要滑过去找）。读不顺就只用这一屏。"""
+    def _guidance_next_screen(self, screens: list[list[dict]]) -> tuple[list[dict], dict, int]:
+        """往下滑一屏、和前面几屏拼起来 → (这一屏的卡, 拼接结果, 往回滑了几次)。"""
         from hiro.produce.card_ops import CARD_OP_BACK_PX
         from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
 
+        more = fill_grid_gaps(self._guidance_scroll(True))
+        got, back = merge_dialog_screens([*screens, more]), 0
+        while not got["overlap"] and back < 2:
+            # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
+            back += 1
+            more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX // back))
+            got = merge_dialog_screens([*screens, more])
+        return more, got, back
+
+    def _guidance_all_cards(self, cards: list[dict]) -> list[dict]:
+        """往下滑着把能定制的卡读全，再滑回最上面 → 只在下面几屏出现的卡（index 从 100 起，点之前要滑过去找）。读不顺就只用这一屏。"""
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
+
+        self._guidance_scan_ok = True
         if not self._guidance_unseen(cards):
             return []
         screens, merged = [], {"cards": []}
@@ -619,13 +637,7 @@ class HifCore:
             screens = [fill_grid_gaps(cards)]
             merged, why, still = merge_dialog_screens(screens), None, 0
             for _ in range(self.GUIDANCE_SWIPES):
-                more = fill_grid_gaps(self._guidance_scroll(True))
-                got, back = merge_dialog_screens([*screens, more]), 0
-                while not got["overlap"] and back < 2:
-                    # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
-                    back += 1
-                    more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX // back))
-                    got = merge_dialog_screens([*screens, more])
+                more, got, back = self._guidance_next_screen(screens)
                 if not more or not got["complete"]:
                     why = got["problems"][:2] or ["一格都没读到"]  # 接不上：前面接好的几屏照用
                     break
@@ -636,6 +648,7 @@ class HifCore:
                     break
             if not self._guidance_to_top():
                 logger.warning("特別指導：卡格没滑回最上面")
+            self._guidance_scan_ok = why is None
             if why is None:
                 break
             logger.warning("特別指導：第 %d 屏的卡没拼上，%s：%s", len(screens) + 1,
@@ -646,11 +659,28 @@ class HifCore:
             cards = self.s.state.page_fields.get("cards") or cards  # 第一屏可能漏了一格：用刚重新读的
         out = []
         for c in merged["cards"]:
-            src = next((x for x in screens[c["screen"]] if c["card_id"] and x.get("card_id") == c["card_id"] and x.get("col") == c["col"]), None)  # fmt: skip
+            src = next((x for x in screens[c["screen"]] if c["card_id"] and x.get("card_id") == c["card_id"] and x.get("col") == c["col"]
+                        and x.get("upgrade") == c["upgrade"] and x.get("customized") == c["customized"]), None)  # fmt: skip
             if c["row"] >= len({x["row"] for x in cards}) and src is not None and src.get("available"):
-                out.append({**src, "index": 100 + c["deck_index"], "center": None})
+                out.append({**src, "index": 100 + c["deck_index"], "center": None, "grid_pos": [c["row"], c["col"]]})
         if out:
             logger.info("特別指導：往下滑又读到 %d 张能定制的卡：%s", len(out), [c.get("name") for c in out])
+        return out
+
+    def _guidance_drop_repeats(self, cards: list[dict], below: list[dict]) -> list[dict]:
+        """下面几屏和前面同名的卡：记账的牌组里有那么多张才当成另一张；没有（或没有牌组）就分不清是不是同一张读了两次，去掉。"""
+        assert self.s is not None
+        key = lambda c: (c.get("card_id"), int(c.get("upgrade") or 0))  # noqa: E731
+        deck = [key(c) for c in (getattr(self.s.state, "produce", None) or {}).get("deck") or []]
+        out, seen = [], [key(c) for c in cards]
+        for c in below:
+            cid = c.get("card_id")
+            # 只按卡 ID 数会放过强化读错的（同一张先读成 +0 再读成 +1），所以同强化的张数也要对得上
+            if any(x[0] == cid for x in seen) and seen.count(key(c)) >= deck.count(key(c)):
+                logger.info("特別指導：下面又读到一张 %s，记账的牌组里没有这么多张，当成同一张", c.get("name") or cid)
+                continue
+            seen.append(key(c))
+            out.append(c)
         return out
 
     def _guidance_p(self, o) -> int | None:
@@ -741,6 +771,39 @@ class HifCore:
             at = find(self._guidance_scroll(False, CARD_OP_BACK_PX))
         return at
 
+    def _guidance_locate_at(self, want: dict) -> int | None:
+        """有同名卡时按位置找：从最上面往下滑、照样一屏屏拼，滑到 want（读全卡时记的 grid_pos）那一格 → 当前屏的格子序号。
+        那一格的卡、强化、徽章要都对得上；拼不上或对不上给 None（不按卡名猜，会点到另一张）。"""
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
+
+        assert self.s is not None
+        if not self._guidance_to_top():
+            return None
+
+        def here() -> list[dict]:
+            """当前屏真正读到的卡：page_fields 里可能还混着补给决策的、下面几屏的卡（序号 ≥ 100）。"""
+            assert self.s is not None
+            return [c for c in self.s.state.page_fields.get("cards") or [] if int(c["index"]) < 100]
+
+        row, col = want["grid_pos"]
+        more = fill_grid_gaps(here())
+        screens, got = [more], merge_dialog_screens([more])
+        for _ in range(self.GUIDANCE_SWIPES + 1):
+            if not more or not got["complete"]:
+                return None
+            local = sorted({c["row"] for c in more})
+            top = got["cards"][-1]["row"] + 1 - len(local)  # 这一屏第一行是整个列表的第几行（最后一行总是拼好的末行）
+            cell = next((c for c in more if top + local.index(c["row"]) == row and c["col"] == col), None)
+            if cell is not None:
+                same = all(cell.get(k) == want.get(k) for k in ("card_id", "upgrade", "customized"))
+                if not same or cell.get("available") is False:
+                    return None
+                # 补过漏格的序号会变，点的时候要用原来的
+                return next((int(c["index"]) for c in here() if c.get("center") == cell.get("center")), None)
+            more, got, _back = self._guidance_next_screen(screens)
+            screens.append(more)
+        return None
+
     def _special_guidance(self, obs, *, entered: bool = False) -> bool:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""
         from hiro.produce import special_guidance as sg
@@ -756,6 +819,8 @@ class HifCore:
         # 还能定制几张：left 是读到 / 算出来的，limit 是这个模式的上限（只在一直没读到时用）；中途重进不知道做过几张
         left, limit = None, None if entered else self._guidance_card_limit()
         full: list[dict] | None = None  # 第一次读到的能定制的卡（含下面几屏），滑动后不在这一屏的从这里补给决策
+        twins: set = set()  # 有两张以上的同名卡
+        missing: set = set()  # 滑着没找到的：不再给决策
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
@@ -792,6 +857,9 @@ class HifCore:
             left = expect if left is None else left
             seen = ses.state.page_fields.get("cards") or []
             pf = ses.state.page_fields
+            if twins and left != 0:
+                # 有同名卡：做满的会消失、后面的往前移，按卡名分不清剩下的是哪张，每次从头读一遍
+                full = None
             if full is None and pf.get("scrollable") and pf.get("at_top") is False:
                 self._guidance_to_top()  # 中途重进时可能停在下面：从头读全，不然上面的卡会当成找不到
                 seen = ses.state.page_fields.get("cards") or seen
@@ -799,15 +867,27 @@ class HifCore:
             p_now = self._guidance_p(o) if o is not None and "produce_point" in o.fields else None
             seen = ses.state.page_fields.get("cards") or seen
             self._settle_after_popup(p_now)
+            fresh, scan_ok = full is None, True
+            n_seen = 0
             if full is None:
                 below = self._guidance_all_cards(seen)
+                scan_ok = self._guidance_scan_ok
                 seen = ses.state.page_fields.get("cards") or seen
-                full = [*seen, *below]
+                n_seen = len(seen)
+                full = [*seen, *self._guidance_drop_repeats(seen, below)]
+                ids = [c.get("card_id") for c in full if c.get("card_id") and c.get("available") is not False]
+                lost = set() if scan_ok else twins  # 重读没读全：分不清剩下的是哪张，同名卡这次都不给决策
+                twins = twins | {i for i in ids if ids.count(i) > 1}
+                full = [c for c in full if c.get("card_id") not in lost]
+                seen = [c for c in seen if c.get("card_id") not in lost]
+                n_seen = len(seen)
             if p_now is not None:  # 滑动时又观测过几帧：P 还用两帧一致的那个
                 ses.state.page_fields["produce_point"] = p_now
             here = {c.get("card_id") for c in seen}
             hidden = [
-                {**c, "index": 100 + k, "center": None} for k, c in enumerate(full) if c.get("card_id") not in here
+                {**c, "index": 100 + k, "center": None}
+                for k, c in enumerate(full)
+                if ((fresh and k >= n_seen) or c.get("card_id") not in here) and c.get("card_id") not in missing
             ]
             # 滑到下面以后，上面做满消失的卡也会算进来：决策按「这次做过哪些」去掉
             ses.state.page_fields["cards"] = [*seen, *hidden] if ses.state.page_fields.get("scrollable") else seen
@@ -827,11 +907,14 @@ class HifCore:
             decided = ses.state  # 之后滑动、核对 P 还会观测（观测会清掉 _decision_state）：记录时用决策那一刻的局面
             if card_index >= 100:  # 不在这一屏：滑过去再点
                 want = next((c for c in ses.state.page_fields["cards"] if c["index"] == card_index), {})
-                at = self._guidance_locate(a.get("card_id"), True if a.get("resume") else want.get("customized"))
+                if fresh and want.get("card_id") in twins:
+                    at = self._guidance_locate_at(want)
+                else:
+                    at = self._guidance_locate(a.get("card_id"), True if a.get("resume") else want.get("customized"))
                 if at is None:
                     logger.warning("特別指導：滑着没找到 %s，跳过这张", a.get("card_id"))
                     ses.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
-                    full = [c for c in full if c.get("card_id") != a.get("card_id")]
+                    missing.add(a.get("card_id"))
                     if not a.get("resume"):
                         self.deciders.guidance_card_missing()
                     continue
