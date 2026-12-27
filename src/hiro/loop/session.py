@@ -237,6 +237,8 @@ class Session:
             other.confirmed = True
             event.ref["paired"] = other.seq
             event.confirmed = True
+            if other.kind == "CARD_EXCLUDE" and event.kind == "CARD_DELETE":
+                event.kind = other.kind  # 除去的是三选一的候选：记录里也不能写成删了牌组的卡
             self._events.append(event)  # 记进 trace，不再并入状态
             return
         self._recent_events.append(event)

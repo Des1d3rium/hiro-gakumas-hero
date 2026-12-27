@@ -13,8 +13,11 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import sqlite3
 import threading
+import time
+from pathlib import Path
 
 
 class CatalogUnavailable(RuntimeError):
@@ -108,23 +111,37 @@ class Catalog:
 
 
 _LOCAL = threading.local()
+SIM_RETRY_S = 30.0  # 模拟器主数据没备好时，隔这么久才再看一次（查不到的卡每次都会问到这里，不能每次都试）
 
 
 def _sim_catalog():
-    """模拟器主数据目录（每个线程一份）；没构建 / 引擎导入不了时 None。"""
-    if getattr(_LOCAL, "sim_tried", False):
-        return getattr(_LOCAL, "sim", None)
-    _LOCAL.sim_tried = True
+    """模拟器主数据目录（每个线程一份）；没构建 / 引擎导入不了时 None，过 SIM_RETRY_S 秒再试：
+    主数据可能在进程起来之后才下载好，以前只试一次，这个线程就一直查不到新卡。"""
+    sim = getattr(_LOCAL, "sim", None)
+    if sim is not None or time.monotonic() < getattr(_LOCAL, "sim_retry_at", float("-inf")):
+        return sim
     try:
         import hiro.sim
 
         if hiro.sim.master_ready():
             from gakumas_exam.catalog import Catalog as SimCatalog
 
+            _point_engine_at_master()
             _LOCAL.sim = SimCatalog()
-    except Exception:  # noqa: BLE001
-        _LOCAL.sim = None
+    except Exception:  # noqa: BLE001  没有引擎、数据还没写完：过一会儿再试，不记日志（会一直重复）
+        pass
+    _LOCAL.sim_retry_at = time.monotonic() + SIM_RETRY_S
     return getattr(_LOCAL, "sim", None)
+
+
+def _point_engine_at_master() -> None:
+    """引擎只认导入 hiro.sim 时写好的目录变量。安装版那时还没下载的话，它指着没有数据的目录：换成现在有数据的那个。
+    指着的目录里有数据就不动（同一进程不能一半用新版、一半用旧版）。"""
+    from hiro.state import master_dir
+
+    now = os.environ.get(master_dir.ENV)
+    if not now or master_dir.catalog_path(Path(now)) is None:
+        master_dir.apply_env()
 
 
 def catalog() -> Catalog:

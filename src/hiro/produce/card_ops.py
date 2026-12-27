@@ -713,6 +713,9 @@ _STAGE2_CANCELS: dict = {}  # (card_id, remove_upgrade) → 本进程里阶段 2
 LAST_CHANGED: dict | None = (
     None  # 最近一次阶段 2 实际换出的卡 {card_id, upgrade}（成功时写，开始时清空）：给记账取实际强化次数
 )
+UNCONFIRMED: dict | None = (
+    None  # 点了「チェンジ」但没等到换完的那张 {card_id, upgrade}（开始时清空）：确认框晚弹出、由调用方点「決定」时按它记账
+)
 LAST_MISSING: str | None = (
     None  # 最近一次阶段 2 因「卡格里找不到 / 详情栏核对不是它」取消的 card_id（开始时清空）：调用方据此不再选它
 )
@@ -763,8 +766,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     from hiro.vision.deck import read_card_dialog
     from hiro.vision.ui_templates import tpl
 
-    global LAST_CHANGED, LAST_MISSING
-    LAST_CHANGED = LAST_MISSING = None
+    global LAST_CHANGED, LAST_MISSING, UNCONFIRMED
+    LAST_CHANGED = LAST_MISSING = UNCONFIRMED = None
     if not _poll(lambda img: tpl("InProduce.DialogCardChange2.Title").exists(img), CHANGE_STAGE_TIMEOUT):
         logger.warning("换卡阶段 2：画面不在阶段 2（阶段 1 未完成？），交回主循环")
         return False
@@ -995,6 +998,8 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     logger.info(
         "换卡阶段 2：换出「%s」（%s，强化 %s，%s）", target.get("name"), target["card_id"], target.get("upgrade"), why
     )
+    up = target.get("upgrade")
+    leaving = {"card_id": target["card_id"], "upgrade": chosen_up if up is None else up}
     deadline = time.monotonic() + CHANGE_STAGE_TIMEOUT
     gone = 0
     while time.monotonic() < deadline:
@@ -1011,10 +1016,10 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
             gone += 1
             if gone >= 2:  # 连续两帧阶段 2 标题和确认框都不在：换完了
                 run.snap(img, "stage2-done")
-                up = target.get("upgrade")
-                LAST_CHANGED = {"card_id": target["card_id"], "upgrade": chosen_up if up is None else up}
+                LAST_CHANGED = leaving
                 forget_stage2()
                 return True
+    UNCONFIRMED = leaving
     logger.warning("换卡阶段 2：%.0fs 内确认框没有关闭", CHANGE_STAGE_TIMEOUT)
     return False
 

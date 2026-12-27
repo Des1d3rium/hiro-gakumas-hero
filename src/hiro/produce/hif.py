@@ -2919,6 +2919,28 @@ class HifCore:
         """候选读全了：至少 3 张（实机见过 3 / 4 张，少了是漏读），都认出来了。"""
         return len(key) >= 3 and all(card_id is not None for card_id, _ in key)
 
+    def _book_late_change(self, seq: int, *, left: bool) -> None:
+        """换卡确认框晚弹出、刚点了「決定」：按上一次选好的那张补记换卡。只记一次；画面没离开换卡页（可能没点上，下次还会来）、
+        或说不准换走的是哪张（中途重启过、强化没读准）时不猜，标成牌组待核对，下次到选行动页读一次。"""
+        from hiro.contracts import Event
+        from hiro.loop.events import events_from_step
+        from hiro.produce import card_ops
+
+        out = card_ops.UNCONFIRMED or {}
+        if left:
+            card_ops.UNCONFIRMED = None
+        if left and out.get("card_id") and out.get("upgrade") is not None:
+            args = {"stage": 2, "remove_card_id": out["card_id"], "remove_upgrade": out["upgrade"]}
+            act = Action(ActionKind.CHANGE_CARD, args).to_dict()
+            events = events_from_step("SKILL_CARD_CHANGE_2", act, True, {}, None, seq=seq)  # 换入的接第 1 步选的
+        else:
+            why = "换卡确认框晚弹出，说不准换走的是哪张"
+            events = [Event(seq=seq, kind="UNMODELED_CHANGE", origin="inferred", args={"field": "produce.deck", "why": why},
+                            basis="observe_only")]  # fmt: skip
+        assert self.s is not None
+        for ev in events:
+            self.s.emit(ev)
+
     def on_skill_card_change(self, ctx=None, *, stage: int | None = None):
         """换卡：阶段 1 按决策选换入候选（重读后仍没有候选时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
         执行在 card_ops.change_stage1 / change_stage2（核心卡保护、认不出就取消）。KAA 原版固定换第 0 张，第 4 局因此丢了 デイドリーミング。"""
@@ -3026,6 +3048,7 @@ class HifCore:
                 self.s.recover("dialog", "换卡确认框晚弹出：点「決定」完成上一次的换卡")
                 result = self.s.verify(Action(ActionKind.CHANGE_CARD, {"stage": 2, "confirm_late": True}), page_before="SKILL_CARD_CHANGE_2",
                                        taps=[], retries=0)  # fmt: skip
+                self._book_late_change(obs.seq, left=result.ok)
                 self.s.record(
                     obs, execution=replace(result, ok=True), timings_ms={"total": (time.monotonic() - t0) * 1000}
                 )

@@ -483,3 +483,74 @@ def test_new_change_event_forgets_stage2_memory():
     st._change_missing_key = "另一天"
     st.on_skill_card_change(ctx)
     assert not card_ops._STAGE2_CANCELS
+
+
+class LateSession(StubSession):
+    """换卡第 2 步读不到卡格（确认框挡着）；事件真的并进牌组。"""
+
+    def __init__(self, deck, left=True):
+        super().__init__({})
+        self.state, self.left, self.booked = GameState(produce={"deck": deck}), left, []
+        self.trace = type("T", (), {"next_seq": staticmethod(lambda: 9)})()
+
+    def observe(self, scene, **_):
+        return type("O", (), {"seq": 9})()
+
+    def verify(self, action, *, page_before, **_):
+        return ExecutionResult(action=action, ok=self.left, page_before=page_before)
+
+    def recover(self, *a):
+        pass
+
+    def emit(self, event):
+        from hiro.loop.events import apply_event
+
+        self.booked.append(event.kind)
+        self.state = apply_event(self.state, event)[0]
+
+
+def _late(monkeypatch, unconfirmed, left=True):
+    from hiro.loop import events
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(card_ops, "UNCONFIRMED", unconfirmed)
+    monkeypatch.setattr(card_ops, "confirm_change_dialog", lambda img, run=None: True)
+    monkeypatch.setattr("hiro.produce.hif.device", type("D", (), {"screenshot": staticmethod(lambda: "img")}))
+    monkeypatch.setitem(events._CHANGE_IN, "card", (HIGH, 0))  # 第 1 步选中的换入卡
+    st = _strategy({})
+    st.CHANGE_OBSERVE_TRIES = 1
+    st.s = LateSession([{"card_id": BASIC, "upgrade": 1}, {"card_id": BASIC, "upgrade": 0}], left)
+    return st
+
+
+def _deck(st):
+    return [(c["card_id"], c["upgrade"]) for c in st.s.state.produce["deck"]]
+
+
+def test_late_confirm_is_booked_once(monkeypatch):
+    """确认框晚弹出、点了「決定」：换出的是上一次选好的那张，换入的是第 1 步选的；框又出现一次也不重复记。"""
+    st = _late(monkeypatch, {"card_id": BASIC, "upgrade": 0})
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.state.pending_review == []
+    assert st.s.records[-1][1]["execution"].ok
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert st.s.booked == ["CARD_CHANGE", "UNMODELED_CHANGE"]
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.state.pending_review == ["produce.deck"]
+
+
+@pytest.mark.parametrize("unconfirmed", [None, {"card_id": BASIC, "upgrade": None}])
+def test_late_confirm_of_unknown_card_asks_for_a_deck_review(monkeypatch, unconfirmed):
+    """说不准换走的是哪张（中途重启过、强化没读准）：不猜，标成待核对。"""
+    st = _late(monkeypatch, unconfirmed)
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == ["produce.deck"]
+
+
+def test_late_confirm_that_did_not_leave_the_page_is_not_booked_yet(monkeypatch):
+    """点了「決定」画面没走：可能没点上，先只标待核对；下次再点、走了才记，只记一次。"""
+    st = _late(monkeypatch, {"card_id": BASIC, "upgrade": 0}, left=False)
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == ["produce.deck"]
+    st.s.left = True
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.booked.count("CARD_CHANGE") == 1

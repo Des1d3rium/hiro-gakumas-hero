@@ -1206,3 +1206,21 @@ def test_both_twins_still_offered_after_a_third_copy_left(monkeypatch, kind):
     after = _booked_after(kind, [*deck, _x(0)], **gone).produce["deck"]
     did, offered, _ = _twin_run(monkeypatch, _Real(cards), _plan((8, (0, 3))), deck=after)
     assert len(offered) == 10 and did == [(8, 3)]
+
+
+@pytest.mark.parametrize("kind", ["CARD_CHANGE", "CARD_DELETE"])
+def test_ledger_that_does_not_match_asks_for_a_deck_review(kind):
+    """账本里没有这个强化、或对得上的只剩定制过的（qualifymao2-20261121-182816 seq 235）：照样去掉一张，同时标成待核对。"""
+
+    def pending(deck, up):
+        args = {"remove_card_id": "X", "remove_upgrade": up, "card_id": "N", "upgrade": 0} if kind == "CARD_CHANGE" else {"card_id": "X", "upgrade": up}  # fmt: skip
+        st = _booked_after(kind, deck, **args)
+        assert len([c for c in st.produce["deck"] if c["card_id"] == "X"]) == len(deck) - 1
+        return st.pending_review
+
+    assert pending([_x(0)], 1) == ["produce.deck"]
+    assert pending([_x(0), _x(0, customized=True)], 1) == ["produce.deck"]
+    assert pending([_x(customized=True, customize={"a": 2}), _x(0)], 1) == ["produce.deck"]
+    # 对得上的、事件没给强化的：不多读牌组
+    assert pending([_x(), _x(0)], 1) == [] and pending([_x(customized=True), _x()], 1) == []
+    assert pending([_x(), _x(0)], None) == []

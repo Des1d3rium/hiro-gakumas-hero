@@ -148,22 +148,29 @@ def _apply_deck(s: GameState, e: Event) -> None:
 
     def remove(card_id, upgrade):
         """同名卡有几张时：先找强化一致的，再找没定制过的（选卡和执行都不换 / 不删定制过的）。
-        以前只去掉第一张：换走 +0 那张、账本却少了一张 +，特別指導认不出两张同名卡，定制记录也可能跟着丢。"""
+        以前只去掉第一张：换走 +0 那张、账本却少了一张 +，特別指導认不出两张同名卡，定制记录也可能跟着丢。
+        账本里没有这个强化、或对得上的只剩定制过的：账本和牌组已经对不上，照样去掉一张，同时标成待核对。"""
 
         try:
             want = None if upgrade is None else int(upgrade)
         except (TypeError, ValueError):  # 插件给的不是数字：当成没给
             want = None
 
+        def customized(i: int) -> bool:
+            return bool(deck[i].get("customize") or deck[i].get("customized"))
+
         def rank(i: int) -> tuple:
             up = int(deck[i].get("upgrade") or 0)
             # 事件没给强化：取强化最低的（同执行侧 card_ops.copy_rank）
             off = up if want is None else up != want
-            return off, bool(deck[i].get("customize") or deck[i].get("customized")), i
+            return off, customized(i), i
 
         same = [i for i, c in enumerate(deck) if c.get("card_id") == card_id]
         if same:
-            deck.pop(min(same, key=rank))
+            i = min(same, key=rank)
+            if customized(i) or (want is not None and int(deck[i].get("upgrade") or 0) != want):
+                review()
+            deck.pop(i)
         elif card_id:
             review()
 
@@ -522,6 +529,7 @@ def settle(predictions: list[Prediction], checks: list[Check]) -> list[Predictio
 
 
 PAIR_WINDOW = 8  # 动作事件与识别认出的同一件事（获得弹窗、交換確認）相隔不超过这么多个 seq 就算同一件
+EXCLUDE_WINDOW = 3  # 三选一「カード除去」的气泡紧跟着动作（本机记录里都是下一个 seq），隔远了的是真删卡
 
 
 def _pair_key(e: Event) -> tuple | None:
@@ -536,6 +544,19 @@ def _pair_key(e: Event) -> tuple | None:
     return (effect, ident) if effect else None
 
 
+def _is_exclusion(other: Event, event: Event) -> bool:
+    """event（识别认出的删卡）其实是 other（三选一「カード除去」）的气泡：除去的是候选，不是牌组里的卡。
+    气泡「〜を除去しました」和 N.I.A 営業奖励真删卡的一样，只能靠前面有没有除去动作分。"""
+    return (
+        other.kind == "CARD_EXCLUDE"
+        and event.kind == "CARD_DELETE"
+        and event.origin == "observed"
+        and 0 <= event.seq - other.seq <= EXCLUDE_WINDOW
+        and bool((event.args or {}).get("card_id"))
+        and (other.args or {}).get("card_id") == event.args["card_id"]
+    )
+
+
 def find_pair(event: Event, recent: list[Event]) -> Event | None:
     """recent 里与 event 是同一件事的另一来源事件（动作 ↔ 识别），按 seq 最近的配。没有返回 None。"""
     key = _pair_key(event)
@@ -544,7 +565,7 @@ def find_pair(event: Event, recent: list[Event]) -> Event | None:
     for other in reversed(recent):
         if other.origin == event.origin or other.ref.get("paired"):
             continue
-        if abs(other.seq - event.seq) <= PAIR_WINDOW and _pair_key(other) == key:
+        if (abs(other.seq - event.seq) <= PAIR_WINDOW and _pair_key(other) == key) or _is_exclusion(other, event):
             return other
     return None
 

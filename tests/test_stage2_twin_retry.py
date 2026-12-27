@@ -110,3 +110,35 @@ def test_ranked_cells_all_wrong_then_cancel(monkeypatch):
     )
     assert card_ops.change_stage2(None, 0, card_id=T) is False
     assert clicks == [(434, 888), (580, 888), (141, 1034), card_ops.CHANGE_CANCEL_TAP]  # 最多再试 ART_RETRY_MAX 格
+
+
+def _slow_confirm(monkeypatch, upgrade=1, detail=1):
+    """点了要换的那张和「チェンジ」，确认框一直没弹出来，等到超时。"""
+    from hiro.vision import ui_templates
+
+    cards = [{**_cards()[0], "upgrade": upgrade}]
+    picked = {"cards": cards, "selected": 6, "selected_card": {"card_id": T, "upgrade": detail}, "agree": True}
+    _rig(monkeypatch, [{"cards": cards}, picked])
+    now = iter(range(1000))
+    monkeypatch.setattr(card_ops, "time", type("C", (), {"monotonic": staticmethod(lambda: next(now))}))
+    monkeypatch.setattr(ui_templates, "tpl", lambda name: type("T", (), {"exists": staticmethod(lambda img: True)})())
+
+
+def test_timeout_remembers_what_was_about_to_leave(monkeypatch):
+    """确认框没等到就超时：记下选中的是哪张，晚弹出来点「決定」时按它记账；下一次换卡开始就作废。"""
+    monkeypatch.setattr(card_ops, "UNCONFIRMED", None)
+    _slow_confirm(monkeypatch)
+    assert card_ops.change_stage2(None, 0, card_id=T, remove_upgrade=1) is False
+    assert card_ops.LAST_CHANGED is None and card_ops.UNCONFIRMED == {"card_id": T, "upgrade": 1}
+    _slow_confirm(monkeypatch, None, None)  # 卡格和详情栏都没读准强化
+    assert card_ops.change_stage2(None, 0, card_id=T, remove_upgrade=1) is False
+    assert card_ops.UNCONFIRMED == {"card_id": T, "upgrade": None}
+    monkeypatch.setattr(card_ops, "_poll", lambda cond, timeout: False)
+    assert card_ops.change_stage2(None, 0, card_id=T) is False and card_ops.UNCONFIRMED is None
+
+
+def test_done_change_leaves_nothing_unconfirmed(monkeypatch):
+    monkeypatch.setattr(card_ops, "UNCONFIRMED", None)
+    picked = {"cards": _cards(), "selected": 6, "selected_card": {"card_id": T, "upgrade": 1}, "agree": True}
+    _rig(monkeypatch, [{"cards": _cards()}, picked])
+    assert card_ops.change_stage2(None, 0, card_id=T) is True and card_ops.UNCONFIRMED is None
