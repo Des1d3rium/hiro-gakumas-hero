@@ -8,7 +8,7 @@ from hiro.brain import guidance_plan as gp
 from hiro.brain.deciders import ProduceDeciders
 from hiro.brain.llm import MockLLM
 from hiro.brain.state import CAMPUS_HIRO
-from hiro.contracts import Action, ActionKind, ExecutionResult, GameState
+from hiro.contracts import Action, ActionKind, Event, ExecutionResult, GameState
 from hiro.loop.events import apply_event, events_from_step, executed_action
 from hiro.produce import hif
 from hiro.produce import special_guidance as sg
@@ -1148,3 +1148,60 @@ def test_ledger_books_each_twin_on_its_own_card():
     assert gp.deck_index(_card(0, A, customized=True), deck) == 1
     assert gp.deck_index({**_card(0, A, customized=False), "upgrade": 2}, [x(), x(upgrade=2)]) == 1
     assert gp.deck_index(_card(0, A), [x()]) is None  # 只有一张：记账时按卡 ID 找
+
+
+# ---- 换卡 / 删卡的记账：同名卡要去掉对的那张，不然特別指導按牌组张数认不出两张同名卡
+def _x(up=1, **k):
+    return {"card_id": "X", "upgrade": up, **k}
+
+
+def _booked_after(kind, deck, **args):
+    st = GameState(page_fields={}, produce={"deck": [dict(c) for c in deck]})
+    ev = Event(seq=1, kind=kind, origin="action", args=args, basis="observe_only", ref={})
+    return apply_event(st, ev)[0]
+
+
+def _take_out(kind, deck, up):
+    """换走 / 删掉一张强化为 up 的 X → 牌组里剩下的 X。"""
+    args = {"remove_card_id": "X", "remove_upgrade": up, "card_id": "N", "upgrade": 0} if kind == "CARD_CHANGE" else {"card_id": "X", "upgrade": up}  # fmt: skip
+    return [c for c in _booked_after(kind, deck, **args).produce["deck"] if c["card_id"] == "X"]
+
+
+@pytest.mark.parametrize("kind", ["CARD_CHANGE", "CARD_DELETE"])
+def test_the_copy_with_the_same_upgrade_leaves_the_ledger(kind):
+    done = {"customized": True, "customize": {"a": 2}}
+    assert _take_out(kind, [_x(), _x(), _x(0)], 0) == [_x(), _x()]
+    assert _take_out(kind, [_x(0), _x(0), _x()], 1) == [_x(0), _x(0)]
+    # 定制过的不会被换走 / 删掉：同强化的几张里去掉没定制的，定制记录留着
+    assert _take_out(kind, [_x(**done), _x()], 1) == [_x(**done)]
+    assert _take_out(kind, [_x(customized=True), _x()], 1) == [_x(customized=True)]
+    assert _take_out(kind, [_x(**done), _x(0)], 1) == [_x(0)]  # 强化一致的只有定制过的
+    # 账本里没有这个强化（记错了）：去掉没定制的；事件没给强化：去掉强化最低的（和执行侧一样）
+    assert _take_out(kind, [_x(0, **done), _x(0)], 1) == [_x(0, **done)]
+    assert _take_out(kind, [_x(), _x(0)], None) == [_x()]
+
+
+def test_change_with_unread_incoming_card_asks_for_a_deck_review():
+    """换入的卡没认出：账本少一张，要标成待核对；读过牌组就清掉。认出来的、没有牌组的不标。"""
+    out = {"remove_card_id": "X", "remove_upgrade": 0}
+    st = _booked_after("CARD_CHANGE", [_x(0), _x()], **out)
+    assert st.produce["deck"] == [_x()] and st.pending_review == ["produce.deck"]
+    review = Event(
+        seq=2, kind="DECK_REVIEW", origin="review", args={"deck": [_x(), _x(0)]}, basis="observe_only", ref={}
+    )
+    assert apply_event(st, review)[0].pending_review == []
+    assert _booked_after("CARD_CHANGE", [_x(0)], **out, card_id="N", upgrade=0).pending_review == []
+    no_deck = GameState(page_fields={}, produce={})
+    ev = Event(seq=1, kind="CARD_CHANGE", origin="action", args=out, basis="observe_only", ref={})
+    assert apply_event(no_deck, ev)[0].pending_review == []
+
+
+@pytest.mark.parametrize("kind", ["CARD_CHANGE", "CARD_DELETE"])
+def test_both_twins_still_offered_after_a_third_copy_left(monkeypatch, kind):
+    """牌组有两张 X+ 和一张 X，换走 / 删掉没强化的那张：之后的特別指導两张 X+ 都列得出、点得到。"""
+    cards = _cards_1225()
+    deck = [{"card_id": c["id"], "upgrade": 1} for c in cards]
+    gone = {"remove_card_id": "X", "remove_upgrade": 0, "card_id": "d9", "upgrade": 1} if kind == "CARD_CHANGE" else {"card_id": "X", "upgrade": 0}  # fmt: skip
+    after = _booked_after(kind, [*deck, _x(0)], **gone).produce["deck"]
+    did, offered, _ = _twin_run(monkeypatch, _Real(cards), _plan((8, (0, 3))), deck=after)
+    assert len(offered) == 10 and did == [(8, 3)]

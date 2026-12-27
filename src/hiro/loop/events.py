@@ -142,20 +142,35 @@ def _apply_deck(s: GameState, e: Event) -> None:
         if card_id:
             deck.append({"card_id": card_id, "upgrade": int(upgrade or 0)})
 
-    def remove(card_id):
-        i = next((i for i, c in enumerate(deck) if c.get("card_id") == card_id), None)
-        if i is not None:
-            deck.pop(i)
+    def review():
+        if "produce.deck" not in s.pending_review:
+            s.pending_review.append("produce.deck")
+
+    def remove(card_id, upgrade):
+        """同名卡有几张时：先找强化一致的，再找没定制过的（选卡和执行都不换 / 不删定制过的）。
+        以前只去掉第一张：换走 +0 那张、账本却少了一张 +，特別指導认不出两张同名卡，定制记录也可能跟着丢。"""
+
+        def rank(i: int) -> tuple:
+            up = int(deck[i].get("upgrade") or 0)
+            # 事件没给强化：取强化最低的（同执行侧 card_ops.copy_rank）
+            off = up if upgrade is None else up != int(upgrade)
+            return off, bool(deck[i].get("customize") or deck[i].get("customized")), i
+
+        same = [i for i, c in enumerate(deck) if c.get("card_id") == card_id]
+        if same:
+            deck.pop(min(same, key=rank))
         elif card_id:
-            s.pending_review.append("produce.deck") if "produce.deck" not in s.pending_review else None
+            review()
 
     if e.kind in ("CARD_ACQUIRE", "SHOP_BUY") and a.get("card_id"):
         add(a["card_id"], a.get("upgrade"))
     elif e.kind == "CARD_DELETE":
-        remove(a.get("card_id"))
+        remove(a.get("card_id"), a.get("upgrade"))
     elif e.kind == "CARD_CHANGE":
-        remove(a.get("remove_card_id"))
+        remove(a.get("remove_card_id"), a.get("remove_upgrade"))
         add(a.get("card_id"), a.get("upgrade"))
+        if not a.get("card_id"):  # 换入的没认出：账本少一张，下次到选行动页读一次牌组补上
+            review()
     elif e.kind == "CARD_CUSTOMIZE" and a.get("customize_id"):
         i = a.get("deck_index")
         c = deck[i] if isinstance(i, int) and 0 <= i < len(deck) and deck[i].get("card_id") == a.get("card_id") else \
@@ -190,8 +205,7 @@ def _apply_deck(s: GameState, e: Event) -> None:
         s.pending_review = [f for f in s.pending_review if f != "produce.deck"]
         s.field_status["produce.deck"] = "verified"
     elif e.kind in ("CARD_AUTO_PROCESS", "UNMODELED_CHANGE") and "deck" in str(a.get("field", "deck")):
-        if "produce.deck" not in s.pending_review:
-            s.pending_review.append("produce.deck")
+        review()
         s.field_status["produce.deck"] = "pending"
 
 
