@@ -150,3 +150,49 @@ def test_full_reread_still_replaces(monkeypatch):
     other = [{**CANDS[0], "card_id": DAYDREAM}, {**CANDS[1]}, {**CANDS[2], "card_id": HIGH}]
     _, ctx = _run(monkeypatch, [CANDS, other])
     assert ctx.calls[0] == ("s1", 0)
+
+
+def test_fewer_cards_read_does_not_replace(monkeypatch):
+    """后一帧漏了一张（只读到 2 张、都认出）：候选至少 3 张，不算新读数。"""
+    _, ctx = _run(monkeypatch, [CANDS, CANDS[:2]])
+    assert ctx.calls[0] == ("s1", 2)
+
+
+def test_partial_rereads_count_from_first_partial(monkeypatch):
+    """入场慢：空几帧之后才读到一部分，照样从那一帧起再读几帧。"""
+    _, ctx = _run(monkeypatch, [[]] * 4 + [PART] * 2 + [CANDS])
+    assert ctx.calls[0] == ("s1", 2)
+
+
+@pytest.mark.parametrize("frames", [[PART, []], [CANDS, []], [CANDS, PART], [PART, CANDS], [[], PART, []]])
+def test_trace_steps_stay_in_order(monkeypatch, tmp_path, frames):
+    """真实的 Session / TraceWriter：用回较早那一帧的读数时，trace 的步序不重复、不倒退，重放和记录一致，换入的卡对得上。"""
+    import json
+
+    from hiro.contracts.trace import TraceWriter
+    from hiro.loop.replay import report
+    from hiro.loop.session import Session
+    from hiro.produce import hif
+
+    import numpy as np
+
+    monkeypatch.setattr(hif, "sleep", lambda *_: None)
+    left, ctx = list(frames), StubCtx(stage=1)
+
+    def extract(scene, _img):
+        if scene == "SKILL_CARD_CHANGE_1":
+            return {"candidates": left.pop(0) if len(left) > 1 else left[0]}, 1.0
+        return {"cards": GRID} if scene == "SKILL_CARD_CHANGE_2" else {}, 1.0
+
+    st = HifCore.__new__(HifCore)
+    st.s = Session(TraceWriter(tmp_path / "t"), shoot=lambda: np.zeros((1280, 720, 3), np.uint8), extract=extract,
+                   classify=lambda: ("GIFT" if len(ctx.calls) > 1 else "SKILL_CARD_CHANGE_2", "produce"), sleep=lambda *_: None)  # fmt: skip
+    st.deciders = ProduceDeciders(CAMPUS_HIRO, None, change_controlled=True)
+    st.on_skill_card_change(ctx)
+    path = next(tmp_path.rglob("steps.jsonl"))
+    steps = [json.loads(x) for x in path.read_text(encoding="utf8").splitlines()]
+    seqs = [s["seq"] for s in steps]
+    assert seqs == sorted(set(seqs))
+    assert report(path)["state_mismatch_vs_trace"] == []
+    changes = [e for s in steps for e in s.get("events") or [] if e["kind"] == "CARD_CHANGE"]
+    assert [e["args"]["card_id"] for e in changes] == [CANDS[ctx.calls[0][1]]["card_id"]]

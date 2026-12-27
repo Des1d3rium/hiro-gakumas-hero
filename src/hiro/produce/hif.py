@@ -2825,9 +2825,14 @@ class HifCore:
 
     @staticmethod
     def _change1_worse(new: tuple, old: tuple) -> bool:
-        """新一帧读得比旧的差：没读全（空的，或有没认出的），认出的还更少。全部认出的新一帧不算差（读数不同时照旧信新的）。"""
+        """新一帧读得比旧的差：没读全（见 _change1_full），认出的还更少。读全的新一帧不算差（读数不同时照旧信新的）。"""
         known = lambda key: sum(card_id is not None for card_id, _ in key)  # noqa: E731
-        return (not new or known(new) < len(new)) and known(new) < known(old)
+        return not HifCore._change1_full(new) and known(new) < known(old)
+
+    @staticmethod
+    def _change1_full(key: tuple) -> bool:
+        """候选读全了：至少 3 张（实机见过 3 / 4 张，少了是漏读），都认出来了。"""
+        return len(key) >= 3 and all(card_id is not None for card_id, _ in key)
 
     def on_skill_card_change(self, ctx=None, *, stage: int | None = None):
         """换卡：阶段 1 按决策选换入候选（重读后仍没有候选时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
@@ -2842,18 +2847,24 @@ class HifCore:
             t0 = time.monotonic()
             # 换卡页刚出现的第一帧：识别已经认出候选，但页面要连续两帧才提交进状态，状态里还是上一页（获得饮料 / 饮料已满）的字段，
             # 决策器读不到候选只能回 Wait，下面就会盲换第 0 张（Windows 第二局两次、Mac A5b 一次，2026-11-06）。再读几帧等状态提交。
-            best = None  # 读得最好的一次：(obs, 决策, 换入目标, 候选)。后面的帧读得更差时不冲掉它
+            best = None  # 读得最好的一次：(决策, 换入目标, 候选)。后面的帧读得更差时不冲掉它
             best_key: tuple = ()  # 那一次的候选读数
+            partial_from = 0  # 第一次读到候选是第几帧：没读全的从那一帧起再读几帧
             for attempt in range(1 + self.CHANGE1_DECIDE_RETRIES):
                 obs = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 d = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
                 key = self._change1_key()
+                if best is None:
+                    partial_from = attempt
                 if d.action.kind is ActionKind.CHANGE_CARD and (best is None or not self._change1_worse(key, best_key)):
-                    best, best_key = (obs, d, self.deciders.change_target, self._change1_cands()), key
+                    best, best_key = (d, self.deciders.change_target, self._change1_cands()), key
                 if best is not None and (
-                    all(card_id is not None for card_id, _ in best_key) or attempt >= self.CHANGE1_PARTIAL_RETRIES
+                    not best_key
+                    or self._change1_full(best_key)
+                    or attempt >= partial_from + self.CHANGE1_PARTIAL_RETRIES
+                    or attempt == self.CHANGE1_DECIDE_RETRIES
                 ):
-                    obs, d = best[:2]
+                    d = best[0]  # obs 仍是最近一帧：记录按帧的先后写，不能倒回去
                     break
                 if attempt < self.CHANGE1_DECIDE_RETRIES:
                     self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
@@ -2866,22 +2877,25 @@ class HifCore:
                 obs2 = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 key2 = self._change1_key()
                 if key2 == best_key:
+                    obs = obs2
                     break
                 if self._change1_worse(key2, best_key):
+                    obs = obs2
                     continue
                 d2 = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
                 if d2.action.kind is not ActionKind.CHANGE_CARD:
+                    obs = obs2
                     break  # 新一帧读不出候选：按上一帧的决策（没有更好的读数）
                 d.warnings.append(
                     f"换卡候选两帧读得不一样（{[c for c, _ in best_key]} → {[c for c, _ in key2]}），按新读数重新决策"
                 )
                 self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
                 obs, d = obs2, d2
-                best, best_key = (obs2, d2, self.deciders.change_target, self._change1_cands()), key2
+                best, best_key = (d2, self.deciders.change_target, self._change1_cands()), key2
             if best is not None:
                 # 状态里留的是最后一帧：换回用的那一次，点击位置（_stage1_x）、记账（loop.events / ledger）、阶段 2 比价值才对得上
-                self.deciders.change_target = best[2]
-                self._change1_cands(best[3])
+                self.deciders.change_target = best[1]
+                self._change1_cands(best[2])
             args = d.action.args if d.action.kind is ActionKind.CHANGE_CARD else {}
             cancel = bool(args.get("cancel"))
             pick = int(args.get("pick_index") or 0)
