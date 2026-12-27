@@ -30,6 +30,7 @@ var modes = []mode{
 	{"nia", "N.I.A", "PRO / MASTER，遇到未知页面自动暂停接管。", []string{"pro", "master"}},
 	{"tower", "偶像之路", "按偶像路线逐层推进，优先三星。", nil},
 	{"daily", "日常", "自动清理日常任务、活动费、礼物、竞赛与商店，不消耗钻石。", nil},
+	{"tops", "TOPS", "等级考试（实验） · 新局从首页开始，达到 1 级后提前结束。", nil},
 }
 
 func modeName(kind string) string {
@@ -65,9 +66,16 @@ func defaultDiff(kind string) string {
 type idol = common.IdolItem
 
 type state struct {
-	moreOpen bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
-	mode     int
-	resume   bool
+	topsRuns    int
+	topsRetry   bool
+	topsEntry   int
+	topsRoutes  []string
+	topsRoute   int
+	topsLoading bool
+	topsLoaded  time.Time
+	moreOpen    bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
+	mode        int
+	resume      bool
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
@@ -340,6 +348,26 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	e := plugin.Explained{Title: name, Cost: "将操作游戏"}
 	produce := false
 	switch {
+	case r.Kind == "tops":
+		e.Title = "开始 TOPS 等级考试（实验）"
+		e.Subtitle = "沿用游戏中选好的偶像和回忆编成"
+		if r.Flags["command"] == "resume" {
+			e.Title = "继续 TOPS 等级考试"
+			e.Subtitle = "继续本账号上次中断的对局，当前局计入局数"
+		}
+		if r.Flags["tops-takeover"] == "true" {
+			e.Title = "接管当前 TOPS 对局"
+			e.Subtitle = "请确认游戏账号和路线。按可见手牌出牌，当前局计入局数"
+		}
+		if route := r.Flags["tops-route"]; route != "" {
+			e.Rows = append(e.Rows, [2]string{"考试路线", route})
+		}
+		e.Rows = append(e.Rows, [2]string{"局数上限", or(r.Flags["max-runs"], "1") + " 局，达到 1 级提前结束"})
+		e.Cost = "不再挑战，不使用钻石"
+		if r.Flags["tops-retry"] == "true" {
+			e.Cost = "允许免费重试和使用再挑战券，不使用钻石"
+		}
+		return e, true
 	case r.Flags["command"] == "resume":
 		e.Title, e.Cost = "继续 "+name, "继续游戏内进行中的培育"
 	case r.Kind == "hajime" || r.Kind == "nia" || r.Kind == "tower":
@@ -609,6 +637,35 @@ func intOr(p *int) string {
 
 // ---- 面板 ----
 
+func (s *state) loadTopsRoutes(h plugin.Host) {
+	if s.topsLoading || (!s.topsLoaded.IsZero() && h.Now().Sub(s.topsLoaded) < time.Minute) {
+		return
+	}
+	s.topsLoading = true
+	h.Go(func() func() {
+		var data struct {
+			Routes []string `json:"routes"`
+		}
+		err := h.Call(context.Background(), []string{"run", "tops-routes"}).Decode(&data)
+		return func() {
+			s.topsLoading, s.topsLoaded = false, h.Now()
+			if err != nil {
+				return
+			}
+			selected := ""
+			if s.topsRoute < len(s.topsRoutes) {
+				selected = s.topsRoutes[s.topsRoute]
+			}
+			s.topsRoutes, s.topsRoute = data.Routes, 0
+			for i, name := range data.Routes {
+				if selected == name {
+					s.topsRoute = i
+				}
+			}
+		}
+	})
+}
+
 func (s *state) panel(c *ui.Context, h plugin.Host) {
 	if kit.Secondary(c, "选择育成设备").Key("start-device-picker").Clicked() {
 		h.OpenPanel("settings", "game")
@@ -630,6 +687,30 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		}
 	})
 	kit.Note(c, m.desc)
+	if m.id == "tops" {
+		ui.Segmented(c, &s.topsEntry, "新开局", "继续上局", "接管当前局")
+		if s.topsEntry == 1 {
+			kit.Note(c, "请确认游戏仍在同一账号、同一局。当前局计入局数。")
+		} else {
+			s.loadTopsRoutes(h)
+			if len(s.topsRoutes) > 1 {
+				kit.Section(c, "考试路线")
+				ui.Segmented(c, &s.topsRoute, s.topsRoutes...)
+			} else if len(s.topsRoutes) == 1 {
+				kit.Note(c, "考试路线 · "+s.topsRoutes[0])
+			}
+			if s.topsEntry == 2 {
+				kit.Note(c, "请核对账号，停在奖励、选课、商店或突破页。助手按可见手牌出牌，跳过商店换卡和强化。")
+			} else {
+				kit.Note(c, "在游戏里选好偶像和回忆编成，再回到首页。助手只读取编成。")
+			}
+		}
+		kit.Section(c, "最多挑战")
+		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
+		ui.Checkbox(c, &s.topsRetry, "允许免费重试和使用再挑战券")
+		kit.Note(c, "重试不计入局数。助手不会使用钻石。")
+		return
+	}
 	produce := m.id == "hif" || m.id == "hajime" || m.id == "nia"
 	if produce {
 		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
@@ -908,6 +989,21 @@ func (s *state) args() ([]string, string) {
 	m := modes[s.mode]
 	a := []string{"run", "start", m.id}
 	switch m.id {
+	case "tops":
+		n := strconv.Itoa([...]int{1, 3, 5, 10}[s.topsRuns])
+		a = append(a, "--max-runs", n)
+		if s.topsEntry == 1 {
+			a = append(a, "--command", "resume")
+		} else if s.topsRoute < len(s.topsRoutes) {
+			a = append(a, "--tops-route", s.topsRoutes[s.topsRoute])
+		}
+		if s.topsEntry == 2 {
+			a = append(a, "--tops-takeover")
+		}
+		if s.topsRetry {
+			a = append(a, "--tops-retry")
+		}
+		return a, "TOPS · 最多 " + n + " 局"
 	case "daily":
 		if len(s.dailyChosen()) == 0 { // 一项没选：不发起（#248 复审：原来发 --items ""，后端当成全做）
 			return nil, "日常至少勾选一项"
@@ -988,7 +1084,7 @@ func recent(ctx context.Context, h plugin.Host, cat *common.Catalog) string {
 			}
 			idolCount[id]++
 		}
-		if modes := modeName(j.Kind); j.Kind == "hif" || j.Kind == "hajime" || j.Kind == "nia" || j.Kind == "tower" {
+		if modes := modeName(j.Kind); j.Kind == "hif" || j.Kind == "hajime" || j.Kind == "nia" || j.Kind == "tower" || j.Kind == "tops" {
 			modeCount[modes]++
 		}
 	}

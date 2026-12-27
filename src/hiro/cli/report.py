@@ -115,6 +115,31 @@ def exam_scores(base: str, traces: Path) -> list[dict]:
     ]
 
 
+def tops_results(base: str, traces: Path) -> list[dict]:
+    results = []
+    for seg in segments(traces, base):
+        for path in sorted(seg.glob("tops-result-*.json")):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(row, dict) or not isinstance(row.get("section"), int):
+                continue
+            if any(row.get(k) is not None and not isinstance(row[k], int) for k in ("grade", "score")):
+                continue
+            results.append(row)
+    return results
+
+
+def tops_line(results: list[dict]) -> str:
+    if not results:
+        return ""
+    last = results[-1]
+    grade = f"{last['grade']} 级" if last.get("grade") else "等级未识别"
+    score = f" · {last['score']:,} 分" if last.get("score") is not None else ""
+    return f"TOPS 完成 {len(results)} 局 · 末局第 {last['section']} 关 · {grade}{score}"
+
+
 def build_review_html(base: str, traces: Path) -> str:
     v = _viewer()
     data = v.build(base, traces)
@@ -130,7 +155,7 @@ def summarize(base: str) -> dict:
     traces = traces_dir()
     segs = segments(traces, base)
     if not segs:
-        raise CliError("no_trace", f"任务 {base} 没有对局记录", "只有对局（hif / hajime / nia / tower）才有记录")
+        raise CliError("no_trace", f"任务 {base} 没有对局记录", "只有对局（hif / hajime / nia / tower / tops）才有记录")
     steps = decisions = llm = recov = 0
     by_source: Counter = Counter()
     final_page = None
@@ -160,6 +185,7 @@ def summarize(base: str) -> dict:
         "recoveries": recov,
         "final_page": final_page,
         "exams": exam_scores(base, traces),
+        **({"tops_results": rows} if (rows := tops_results(base, traces)) else {}),
         "uses_hidden": hidden,  # 用过种子还原 / 隐藏信息：战绩单独统计，agent 读到分数时要带上这个标记
         "hidden_note": hidden_note(traces, base) if hidden else "",
     }

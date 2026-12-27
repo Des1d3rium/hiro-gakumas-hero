@@ -40,7 +40,15 @@ ENV = "HIRO_STRATEGY_FILE"
 DEFAULT_TIMEOUT_S = 60.0
 SOURCE_TIMEOUT_S = 1.0  # 数据来源每帧同步问，超过这个就不等（数据本来也只认 0.5 秒内的）
 EXAM_MODES = ("hif", "hajime", "nia", "tower")
-MODES = EXAM_MODES
+MODES = (*EXAM_MODES, "tops")
+TOPS_PAGES = (
+    "TOPS_LESSON_SELECT",
+    "TOPS_REWARD",
+    "TOPS_SETUP",
+    "TOPS_SETUP_ENHANCE",
+    "TOPS_SETUP_CUSTOMIZE",
+    "TOPS_BREAKTHROUGH",
+)
 # 育成决策点 = ProduceDeciders.decide 的分派表（tests/test_strategy.py 核对两边一致）
 PRODUCE_PAGES = (
     "ACTION_SELECT",
@@ -71,7 +79,7 @@ PRODUCE_PAGES = (
 )
 _SCOPE_KEYS = (
     {"exam", "produce", "options", "timeouts"}
-    | {f"exam.{m}" for m in MODES}
+    | {f"exam.{m}" for m in EXAM_MODES}
     | {f"produce.{m}" for m in MODES}
     | {f"options.{m}" for m in MODES}
 )
@@ -296,6 +304,7 @@ def _parse_produce_map(
     warnings: list[str],
     *,
     keep_builtin: bool,
+    allowed: tuple[str, ...] = PRODUCE_PAGES,
 ) -> dict[str, str]:
     if raw is None:
         return {}
@@ -304,10 +313,8 @@ def _parse_produce_map(
         return {}
     out: dict[str, str] = {}
     for page, pid in raw.items():
-        if page not in PRODUCE_PAGES:
-            warnings.append(
-                f"strategy.json 里不认识的育成页面 {page!r}（{label}），忽略（可选：{', '.join(PRODUCE_PAGES)}）"
-            )
+        if page not in allowed:
+            warnings.append(f"strategy.json 里不认识的育成页面 {page!r}（{label}），忽略（可选：{', '.join(allowed)}）")
             continue
         if (p := _id(pid)) is not None:
             out[page] = p
@@ -361,7 +368,7 @@ def _parse_scope(
     prefix: str,
     keep_base_builtin: bool,
 ) -> None:
-    for key, mode in [("exam", "")] + [(f"exam.{m}", m) for m in MODES]:
+    for key, mode in [("exam", "")] + [(f"exam.{m}", m) for m in EXAM_MODES]:
         v = d.get(key)
         if v is None:
             continue
@@ -373,7 +380,13 @@ def _parse_scope(
     for m in MODES:
         key = f"produce.{m}"
         if key in d and d.get(key) is not None:
-            parsed = _parse_produce_map(d.get(key), f"{prefix}{key}", warnings, keep_builtin=True)
+            parsed = _parse_produce_map(
+                d.get(key),
+                f"{prefix}{key}",
+                warnings,
+                keep_builtin=True,
+                allowed=TOPS_PAGES if m == "tops" else PRODUCE_PAGES,
+            )
             if parsed:
                 scope.produce_modes[m] = parsed
     scope.options = _parse_options_map(d.get("options"), f"{prefix}options", warnings)
@@ -465,7 +478,7 @@ def _apply_override_key(target: dict[str, Any], key: str, val: str, warnings: li
             target.setdefault("produce", {})[rest] = val
         else:
             warnings.append(f"开局参数 {raw_part!r} 的育成决策点不认识（produce.<页面> / produce.<模式>.<页面>）")
-    elif key == "exam" or (key.startswith("exam.") and key[len("exam.") :] in MODES):
+    elif key == "exam" or (key.startswith("exam.") and key[len("exam.") :] in EXAM_MODES):
         target[key] = val
     elif key.startswith("options."):
         parts = key[len("options.") :].split(".")

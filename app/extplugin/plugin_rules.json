@@ -11,6 +11,14 @@
   "nia",
   "tower"
  ],
+ "tops_pages": [
+  "TOPS_LESSON_SELECT",
+  "TOPS_REWARD",
+  "TOPS_SETUP",
+  "TOPS_SETUP_ENHANCE",
+  "TOPS_SETUP_CUSTOMIZE",
+  "TOPS_BREAKTHROUGH"
+ ],
  "produce_pages": [
   "ACTION_SELECT",
   "SELECT_CARD",

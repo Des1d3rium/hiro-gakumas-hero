@@ -594,6 +594,39 @@ KINDS: dict[str, Kind] = {
         _hif_summary,
         env={"HIRO_RUNTIME": "own"},
     ),
+    "tops": Kind(
+        "tops",
+        "TOPS 等级考试（实验）",
+        lambda p, d: [
+            _PY,
+            "-m",
+            "hiro.runtime.tops_play",
+            "--desktop",
+            "--scratch-dir",
+            str(d / "tops"),
+            "--trace",
+            d.name,
+            "--max-runs",
+            str(p.get("max_runs", 1)),
+            *(["--tops-route", p["tops_route"]] if p.get("tops_route") else []),
+            *(["--resume-job", p.get("tops_job") or "missing"] if p.get("command") == "resume" else []),
+            *(["--tops-takeover"] if p.get("tops_takeover") else []),
+            *(["--tops-retry"] if p.get("tops_retry") else []),
+        ],
+        lambda p: (
+            f"TOPS 等级考试（实验） · 最多 {p.get('max_runs', 1)} 局，达到 1 级提前结束"
+            + (f" · {p['tops_route']}" if p.get("tops_route") else "")
+            + (
+                " · 继续本账号上次中断的对局 · "
+                if p.get("command") == "resume"
+                else " · 接管当前局，核对游戏账号，按可见手牌出牌 · "
+                if p.get("tops_takeover")
+                else " · 沿用游戏中选好的偶像和回忆编成 · "
+            )
+            + ("允许免费重试和使用再挑战券" if p.get("tops_retry") else "不再挑战")
+        ),
+        env={"HIRO_RUNTIME": "own"},
+    ),
     "tower": Kind(
         "tower",
         "偶像之路：按偶像路线往上爬",
@@ -807,14 +840,19 @@ def _account_guard(kind: Kind) -> Kind:
         orig = kind.argv(p, d)
         # 续跑：游戏可能停在培育里，不能为读账号去首页（换号由 resume_chain 账号过滤兜底）；
         # 选拔后接着开的本战（chained）：选拔任务几分钟前刚核过、同一局，读账号会把「H.I.F本戦へ」开始页带走（12-17）
-        if not enabled() or p.get("command") == "resume" or p.get("chained"):
+        if (
+            not enabled()
+            or p.get("command") == "resume"
+            or p.get("chained")
+            or (kind.name == "tops" and p.get("tops_takeover"))
+        ):
             return orig
         return [_PY, "-m", "hiro.account_guard", *(["--continue"] if keep_going else []), "--", *orig]
 
     return replace(kind, argv=argv)
 
 
-for _k in ("hif", "hajime", "nia", "tower", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
+for _k in ("hif", "hajime", "nia", "tower", "tops", "scan-idols", "scan-supports", "scan-memories", "scan-formations"):
     KINDS[_k] = _account_guard(KINDS[_k])
 
 
@@ -840,6 +878,57 @@ def _account_info(home: Path) -> tuple[str | None, float | None]:
             st.db.close()  # 同 idol_locks.current_account：Windows 上连接不关会占住库文件
     except Exception:  # noqa: BLE001  信息库坏了不该让开任务失败
         return None, None
+
+
+def tops_device_key(home: Path) -> str:
+    """区分本机选中的游戏设备，不把 ADB 地址写入对局记录。"""
+    import hashlib
+
+    from hiro.devices import device_name
+    from hiro.devices.selection import ANDROID, current
+
+    selected = current(home=home)
+    backend = device_name(selected["backend"], env=os.environ)
+    if backend in ANDROID:
+        serial = hashlib.sha256(selected["serial"].encode()).hexdigest()
+        return f"{backend}/{serial}"
+    return backend or "auto"
+
+
+def tops_checkpoint(home: Path, *, skip: str = "") -> Path | None:
+    """只接当前账号最近的 TOPS 任务。结算或没有账本时不可回退到更早的对局。"""
+    from hiro.state.tops_routes import can_resume
+
+    account, _ = _account_info(home)
+    if not account:
+        return None
+    for d in sorted(jobs_dir(home).glob("*"), reverse=True):
+        if d.name == skip or not (d / "job.json").is_file():
+            continue
+        try:
+            rec = json.loads((d / "job.json").read_text(encoding="utf-8"))
+            if rec.get("kind") != "tops":
+                continue
+            # 首次开局时 job.json 早于账号核对写入，run.json 才有刚识别出的账号。
+            run = home / "work" / "traces" / d.name / "run.json"
+            meta = json.loads(run.read_text(encoding="utf-8")) if run.is_file() else {}
+            if (meta.get("account") or rec.get("account")) != account:
+                continue
+            if meta.get("tops_device") and meta["tops_device"] != tops_device_key(home):
+                return None
+            if rec.get("state") in (*LIVE, "stopping", "done") or rec.get("exit_code") == account_guard.EXIT_SWITCHED:
+                return None
+            path = d / "tops" / "tops_live_state.json"
+            if not path.exists() and (path.parent / "takeover_rejected").is_file():
+                # 接管校验失败时未操作游戏，仍可继续之前的任务。
+                continue
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if can_resume(state):
+                return path
+            return None
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+    return None
 
 
 def resume_chain(

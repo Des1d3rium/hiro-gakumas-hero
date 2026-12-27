@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 RECENT = 10
 CHAIN_WAIT_S = 30  # 选拔任务收尾（写结束事件 / 状态）最多等这么久再开本战
-PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
+PRODUCE_KINDS = ("hif", "hajime", "nia", "tower", "tops")
 
 
 def _is_our_python(pid: int) -> bool:
@@ -236,6 +236,8 @@ class Manager:
                 if segs:
                     exams = report.exam_scores(base, report.traces_dir())
                     line = report.score_line(exams) or ""
+                    if job.kind.name == "tops":
+                        line = report.tops_line(report.tops_results(base, report.traces_dir())) or line
                     hidden = report.uses_hidden(
                         report.traces_dir(), base
                     )  # 插件给过隐藏信息（含种子还原）：战绩单独统计

@@ -715,7 +715,7 @@ def read_card_dialog(img: MatLike, region: tuple[int, int, int, int] = REMOVAL_G
     """
     from hiro.vision.ocr import ocr_boxes
 
-    cards = read_card_grid(img, region, geometry)
+    cards = read_card_grid(img, region, geometry=geometry)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     px = [_cursor_px(hsv, c["rect"]) for c in cards]
     need = CURSOR_MIN_PX_118 * ((cards[0]["rect"][2] / 118) ** 2 if cards else 1)

@@ -15,12 +15,14 @@ from typing import Any
 
 from hiro.contracts import ActionKind, Decision
 from hiro.contracts.decision import SOURCES
+from hiro.strategy import TOPS_PAGES
 
 logger = logging.getLogger(__name__)
 
 _W, _C, _N = ActionKind.WAIT, ActionKind.CONTINUE, ActionKind.NOOP
 _COMMON = frozenset({_W, _C, _N})
 ALLOWED_KINDS: dict[str, frozenset[ActionKind]] = {
+    **{page: frozenset({ActionKind.EVENT_SELECT}) for page in TOPS_PAGES},
     "ACTION_SELECT": _COMMON | {ActionKind.PRODUCE_NEXT},
     "SELECT_CARD": _COMMON | {ActionKind.ACTIVATE_EFFECT, ActionKind.EXCLUDE_CARD, ActionKind.REROLL},
     "SELECT_DRINK": _COMMON | {ActionKind.ACTIVATE_EFFECT, ActionKind.EXCLUDE_CARD, ActionKind.DISCARD_DRINK},
@@ -148,7 +150,10 @@ def produce_decide(
             ctx["options"] = cfg.options_for(pid, mode=eff_mode, idol=eff_idol)
             if (bind := getattr(plugin, "bind", None)) is not None:  # 外部插件代理：按偶像取超时、跳过没声明的模式
                 bind(mode=eff_mode, idol=eff_idol)
-            plugin.begin(ctx)
+            if page in TOPS_PAGES and not getattr(plugin, "enforces_timeout", False):
+                call_with_timeout(lambda: plugin.begin(ctx), cfg.timeout_for(pid, idol=eff_idol), key=f"produce:{pid}")
+            else:
+                plugin.begin(ctx)
         except Exception as e:  # noqa: BLE001
             _failed.add(pid)
             why = f"插件 {lab} begin 出错：{type(e).__name__}: {e}，之后这个插件的页面都用内置决策器"

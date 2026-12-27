@@ -56,7 +56,7 @@ func categoryColor(id string) (ui.Color, ui.Color) {
 }
 
 var kindLabel = map[string]string{"exam_advisor": "考试出牌", "produce_advisor": "育成", "observation_source": "数据来源"}
-var modeLabel = map[string]string{"hif": "H.I.F", "hajime": "初", "nia": "N.I.A", "tower": "偶像之路"}
+var modeLabel = map[string]string{"tops": "TOPS", "hif": "H.I.F", "hajime": "初", "nia": "N.I.A", "tower": "偶像之路"}
 
 // tabState 是插件 tab 的界面状态（只在界面线程读写）。
 type tabState struct {

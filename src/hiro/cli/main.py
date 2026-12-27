@@ -148,12 +148,12 @@ def run(argv: list[str], *, on_exam_pending: Callable[[dict], None] | None = Non
             "message": f"需要用户确认：{summary}。用户同意后运行 hiro confirm {rec['id']}；不要自己确认。",
         }
         if on_exam_pending is not None and exam_preview:
-            from hiro.cli.cmd_run import exam_algo_problem, exam_algo_warning
+            from hiro.cli.cmd_run import start_exam_warning
 
             def show_checking() -> None:
                 on_exam_pending({"ok": True, "data": {**data, "exam_check_pending": True}})
 
-            data["exam_warning"] = exam_algo_warning(exam_algo_problem(on_check=show_checking))
+            data["exam_warning"] = start_exam_warning(args["kind"], on_check=show_checking)
         return PENDING_EXIT, {"ok": True, "data": data}
     return _execute(cmd, args)
 

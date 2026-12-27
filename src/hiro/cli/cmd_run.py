@@ -14,6 +14,7 @@ from hiro.cli import client
 from hiro.cli.jobs import KINDS, LIVE, LLM_VARS
 from hiro.cli.registry import Arg, CliError, Risk, command
 from hiro.state.modes import DEFAULT_FAMILY
+from hiro.state.tops_routes import ROUTES, configured
 
 _TERMINAL_WAIT = 0.5
 
@@ -23,6 +24,10 @@ PARAMS = (
     "mode",
     "idol",
     "layers",
+    "max_runs",
+    "tops_retry",
+    "tops_takeover",
+    "tops_route",
     "seconds",
     "no_llm",
     "scenario",
@@ -69,6 +74,8 @@ SCENARIO_JOBS = ("write-formation", "scan-formations")  # 按 --scenario 选模�
 
 def _params(a: dict) -> dict:
     out = {k: a[k] for k in PARAMS if a.get(k) not in (None, False)}
+    if a.get("kind") == "tops" and a.get("tops_job"):
+        out["tops_job"] = a["tops_job"]
     if a.get("kind") in SCENARIO_JOBS:
         # 把实际用的模式写进 job.json：以后判断「写过哪个模式的编成」不靠当时的缺省值去猜（#360 CodeRabbit）
         # 读编成位缺省读所有已开放的模式（N246）；写编成缺省初
@@ -84,6 +91,28 @@ def _precheck(a: dict) -> None:
     from hiro.cli import jobs
     from hiro.cli.registry import CliError
 
+    if a["kind"] == "tops":
+        if a.get("tops_takeover") and a.get("command") == "resume":
+            raise CliError("bad_args", "接管和续打不能同时使用", "请选择一种启动方式", exit_code=2)
+        if route := a.get("tops_route"):
+            if a.get("command") == "resume":
+                raise CliError("bad_args", "续打沿用原路线", "请移除 --tops-route", exit_code=2)
+            if route not in configured():
+                raise CliError("bad_args", f"没有完整的 {route} 考试配置", "请检查游戏数据和开放路线", exit_code=2)
+        limit = a.get("max_runs")
+        if limit is not None and not 1 <= limit <= 10:
+            raise CliError("bad_args", "TOPS 局数超出范围", "请选择 1 至 10 局", exit_code=2)
+        if any(a.get(k) for k in ("idol", "mode", "memory_set", "support_set")):
+            raise CliError("bad_args", "TOPS 使用游戏内编成", "请先在游戏中选择偶像和回忆编成", exit_code=2)
+        if a.get("command") == "resume":
+            from hiro.cli.home import hiro_home
+
+            checkpoint = jobs.tops_checkpoint(hiro_home())
+            if not checkpoint or a.get("tops_job", checkpoint.parent.parent.name) != checkpoint.parent.parent.name:
+                raise CliError("bad_args", "当前账号没有匹配的 TOPS 中断记录", "请核对助手账号和游戏进度", exit_code=2)
+            a["tops_job"] = checkpoint.parent.parent.name
+    elif a.get("max_runs") is not None or a.get("tops_retry") or a.get("tops_takeover") or a.get("tops_route"):
+        raise CliError("bad_args", "路线、局数和再挑战选项仅用于 TOPS", "请移除 TOPS 专用参数", exit_code=2)
     if a["kind"] == "fit-window" and jobs.sys.platform != "win32":
         raise CliError("windows_only", "调窗口大小只用于 Windows DMM 版", "Mac 上 PlayCover 的窗口不用调")
     if a["kind"] == "write-formation" and a.get("scenario") == "open":
@@ -932,7 +961,7 @@ def plan_snapshot(a: dict) -> dict | None:
     }
 
 
-EXAM_KINDS = ("hif", "hajime", "nia", "tower")  # 有考试、出牌靠算法的任务
+EXAM_KINDS = ("hif", "hajime", "nia", "tower", "tops")  # 有考试、出牌靠算法的任务
 
 
 def run_access(a: dict) -> str:
@@ -1011,9 +1040,29 @@ WRITE_JOB_MAX_S = 6 * 3600
 def _summary(a: dict, *, check_exam: bool = True) -> str:
     kind = KINDS.get(a["kind"])
     text = kind.summary(_params(a)) if kind else f"开始任务 {a['kind']}"
-    if check_exam and a["kind"] in EXAM_KINDS and (warning := exam_algo_warning(exam_algo_problem())):
+    if check_exam and a["kind"] in EXAM_KINDS and (warning := start_exam_warning(a["kind"])):
         text += f"\n⚠ {warning}"
     return text
+
+
+def start_exam_warning(kind: str, *, on_check: Callable[[], None] | None = None) -> str:
+    # TOPS 由 TopsExamAdvisor 直接调用 Rust 搜索，不走 gkbench / UINet。
+    if kind == "tops":
+        if _tops_search_available():
+            return ""
+        return "TOPS 搜索引擎未加载（gakumas_exam_rs），考试将使用规则出牌。"
+    return exam_algo_warning(exam_algo_problem(on_check=on_check) if on_check else exam_algo_problem())
+
+
+def _tops_search_available() -> bool:
+    try:
+        import hiro.sim  # noqa: F401
+
+        import gakumas_exam_rs as rs  # pyright: ignore[reportMissingImports]
+        from gakumas_exam import native  # pyright: ignore[reportMissingImports]
+    except (ImportError, OSError, RuntimeError):
+        return False
+    return native.available() and callable(getattr(rs, "search", None))
 
 
 def exam_algo_warning(why: str | None) -> str:
@@ -1082,7 +1131,7 @@ def _first_reason(out: str) -> str:
 @command(
     "run start",
     Risk.ACT,
-    "开一个任务（同一时间只能一个）：hif H.I.F 培育、hajime「初」培育、nia N.I.A 培育、tower 偶像之路、daily 日常、main-task 初星課題（关完成弹窗、读 NEXT）、story 看初星コミュ（逐话再生并跳过）、contest-unit 竞赛编队（おまかせ重排、读总合力）、scan-supports / scan-memories 扫描、selftest 自检。"
+    "开一个任务（同一时间只能一个）：hif H.I.F 培育、hajime「初」培育、nia N.I.A 培育、tower 偶像之路、tops 等级考试（实验）、daily 日常、main-task 初星課題（关完成弹窗、读 NEXT）、story 看初星コミュ（逐话再生并跳过）、contest-unit 竞赛编队（おまかせ重排、读总合力）、scan-supports / scan-memories 扫描、selftest 自检。"
     "会动游戏，第一次返回待确认，用户同意后才开始。",
     args=(
         Arg("kind", "任务种类", choices=tuple(KINDS)),
@@ -1173,6 +1222,10 @@ def _first_reason(out: str) -> str:
             "--coin-gacha",
             "daily：硬币扭蛋（off 不抽，缺省 / auto 抽 1 次 / friend:1,sense:2，池：friend sense logic anomaly）",
         ),
+        Arg("--max-runs", "tops：最多挑战局数（1 至 10，默认 1）", type="int"),
+        Arg("--tops-route", "tops：指定考试路线，默认自动识别，续打沿用原路线", choices=tuple(ROUTES)),
+        Arg("--tops-takeover", "tops：从当前奖励、选课、商店或突破页接管", type="bool"),
+        Arg("--tops-retry", "tops：允许免费重试和使用再挑战券，默认关闭", type="bool"),
         Arg("--layers", "tower：打几层", type="int"),
         Arg("--chapter", "story：初星コミュ第几章（缺省 1）", type="int"),
         Arg("--until", "story：看到第几话为止（缺省看完所有解锁的新话）", type="int"),
@@ -1256,6 +1309,11 @@ def _game_close(a: dict) -> dict:
 
 
 SCREEN_KEEP = 3  # game screen 存的图只留最近几张
+
+
+@command("run tops-routes", Risk.READ, "读取具备完整考试配置的 TOPS 路线", agent=False)
+def _tops_routes(a: dict) -> dict:
+    return {"routes": configured()}
 
 
 @command("game preview", Risk.READ, "连接 scrcpy 实时预览（桌面内部接口）", agent=False)

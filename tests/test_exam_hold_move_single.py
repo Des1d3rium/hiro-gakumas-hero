@@ -138,19 +138,26 @@ def test_plain_move_title_without_source_still_stops(monkeypatch):
     assert clicks == []
 
 
-def test_resumed_hold_move_with_several_candidates_stops(monkeypatch):
-    """来源丢了、候选不止 1 张：标题说得出去处，说不出要选几张（有「0–2 张」的效果，按 1 张会少拿）：停下，一下都不点。"""
+@pytest.mark.parametrize(("footer", "count"), [("移動", 1), ("キャンセル0/2移動", 2)])
+def test_resumed_hold_move_with_several_candidates(monkeypatch, footer, count):
+    """来源丢了、候选不止 1 张：去处按标题，张数按底栏「k/N」，没有就是 1 张，交给决策。"""
     import hiro.vision.ocr as ocr
 
     _one_card(monkeypatch, [*ONE, (279, 498)])
     monkeypatch.setattr(ocr, "ocr_boxes", lambda img, *a, **k: [])
-    monkeypatch.setattr(cm, "_band_text", lambda img, band: "保留へ移動" if band == cm.TITLE_BAND else "移動")
-    clicks = []
+    monkeypatch.setattr(cm, "_band_text", lambda img, band: "保留へ移動" if band == cm.TITLE_BAND else footer)
+    clicks, seen = [], []
     img = _dialog()
     monkeypatch.setattr(ex, "device", NS(screenshot=lambda: img, click=lambda x, y: clicks.append((x, y))))
+
+    def decide(page, state):
+        pf = state.page_fields
+        seen.append((pf["destination"], pf["count"], len(pf["candidates"])))
+        return Decision(Action.ui(ActionKind.WAIT, why="看到就够了"), "停", "fallback", 0.1, decider="card_move")
+
     monkeypatch.setattr(
-        ex, "_RUN", {"session": None, "saved": set(), "deciders": None, "brain": None, "move_src": None}
+        ex, "_RUN", {"session": None, "saved": set(), "deciders": NS(decide=decide), "brain": None, "move_src": None}
     )
-    with pytest.raises(ex.ResumeBlocked, match="不知道移到哪里"):
+    with pytest.raises(ex.ResumeBlocked, match="选不出来"):
         ex._card_move_page(img)
-    assert clicks == []
+    assert seen == [("hold", count, 2)] and clicks == []

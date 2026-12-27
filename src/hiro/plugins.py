@@ -197,7 +197,10 @@ BY_ID = frozenset(k for k, (_p, env, _d) in KINDS.items() if env is None)  # 只
 BUILTIN = "builtin"  # 内置实现的 id，保留不给插件用
 GROUP = "hiro_gakumas.plugins"
 # 随包插件：仓库里自带、不用另装入口点的实现（种类, id）→ "模块:类" 或工厂。创建时抛异常 = 本机用不了（原因进 available()）
-BUNDLED: dict[tuple[str, str], Any] = {("produce_advisor", "gkms"): "hiro.gkms.advisor:GkmsProduceAdvisor"}
+BUNDLED: dict[tuple[str, str], Any] = {
+    ("produce_advisor", "tops_priority"): "hiro.brain.tops_hooks:PriorityAdvisor",
+    ("produce_advisor", "gkms"): "hiro.gkms.advisor:GkmsProduceAdvisor",
+}
 _registered: dict[str, Callable[[], Any]] = {}
 _registered_ids: dict[tuple[str, str], Callable[[], Any]] = {}
 _cache: dict[str, Any] = {}

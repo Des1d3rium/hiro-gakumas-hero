@@ -67,7 +67,7 @@ func jobTitle(j plugin.Job) string {
 }
 
 // produceKinds 是培育类任务（出错后「重新开始」走「开始培育」弹窗）。
-var produceKinds = map[string]bool{"hif": true, "hajime": true, "nia": true, "tower": true, "main-task": true, "story": true}
+var produceKinds = map[string]bool{"hif": true, "hajime": true, "nia": true, "tower": true, "tops": true, "main-task": true, "story": true}
 
 // homeModel 是首页现在要画的东西。
 func (a *App) homeModel() *HomeModel {
