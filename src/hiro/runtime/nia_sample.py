@@ -511,6 +511,7 @@ def _save_stop_frame(rt, sampler: Sampler, frame, hit) -> str:
 
 def nia_core(scenario_mode: str):
     """HifCore 的 N.I.A 版：考试标签按进了几场给 nia-mid1 / nia-mid2 / nia-final；produce.mode 写成 N.I.A。"""
+    from hiro.bench_bridge.mode_model import NIA_HAJIME
     from hiro.produce.hif import HifCore
 
     class NiaSampleCore(HifCore):
@@ -526,6 +527,11 @@ def nia_core(scenario_mode: str):
         _result_tries = None  # (结果页 key, 次数)：主循环在同一张不合格页上没点上再挑戦的次数
         RESULT_RETRY_TRIES = 2  # 还能再挑戦、却连着这么多次没点上：停下交人（绝不点「次へ」→「プロデュース終了」）
         RESULT_NEXT = (382, 1134)  # 名次页「次へ」（读不到按钮位置时）
+
+        def __init__(self, **kw) -> None:
+            super().__init__(**kw)
+            if self.advisor is not None:
+                self.advisor.prepare_model(NIA_HAJIME)  # 专用出牌模型开局就备好，免得考试中途才下载
 
         def _battle_label(self, ctx) -> str:
             n = self.exam_count

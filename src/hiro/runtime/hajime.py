@@ -198,6 +198,7 @@ def lesson_clear_left(shot, hv) -> int | None:
 
 def hajime_core(scenario_mode: str):
     """HifCore 的初版：练习课按考试打、考试标签 hajime-mid1 / hajime-final、按名次判过线和再挑戦。"""
+    from hiro.bench_bridge.mode_model import NIA_HAJIME
     from hiro.devices import active  # 用时再取 active.device / active.sleep（测试可替换）
     from hiro.exec.exam import run_exam
     from hiro.produce.hif import HifCore
@@ -213,6 +214,11 @@ def hajime_core(scenario_mode: str):
         last_action_options: list = []  # noqa: RUF012
         last_exam_next = None
         _lesson_done = False  # 刚打完的练习课还有残帧：不重进，等处理过选行动页再开门
+
+        def __init__(self, **kw) -> None:
+            super().__init__(**kw)
+            if self.advisor is not None:
+                self.advisor.prepare_model(NIA_HAJIME)  # 专用出牌模型开局就备好，免得考试中途才下载
 
         # ---------------------------------------------------------------- 选行动
         def on_action_select(self, ctx=None):

@@ -246,6 +246,7 @@ open /tmp/hiro-view/demo-run.html
 
 - [初星攻略站（gakumas-bench）](https://github.com/matto49/gakumas-bench)：[gakumas.wiki](https://gakumas.wiki/)，学マス中文攻略站、配置统计与考试出牌算法评测。
 - [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（yuzeis）：H.I.F 出牌网络（ONNX），本项目考试出牌的退路模型。
+- [gkbench-baselines](https://github.com/yzhouwang/gkbench-baselines)（yzhouwang）：初星攻略站的出牌算法集，本项目的 N.I.A 和初用其中由 UINet 2.1 微调得到的 UINet 2.2 出牌（MIT；底模 GKMSUINet 也是 MIT），运行时从该仓库下载，本仓库不包含模型文件。
 - [shuki-gakumas-model](https://github.com/bjan1234/shuki-gakumas-model)：H.I.F 专用的出牌网络「薯ki」，由 UINet 2.2 继续训练得到，本项目的 H.I.F 选拔用它出牌，本战搜索用不上的步也用它。
 - [GKMSMainWheel](https://github.com/exysakuya/GKMSMainWheel)：考试引擎与原生核心、培育模拟器、出牌网络合在一起的仓库，本项目的搜索算法改进也提交到这里。
 - [gakumas-engine](https://github.com/huochai67/gakumas-engine)（huochai67）：独立的考试引擎，本项目把它接成可选的考试出牌插件。
@@ -258,7 +259,7 @@ open /tmp/hiro-view/demo-run.html
 - 主数据来自社区公开的 [gakumasu-diff](https://github.com/vertesan/gakumasu-diff)。
 - **许可**：本仓库自己的代码以 **AGPL-3.0-or-later** 发布（[LICENSE](LICENSE)）。从 KAA 派生的文件保留 GPL-3.0（文件头注明，全文见 [LICENSE.GPL-3.0](LICENSE.GPL-3.0)），按第 13 条合并发布。改过的版本分发出去，或放到网上给别人用，需同样公开源码。
 - macOS 的截图和点击通过 [hguandl 的 PlayCover 分支](https://github.com/hguandl/PlayCover) 中 [PlayTools](https://github.com/hguandl/PlayTools) 内置的 MaaTools 服务完成，本仓库只实现客户端协议，不包含其代码。致谢 MaaTools 的作者们。
-- 考试出牌用到 yuzeis 的 [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（UINet），GNRPA 搜索思路受 yuzeis 的 GKMS 项目启发，本仓库按 Cazenave（2020）论文在 Rust 引擎里自行实现。
+- 考试出牌用到 yuzeis 的 [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（UINet）和 yzhouwang 的 [gkbench-baselines](https://github.com/yzhouwang/gkbench-baselines)（UINet 2.2），GNRPA 搜索思路受 yuzeis 的 GKMS 项目启发，本仓库按 Cazenave（2020）论文在 Rust 引擎里自行实现。
 - H.I.F 打法整理自社区攻略（seesaawiki、wikiwiki 等），出处见 `docs/hif-playbook.md` 和 `hiro/brain/hif_rules.py`。
 - 《学園アイドルマスター》及相关名称、图像的权利属于其权利人。请遵守游戏的用户协议，不要把相关技术用于破坏公平性或损害他人利益的用途。
 

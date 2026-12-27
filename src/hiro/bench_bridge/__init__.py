@@ -2,6 +2,7 @@
 
 - uiobs：局面 → UIObs v2（格式照 GKMSUINet 公开的 uiobs.v2.schema.json）
 - advisor：ExamAdvisor 实现，按名字加载 bench 算法（HIRO_BENCH_ALGO，缺省 uinet）出牌，出错时退回规则
+- mode_model：按模式换出牌模型（H.I.F 薯ki、N.I.A / 初 UINet 2.2），拿不到时用 UINet 2.1
 """
 
 import os

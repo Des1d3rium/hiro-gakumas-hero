@@ -8,7 +8,7 @@
   （hiro.sim.screen_source 挂在 state.sim_game 上），画面能看到的再用画面覆盖（_overlay_screen）。
 - 依赖（可选，setup 默认装）：gkbench、gkms-uinet、onnxruntime；UINet 模型按固定提交下载并校验 sha256，
   主数据从引擎的 catalog（我们下载的 gakumasu-diff 快照）导出 9 张表。缺任何一样：开局日志写明原因，整场用规则。
-- H.I.F 选拔 / 本战用专用权重（hiro.bench_bridge.hif_model），拿不到时用 UINet 2.1。
+- H.I.F 用薯ki，N.I.A / 初 用 UINet 2.2（hiro.bench_bridge.mode_model），拿不到时用 UINet 2.1；其余场次用 UINet 2.1。
 - 退回规则时不调 LLM（RuleLLMAdvisor 去掉 LLM）。
 """
 
@@ -35,8 +35,8 @@ from hiro.bench_bridge import (
     algo_spec,
     cache_dir,
     enabled,
-    hif_model,
     hif_permil,
+    mode_model,
     permits_uinet,
 )
 from hiro.contracts import Action, Candidate, Decision, Preview
@@ -625,12 +625,11 @@ class BenchAdvisor:
         else:
             self.rules = RuleLLMAdvisor(profile, llm)  # 关掉 bench：就是原来的默认出招（规则 + LLM）
         self.profile = profile
-        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F 场次换成专用模型（_use_model）：
+        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F、N.I.A / 初 换成专用模型（_use_model）：
         # 换的是 self.algo 本身，round_algo 照样等于它，本战才会照旧先搜索（SearchAdvisor 看 round_algo is algo）
         self.algo = None
-        self._base_algo = None  # H.I.F 以外的场次用的（UINet 2.1）
-        self._hif_algo = None  # H.I.F 专用模型（hif_model.HifAlgo），第一次用到时加载
-        self._hif_tried = False
+        self._base_algo = None  # 没有专用模型的场次用的，也是专用模型的退路（UINet 2.1）
+        self._mode_algos: dict[str, Any] = {}  # ModeModel.key → mode_model.ModeAlgo，第一次用到时加载
         self.round_algo = None  # 这一场用的算法（偶像之路场次可能是 HIRO_TOWER_ALGO）
         self.round_name = ""  # 这一场算法的名字（写进决策理由）
         self.round_note = ""  # 兜底说明：偶像之路没用上指定算法时写原因
@@ -673,26 +672,24 @@ class BenchAdvisor:
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
                 outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
 
-    def prepare_hif(self) -> None:
-        """准备 H.I.F 专用模型（没有就下载）：H.I.F 开局时调，免得考试中途才下载。一局只试一次。"""
-        if self._hif_tried or not hif_model.wanted():
-            return
-        self._hif_tried = True
-        self._hif_algo = hif_model.build(self._base_algo)
+    def prepare_model(self, model: mode_model.ModeModel) -> None:
+        """准备某个模式的专用模型（没有就下载）：这个模式开局时调，免得考试中途才下载。一局只试一次。"""
+        if model.key not in self._mode_algos and model.wanted():
+            self._mode_algos[model.key] = model.build(self._base_algo)
 
     def _use_model(self) -> None:
-        """按场次选画面算法：H.I.F 用专用模型，其余用原来的。"""
+        """按场次选画面算法：H.I.F、N.I.A / 初 各用自己的专用模型，其余用原来的。"""
         algo = self._base_algo
-        if hif_model.is_hif(self.label):
-            self.prepare_hif()
-            if self._hif_algo is not None:
-                algo = self._hif_algo
+        if (model := mode_model.for_label(self.label)) is not None:
+            self.prepare_model(model)
+            if (got := self._mode_algos.get(model.key)) is not None:
+                algo = got
                 algo.label = str(self.label)
         self.algo = algo
 
     def _algo_name(self) -> str:
-        """画面算法的名字（写进决策理由）；H.I.F 写明用的是哪个模型。"""
-        return self.algo.title if isinstance(self.algo, hif_model.HifAlgo) else algo_spec().split(":")[0]
+        """画面算法的名字（写进决策理由）；有专用模型的场次写明用的是哪个模型。"""
+        return self.algo.title if isinstance(self.algo, mode_model.ModeAlgo) else algo_spec().split(":")[0]
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -1499,7 +1496,7 @@ class BenchAdvisor:
             except Exception:  # noqa: BLE001
                 continue
         q = meta.get("score_quantiles")
-        # 用的是画面算法时按这一步实际用上的模型写（H.I.F 专用模型出错的那步是 2.1）
+        # 用的是画面算法时按这一步实际用上的模型写（专用模型出错的那步是 2.1）
         name = self._algo_name() if self.round_algo is self.algo else self.round_name or self._algo_name()
         reason = f"{name}（{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if self.round_note or step_note:
