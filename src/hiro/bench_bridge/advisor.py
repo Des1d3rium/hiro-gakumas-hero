@@ -383,6 +383,25 @@ def _plan_number(idol: str | None) -> int | None:
         return None
 
 
+def deck_entries(deck, session) -> list[str]:
+    """这一场的牌组 [(卡, 强化)] → 编成的写法「卡ID+强化/定制ID*次数」。定制取培育记账（produce.deck 里特別指導记下的 customize），
+    按 (卡, 强化) 对；同名的几张只有定制过的那几张带。回忆带来的定制只知道「做过」、不知道哪一项，不写。
+    12-25 选拔 3：漏了「巻き返し」3 级定制（全卡 +5），引擎每次加分低算 3–16%。"""
+    produce = getattr(getattr(session, "state", None), "produce", None)
+    rows = (produce.get("deck") if isinstance(produce, dict) else None) or []
+    made: dict[tuple[str, int], list[dict]] = {}
+    for c in rows:
+        if isinstance(c, dict) and c.get("card_id") and c.get("customize"):
+            made.setdefault((c["card_id"], int(c.get("upgrade") or 0)), []).append(c["customize"])
+    out = []
+    for cid, up in deck:
+        left = made.get((cid, int(up or 0)))
+        custom = left.pop(0) if left else {}
+        tail = "".join(f"/{k}*{int(n)}" for k, n in custom.items() if n)
+        out.append((f"{cid}+{up}" if up else cid) + tail)
+    return out
+
+
 def _customize_ids():
     """(card_id, 强化次数) → 主数据的可定制列表（超过最高等级取最高）。"""
     from gakumas_exam.catalog import Catalog
@@ -886,7 +905,7 @@ class BenchAdvisor:
             return None
         num = obs.get("num") or {}
         lo = {"produce_id": produce, "round": rnd, "idol_card_id": idol,
-              "produce_cards": [f"{c}+{u}" if u else c for c, u in self.deck],
+              "produce_cards": deck_entries(self.deck, self._session),
               "starting_stamina": int(num.get("stamina") or 0) or None, "max_stamina": int(num.get("max_stamina") or 0) or None,
               "drink_ids": list(obs.get("drinks") or [])}  # fmt: skip
         if rnd.startswith("lesson"):
