@@ -53,6 +53,28 @@ type eventsData struct {
 	Events     []plugin.JobEvent `json:"events"`
 }
 
+// maxEndHeld：状态一直跟不上时最多等这么多轮（一般每秒一轮；窗口隐藏时 5 秒一轮，命令行回得慢时更久），之后照手里有的收尾——宁可通知里少提醒，也不能一直不通知；
+// 状态恢复后「运行状态」页照样看得到提醒。
+const maxEndHeld = 30
+
+// staleEnds 是事件说已经结束、状态却没读到或还写着在跑的任务。状态里没有的（太旧、排不进最近列表）不算。
+func staleEnds(got map[string]eventsData, st statusData, stErr error) map[string]bool {
+	live := map[string]bool{}
+	for _, j := range st.Recent {
+		live[j.ID] = plugin.LiveStates[j.State]
+	}
+	if st.Current != nil {
+		live[st.Current.ID] = plugin.LiveStates[st.Current.State]
+	}
+	out := map[string]bool{}
+	for id, ev := range got {
+		if ev.State != "" && !plugin.LiveStates[ev.State] && (stErr != nil || live[id]) {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 // PollJobs 读一轮任务状态（后台读，回界面线程改）。上一轮没回来时不重叠。
 func (a *App) PollJobs() {
 	if a.polling {
@@ -98,6 +120,15 @@ func (a *App) PollJobs() {
 			}
 			read(st.Current.ID, next)
 		}
+		// 任务在上面两次读取之间结束：手里的状态是旧的（没有提醒、降级、出错原因），再读一次；还是旧的就记进 stale（CodeRabbit #661）
+		stale := staleEnds(got, st, stErr)
+		if len(stale) > 0 {
+			var again statusData
+			if call(a.ctx, []string{"run", "status"}).Decode(&again) == nil {
+				st, stErr = again, nil
+				stale = staleEnds(got, st, stErr)
+			}
+		}
 		return func() {
 			a.polling = false
 			if stErr == nil { // 首页的「上一局」「最近」：读失败时留着上次的
@@ -134,6 +165,15 @@ func (a *App) PollJobs() {
 				}
 			}
 			for id, ev := range got {
+				// 只等刚才还在跑、要发结束通知的；早就结束的（翻旧任务）、已经收尾的不等
+				if w := a.Job(id); stale[id] && !w.Final && a.wasLive(id, before[id]) && a.endHeld[id] < maxEndHeld { // 这轮先不算结束（事件也不收），下一轮连状态一起再读
+					if a.endHeld == nil {
+						a.endHeld = map[string]int{}
+					}
+					a.endHeld[id]++
+					continue
+				}
+				delete(a.endHeld, id)
 				v := a.Job(id)
 				last := -1
 				if n := len(v.Events); n > 0 {
@@ -268,6 +308,9 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 		text = "「" + name + "」已停止。"
 	default:
 		text = "「" + name + "」" + labels.State(v.State) + "。"
+	}
+	if lines := v.NoticeLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
+		text += "请留意：" + strings.Join(lines, "；") + "。" // 每日没领满（12-21）
 	}
 	if lines := v.DegradedLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
 		// 12-09 日志重构：没用上的功能（出牌搜索退回 uinet 等）也要在对话里看得到，原来只在日志里

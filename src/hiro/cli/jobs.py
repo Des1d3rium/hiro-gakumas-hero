@@ -1142,6 +1142,7 @@ class Job:
         self.state = "running"
         self.started_at, self.ended_at, self.exit_code = time.time(), None, None
         self.reason: str | None = None  # 出错原因（failed 时）
+        self.notices: list[str] = []  # 要用户留意的事（每日没领满…，outcome.notice）
         self.degraded: list[dict] = []  # 结束时从结果文件读到的降级（hiro.outcome，按功能合并计数）
         self._lock = threading.Lock()
         # 结束收尾（_pump 写最终状态）和停止 / 暂停 / 继续改状态互斥：任务已经结束后，状态不能再被改回 stopping / paused
@@ -1233,6 +1234,7 @@ class Job:
             "exit_code": self.exit_code,
             "reason": self.reason,
             "degraded": self.degraded,
+            "notices": self.notices,
             "pause_flag": str(self.flag),
             "pause_ready": self.pause_ready(),
             "dir": str(self.dir),
@@ -1533,7 +1535,7 @@ class Job:
         self._ended = True
         o = outcome.read(self.outcome_path)
         # 没用上的功能单独放（任务的 degraded 列表，界面另起一块、对话里另起一句），不拼进结果 / 原因：结果是按「；」一项一个勾显示的
-        self.degraded = o.degraded
+        self.degraded, self.notices = o.degraded, o.notices
         if o.degraded:
             self.emit("log", f"没用上的：{o.degraded_text()}")
         n = len(outcome.RESULT_PREFIX)

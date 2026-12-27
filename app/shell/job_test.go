@@ -272,6 +272,10 @@ func TestJobNoticeTexts(t *testing.T) {
 			"另外有 1 项功能没用上：出牌搜索没用上 3 次，改用 uinet：不知道这一层的考试设置（tower-6）。", ""},
 		{"tower", "failed", `"reason":"第 11 层 3 次都没过关","degraded":[{"what":"出牌搜索","fallback":"uinet","count":1}]`, `[]`,
 			"运行出错：第 11 层 3 次都没过关。另外有 1 项功能没用上：出牌搜索没用上 1 次，改用 uinet。", ""},
+		// 12-21：每日没领满（没拿到ジュエル）做完时一个字都没说
+		{"daily", "done", `"notices":["每日任务没领满：80/100"]`, `[{"seq":1,"t":1,"type":"done","text":"任务奖励：daily"}]`,
+			"请留意：每日任务没领满：80/100。", "没用上"},
+		{"daily", "failed", `"reason":"竞赛出错","notices":["每日任务没领满：80/100"]`, `[]`, "请留意：每日任务没领满：80/100。", ""},
 	}
 	for _, c := range cases {
 		call := liveCall("running")
@@ -299,6 +303,113 @@ func TestJobNoticeTexts(t *testing.T) {
 		if !strings.Contains(got, c.want) || (c.not != "" && strings.Contains(got, c.not)) {
 			t.Errorf("%s/%s：%q", c.kind, c.state, got)
 		}
+	}
+}
+
+// 任务在一轮里读完状态、还没读事件时结束（CodeRabbit #661）：状态是旧的、没有「请留意」。原来照旧状态发了通知就记成已通知，之后不补。
+// 现在再读一次状态；补读失败或还没更新到结束时，这轮先不算结束，下一轮再说。
+func TestJobEndingBetweenReadsKeepsNotices(t *testing.T) {
+	const running = `{"current":{"id":"j7","kind":"daily","state":"running","summary":"日常","started_at":1},"recent":[]}`
+	const done = `{"current":null,"recent":[{"id":"j7","kind":"daily","state":"done","summary":"日常","started_at":1,"notices":["每日任务没领满：80/100"]}]}`
+	bad := hiroapi.Result{}
+	for name, reread := range map[string][]hiroapi.Result{
+		"补读到了":   {ok(done)},
+		"补读失败一次": {bad, ok(done)},
+		"还没更新":   {ok(running), ok(running), ok(done)},
+	} {
+		call := liveCall("running")
+		call.resp["run status"] = ok(running)
+		a, run := newTestApp(newMem(), call, nil, nil)
+		a.NewThread()
+		ownJob(a, "j7")
+		a.PollJobs()
+		run.Drain()
+		ended := false
+		left := reread
+		call.hook = func(args []string) {
+			switch {
+			case args[0] == "run" && args[1] == "events" && !ended: // 第一次状态已经读完，任务这时结束
+				ended = true
+				call.resp["run events"] = ok(`{"state":"done","events":[{"seq":1,"t":3,"type":"done","text":"任务奖励：daily"}]}`)
+			case args[0] == "run" && args[1] == "status" && ended:
+				call.resp["run status"] = left[0]
+				if len(left) > 1 {
+					left = left[1:]
+				}
+			}
+		}
+		for i := 0; i < 5; i++ {
+			a.PollJobs()
+			run.Drain()
+		}
+		var got []string
+		for _, m := range a.Current().Messages {
+			if strings.Contains(m.Text, "已完成") {
+				got = append(got, m.Text)
+			}
+		}
+		if len(got) != 1 || !strings.Contains(got[0], "请留意：每日任务没领满：80/100。") {
+			t.Errorf("%s：%q", name, got)
+		}
+		if v := a.Job("j7"); !v.Final || v.State != "done" || a.LiveJob() != "" {
+			t.Errorf("%s：没收尾 %+v", name, v)
+		}
+	}
+}
+
+// 状态一直跟不上（读失败，或一直写着在跑）：等够上限照手里有的收尾，只通知一次、只收尾一次，之后不再变回「运行中」。
+func TestJobEndWithoutFreshStatusStillFinishes(t *testing.T) {
+	for _, bad := range []bool{true, false} {
+		for _, state := range []string{"done", "failed", "stopped"} {
+			var ended []string
+			reg := viewReg()
+			reg.Add(&plugin.Plugin{ID: "e", Name: "e", OnJobEnd: func(_ plugin.Host, id string, v *plugin.JobView) { ended = append(ended, v.State) }})
+			call := liveCall("running")
+			a, run := newTestApp(newMem(), call, nil, reg)
+			a.NewThread()
+			ownJob(a, "j7")
+			a.PollJobs()
+			run.Drain()
+			call.resp["run events"] = ok(`{"state":"` + state + `","events":[]}`)
+			if bad {
+				call.resp["run status"] = hiroapi.Result{}
+			}
+			for i := 0; i < 3*maxEndHeld; i++ {
+				a.PollJobs()
+				run.Drain()
+				v := a.Job("j7")
+				if i < maxEndHeld && v.Final {
+					t.Fatalf("%v/%s：第 %d 轮就收尾了，没等状态", bad, state, i)
+				}
+				if i > maxEndHeld && (!v.Final || v.State != state) {
+					t.Fatalf("%v/%s：第 %d 轮 %+v", bad, state, i, v)
+				}
+			}
+			n := 0
+			for _, m := range a.Current().Messages {
+				if strings.HasPrefix(m.Text, "「初 · 月村手毬」") {
+					n++
+				}
+			}
+			if n != 1 || len(ended) != 1 {
+				t.Errorf("%v/%s：通知 %d 次、收尾 %v", bad, state, n, ended)
+			}
+		}
+	}
+}
+
+// 状态读失败时打开早就结束的任务：不用通知，不等，第一轮就显示。
+func TestOldJobShowsEvenWhenStatusFails(t *testing.T) {
+	call := &fakeCall{resp: map[string]hiroapi.Result{
+		"run status": {},
+		"run events": ok(`{"state":"done","events":[{"seq":0,"t":1,"type":"done","text":"完成"}]}`),
+	}}
+	a, run := newTestApp(newMem(), call, nil, nil)
+	a.Job("old")
+	a.PollJobs()
+	run.Drain()
+	if v := a.Job("old"); !v.Final || len(v.Events) != 1 {
+		t.Errorf("%+v", v)
 	}
 }
 

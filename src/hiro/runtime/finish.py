@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from hiro.loop import resume_rules as rr
 from hiro.progress import report as report_progress
@@ -182,6 +183,122 @@ def _farm_result(rt) -> None:
             s.note(text)
 
 
+COMMU_SKIP_TAP = (225, 1200)  # 剧情底栏「SKIP」的位置（同快速判页 commu）
+COMMU_BLIND_BEATS = 4  # 认出剧情、但连续这么多拍 SKIP 和底栏模板都没认出来：按固定位置点一下
+REWAIT_MAX = 3  # 只点空白的这段时间里画面又变了（人在翻大图）：重新等人，最多这么多次，免得会动的结算页一直等
+HANDS_OFF_S = 60.0  # 等人选照片、最后停在认不出的画面（多半是大图）：这么久之内只点左上角空白，不点按钮
+COMMU_RETAP_S = 2.0  # 点过 SKIP 这么久之内不再点（剧情在收尾，第二下会落到下一页上，同 play.COMMU_RETAP_S）
+
+
+OVER_STORY = ("TAPで次へ", "選抜試験突破者")  # 盖在暗掉的剧情底栏上的结算页（证书页）：不是剧情
+
+
+def _story(rt, f, texts: list[str], t: dict) -> bool:
+    """收尾路上插的剧情（12-21：选完照片、去本战开始页前播「親愛度 第33話」，原来当认不出的画面一直点左上角，台词被一句句点过去）：
+    照主循环点 SKIP；弹「スキップ確認：未読のコミュです」按 HIRO_UNREAD_STORY 停下等人 / 跳过。返回这一帧是不是剧情。"""
+    from hiro.runtime import scenes, unread_story
+    from hiro.vision import quick
+
+    if unread_story.is_unread_dialog(texts):
+        if scenes.first_run_settings(rt, f):
+            return True
+        if unread_story.stopping():  # 标题「スキップ確認」没读到、正文读到了：照样停下等人
+            scenes.unread_confirm(rt)
+            return True
+        return False
+    bar = quick.commu_bar(f.img)
+    if not bar and (not unread_story.is_commu(texts) or any(w in x for x in texts for w in OVER_STORY)):
+        t["blind"] = 0
+        return False
+    now = rt.clock()
+    if now - t.get("skip_at", -COMMU_RETAP_S) < COMMU_RETAP_S:
+        return True
+    if scenes.commu_skip(rt, f):
+        t["skip_at"], t["blind"] = now, 0
+        return True
+    t["blind"] = t.get("blind", 0) + 1
+    fresh = rt.screen.shot()  # OCR 没读到「SKIP」：重截核对还是剧情，按底栏位置点
+    if quick.commu_bar(fresh.img) or (t["blind"] >= COMMU_BLIND_BEATS and unread_story.is_commu(_texts(fresh))):
+        logger.info("结算：路上的剧情，按底栏位置点 SKIP")
+        rt.device.tap(*COMMU_SKIP_TAP)
+        t["skip_at"], t["blind"] = now, 0
+    return True
+
+
+REGEN_DIALOG_WAIT_S = 60.0  # 人自己点开的「再生成」确认框：等人处理这么久，还在就点「キャンセル」
+REGEN_HOLD_MAX_S = 600.0  # 反复开着框时，不计入收尾超时的等待总共最多这么久
+REGEN_CANCEL_GAP_S = 3.0  # 框还在淡出时别连点：「キャンセル」底下就是详情页的「再生成」
+REGEN_GONE_FRAMES = 3  # 连续这么多帧没有框才算关了（OCR 会漏读一两帧）
+
+
+def _regen_dialog(rt, f, texts, t) -> bool:
+    """人在回忆详情页点了「再生成」：框里的「決定」可能花钻石 / 用券，绝不替人点。先等人处理，太久没动才点「キャンセル」；
+    「キャンセル」读不到就一下都不点（收尾超时停机，交给人）。返回 True = 这一帧归这里管。
+    t["guard"]：到过回忆生成 / 详情页、还没认出下一页，这段时间确认按钮一律不点。"""
+    from hiro.brain import farm
+    from hiro.loop.pause_flag import hold
+    from hiro.runtime.opening import ASSIST_START_TEXT
+    from hiro.vision.textnorm import contains
+
+    # 只认开局确认框的整句：选拔的回忆详情页自己也有「アシストモード」标签，框弹出来时常露在外面
+    assist = any(contains(s, ASSIST_START_TEXT) for s in texts)
+    if photo_pick.is_memory_result(texts):
+        t["guard"] = True
+    elif assist or (
+        photo_pick.is_after(texts) and not farm.has_confirm_button(texts) and not any("キャンセル" in s for s in texts)
+    ):
+        t["guard"] = False
+    found, cancel = farm.open_regen_dialog(f.texts, bool(t.get("guard")))
+    if found and photo_pick.is_photo_confirm(texts):
+        found = False  # 照片保存确认框，另有处理
+    if not found:
+        t["regen_gone"] = t.get("regen_gone", 0) + 1
+        if t["regen_gone"] >= REGEN_GONE_FRAMES:
+            t.pop("regen_wait", None)
+            t.pop("regen_beat", None)
+        return False
+    t["regen_gone"] = 0
+    if "regen_wait" not in t:
+        t["regen_wait"] = 0.0
+        logger.warning(
+            "结算：开着再生成 / 钻石确认框，不点「決定」；%.0f 秒没人处理就点「キャンセル」", REGEN_DIALOG_WAIT_S
+        )
+    if t["regen_wait"] < REGEN_DIALOG_WAIT_S and t.get("regen_held", 0.0) < REGEN_HOLD_MAX_S:
+        t["regen_wait"] += 1.0 + rt.clock() - t.get("regen_beat", rt.clock())  # 加上截图、认字的时间
+        with hold():  # 等人的时间不算收尾超时；hold 时 rt.clock 不走，这 1 秒自己加
+            rt.sleep(1.0)
+        t["regen_beat"] = rt.clock()
+        t["regen_held"] = t.get("regen_held", 0.0) + 1.0
+        return True
+    if cancel is not None and rt.clock() - t.get("regen_cancel", -REGEN_CANCEL_GAP_S) >= REGEN_CANCEL_GAP_S:
+        logger.warning("结算：再生成 / 钻石确认框没人处理，点「キャンセル」")
+        rt.device.tap(*cancel)
+        t["regen_cancel"] = rt.clock()
+    rt.sleep(0.5)
+    return True
+
+
+def _wait_photo(rt, f, cap: float, on_page) -> str:
+    """等人选回忆照片（photo_pick.wait）：文字和画面用同一帧；认不出的画面另存到 reports/live/photo/。"""
+    from hiro.runtime import unread_story
+
+    last = [f]
+
+    def texts() -> list[str]:
+        last[0] = rt.screen.shot()
+        read = _texts(last[0])
+        if photo_pick.on_photo_page(read) or photo_pick.is_photo_confirm(read):
+            on_page()
+        return read
+
+    return photo_pick.wait(
+        texts=texts,
+        image=lambda: last[0].img,
+        cap=cap,
+        snap=lambda why: unread_story._save_frame(lambda: last[0].img, "photo"),
+    )
+
+
 def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIMEOUT) -> bool:
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
@@ -202,6 +319,20 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
                 return b
         return None
 
+    def wait_photo(f) -> None:
+        def on_page() -> None:  # 重新等人时又回到了选照片页：总上限从这里重新算
+            if t["rewait"]:
+                t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()
+
+        how = _wait_photo(rt, f, t["photo_end"] - time.monotonic(), on_page)
+        unknown = how == "unknown"
+        if how in (
+            "user",
+            "unknown",
+        ):  # 人选完了 / 不知道到了哪页：可能正开着「再生成」的框，认出下一页之前不点确认按钮
+            t["guard"] = True
+        t["hands_off"], t["hands_img"] = (rt.clock() + HANDS_OFF_S if unknown else 0.0), None
+
     def step(f):
         nonlocal last_progress
         if nav.at_home(f):
@@ -214,6 +345,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             _farm_result(rt)
             return True
         texts = _texts(f)
+        if _story(rt, f, texts, t):  # 排在按文字认页之前：台词里也会有「本戦へ」「決定」这些字
+            return None
         if go_home and rr.is_home_move_confirm(texts):
             ok = next((b for b in f.texts if "OK" in b.text.upper() and b.rect.center.y > 1000), None)
             rt.device.tap(
@@ -240,10 +373,30 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             rt.device.tap(*xy)  # 刷回忆：回忆不是目标就再生成一次（确认框有钻石 / 不是免费一律取消）
             rt.sleep(1.0)
             return None
+        if _regen_dialog(rt, f, texts, t):
+            return None
         if photo_pick.is_saving(texts):
             photo_progress("结算：正在保存回忆照片")
             rt.sleep(0.5)  # N163：照片在保存（转圈），等转完；通信エラー 盖上来由中断层点リトライ
             return None
+        if photo_pick.should_wait(texts):
+            photo_progress("结算：等待你选择回忆照片")
+            t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
+            # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
+            t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()  # 重新等人也共用这个上限
+            wait_photo(f)
+            return None
+        if rt.clock() < t.get("hands_off", 0.0):
+            if not photo_pick.is_after(texts):  # 可能还开着大图：下面的 ✕ / 「決定」不能替人点
+                last, t["hands_img"] = t.get("hands_img"), f.img
+                if photo_pick._moved(last, f.img) and t["rewait"] < REWAIT_MAX and time.monotonic() < t["photo_end"]:
+                    t["rewait"] += 1
+                    wait_photo(f)
+                    return None
+                rt.device.tap(*BLANK_TAP)
+                rt.sleep(2.0)
+                return None
+            t["hands_off"] = 0.0
         if photo_pick.is_photo_confirm(texts):
             # 先判确认框：它弹出来后上面还露着选照片页的标题，先判选照片页会一直点 (360,1157)（键间空隙，N118 11-30 Windows）
             t["settled"] = True
@@ -251,13 +404,6 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             photo_progress("结算：确认保存回忆照片")
             ok = first(f, ("決定",))
             rt.device.tap(*(ok.rect.center if ok is not None else (500, 1157)))
-            return None
-        if photo_pick.should_wait(texts):
-            photo_progress("结算：等待你选择回忆照片")
-            t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
-            photo_pick.wait(
-                texts=lambda: _texts(rt.screen.shot())
-            )  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21）
             return None
         if photo_pick.is_photo_page(texts):
             t["settled"] = True
@@ -281,6 +427,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         t["settled"] = True  # 往下都是结算画面的点法（结算按钮、奖励、空白）；上面 go_home 那几支只是导航
         for name in ("InProduce.End.ButtonGenerate", "Produce.SaveMemoPic.ButtonConfirm", "Common.ButtonIconClose",
                      "InProduce.ButtonNextNoIcon", "Common.ButtonNext"):  # fmt: skip
+            if name == "Produce.SaveMemoPic.ButtonConfirm" and (t.get("guard") or farm.is_detail_page(texts)):
+                continue  # 这几页自己没有「決定」：命中的是盖着的框（字还没读到的再生成确认框）
             if (m := nav.find(f, name)) is not None:
                 nav.tap_match(rt, m)
                 return None

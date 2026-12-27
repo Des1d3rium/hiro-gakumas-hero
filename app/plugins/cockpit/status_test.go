@@ -337,6 +337,19 @@ func TestEndedPlayJobShowsEndTime(t *testing.T) {
 	}
 }
 
+// 12-21：每日没领满（没拿到ジュエル）做完时单独一块提示；还在跑的、没有的不画
+func TestResultShowsNotices(t *testing.T) {
+	const text = "每日任务没领满：点数 80/100"
+	for state, want := range map[string]bool{"done": true, "failed": true, "running": false} {
+		v := &plugin.JobView{State: state, Job: &plugin.Job{Kind: "daily", State: state, Notices: []string{text}}}
+		tt := ui.NewTester(func(c *ui.Context) { resultBlock(c, plugintest.New(nil), v) }, 700, 500)
+		tt.Frame()
+		if tt.HasText(text) != want || tt.HasText("请留意") != want || tt.HasText("没用上的功能") {
+			t.Errorf("%s：%q", state, tt.Texts())
+		}
+	}
+}
+
 // nilJobHost 是还没读到任务时 Job 返回 nil 的宿主（CodeRabbit #221：打开运行状态页时任务详情还没加载）
 type nilJobHost struct{ *plugintest.Host }
 

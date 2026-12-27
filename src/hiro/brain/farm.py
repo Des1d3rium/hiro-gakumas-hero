@@ -622,6 +622,56 @@ def _is_regen_dialog_no_cancel(texts: list[str]) -> bool:
     )
 
 
+DETAIL_WORDS = ("メモリー変換", "メモリー一覧")  # 回忆详情页上别的页没有的字
+
+
+def is_detail_page(texts) -> bool:
+    """回忆详情页（或盖在它上面的框）：读到它自己的按钮。"""
+    from hiro.vision.textnorm import contains
+
+    return any(contains(t, w) for t in texts for w in DETAIL_WORDS)
+
+
+CONFIRM_BUTTONS = ("決定", "はい", "再生成する")  # 会真的确认的按钮（「OK」多半只是关通知）
+_ARROWS = re.compile(r"^[→＞>›»➡︎]+")  # 按钮左边的图标读成的箭头
+
+
+def has_confirm_button(texts) -> bool:
+    return any(_ARROWS.sub("", t.replace(" ", "")) in CONFIRM_BUTTONS for t in texts)
+
+
+def open_regen_dialog(boxes, guarded: bool = False) -> tuple[bool, tuple[int, int] | None]:
+    """不管刷没刷回忆：画面上是不是开着再生成 / 花钻石的确认框 → (是不是, 「キャンセル」的位置，没读到 None)。
+    人在回忆详情页自己点「再生成」弹出来的框，收尾的通用分支会点「決定」（12-24 审查）。
+    guarded：到过回忆生成 / 详情页、还没认出下一页。这时有确认按钮或「キャンセル」就算，不管标题和正文读成什么（框可能把详情页的字全盖住）。
+    领奖页上的「メモリー再生成チケット」+「OK」不算。"""
+    from hiro.vision.textnorm import contains
+
+    texts = [_ARROWS.sub("", _txt(b)) for b in boxes]
+    cancel = next((b for b in boxes if contains(_txt(b), "キャンセル")), None)
+    pos = (int(cancel.rect.center.x), int(cancel.rect.center.y)) if cancel is not None else None
+    confirm, near = has_confirm_button(texts), guarded or is_detail_page(texts)
+    if cancel is None and not confirm and "再生成" in texts and "次へ" in texts:
+        return False, None  # 干净的详情页（「再生成しました」之类的提示不算框）
+    title = any(
+        "再生成" in t
+        and t not in ("再生成", "再生成する")
+        and "可能" not in t
+        and "しました" not in t
+        and not re.search(r"あと\d+回", t)
+        and (confirm or "チケット" not in t)
+        for t in texts
+    )
+    if (cancel is not None and _is_regen_dialog(boxes, texts, cancel)) or (title and (confirm or near)):
+        return True, pos
+    spend = any("使用" in t or "消費" in t for t in texts)
+    # 只有「OK」的：送ジュエル的通知照常点，写着使用 / 消費的才算
+    if near and (confirm or cancel is not None or ("OK" in texts and _is_jewel(texts) and spend)):
+        return True, pos
+    ticket = any("チケット" in t and ("使用" in t or "消費" in t) for t in texts)
+    return confirm and (ticket or (_is_jewel(texts) and spend)), pos
+
+
 DIALOG_X_PAD = (
     160  # 确认框左右边界：キャンセル与确认按钮的 x 范围往外扩这么多（720 宽：按钮约 x 218 / 500，框约 x 60–660）
 )

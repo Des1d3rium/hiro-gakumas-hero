@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from hiro.daily import (
     TASKS,
@@ -17,7 +18,7 @@ from hiro.daily import (
     presents,
 )
 from hiro.runtime import Frame, nav
-from hiro.vision.ocr import Box
+from hiro.vision.ocr import Box, Text
 from hiro.vision.ui_templates import Match, box, point
 
 import numpy as np
@@ -231,6 +232,110 @@ def test_mission_reward_claims_enabled_tab_and_pass(monkeypatch):
         < rig.taps.index(p_claim)
     )
     assert rig.taps[-1] == home_btn
+
+
+def _mission_texts(points, tasks=()):
+    """任务页的字（位置照 12-21 实机截图）：左边每日点数，下面每条任务的名字、进度。"""
+
+    def t(text, x, y):
+        return Text(text, Box(x - 30, y - 10, x + 30, y + 10))
+
+    out = [t("DAILY", 78, 214), t("Pt", 78, 232), t(points, 79, 263), t("30", 294, 256), t("100", 650, 256)]
+    for i, (name, progress) in enumerate(tasks):
+        out += [t(name, 160, 334 + 201 * i), t(progress, 444, 424 + 201 * i), t("20", 110, 459 + 201 * i)]
+    return out
+
+
+def _claim_daily(monkeypatch, texts, *, off=("Daily.MissonRewards.ButtonClaim",)):
+    from hiro import outcome
+
+    got = []
+    monkeypatch.setattr(outcome, "notice", got.append)
+    f = frame({**MISSION, "Daily.MissonRewards.ButtonClaim": (274, 1083)}, off=off)
+    f.__dict__["texts"] = texts
+    rig = Rig(monkeypatch, [f])
+    return mission_reward.check_daily(rig.rt), got
+
+
+def test_daily_points_full_says_nothing(monkeypatch):
+    assert _claim_daily(monkeypatch, _mission_texts("120/100", [("マニーを回収しよう", "1/1")])) == ("120/100", [])
+    assert _claim_daily(monkeypatch, _mission_texts("100 / 100")) == ("100/100", [])
+
+
+def test_daily_points_short_tells_the_player(monkeypatch):
+    """12-21：竞技场没开，每日只有 80 点、ジュエル没拿到，结束时一个字都没说。"""
+    tasks = [("マニーを回収しよう", "1/1"), ("コンテストに1回挑戦しよう", "0/1")]
+    points, [text] = _claim_daily(monkeypatch, _mission_texts("80/100", tasks))
+    assert points == "80/100"
+    assert "80/100" in text and "コンテストに1回挑戦しよう" in text and "マニー" not in text
+    assert "钻石" in text and "ジュエル" not in text  # 界面文案用中文术语，只有读到的任务名留原文
+
+
+def test_daily_points_short_without_task_names_still_tells(monkeypatch):
+    _, [text] = _claim_daily(monkeypatch, _mission_texts("80/100"))
+    assert "80/100" in text
+
+
+@pytest.mark.parametrize("points", ["80", "80/10", "DAILY"])
+def test_daily_points_unreadable_tells_the_player(monkeypatch, points):
+    got, [text] = _claim_daily(monkeypatch, _mission_texts(points))
+    assert got is None and "没能确认" in text
+
+
+def test_daily_points_full_but_claim_button_still_lit(monkeypatch):
+    _, [text] = _claim_daily(monkeypatch, _mission_texts("120/100"), off=())
+    assert "没能确认" in text
+
+
+def test_weekly_page_is_not_read_as_daily(monkeypatch):
+    """周任务页的点数最高档也是 100：没切到每日页签时不能当成每日领满了。"""
+    texts = [t for t in _mission_texts("100/100") if t.text != "DAILY"] + [Text("WEEKLY", Box(48, 204, 108, 224))]
+    got, [text] = _claim_daily(monkeypatch, texts)
+    assert got is None and "没能确认" in text
+
+
+def test_daily_short_is_told_even_if_listing_tasks_breaks(monkeypatch):
+    """翻列表找任务名时超时 / 截图失败：没领满这件事照样要说。"""
+
+    def boom(rt):
+        raise RuntimeError("截图失败")
+
+    monkeypatch.setattr(mission_reward, "_unfinished_tasks", boom)
+    points, [text] = _claim_daily(monkeypatch, _mission_texts("80/100"))
+    assert points == "80/100" and "80/100" in text
+    monkeypatch.setattr(mission_reward, "_unfinished_tasks", lambda rt: (_ for _ in ()).throw(common.TaskTimeout("x")))
+    from hiro import outcome
+
+    got = []
+    monkeypatch.setattr(outcome, "notice", got.append)
+    f = frame({**MISSION, "Daily.MissonRewards.ButtonClaim": (274, 1083)}, off={"Daily.MissonRewards.ButtonClaim"})
+    f.__dict__["texts"] = _mission_texts("80/100")
+    with pytest.raises(common.TaskTimeout):
+        mission_reward.check_daily(Rig(monkeypatch, [f]).rt)
+    assert len(got) == 1 and "80/100" in got[0]
+
+
+@pytest.mark.parametrize(
+    ("names", "checked", "want"), [(["mission_reward"], False, 1), (["mission_reward"], True, 0), (["shop"], False, 0)]
+)
+def test_run_daily_tells_when_the_check_never_ran(monkeypatch, names, checked, want):
+    """任务奖励出错 / 前面停下没轮到：每日没核对过，也要提醒；只跑别的项时不提。"""
+    import importlib.util
+
+    from hiro import outcome
+
+    spec = importlib.util.spec_from_file_location(
+        "run_daily_t", Path(__file__).resolve().parents[1] / "tools" / "daily" / "run_daily.py"
+    )
+    rd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rd)
+    outcome._reset_for_tests()
+    sent = []
+    monkeypatch.setattr("hiro.runtime.unread_story.notify", lambda t, b: sent.append(b))
+    monkeypatch.setattr(mission_reward, "_checked", [checked])
+    rd.tell_notices(names)
+    assert len(sent) == want and all("每日" in b for b in sent)
+    outcome._reset_for_tests()
 
 
 def test_claim_tab_skips_grey_button(monkeypatch):

@@ -51,6 +51,25 @@ raise SystemExit(outcome.main(run))
     assert d["why"] == {"不知道这一层考什么": 3} and d["where"] == ["tower-6", "tower-7", "tower-8"]
 
 
+def test_notice_is_listed_apart(tmp_path):
+    """要留意的事（每日没领满）单独列：做成了照样是 done，不混进结果和「没用上的功能」；重复的只留一条。"""
+    j = _run(
+        tmp_path,
+        HEAD
+        + """
+def run():
+    outcome.notice("每日任务没领满：80/100")
+    outcome.notice("每日任务没领满：80/100")
+    outcome.result("任务奖励：daily")
+    return 0
+raise SystemExit(outcome.main(run))
+""",
+    )
+    assert j.state == "done" and _texts(j, "done") == ["任务奖励：daily"]
+    saved = json.loads((j.dir / "job.json").read_text(encoding="utf-8"))
+    assert saved["notices"] == ["每日任务没领满：80/100"] and saved["degraded"] == []
+
+
 def test_failed_reason_comes_from_outcome(tmp_path):
     j = _run(
         tmp_path,

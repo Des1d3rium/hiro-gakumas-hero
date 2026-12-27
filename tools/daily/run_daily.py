@@ -84,10 +84,22 @@ def main() -> int:
 
     parts = [part(r) for r in summary]
     outcome.result("；".join(parts))
+    tell_notices(names)
     bad = [r for r in summary if not r["ok"]]
     if bad:
         outcome.stop("；".join(f"{LABEL.get(r['task'], r['task'])}出错（{r.get('error') or '?'}）" for r in bad))
     return 0 if not bad else 1
+
+
+def tell_notices(names: list[str]) -> None:
+    """每日没领满：再发一条系统通知（定时跑的时候人不在界面前，用户 12-21）。任务奖励出错、或前面停下没轮到，也要说一声。"""
+    from hiro.daily import mission_reward
+    from hiro.runtime.unread_story import notify
+
+    if "mission_reward" in names and not mission_reward.daily_checked():
+        outcome.notice("没能确认每日任务奖励有没有领满（领任务奖励没做完），请打开游戏的任务页看一下")
+    if notices := outcome.said_notices():
+        notify("数字小广：日常", "；".join(notices))
 
 
 def _finish(rec: dict, summary: list) -> None:
