@@ -2808,7 +2808,8 @@ class HifCore:
         )
         return False
 
-    CHANGE1_DECIDE_RETRIES = 3  # 换卡阶段 1 拿不到换卡决策时再读几帧（等页面提交进状态），之后才退回第 0 张
+    CHANGE1_DECIDE_RETRIES = 9  # 换卡阶段 1 一张候选都读不到时再读几帧（入场动画、等页面提交进状态），之后才退回第 0 张
+    CHANGE1_PARTIAL_RETRIES = 3  # 读到了候选但有的没认出：再读几帧，还认不出就只在认出的里选
     CHANGE1_DECIDE_WAIT = 0.4
     CHANGE1_STABLE_TRIES = 3  # 换卡阶段 1 候选两帧读数不一致时最多再读几帧
 
@@ -2816,7 +2817,7 @@ class HifCore:
         return tuple((c.get("card_id"), c.get("upgrade")) for c in self.s.state.page_fields.get("candidates") or [])
 
     def on_skill_card_change(self, ctx=None, *, stage: int | None = None):
-        """换卡：阶段 1 按决策选换入候选（候选未识别时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
+        """换卡：阶段 1 按决策选换入候选（重读后仍没有候选时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
         执行在 card_ops.change_stage1 / change_stage2（核心卡保护、认不出就取消）。KAA 原版固定换第 0 张，第 4 局因此丢了 デイドリーミング。"""
         from hiro.produce.card_ops import change_stage1, change_stage2  # KAA 的 ctx.commit_stage1 / 2 也被补丁换成它们
 
@@ -2831,7 +2832,8 @@ class HifCore:
             for attempt in range(1 + self.CHANGE1_DECIDE_RETRIES):
                 obs = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 d = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
-                if d.action.kind is ActionKind.CHANGE_CARD:
+                unread = any(card_id is None for card_id, _ in self._change1_key())
+                if d.action.kind is ActionKind.CHANGE_CARD and (not unread or attempt >= self.CHANGE1_PARTIAL_RETRIES):
                     break
                 if attempt < self.CHANGE1_DECIDE_RETRIES:
                     self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
@@ -2857,7 +2859,11 @@ class HifCore:
             cancel = bool(args.get("cancel"))
             pick = int(args.get("pick_index") or 0)
             if d.action.kind is not ActionKind.CHANGE_CARD:
-                d.warnings.append("候选未识别，换入第 0 张（阶段 2 仍按决策换出 / 取消）")
+                # 阶段 1 只有「カード除去 / 次へ / 再抽選」，没有取消键：不选就卡在这页。选哪张只影响换入，换出在阶段 2 按牌组决定、
+                # 保护卡不换，所以不停机
+                d.warnings.append(
+                    f"候选一直没读出（读了 {1 + self.CHANGE1_DECIDE_RETRIES} 帧），换入第 0 张（阶段 2 仍按决策换出，保护卡不换）"
+                )
             ok = change_stage1(None, pick, x=self._stage1_x(pick))  # 自带轮询到阶段 2；不走 _act 的重复点击
             result = self.s.verify(d.action, page_before="SKILL_CARD_CHANGE_1", taps=[], retries=0)
             if ok is False:

@@ -3614,6 +3614,7 @@ class ProduceDeciders:
         这一步取消不了，换不换亏要在授業选档时判断（_study_change_cost）。"""
         cands = state.page_fields.get("candidates") or []
         if not cands:
+            self.change_target = None  # 不留上一次换卡的，阶段 2 会拿它比价值
             return Decision(
                 Action.ui(ActionKind.WAIT, why="换卡候选未识别"),
                 "换卡候选未识别",
@@ -3625,8 +3626,17 @@ class ProduceDeciders:
         # 换进来的往往正是下次最先换掉的那类（Win2：换进「止められない想い」，下一次换卡就把它换掉，3 张元気な挨拶 没动）
         from hiro.state.produce import FINALS
 
+        # 只在认出的候选里挑：没认出的在 cull_key 里是「不删」那一档（9），放进来比一定被选中（本机 10 次有没认出的，10 次都选了它）
+        known = [c for c in cands if c.get("card_id")]
+        if not known:
+            best = next((c for c in cands if c.get("recommended")), cands[0])
+            self.change_target = None
+            return Decision(Action(ActionKind.CHANGE_CARD, {"stage": 1, "pick_index": best.get("index")}),
+                            f"换卡候选 {len(cands)} 张都没认出：选{'游戏推荐的' if best.get('recommended') else '第 1 张'}（这一步没有取消键）",
+                            "fallback", 0.3, warnings=[f"换卡候选 {len(cands)} 张都没认出"], decider="card_change")  # fmt: skip
+        warn = [f"换卡候选有 {len(cands) - len(known)} 张没认出，不选它"] if len(known) < len(cands) else []
         finals = (state.produce or {}).get("mode") == FINALS
-        scored = sorted(((card_value(c.get("card_id"), c.get("upgrade") or 0), c) for c in cands),
+        scored = sorted(((card_value(c.get("card_id"), c.get("upgrade") or 0), c) for c in known),
                         key=lambda x: (cull_key(x[1].get("card_id"), x[1].get("upgrade") or 0, finals=finals), x[0], -x[1].get("index", 0)),
                         reverse=True)  # fmt: skip
         value, best = scored[0]
@@ -3634,7 +3644,7 @@ class ProduceDeciders:
         # 阶段 1 没有取消键（main8：取消后绕回换卡页死循环），所以总是选最好的那张
         self.change_target = best.get("card_id")
         return Decision(Action(ActionKind.CHANGE_CARD, {"stage": 1, "pick_index": best.get("index")}),
-                        f"换入 {_card_label(best)}（价值 {value:g}；{'、'.join(notes)}）", "rule", 0.8, decider="card_change")  # fmt: skip
+                        f"换入 {_card_label(best)}（价值 {value:g}；{'、'.join(notes)}）", "rule", 0.8, warnings=warn, decider="card_change")  # fmt: skip
 
     def _note_seen_deck(self, cards: list[dict]) -> None:
         """换卡 / 删卡 / 强化对话框里见过的牌：记下来（card_id → 见过的最多张数），produce.deck 没识别时选卡用它判断「有没有」。
@@ -3777,7 +3787,8 @@ class ProduceDeciders:
 
     def select_pitem(self, state: GameState) -> Decision:
         """P 道具背包三选一（カスタムPアイテム：取得背包 / 第一段 / 第二段定制）。page_fields.pitems = [{index?, item_id?, name?}]。
-        社区规则见 hiro.brain.pitem：背包黄 > 緑 > 赤；ロボ > もじゃ；花 > リボン > メダル > 羽。"""
+        规则见 hiro.brain.pitem：背包黄 > 緑 > 赤；玩偶按触发条件 课程 > 差し入れ > 相談 > おでかけ（黄 = ロボ > インコ > もじゃ > うさぎ）；
+        花 > リボン > メダル > 羽。"""
         from hiro.brain import pitem
         from hiro.state.modes import NIA, family
 
