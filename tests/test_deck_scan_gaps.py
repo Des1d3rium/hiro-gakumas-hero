@@ -378,7 +378,12 @@ def test_read_loaded_default_ignores_gaps(monkeypatch):
 
 # 执行层里直接调 read_card_dialog / read_card_grid 的次数：它们漏了格不会说，读整副牌、挑卡要走 read_loaded(gaps=True) / scan_screens。
 # 现有的先登记在这里，只许减少：改掉一处就把数字改小；新代码要直接读，先想清楚漏一格会怎样再加。
-DIRECT_GRID_READS = {"produce/card_ops.py": 10, "produce/hif.py": 8, "exec/exam.py": 1}
+DIRECT_GRID_READS = {
+    "produce/card_ops.py": 10,
+    "produce/hif.py": 8,
+    "exec/exam.py": 1,
+    "runtime/tops_play.py": 9,  # 上游 #660 TOPS 带来的，合进来时登记
+}
 
 
 def test_direct_grid_reads_only_go_down():
