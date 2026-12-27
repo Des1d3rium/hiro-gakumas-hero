@@ -118,3 +118,35 @@ def test_never_read_still_moves_on_without_losing_core(monkeypatch):
     assert ctx.calls == [("s1", 0), ("s2", BASIC, False)]
     assert st.s.read >= 8
     assert any("候选一直没读出" in w for _, kw in st.s.records if kw.get("decision") for w in kw["decision"].warnings)
+
+
+UNREAD = [{**c, "card_id": None} for c in CANDS]
+PART = [CANDS[0], CANDS[1], UNREAD[2]]
+
+
+@pytest.mark.parametrize(
+    ("frames", "want", "incoming"),
+    [
+        ([PART, []], _pick(PART).action.args["pick_index"], True),  # 部分认出 → 之后一直空
+        ([CANDS, UNREAD], 2, True),  # 完整 → 全没认出
+        ([CANDS, PART], 2, True),  # 完整 → 部分认出（没认出的正是最好的那张）
+        ([CANDS, []], 2, True),  # 完整 → 空
+        ([UNREAD, []], 0, False),
+    ],
+)
+def test_worse_reread_keeps_best_read(monkeypatch, frames, want, incoming):
+    """后面的帧读得更差：用读得最好的那次，点的位置、换入目标、记账用的候选都是那一次的。"""
+    seen = {}
+    real = ProduceDeciders.change_remove
+    monkeypatch.setattr(ProduceDeciders, "change_remove", lambda self, state: (seen.update(t=self.change_target), real(self, state))[1])  # fmt: skip
+    st, ctx = _run(monkeypatch, frames)
+    assert want == ctx.calls[0][1] and ctx.stage1_x == CANDS[want]["center"][0]
+    assert seen["t"] == (CANDS[want]["card_id"] if incoming else None)
+    assert not any("一直没读出" in w for _, kw in st.s.records for w in kw["decision"].warnings)
+
+
+def test_full_reread_still_replaces(monkeypatch):
+    """新一帧全部认出、只是读数不同：照旧按新读数（mainz3 r3 第一帧读错）。"""
+    other = [{**CANDS[0], "card_id": DAYDREAM}, {**CANDS[1]}, {**CANDS[2], "card_id": HIGH}]
+    _, ctx = _run(monkeypatch, [CANDS, other])
+    assert ctx.calls[0] == ("s1", 0)

@@ -237,7 +237,8 @@ P 点、体力、饮料栏、牌组仍从 `GameState.produce` 取（`produce_poi
 
 第 4 局本战两次授業选了セレクトチェンジ档，KAA 固定换第 0 张，换走了 デイドリーミング、がむしゃら（reports/analysis/q4-daydreaming-missing-exec.md）。
 
-- 阶段 1 `ProduceDeciders.change_pick`：读 `page_fields.candidates`（格式同 SELECT_CARD：`[{index, card_id, upgrade}]`），输出 `ChangeCard{stage: 1, pick_index}`。牌组已知、且候选都不比牌组里最差的可换出卡强时，输出 `ChangeCard{cancel: True}`。
+- 阶段 1 `ProduceDeciders.change_pick`：读 `page_fields.candidates`（格式同 SELECT_CARD：`[{index, card_id, upgrade}]`），输出 `ChangeCard{stage: 1, pick_index}`。这一步没有取消键，总要选一张。
+  有没认出的候选时只在认出的里选；全没认出时选带「おすすめ」的，没有就选第 1 张。执行侧（`HifCore.on_skill_card_change`）没读全会重读：有没认出的多读 3 帧、一张都没有的多读 9 帧，用读得最好的那一次；一直没有候选才换入第 1 张。
 - 阶段 2 `ProduceDeciders.change_remove`：读 `page_fields.cards`（识别 `read_card_dialog` 的卡格 `[{index, card_id, upgrade, center}]`），输出 `ChangeCard{stage: 2, remove_card_id, remove_index, remove_upgrade}`，执行侧按 card_id 点击。
   - 永不换出：核心 / 必拿（knowledge.CORE_CARDS：届いて！、せのびの魔法、デイドリーミング、きらきら紙吹雪）、トラブル（游戏不许选）、没认出的格。
   - 其余按 `card_value` 最低的换出：冲突卡（ハイテンション）0 < 基本卡 0.5 < 好印象系 1 < 未知 1.5 < 社区提到的其他卡 2 < B 3 < 循环 5 < A 6 < S 8，强化 +0.5。

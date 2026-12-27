@@ -2816,6 +2816,19 @@ class HifCore:
     def _change1_key(self) -> tuple:
         return tuple((c.get("card_id"), c.get("upgrade")) for c in self.s.state.page_fields.get("candidates") or [])
 
+    def _change1_cands(self, restore: list | None = None) -> list | None:
+        """状态里的换卡候选；给了 restore 就换成它。"""
+        state: Any = getattr(self.s, "state")  # noqa: B009
+        if restore is not None:
+            state.page_fields = {**state.page_fields, "candidates": restore}
+        return state.page_fields.get("candidates")
+
+    @staticmethod
+    def _change1_worse(new: tuple, old: tuple) -> bool:
+        """新一帧读得比旧的差：没读全（空的，或有没认出的），认出的还更少。全部认出的新一帧不算差（读数不同时照旧信新的）。"""
+        known = lambda key: sum(card_id is not None for card_id, _ in key)  # noqa: E731
+        return (not new or known(new) < len(new)) and known(new) < known(old)
+
     def on_skill_card_change(self, ctx=None, *, stage: int | None = None):
         """换卡：阶段 1 按决策选换入候选（重读后仍没有候选时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
         执行在 card_ops.change_stage1 / change_stage2（核心卡保护、认不出就取消）。KAA 原版固定换第 0 张，第 4 局因此丢了 デイドリーミング。"""
@@ -2829,32 +2842,46 @@ class HifCore:
             t0 = time.monotonic()
             # 换卡页刚出现的第一帧：识别已经认出候选，但页面要连续两帧才提交进状态，状态里还是上一页（获得饮料 / 饮料已满）的字段，
             # 决策器读不到候选只能回 Wait，下面就会盲换第 0 张（Windows 第二局两次、Mac A5b 一次，2026-11-06）。再读几帧等状态提交。
+            best = None  # 读得最好的一次：(obs, 决策, 换入目标, 候选)。后面的帧读得更差时不冲掉它
+            best_key: tuple = ()  # 那一次的候选读数
             for attempt in range(1 + self.CHANGE1_DECIDE_RETRIES):
                 obs = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 d = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
-                unread = any(card_id is None for card_id, _ in self._change1_key())
-                if d.action.kind is ActionKind.CHANGE_CARD and (not unread or attempt >= self.CHANGE1_PARTIAL_RETRIES):
+                key = self._change1_key()
+                if d.action.kind is ActionKind.CHANGE_CARD and (best is None or not self._change1_worse(key, best_key)):
+                    best, best_key = (obs, d, self.deciders.change_target, self._change1_cands()), key
+                if best is not None and (
+                    all(card_id is not None for card_id, _ in best_key) or attempt >= self.CHANGE1_PARTIAL_RETRIES
+                ):
+                    obs, d = best[:2]
                     break
                 if attempt < self.CHANGE1_DECIDE_RETRIES:
                     self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
                     sleep(self.CHANGE1_DECIDE_WAIT)
             # 候选要连续两帧读得一样才决策（mainz3 r3 04:21：第一帧把 気まぐれハート 读成 全身全霊，存下的帧重读是对的、
             # 执行时按卡面重读的名字也是 気まぐれハート；决策按错的读数选了第 0 张）。读数变了就按新读数重新决策
-            key = self._change1_key()
-            for _ in range(self.CHANGE1_STABLE_TRIES if d.action.kind is ActionKind.CHANGE_CARD and key else 0):
+            # 新一帧读得更差的不算，再读
+            for _ in range(self.CHANGE1_STABLE_TRIES if d.action.kind is ActionKind.CHANGE_CARD and best_key else 0):
                 sleep(self.CHANGE1_DECIDE_WAIT)
                 obs2 = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 key2 = self._change1_key()
-                if key2 == key:
+                if key2 == best_key:
                     break
+                if self._change1_worse(key2, best_key):
+                    continue
                 d2 = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
                 if d2.action.kind is not ActionKind.CHANGE_CARD:
                     break  # 新一帧读不出候选：按上一帧的决策（没有更好的读数）
                 d.warnings.append(
-                    f"换卡候选两帧读得不一样（{[c for c, _ in key]} → {[c for c, _ in key2]}），按新读数重新决策"
+                    f"换卡候选两帧读得不一样（{[c for c, _ in best_key]} → {[c for c, _ in key2]}），按新读数重新决策"
                 )
                 self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
-                obs, d, key = obs2, d2, key2
+                obs, d = obs2, d2
+                best, best_key = (obs2, d2, self.deciders.change_target, self._change1_cands()), key2
+            if best is not None:
+                # 状态里留的是最后一帧：换回用的那一次，点击位置（_stage1_x）、记账（loop.events / ledger）、阶段 2 比价值才对得上
+                self.deciders.change_target = best[2]
+                self._change1_cands(best[3])
             args = d.action.args if d.action.kind is ActionKind.CHANGE_CARD else {}
             cancel = bool(args.get("cancel"))
             pick = int(args.get("pick_index") or 0)
