@@ -221,6 +221,8 @@ INTERVAL_OPAQUE_SAT = 70  # 没买过的格子里最鲜艳一格的平均饱和�
 INTERVAL_REFRESH_BAND = (1080, 1130)
 INTERVAL_REFRESH_LABEL_BAND = (1040, 1095)  # 「リフレッシュ」字样（第十七局 calib 172120 / 172458：y≈1070）
 INTERVAL_HINT_BAND = (250, 330)  # 「Pポイントで利用するものを選んでください」
+INTERVAL_EXCHANGE = (250, 1050, 470, 1120)  # 「交換する」：选中商品时亮（S 180 / V 252），没选中 S 137 / V 186
+INTERVAL_EXCHANGE_LIT = (145, 215)
 RECOVER_PRICE_PER_2HP = 10  # 体力回復確認：「体力を2回復」380 → 370
 
 
@@ -329,7 +331,11 @@ def read_interval_shelf(img: MatLike) -> dict:
         if not any(e["index"] == i and e["purchased"] for k in ("cards", "changes", "drinks") for e in out[k])
     ]
     opaque = max(fresh or list(sats.values())) >= INTERVAL_OPAQUE_SAT
-    return {"interval": out, "complete": hint and end_btn and opaque}
+    # 选中着商品时说明框盖住提示行，货架没被挡：「交換する」亮着也算（12-23 续跑取消确认框后还选中，4 帧没读到货架；体力满时会直接结束轮间）
+    ex1, ey1, ex2, ey2 = INTERVAL_EXCHANGE
+    sat, val = hsv[ey1:ey2, ex1:ex2, 1].mean(), hsv[ey1:ey2, ex1:ex2, 2].mean()
+    picked = bool(sat >= INTERVAL_EXCHANGE_LIT[0] and val >= INTERVAL_EXCHANGE_LIT[1])
+    return {"interval": out, "complete": (hint or picked) and end_btn and opaque}
 
 
 INTERVAL_MIN_PRICE = 5  # 轮间货架最便宜的东西也有几十 P；更小的读数是 OCR 把首位读丢了

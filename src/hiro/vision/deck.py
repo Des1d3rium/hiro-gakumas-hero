@@ -751,11 +751,19 @@ def _match_white_tpl(img: MatLike, name: str, box: tuple[int, int, int, int]) ->
     return float(np.nan_to_num(res).max())
 
 
-def confirm_kind(img: MatLike) -> str | None:
-    """交換確認 → exchange，スキルカード削除 → delete，都不是 → None。"""
+def confirm_kind(img: MatLike, *, by_title: bool = False) -> str | None:
+    """交換確認 → exchange，スキルカード削除 → delete，都不是 → None。by_title：模板分不够再读标题条的字（只补「交換確認」）。
+    DMM 小窗口放大后「交換確認」只有 0.64–0.65（12-23 本战轮间），只看模板的话买东西前的商品核对从来没生效过。
+    只给买东西的执行器开：状态识别看到确认框会先把卡记进牌组，框被取消就多记一张。"""
     scores = {k: _match_white_tpl(img, t, CONFIRM_STRIP) for k, t in CONFIRM_KINDS.items()}
     kind, score = max(scores.items(), key=lambda kv: kv[1])
-    return kind if score >= CONFIRM_MIN else None
+    if score >= CONFIRM_MIN:
+        return kind
+    if not by_title:
+        return None
+    from hiro.vision.pages import read_dialog
+
+    return "exchange" if (read_dialog(img) or {}).get("kind") == "exchange" else None
 
 
 @cache
@@ -765,14 +773,14 @@ def _drinks_by_name() -> dict[str, str]:
     return {d.name: d.id for d in master.drinks()}
 
 
-def read_confirm_dialog(img: MatLike) -> dict | None:
+def read_confirm_dialog(img: MatLike, *, by_title: bool = False) -> dict | None:
     """相談购买 / 删卡的确认弹窗：{kind, item: {kind: card|drink, card_id|drink_id, name, upgrade?}, p_before, p_after, price, sale}。
     不是这类弹窗时 None。读不到的项为 None；price = p_before - p_after（画面上的实付价，SALE 时是折后价）。"""
     import re
 
     from hiro.vision.ocr import ocr_boxes
 
-    kind = confirm_kind(img)
+    kind = confirm_kind(img, by_title=by_title)
     if kind is None:
         return None
     x1, y1, x2, y2 = CONFIRM_BODY
