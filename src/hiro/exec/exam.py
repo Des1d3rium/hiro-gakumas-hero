@@ -797,6 +797,7 @@ def _handle_dialogs(img=None, *, slow: bool = False, select: bool = True) -> boo
         if not tpl("InProduce.IconTitleSkillCardMove").exists(device.screenshot()):
             # img 是旧画面：重读的这段时间里框已经自动关掉了（开 / 关动画里读到空的）。算处理过，调用方重新截图
             logger.info("技能卡移动框重读时已经关了，重新看画面")
+            _RUN["move_src"] = None  # 这次移动没了：下一个移动框不能沿用它的目的地 / 张数
             return True
         raise ResumeBlocked("考试里出现了技能卡移动框，但没读到「移動」、认不出是哪种移动：停下交给人，不盲选")
     if _exam_dialogs(img, slow=slow, select=select):

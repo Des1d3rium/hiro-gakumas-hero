@@ -27,9 +27,11 @@ def screen(monkeypatch):
     return s
 
 
-def test_dialog_already_closed_is_not_a_stop(screen):
+def test_dialog_already_closed_is_not_a_stop(screen, monkeypatch):
+    monkeypatch.setitem(ex._RUN, "move_src", {"dest": "hand", "count": 2})
     assert ex._handle_dialogs("old") is True  # 处理了：调用方重新截图，不接着用旧画面
     assert screen["pages"] == ["old", "new"]
+    assert ex._RUN["move_src"] is None  # 下一个移动框不沿用这次的目的地
 
 
 def test_dialog_still_open_but_unreadable_stops(screen):
