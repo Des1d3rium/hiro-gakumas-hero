@@ -701,18 +701,25 @@ def load_context(trace_dir) -> dict:
     return CONTEXT
 
 
-def upgrade_target(deck: list) -> tuple | None:
-    """R1 牌组里最值得强化的未强化卡（强化顺序表 → 必拿 → S / A），要有 + 版。"""
+def upgrade_target(deck: list, guide: dict | None = None) -> tuple | None:
+    """R1 牌组里最值得强化的未强化卡（强化顺序表 → 必拿 → S / A），要有 + 版。
+    guide：广以外的偶像的攻略强化表 {card_id: 分}（ProduceDeciders._upgrade_guide）；给了就按它，不看广的表。"""
     from hiro.state.context import catalog
     from hiro.state.knowledge import UPGRADE_ORDER, YARUKI_CARDS
 
     owned = {c[0] for c in deck if c[1] == 0}
-    order = [c for c in UPGRADE_ORDER if c in owned]
-    order += [
-        c
-        for c, k in YARUKI_CARDS.items()
-        if c in owned and c not in order and (k.get("must") or k.get("tier") in ("S", "A"))
-    ]
+    if guide is not None:
+        from hiro.brain.deciders import guide_score, guide_worth
+
+        order = [c for c in dict.fromkeys(c[0] for c in deck) if c in owned and guide_worth(c, guide)]
+        order.sort(key=lambda c: guide_score({"card_id": c}, guide), reverse=True)
+    else:
+        order = [c for c in UPGRADE_ORDER if c in owned]
+        order += [
+            c
+            for c, k in YARUKI_CARDS.items()
+            if c in owned and c not in order and (k.get("must") or k.get("tier") in ("S", "A"))
+        ]
     for cid in order:
         try:
             catalog().card(cid, 1)
@@ -1006,7 +1013,7 @@ def _pair_adaptive(setups: list, seeds: list, policy: str, workers: int, **kw) -
 
 def plan_tiered(shelf: dict, *, hp: int, max_hp: int, p: int, star: int | None, target_hp: int, drink_capacity: int = 4,
                 wappen_left: int | None = None, seeds=range(200), policy: str = "community", workers: int = 4, log=None,
-                extra_drinks=(), extra_cards=(), upgraded=(), **kw) -> dict | None:  # fmt: skip
+                extra_drinks=(), extra_cards=(), upgraded=(), upgrade_guide: dict | None = None, **kw) -> dict | None:  # fmt: skip
     """轮间：社区默认方案（rule_plan）为默认；模拟方案（B3：逐项评估 + greedy_final）比它好 > DEVIATE_SE 个标准误时用模拟方案，
     记偏离。返回格式同 plan()，另带 rule_labels / rule_notes / deviation。CONTEXT 没有 R1 牌组时 None。"""
     deck = [tuple(x) for x in CONTEXT.get("deck") or []]
@@ -1033,7 +1040,7 @@ def plan_tiered(shelf: dict, *, hp: int, max_hp: int, p: int, star: int | None, 
         star=star,
     )
     per2 = (shelf.get("recover") or {}).get("price_per_2hp") or 10
-    opts = options(shelf, setup, p, per2=per2, upgrade_target=upgrade_target(deck))
+    opts = options(shelf, setup, p, per2=per2, upgrade_target=upgrade_target(deck, upgrade_guide))
     # 「不回满」是硬约束（用户：控制在半血以上就好、不回满；协调 2026-11-02：社区续打对体力估值偏高，第十七局 B3 选回满 33，专家核对只是噪声）。
     # 续打第 2、3 步改好复测前，回满这一档不进模拟候选，模拟显著也不偏离到回满
     opts = [o for o in opts if not (o.group == "hp" and int(o.key[2:]) >= max_hp)]

@@ -322,7 +322,7 @@ class ProduceDeciders:
             ps = self.produce_state(state)
             if ps is not None:
                 try:
-                    return self._guidance_reserve(ps, bool(ps.deck))
+                    return self._guidance_reserve(state, ps, bool(ps.deck))
                 except Exception:  # noqa: BLE001  算不出预留就不留
                     logger.exception("特別指導预留算不出")
         return 0, ""
@@ -1041,6 +1041,22 @@ class ProduceDeciders:
         for cid in flows.loop_parts(idol):
             out[cid] = max(out.get(cid, 0.0), 0.5)
         return out
+
+    def _upgrade_pick(self, state: GameState, ps: ProduceState) -> tuple[int, str] | None:
+        """相談 / 轮间花 P 强化哪张 → (牌组下标, 名字)；没有值得强化的 None。H.I.F 里不是广的偶像按攻略（和强化框里 enhance_card 同一个选法），
+        别的照 _upgrade_target。"""
+        if not self._hif_other(state, ps):
+            return _upgrade_target(ps)
+        guide = self._upgrade_guide(state)
+        pool = [
+            {"card_id": c.card_id, "index": k}
+            for k, c in enumerate(ps.deck)
+            if not c.upgrade and guide_worth(c.card_id, guide) and _has_plus(c.card_id)
+        ]
+        if not pool:
+            return None
+        best = max(pool, key=lambda c: guide_score(c, guide))
+        return best["index"], _card_label(best)
 
     def _hif_other(self, state: GameState, ps: ProduceState | None = None) -> bool:
         """H.I.F、开了 HIRO_HIF_GUIDES、偶像不是广（idol_know.hif_other）。"""
@@ -2588,8 +2604,6 @@ class ProduceDeciders:
     def enhance_card(self, state: GameState) -> Decision:
         """强化事件页（SKILL_CARD_ENHANCE）：未强化、有 + 版的卡里按 UPGRADE_ORDER（届いて！ > せのび > デイドリーミング > 紙吹雪）>
         社区评级 > card_value 选；不强化冲突牌（除非没有别的）。卡格没读到或没有可强化的卡时取消。"""
-        from hiro.state.context import catalog
-
         cards = state.page_fields.get("cards") or []
         self._note_seen_deck(cards or [])
         cancel = Action(ActionKind.ENHANCE_CARD, {"cancel": True})
@@ -2618,7 +2632,7 @@ class ProduceDeciders:
             """值得花强化的卡：强化顺序表 / 必拿 / S·A / 小牌组核心 / 偶像固有卡。基础卡、可复用非核心、冲突牌不强化
             （第十二局第 12 天相談：核心卡都已强化或没认出，花 100P 强化了 距離感の基本；小牌组下它应该被删）。"""
             if guided is not None:
-                return (cid in guided or "-ido-" in cid) and not (_is_basic(cid) or _is_trouble_card(cid))
+                return guide_worth(cid, guided)
             k = YARUKI_CARDS.get(cid) or {}
             return (cid in UPGRADE_ORDER or k.get("must") or k.get("tier") in ("S", "A") or cid in SMALL_DECK_CORE or "-ido-" in cid) and not (
                 _is_basic(cid) or unwanted(cid))  # fmt: skip
@@ -2626,11 +2640,7 @@ class ProduceDeciders:
         def upgradable(c: dict) -> bool:
             if not c.get("card_id") or c.get("upgrade") or _is_trouble_card(c["card_id"]) or not worth(c["card_id"]):
                 return False
-            try:
-                catalog().card(c["card_id"], 1)
-                return True
-            except Exception:
-                return False
+            return _has_plus(c["card_id"])
 
         pool = [c for c in cards if upgradable(c)]
         if not pool and forced:
@@ -2642,7 +2652,7 @@ class ProduceDeciders:
         def score(c: dict) -> tuple:
             cid = c["card_id"]
             if guided is not None:
-                return (guided.get(cid, 1.0 if "-ido-" in cid else 0.0), card_value(cid), -c.get("index", 0))
+                return guide_score(c, guided)
             order = len(UPGRADE_ORDER) - UPGRADE_ORDER.index(cid) if cid in UPGRADE_ORDER else 0
             return (not is_conflict(cid), order, _card_priority(cid), card_value(cid), -c.get("index", 0))
 
@@ -3092,9 +3102,26 @@ class ProduceDeciders:
         tried.append(sig)
         return True
 
-    def _guidance_reserve(self, ps: ProduceState, deck_known: bool) -> tuple[int, str]:
+    def _guidance_guess(self, ps: ProduceState) -> tuple[list[str], int]:
+        """没有定制表的偶像，特別指導由 LLM 从整副牌组里挑，事先不知道挑哪张：每张卡按最贵的一项做满算（不超过这张卡的总级数），
+        取最贵的两张。12-25 篠澤広 选拔：巻き返し 40+40+70、心のアルバム 100，和第 19 天实际花的 250P 一样。"""
+        from hiro.brain import guidance_plan as gp
+
+        if self.llm is None or not llm_path_on("special_guidance"):
+            return [], 0  # 没有 LLM、也没有表：到时候什么都不会做
+        costs = []
+        for o in gp.offers(_master_customize_offers(ps), ps.deck):
+            best = max(sum(x["costs"][: o["room"]]) for x in o["opts"])
+            costs.append((best, _card_label(o["card"])))
+        costs.sort(key=lambda x: -x[0])
+        top = costs[: gp.DEFAULT_SLOTS]
+        return [f"{name} 最多 {c}P" for c, name in top], sum(c for c, _ in top)
+
+    def _guidance_reserve(self, state: GameState, ps: ProduceState, deck_known: bool) -> tuple[int, str]:
         """给第 19 天特別指導留多少 P：计划定制（knowledge.CUSTOMIZE_PRIORITY 里前 2 张能做的卡，一次特別指導最多 2 张）的
-        master 逐级价格之和，减去第 13–18 天预计进账（knowledge.selection_p_income）。牌组未识别时按优先表前两张（えいえいおー 3 级 + 届いて）。"""
+        master 逐级价格之和，减去第 13–18 天预计进账（knowledge.selection_p_income）。牌组未识别时按优先表前两张（えいえいおー 3 级 + 届いて）。
+        偶像有自己的定制表（攻略条目）就用它的，和 special_guidance 一致；别的流派没有表时按 _guidance_guess 估。"""
+        from hiro.brain.idol_know import customize_plan
         from hiro.state.knowledge import (
             CUSTOMIZE_LEVELS,
             CUSTOMIZE_PRIORITY,
@@ -3104,11 +3131,17 @@ class ProduceDeciders:
 
         if ps.step >= SELECTION_GUIDANCE_DAY:
             return 0, "第 19 天之后没有特別指導"
+        table = customize_plan(ps.mode, self._idol(state, ps))
+        if table is not None:
+            CUSTOMIZE_PRIORITY, CUSTOMIZE_LEVELS = table  # noqa: N806
         owned = {c.card_id: c for c in ps.deck} if deck_known else None
         plan, cost = [], 0
+        guess = table is None and deck_known and self._hif_other(state, ps)
+        if guess:
+            plan, cost = self._guidance_guess(ps)
         musts = [x for x in CUSTOMIZE_PRIORITY if CUSTOMIZE_LEVELS.get(x[0], (1, False))[1]]
         rest = [x for x in CUSTOMIZE_PRIORITY if not CUSTOMIZE_LEVELS.get(x[0], (1, False))[1]]
-        for cid, name, keys, _ in musts + rest:
+        for cid, name, keys, _ in [] if guess else musts + rest:
             if len(plan) >= 2:
                 break
             if owned is not None and (cid not in owned or getattr(owned[cid], "customized", False)):
@@ -3138,7 +3171,7 @@ class ProduceDeciders:
         deck_known = "deck" not in unknown and bool(ps.deck)
         v = self._consult_visit(state, ps, shelf, services)
         p = v["p"]
-        reserve, reserve_why = self._guidance_reserve(ps, deck_known)
+        reserve, reserve_why = self._guidance_reserve(state, ps, deck_known)
         budget = p - reserve
         last_visit = not any(
             d > ps.step for d in SELECTION_CONSULT_DAYS
@@ -3203,6 +3236,7 @@ class ProduceDeciders:
             and delete.get("price") is not None
             and delete["price"] <= budget
             and "delete" not in v["no_target"]
+            and not delete.get("used")  # 「交換済」：每种服务一次相談只能用一次，价格写的是下一次的
         ):
             if deck_known:
                 cards = [
@@ -3232,9 +3266,10 @@ class ProduceDeciders:
             and upgrade.get("price") is not None
             and upgrade["price"] <= budget
             and "upgrade" not in v["no_target"]
+            and not upgrade.get("used")
         ):
             if deck_known:
-                target = _upgrade_target(ps)
+                target = self._upgrade_pick(state, ps)
                 if target is not None:
                     return go(Action(ActionKind.SHOP_UPGRADE_CARD, {"card_index": target[0]}), f"强化核心卡 {target[1]}", upgrade["price"], "第二档：强化核心卡",
                               service="upgrade", price_before=upgrade["price"])  # fmt: skip
@@ -4012,7 +4047,8 @@ class ProduceDeciders:
                 # 中途重算（第十八局本战：强化失败 → 结束 → 轮间重进，方案被推翻又叠加一套）：以账本里已执行的部分为前提
                 res = iv.plan_tiered(items, hp=hp, max_hp=max_hp, p=p, star=None if "star" in unknown else ps.star, target_hp=target_hp,
                                      drink_capacity=ps.drink_capacity, wappen_left=None if "wappen_left" in unknown else ps.wappen_left,
-                                     extra_drinks=ledger["drinks"], extra_cards=ledger["cards"], upgraded=ledger["upgraded"])  # fmt: skip
+                                     extra_drinks=ledger["drinks"], extra_cards=ledger["cards"], upgraded=ledger["upgraded"],
+                                     upgrade_guide=self._upgrade_guide(state) if self._hif_other(state, ps) else None)  # fmt: skip
             except Exception as e:  # 模拟器不支持本场牌组等：走兜底
                 outcome.degraded("轮间模拟", f"{type(e).__name__}: {e}", fallback="兜底规则")
                 res = None
@@ -4574,8 +4610,8 @@ class ProduceDeciders:
                         f"补到 22 张：买 {_card_label(it)}（{it['price']}P；牌组 {len(deck)} 张，不拿冲突卡）",
                     )
         if ps.deck and "deck" not in unknown and upgrade.get("available", True) and _affordable(upgrade, budget):
-            up = _upgrade_target(
-                ps
+            up = self._upgrade_pick(
+                state, ps
             )  # 别复用 target：后面的「回体力到目标」要用体力目标（原来写成 target 被覆盖成 None）
             if up is not None:
                 return done(
@@ -5555,6 +5591,27 @@ def _card_priority(card_id: str | None) -> float:
     if not k:
         return 0.0
     return 3 * bool(k.get("must")) + TIER_RANK.get(k["tier"], 0) + 0.5 * bool(k.get("loop"))
+
+
+def _has_plus(card_id: str) -> bool:
+    """主数据里有没有这张卡的 + 版。"""
+    from hiro.state.context import catalog
+
+    try:
+        catalog().card(card_id, 1)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def guide_worth(card_id: str, guide: dict) -> bool:
+    """广以外的偶像：值得花强化的卡 = 攻略强化条目 / 循环件（ProduceDeciders._upgrade_guide）里的、偶像固有卡；基础卡、トラブル 不强化。"""
+    return (card_id in guide or "-ido-" in card_id) and not (_is_basic(card_id) or _is_trouble_card(card_id))
+
+
+def guide_score(card: dict, guide: dict) -> tuple:
+    cid = card["card_id"]
+    return (guide.get(cid, 1.0 if "-ido-" in cid else 0.0), card_value(cid), -(card.get("index") or 0))
 
 
 def _upgrade_target(ps: ProduceState) -> tuple[int, str] | None:
