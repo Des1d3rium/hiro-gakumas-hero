@@ -1,7 +1,7 @@
 """考试里的「技能卡移动」选卡页（N280，12-07 N.I.A 初星黒酢：「山札か捨札にあるスキルカードを選択し、手札に移動」）。
 
 和培育的删卡页（SKILL_CARD_REMOVAL）同一个布局：左上白色标题气泡、详情栏、卡格、底部橙色按钮；区别只在文字：
-移动页标题和按钮都是「移動」，删卡页是「削除」。签名判页（hiro.vision.signature）分不出这两页，所以单独读标题。
+移动页标题是「移動」/「保留へ移動」、按钮是「移動」，删卡页是「削除」。签名判页（hiro.vision.signature）分不出这两页，所以单独读标题。
 像素预检（白色标题气泡）先挡掉绝大多数考试帧，过了才 OCR 两小条（rapidocr 约 0.15 s）。"""
 
 from __future__ import annotations
@@ -24,21 +24,30 @@ BUBBLE_TOP_BOX = (
 )  # 气泡上沿留白（长标题如「山札の一番上へ移動」占满中部时上沿仍 >0.90 浅色，考试/课程帧 <0.35）
 BUBBLE_MIN = 0.60
 BUBBLE_TOP_MIN = 0.78
+# 文字上方、下方的两条空白，和标题长短无关。气泡是半透明的（约 85% 白）：12-24 H.I.F「保留へ移動」蓝 / 橙底色透上来，
+# 饱和度到 43，黑底上亮度低到 219，按上面的浅色标准中部只有 0.65
+BUBBLE_STRIPS = ((100, 32, 250, 39), (100, 73, 250, 79))
+STRIP_S_MAX = 55
+STRIP_V_MIN = 208
+STRIP_MIN = 0.9  # 两条都要够；本机旧帧里选卡框标题 ≥ 0.99
 MOVE = "移動"
 
 
-def _light_ratio(img: MatLike, box: tuple[int, int, int, int]) -> float:
+def _light_ratio(img: MatLike, box: tuple[int, int, int, int], s_max: int = 40, v_min: int = 215) -> float:
     x1, y1, x2, y2 = box
     hsv = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    light = (hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 215)
+    light = (hsv[:, :, 1] < s_max) & (hsv[:, :, 2] > v_min)
     return float(np.mean(light))
 
 
 def bubble(img: MatLike) -> bool:
-    """左上是浅色标题气泡（约 0.1 ms）。考试帧这里是名次条 / 分数，过不了。"""
+    """左上是浅色标题气泡（约 0.1 ms）。考试帧这里是名次条 / 分数，过不了；加载 / 转场的整片浅色画面会过，
+    靠后面读字挡掉。"""
     if not isinstance(img, np.ndarray) or img.ndim != 3 or img.shape[0] < 1280 * 0.9 or img.shape[0] < img.shape[1]:
         return False
-    return _light_ratio(img, BUBBLE_BOX) >= BUBBLE_MIN or _light_ratio(img, BUBBLE_TOP_BOX) >= BUBBLE_TOP_MIN
+    if _light_ratio(img, BUBBLE_BOX) >= BUBBLE_MIN or _light_ratio(img, BUBBLE_TOP_BOX) >= BUBBLE_TOP_MIN:
+        return True
+    return all(_light_ratio(img, b, STRIP_S_MAX, STRIP_V_MIN) >= STRIP_MIN for b in BUBBLE_STRIPS)
 
 
 def _band_text(img: MatLike, band: tuple[int, int, int, int]) -> str:

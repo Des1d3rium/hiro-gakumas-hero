@@ -710,6 +710,7 @@ def read_card_dialog(img: MatLike, region: tuple[int, int, int, int] = REMOVAL_G
     - selected_card：选中的卡。卡格和详情栏都读到时要一致（agree=True），以详情栏为准（带强化次数）；
       只有一边读到时用那一边（选中格认不出不算冲突）；两边不一致时 agree=False、selected_card=None（不猜）。
     detail_box：详情栏卡名那一行（相談删除 / 强化在顶部 DETAIL_BOX；换卡阶段 2 详情栏在换入 / 换出缩略图下面，用 CHANGE2_DETAIL_BOX）。
+    geometry：卡格版式（GEOMETRY 的键），缺省按列距推；可能只有 1 张候选的页（考试技能卡移动）量不出列距，要指定。
     expect：调用方知道要选哪张卡（换卡阶段 2 点了按目标卡核对出的、认不出的格子）时给 card_id，详情栏卡名也在它里面找。
     """
     from hiro.vision.ocr import ocr_boxes

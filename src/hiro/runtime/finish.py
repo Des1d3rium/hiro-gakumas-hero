@@ -67,6 +67,7 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
     → 直接开主循环，182 秒停机）：先交中断层处理，一直认不出 UNKNOWN_HOME_S 秒就点回首页的按钮；认出培育页 / 剧情才算 already，
     到超时还认不出就停机（ResumeBlocked），不盲进主循环。"""
     from hiro.loop import comm_error
+    from hiro.vision import card_move
     from hiro.vision.classify import classify_scene
     from hiro.vision.quick import quick_page
 
@@ -124,6 +125,10 @@ def resume_produce(rt, timeout: float = RESUME_TIMEOUT) -> str:
             if hit.area == "produce" or hit.name in ("commu", "LIVE"):
                 # LIVE：培育里的横屏演出（初 True End 等，协调 11-17）。主循环有 LandscapeGuard 和「TAP TO START」，交给它
                 logger.info("已在培育内（%s），直接开始主循环", hit.name)
+                return "already"
+            if card_move.is_card_move(f.img):
+                # 12-24 选拔：停在考试的「保留へ移動」选卡框上续跑，classify_scene 不认这个框，40 秒超时。主循环认得（EXAM_CARD_MOVE）
+                logger.info("已在培育内（考试的技能卡移动框），直接开始主循环")
                 return "already"
             alt = getattr(rt, "classify", None)
             if callable(alt) and ((h2 := alt(f.img)).name.startswith("NIA_") or h2.name == "HIF_EXAM_BRIEFING"):

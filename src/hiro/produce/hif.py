@@ -2910,6 +2910,8 @@ class HifCore:
         if scene != "HIF_EXAM":
             # 选拔也要等：11-24 mao4 选拔第 2 场进考试那一刻还在过场，判成 lesson-1（不探圆盘、场次错），
             # 再挑戦后计数往回减又成了 qualify-1。公開レッスン 等满 EXAM_SCENE_SETTLE_S 还不是 HIF_EXAM 才算课程
+            if (label := self._label_under_card_move()) is not None:
+                return label
             scene = self._settle_exam_scene(scene)
         if scene == "HIF_EXAM" and self.scenario == "qualify":
             # 界面续跑 H.I.F 一律带 --mode qualify（不知道停在哪一段）：只开本战续跑时本战考试被标成 qualify-N、
@@ -2972,6 +2974,35 @@ class HifCore:
         return "r2" if is_final_exam(device.screenshot()) else "r1"
 
     EXAM_SCENE_SETTLE_S = 6.0  # 本战流程里考试开头认不出 HIF_EXAM 时，再看这么久才当成レッスン
+
+    def _label_under_card_move(self) -> str | None:
+        """停在考试的技能卡移动框上续跑（12-24 选拔「保留へ移動」）：框盖着考试画面，认不出是哪一场，照旧往下走会标成 lesson-N。
+        取这一局没打完的那场考试的标签，计数跟着它；找不到就停下交给人，不猜。没开着这个框返回 None。"""
+        from hiro.exec.exam import unfinished_exam_label
+        from hiro.vision.card_move import is_card_move
+
+        if not is_card_move(device.screenshot()):
+            return None
+        label = unfinished_exam_label(self.s.trace.dir) if self.s is not None else None
+        if label is None:
+            raise ResumeBlocked(
+                "停在考试的技能卡移动框上，找不到这一局没打完的考试记录，不知道是第几场：手动选完这张卡再续跑"
+            )
+        # 框盖着画面，没法核对：停机后人自己打完这场、又进了下一场的话会标错，留一条日志
+        logger.warning("续跑停在技能卡移动框上：看不到第几场，按上一段的记录接着打 %s", label)
+        kind, _, no = label.partition("-")
+        if kind == "lesson" and no.isdigit():
+            self.lesson_count = int(no)
+            type(self).lessons_done = self.lesson_count
+            return label
+        if kind == "qualify" and no.isdigit():
+            self.exam_count = int(no)
+        else:
+            self.exam_count += 1
+            if label in ("r1", "r2"):
+                self.scenario = "main"  # 界面续跑一律带 --mode qualify，同 _battle_label 看名次条那条
+        type(self).exams_done = self.exam_count
+        return label
 
     def _settle_exam_scene(self, scene: str, *, clock=time.monotonic, sleep=sleep) -> str:
         """考试刚开始的过场里 classify_current 认不出：本战流程再连看几秒，认出 HIF_EXAM 就用它（截图快的后端更容易撞上）。"""

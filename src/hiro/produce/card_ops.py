@@ -8,6 +8,7 @@ kaa_patches.apply 仍把 change_stage1 / change_stage2 / pitem_commit 挂到 KAA
 import logging
 import time
 from collections.abc import Callable
+from functools import partial
 
 from hiro import imgio
 from hiro.devices.active import device
@@ -88,14 +89,23 @@ PITEM_TRIES = 2
 
 
 def read_loaded(
-    shoot, region, sleep=_sleep, img=None, *, clock=time.monotonic, timeout: float = CARD_ART_WAIT_S
+    shoot,
+    region,
+    sleep=_sleep,
+    img=None,
+    *,
+    clock=time.monotonic,
+    timeout: float = CARD_ART_WAIT_S,
+    geometry: str | None = None,
 ) -> tuple:
     """read_card_dialog，但有格子认不出（卡图还在加载）时隔 CARD_ART_POLL 秒重截重读：全认出、连续 CARD_ART_STALL 次
-    没变好（真认不出的卡）或到 timeout 就停，返回认得最全的那一次 (img, dialog)。"""
+    没变好（真认不出的卡）或到 timeout 就停，返回认得最全的那一次 (img, dialog)。geometry 同 read_card_dialog。"""
     from hiro.vision.deck import read_card_dialog
 
+    read = partial(read_card_dialog, geometry=geometry) if geometry else read_card_dialog
+
     img = shoot() if img is None else img
-    d = read_card_dialog(img, region)
+    d = read(img, region)
 
     def unknown(dd):
         return sum(c.get("card_id") is None for c in dd["cards"])
@@ -105,7 +115,7 @@ def read_loaded(
         sleep(CARD_ART_POLL)
         waited = True
         im2 = shoot()
-        d2 = read_card_dialog(im2, region)
+        d2 = read(im2, region)
         if unknown(d2) < unknown(d) or len(d2["cards"]) > len(d["cards"]):
             img, d, stall = im2, d2, 0
         else:
