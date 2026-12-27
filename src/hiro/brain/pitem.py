@@ -9,7 +9,9 @@ ID 规则：customize_pitem-<计划>-04-3-00<颜色>[_00-04-2-00<ぬいぐるみ
 
 社区建议（strategy/evidence/hif-guides-20261030.json）：
 - 背包选黄（饮料）[seesaa][もなみ][もりし「ポーチ（黄）一択」]；赤（回体力）最差：「赤を選ぶくらいなら授業で眠気取得…おでかけで体力をキープ」[seesaa]；
-- 第一段：ロボ（每次课程多拿饮料）> もじゃ（相談的饮料 / 强化折扣）[もなみ][もりし]；インコ、うさぎ 社区没有排序，只作兜底；
+- 第一段：按触发条件排，课程 > 差し入れ > 相談 > おでかけ（用户 2026-12-27 定），黄 = ロボ > インコ > もじゃ > うさぎ。
+  社区是 ロボ（每次课程多拿饮料）> もじゃ（相談的饮料 / 强化折扣）[もなみ][もりし]，但もじゃ要选拔最后一天去相談，我们的日程第 19 天
+  固定特別指導，选拔②后到选拔③没有相談；差し入れ 第 16 天、本战第 3 天都有。同名玩偶在不同颜色里触发条件不一样，所以按「颜色 × 玩偶」查；
 - 第二段：花（ロボ：选饮料获得；もじゃ：相談饮料 5 折）> リボン（もじゃ：强化 5 折）> メダル > 羽（「完全に邪魔」）[もなみ]。
 """
 
@@ -21,18 +23,39 @@ DECO = {"001": "花", "002": "リボン", "003": "メダル", "004": "羽"}
 COLOR_KEY = {"red": "赤", "green": "緑", "yellow": "黄", "赤": "赤", "緑": "緑", "黄": "黄"}  # 识别层的 color 字段
 
 POUCH_RANK = {"黄": 3, "緑": 2, "赤": 1}
-PLUSH_RANK = {"ロボ": 4, "もじゃ": 3, "インコ": 2, "うさぎ": 1, "くま": 1, "人形": 1}
+# 颜色 × 玩偶 → 触发类别（ProduceCustomizeItem.produceTriggerId，三个计划一样；tests/test_pitem_plush_rank.py 和主数据核对）
+PLUSH_TRIGGER = {
+    ("赤", "くま"): "lesson",
+    ("赤", "ロボ"): "present",
+    ("赤", "人形"): "shop",
+    ("赤", "もじゃ"): "outing",
+    ("緑", "インコ"): "lesson",
+    ("緑", "くま"): "present",
+    ("緑", "うさぎ"): "shop",
+    ("緑", "人形"): "outing",
+    ("黄", "ロボ"): "lesson",
+    ("黄", "インコ"): "present",
+    ("黄", "もじゃ"): "shop",
+    ("黄", "うさぎ"): "outing",
+}
+TRIGGER_RANK = {"lesson": 4, "present": 3, "shop": 2, "outing": 1}
+PLUSH_RANK = {k: TRIGGER_RANK[t] for k, t in PLUSH_TRIGGER.items()}  # 主数据里没有的组合（识别看错）不在表里，算 0
 DECO_RANK = {"花": 4, "リボン": 3, "メダル": 2, "羽": 1}
 WHY = {
     "黄": "背包选黄（饮料）：社区一致推荐 [seesaa][もなみ][もりし]",
     "緑": "没有黄时选緑（P 点）",
     "赤": "赤（回体力）社区评价最低 [seesaa]",
-    "ロボ": "ロボ：每次课程后多拿一瓶饮料，第二段必能选花 [もなみ][もりし]",
-    "もじゃ": "もじゃ：相談时拿饮料与折扣，ロボ不在时的首选；选了要记得最后一天去相談 [もなみ][もりし]",
     "花": "花：ロボ = 选饮料获得，もじゃ = 相談饮料 5 折 [もなみ]",
     "リボン": "リボン：没有花时的次选（もじゃ = 相談强化 5 折）[もなみ]",
     "メダル": "メダル：社区未推荐",
     "羽": "羽：社区认为不需要（追加卡会让牌组变大）[もなみ]",
+}
+
+WHY_TRIGGER = {
+    "lesson": "课程后触发，选拔③前还有 2 次课程",
+    "present": "差し入れ后触发，选拔第 16 天、本战第 3 天都有",
+    "shop": "相談时触发，选拔③前没有相談，要到本战第 6 天",
+    "outing": "おでかけ后触发，本战的日程里没有",
 }
 
 _ID = re.compile(r"customize_pitem-\d+-04-3-(\d{3})(?:_00-04-2-(\d{3})_0[1-3]-0[1-3]-1-001(?:_00-04-4-(\d{3}))?)?$")
@@ -85,13 +108,17 @@ def score(p: dict) -> int:
     if p["stage"] == "pouch":
         return POUCH_RANK.get(p["color"], 0)
     if p["stage"] == "plush":
-        return PLUSH_RANK.get(p["plush"], 0)
+        return PLUSH_RANK.get((p["color"], p["plush"]), 0)
     return DECO_RANK.get(p["deco"], 0)
 
 
 def reason(p: dict) -> str:
-    key = {"pouch": p["color"], "plush": p["plush"], "deco": p["deco"]}[p["stage"]]
-    return WHY.get(key, "社区未提及")
+    if p["stage"] == "plush":
+        trigger = PLUSH_TRIGGER.get((p["color"], p["plush"]))
+        return (
+            f"{p['plush']}（{p['color']}）：{WHY_TRIGGER[trigger] if trigger else '主数据里没有这种组合，可能认错了'}"
+        )
+    return WHY.get(p["color"] if p["stage"] == "pouch" else p["deco"], "社区未提及")
 
 
 def for_plan(item_id: str, plan: str) -> str:
