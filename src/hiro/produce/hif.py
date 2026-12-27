@@ -547,6 +547,7 @@ class HifCore:
             logger.warning("日程列表探针出错：%s", e)
 
     MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
+    _guidance_twins: frozenset = frozenset()  # 这次特別指導里有两张以上的同名卡（中途重进也要记得）
     _guidance_scan_ok = True  # 上一次往下滑读全卡，有没有读全
     _guidance_pending: dict | None = None  # 没看到结果就弹走的那一级：{cz, p, args}，回到选卡页再核对
     GUIDANCE_SWIPES = 8  # 特別指導卡格最多往下滑几次（一次约 1 行；到底或出现压暗的卡就提前停）
@@ -735,7 +736,8 @@ class HifCore:
         args = pend["args"]
         item = pend["cz"]["uncertain"][0]
         it = next((x for x in args.get("items") or [args] if x.get("item_index") == item), args)
-        one = {"card_id": args.get("card_id"), "customize_id": it.get("customize_id"), "levels": 1}
+        one = {k: args[k] for k in ("card_id", "deck_index") if k in args}
+        one.update(customize_id=it.get("customize_id"), levels=1)
         for ev in events_from_step("SPECIAL_GUIDANCE", {"kind": "CustomizeCard", "args": one}, True, {}, None, seq=self.s.last.seq if self.s.last else 0):  # fmt: skip
             self.s.emit(ev)
 
@@ -810,7 +812,7 @@ class HifCore:
 
         if not entered:  # 中途重进（entered）还是同一次特別指導，做过的卡不能忘
             self.deciders.begin_special_guidance()
-            self._guidance_pending = None
+            self._guidance_pending, self._guidance_twins = None, frozenset()
         res = sg.enter(dict(self.s.state.page_fields)) if not entered else None
         if res is not None and not res.ok:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
@@ -819,7 +821,6 @@ class HifCore:
         # 还能定制几张：left 是读到 / 算出来的，limit 是这个模式的上限（只在一直没读到时用）；中途重进不知道做过几张
         left, limit = None, None if entered else self._guidance_card_limit()
         full: list[dict] | None = None  # 第一次读到的能定制的卡（含下面几屏），滑动后不在这一屏的从这里补给决策
-        twins: set = set()  # 有两张以上的同名卡
         missing: set = set()  # 滑着没找到的：不再给决策
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
@@ -857,6 +858,7 @@ class HifCore:
             left = expect if left is None else left
             seen = ses.state.page_fields.get("cards") or []
             pf = ses.state.page_fields
+            twins = self._guidance_twins
             if twins and left != 0:
                 # 有同名卡：做满的会消失、后面的往前移，按卡名分不清剩下的是哪张，每次从头读一遍
                 full = None
@@ -877,7 +879,7 @@ class HifCore:
                 full = [*seen, *self._guidance_drop_repeats(seen, below)]
                 ids = [c.get("card_id") for c in full if c.get("card_id") and c.get("available") is not False]
                 lost = set() if scan_ok else twins  # 重读没读全：分不清剩下的是哪张，同名卡这次都不给决策
-                twins = twins | {i for i in ids if ids.count(i) > 1}
+                twins = self._guidance_twins = twins | {i for i in ids if ids.count(i) > 1}
                 full = [c for c in full if c.get("card_id") not in lost]
                 seen = [c for c in seen if c.get("card_id") not in lost]
                 n_seen = len(seen)

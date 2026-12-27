@@ -389,7 +389,7 @@ def test_guidance_empty_plan_means_do_nothing(monkeypatch):
 def test_guidance_same_name_cards_after_grid_shifts(monkeypatch):
     """做满的卡会从选卡页消失、后面的卡往前移（12-14 seq 1201 → 1625）：方案里两张同名卡，移过来的那张还能做。
     方案只有一张时，做过的卡只是换了序号，不会再做。"""
-    dec, _ = _guidance_dec(monkeypatch, [_plan((0, (0, 1)), (1, (0, 1)))])
+    dec, _ = _guidance_dec(monkeypatch, [_plan((0, (0, 1), (1, 1)), (1, (0, 1)))])
     st = _guidance2(200, 2)
     base = st.page_fields["cards"][0]
     st.page_fields["cards"] = [{**base, "index": 0}, {**base, "index": 1}]

@@ -699,6 +699,9 @@ class _Real(_PixelGrid):
         super().__init__([], fling)
         self.all = [{"up": 1, "room": 1, "done": 0, "old": False, **c, "uid": i} for i, c in enumerate(cards)]
         self.badge, self.left, self.p = badge, 2, 600
+        self.misread, self.tapped = {}, 0  # 做过第一张之后，这几张（uid）读成什么
+        self.acts: list = []  # 每次定制实际做成几级（0 = 点击丢了，-n = 做成 n 级后弹获得演出）；不够时全做成
+        self.reads_wrong = lambda: True
         self._decision_state, self.last = None, None
 
     def layout(self):
@@ -716,10 +719,11 @@ class _Real(_PixelGrid):
             if y < 596 or y + 141 > 1008:
                 continue
             for c, x in enumerate(row):
-                on = x["room"] > x["done"] and self.left > 0
+                on = x["room"] > x["done"] and (self.left > 0 or x.get("part"))  # 做了一半的「あと0枚」时还亮着
                 cards.append({"index": len(cards), "row": seen.setdefault(r, len(seen)), "col": c, "card_id": x["id"], "name": x["id"],
                               "upgrade": x["up"], "customized": x["old"] or bool(self.badge and x["done"]), "available": on, "center": [c, y],
                               "customizations": [_opt(0, [40] * 3)] if on else [], "uid": x["uid"]})  # fmt: skip
+                cards[-1].update(self.misread.get(x["uid"], {}) if self.tapped and self.reads_wrong() else {})
         f = {"cards": cards, "scrollable": self.max_off > 0, "at_top": self.off == 0, "cards_left": self.left, "produce_point": self.p}  # fmt: skip
         self.state = GameState(page_fields={**self.state.page_fields, **f}, produce=self.state.produce)
         return NS(fields=f)
@@ -741,17 +745,32 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
 
     def customize(ci, ii, levels=1, cards=None, items=None):
         cell = next(c for c in cards if c["index"] == ci)
-        x = g.all[cell["uid"]]
-        did.append((x["uid"], levels))
-        x["done"], g.left, g.p = x["done"] + levels, g.left - 1, g.p - 40 * levels
-        cz = {"done": levels, "done_items": [[ii, levels]], "on_grid": True}
-        return ExecutionResult(action=Action(ActionKind.CONTINUE, {"customize": cz}), ok=True, page_after=sg.PAGE)
+        x, g.tapped = g.all[cell["uid"]], g.tapped + 1
+        act = g.acts.pop(0) if g.acts else levels
+        n = min(levels, abs(act))
+        if n:
+            did.append((x["uid"], n))
+            g.left -= not x.get("part")
+            x["done"], x["part"], g.p = x["done"] + n, True, g.p - 40 * n
+        if act < 0:
+            g.popup = True
+        cz = {"done": n, "done_items": [[ii, n]] if n else [], "on_grid": act >= 0}
+        return ExecutionResult(
+            action=Action(ActionKind.CONTINUE, {"customize": cz}), ok=n == levels and act >= 0, page_after=sg.PAGE
+        )
 
+    g.popup = False
+    g.left_page = lambda *a: "ACQUIRE" if g.popup else None
+    g.record = lambda *a, decision=None, **k: g.given.append(decision.action.args) if decision else None
+    g.given = []
     monkeypatch.setattr(sg, "enter", lambda pf: NS(ok=True, error=None))
     monkeypatch.setattr(sg, "customize", customize)
     monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
     monkeypatch.setattr(core, "_guidance_card_limit", lambda: 2)
     core._special_guidance(None)
+    while g.popup:  # 主循环点过获得演出后重进
+        g.popup = False
+        core._special_guidance(None, entered=True)
     offered = json.loads(llm.calls[0][1])["可定制的卡"] if llm.calls else []
     return did, offered, llm
 
@@ -841,6 +860,106 @@ def test_unreadable_badge_never_customizes_one_twin_twice(monkeypatch):
     assert [u for u, _ in did].count(0) == 1
 
 
+# 第二轮起，做了一半 / 还没做的那张读错：强化读成 0 / None、没认出、徽章没读到
+WRONG = [{"upgrade": 0}, {"upgrade": None}, {"card_id": None}, {"customized": None}, {"customized": False}]
+
+
+@pytest.mark.parametrize("wrong", [{}, *WRONG], ids=str)
+@pytest.mark.parametrize("popup", [False, True])
+@pytest.mark.parametrize("uid", [0, 8])
+@pytest.mark.parametrize("left", [1, 2])
+def test_half_done_twin_never_continues_on_the_other(monkeypatch, wrong, popup, uid, left):
+    """选一张做 3 级只做成 1 级（点击丢了 / 弹了获得演出）：接着做只能是同一张，读错了就不做。"""
+    g = _Real(_cards_1225())
+    g.left, g.misread, g.acts = left, {uid: wrong}, [-1 if popup else 1]
+    did, _, _ = _twin_run(monkeypatch, g, _plan((uid, (0, 3))))
+    assert did[0] == (uid, 1) and {u for u, _ in did} == {uid}, did
+    if not wrong and uid == 0:
+        assert did == [(0, 1), (0, 2)]
+
+
+def test_half_done_twin_with_an_old_badge_on_the_other(monkeypatch):
+    """另一张以前就带徽章，做了一半的这张没认出来：带徽章的只剩那一张，也不能当成它。"""
+    for wrong in WRONG:
+        g = _Real(_cards_1225(old=True))
+        g.misread, g.acts = {0: wrong}, [1]
+        did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 3))))
+        assert {u for u, _ in did} == {0}, wrong
+
+
+@pytest.mark.parametrize("wrong", [{"upgrade": 0}, {"upgrade": None}, {"card_id": None}, {"customized": None}], ids=str)
+@pytest.mark.parametrize("second", [{"up": 2}, {"old": True}], ids=str)
+def test_planned_twin_misread_later_is_not_swapped(monkeypatch, wrong, second):
+    """先做别的卡，再轮到下面那张时它读错了：不会拿它的定制项做到另一张（强化 / 徽章不同）上。"""
+    g = _Real(_cards_1225(**second))
+    g.misread = {8: wrong}
+    did, _, _ = _twin_run(monkeypatch, g, _plan((3, (0, 1)), (8, (0, 2))), {"plan": []})
+    assert did in ([(3, 1)], [(3, 1), (8, 2)]), did
+
+
+@pytest.mark.parametrize("wrong", [{"card_id": None, "customized": None}, {"upgrade": 0}], ids=str)
+def test_done_twin_with_unread_badge_is_not_done_again(monkeypatch, wrong):
+    """两张都选，第一张做 1 级留在原位、徽章读不出，第二张又读错：第一张不会再做一次。"""
+    g = _Real(_cards_1225(), badge=False)
+    g.misread = {8: wrong}
+    did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 1)), (8, (0, 1))), {"plan": []})
+    assert did in ([(0, 1)], [(0, 1), (8, 1)]), did
+
+
+def test_lost_tap_on_a_twin_is_retried_on_the_same_card(monkeypatch):
+    for uid in (0, 8):
+        g = _Real(_cards_1225())
+        g.acts = [0]
+        assert _twin_run(monkeypatch, g, _plan((uid, (0, 2))))[0] == [(uid, 2)]
+
+
+def test_table_only_loop_with_twins(monkeypatch):
+    """没有 LLM：优先表照样能做两张同名卡，各一次。"""
+    cards = [{**c, "id": TABLE[2]} if c["id"] == "X" else c for c in _cards_1225()]
+    monkeypatch.setattr("hiro.state.knowledge.CUSTOMIZE_PRIORITY", [(TABLE[2], "x", ["t0"], "w")])
+    monkeypatch.setattr("hiro.brain.deciders._customize_text", lambda i: i)
+    monkeypatch.setattr("hiro.brain.deciders.llm_path_on", lambda n: False)
+    did, _, _ = _twin_run(monkeypatch, _Real(cards))
+    assert sorted(u for u, _ in did) == [0, 8]
+
+
+def test_table_card_put_back_after_recalculating_does_not_crash(monkeypatch):
+    """优先表重算出来的那张点击丢了、放回后强化又没读出来：照常再做一次，不会报异常离开。"""
+    dec = ProduceDeciders(CAMPUS_HIRO, None)
+    a, b = _table_card(0, TABLE[0]), _table_card(1, TABLE[1])
+    dec.decide("SPECIAL_GUIDANCE", _state([a], left=1))
+    dec.decide("SPECIAL_GUIDANCE", _state([b], left=1))
+    dec.retry_customize(TABLE[1], {"done": 0, "done_items": []})
+    d = dec.decide("SPECIAL_GUIDANCE", _state([{**b, "upgrade": None}], left=1))
+    assert d.action.args.get("card_id") == TABLE[1]
+
+
+def test_ledger_follows_the_half_done_twin(monkeypatch):
+    """第一张做满、第二张做了一半再接着做：级数都记在各自那张上；弹演出后补记的也一样。"""
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    deck = [{"card_id": A, "upgrade": 1}, {"card_id": A, "upgrade": 1}]
+    st = lambda cards, left: GameState(page_fields={"produce_point": 600, "cards_left": left, "cards": cards}, produce={"deck": deck})  # noqa: E731  # fmt: skip
+    o = _opt(0, [40, 40, 70])
+    dec, _ = _dec(monkeypatch, _plan((0, (0, 3)), (1, (0, 3))))
+    monkeypatch.setattr(ProduceDeciders, "produce_state", lambda self, st: None)
+    first = dec.decide(
+        "SPECIAL_GUIDANCE", st([_card(0, A, o, customized=False), _card(100, A, o, customized=False)], 2)
+    )
+    deck[0].update(customized=True, customize={o["id"]: 3})
+    second = dec.decide("SPECIAL_GUIDANCE", st([_card(7, A, o, customized=False)], 1))
+    dec.retry_customize(A, {"done": 1, "done_items": [[0, 1]]})
+    deck[1].update(customized=True, customize={o["id"]: 1})
+    third = dec.decide("SPECIAL_GUIDANCE", st([_card(7, A, o, customized=True)], 0))
+    ev = lambda d: events_from_step(sg.PAGE, {"kind": "CustomizeCard", "args": d.action.args}, True, {}, {"deck": deck}, seq=1)  # noqa: E731  # fmt: skip
+    assert third.action.args["resume"] and [ev(d)[0].args["deck_index"] for d in (first, second, third)] == [0, 1, 1]
+    core, g = _scroll_core(monkeypatch, ["c0"])
+    events = []
+    g.last, g.emit = None, events.append
+    core._guidance_pending = {"cz": {"spent": 0, "uncertain": [0, 70]}, "p": 400, "args": second.action.args}
+    core._settle_after_popup(330)
+    assert events[0].args["deck_index"] == 1
+
+
 def test_resume_with_two_badged_twins_stops(monkeypatch):
     """两张同名卡都带徽章，分不清做了一半的是哪张：剩下的不做。"""
     monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
@@ -853,14 +972,12 @@ def test_resume_with_two_badged_twins_stops(monkeypatch):
 
 
 def test_ledger_books_each_twin_on_its_own_card():
-    """两张同名卡先后定制：记到牌组里各自那张上，不会两次都记在第一张；同一张做两项还是同一张。"""
-    deck = [{"card_id": "Z", "upgrade": 1}, {"card_id": A, "upgrade": 1}, {"card_id": A, "upgrade": 1}]
-    page = {"cards": [{"index": 0, "card_id": A, "upgrade": 1, "customized": False},
-                      {"index": 100, "card_id": A, "upgrade": 1, "customized": False}]}  # fmt: skip
-    action = {"kind": "CustomizeCard", "args": {"card_index": 100, "card_id": A, "customize_id": "a", "item_index": 0, "levels": 1,
-              "items": [{"customize_id": "a", "item_index": 0, "levels": 1}, {"customize_id": "b", "item_index": 1, "levels": 1}]}}  # fmt: skip
-    evs = events_from_step(sg.PAGE, action, True, page, {"deck": deck}, seq=1)
-    assert [e.args["deck_index"] for e in evs] == [1, 1]
+    """牌组里两张同名卡：没徽章的记到还没定制过的那张，带徽章的记到定制过的那张，先认强化一样的。"""
+    x = lambda **k: {"card_id": A, "upgrade": 1, **k}  # noqa: E731
+    deck = [{"card_id": "Z", "upgrade": 1}, x(), x()]
+    assert gp.deck_index(_card(100, A, customized=False), deck) == 1
     deck[1].update(customized=True, customize={"a": 1})
-    evs = events_from_step(sg.PAGE, action, True, page, {"deck": deck}, seq=2)
-    assert [e.args["deck_index"] for e in evs] == [2, 2]
+    assert gp.deck_index(_card(100, A, customized=False), deck) == 2
+    assert gp.deck_index(_card(0, A, customized=True), deck) == 1
+    assert gp.deck_index({**_card(0, A, customized=False), "upgrade": 2}, [x(), x(upgrade=2)]) == 1
+    assert gp.deck_index(_card(0, A), [x()]) is None  # 只有一张：记账时按卡 ID 找

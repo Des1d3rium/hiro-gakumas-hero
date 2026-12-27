@@ -131,6 +131,17 @@ def offers(cards: list[dict], deck: list | None = None) -> list[dict]:
     return out
 
 
+def deck_index(card: dict, deck: list | None) -> int | None:
+    """选卡页的一张卡是牌组里的第几张，只在牌组里有同名卡时给（不然记账按卡 ID 找就行）。
+    画面上没有定制徽章的，对到还没定制过的那张；带徽章的对到定制过的那张；先认强化一样的。"""
+    same = [(i, c) for i, c in enumerate(deck or []) if c.get("card_id") == card.get("card_id")]
+    if len(same) < 2:
+        return None
+    done, up = bool(card.get("customized")), int(card.get("upgrade") or 0)
+    return min(same, key=lambda x: (bool(x[1].get("customize") or x[1].get("customized")) != done,
+                                    int(x[1].get("upgrade") or 0) != up, x[0]))[0]  # fmt: skip
+
+
 def max_cost(o: dict) -> int:
     """这张卡的总级数全用上最多花多少 P：级数可以分给几项，每项只能从下一级起按顺序做。o 是 offers() 的一条。"""
     best = [0] * (o["room"] + 1)  # best[n] = 最多做 n 级的最大花费
