@@ -1907,7 +1907,7 @@ class ProduceDeciders:
     def _guidance_number(self, cards: list[dict], deck: list) -> None:
         """有同名卡时（画面上或记账的牌组里不止一张）给能选的每一张编号，之后按先后顺序认。
         state：None 没做过；part 还在列表里（做了一半 / 试过没成）；gone 做满了，会从列表消失；maybe 不知道做满没有。"""
-        ids = [c.get("card_id") for c in cards if c.get("card_id")]
+        ids = [str(c["card_id"]) for c in cards if c.get("card_id")]
         booked = [c.get("card_id") for c in deck]
         started = getattr(self, "_guidance_plan", None) is not None
         for cid in dict.fromkeys(ids):
