@@ -1015,7 +1015,9 @@ def _random_run(seed, twins):
         a, b = pair = r.sample(range(n), 2)
         cards[b]["id"], cards[a]["room"], cards[b]["room"] = cards[a]["id"], 3, 3
         cards[b]["up"] = r.choice([1, 1, 1, 2])
-        cards[a]["old"], cards[b]["old"] = r.random() < 0.5, r.random() < 0.5
+        for x in (cards[a], cards[b]):
+            x["old"] = r.random() < 0.5
+            x["room"] = r.choice([1, 2, 3]) if x["old"] else 3  # 以前做过几级不知道
         if r.random() < 0.3:
             dims.insert(0, {"id": cards[a]["id"], "up": 0, "room": 0})
         if r.random() < 0.7:
@@ -1028,7 +1030,9 @@ def _random_run(seed, twins):
     g.left_unread = r.random() < 0.15
     if r.random() < 0.2:
         g.acts = []  # 每次都做成
-    easy = not g.acts and not g.left_unread
+    easy = (
+        not g.acts and not g.left_unread and not (pair and all(cards[x]["old"] for x in pair))
+    )  # 两张都带旧徽章会少做
     if r.random() < 0.4:
         g.misread = {
             r.choice(pick + pair): r.choice([*WRONG, {"available": False}]) for _ in range(r.choice([1, 1, 2]))
@@ -1056,6 +1060,14 @@ def test_last_level_unsure_then_the_other_twin_is_misread(monkeypatch):
     g.acts, g.misread = [2.25], {8: {"card_id": None}}
     did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 3)), (8, (0, 1))), {"plan": []})
     assert did == [(0, 2)]
+
+
+def test_half_done_twin_out_of_sight_after_popup(monkeypatch):
+    """两张都没做满：第二张弹了演出，重进后「あと0枚」、它在下面没读到，亮着的第一张不能当成它接着做。"""
+    g = _Real(_cards_1225())
+    g.acts = [1, -1]
+    did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 1)), (8, (0, 3))), {"plan": []})
+    assert did == [(0, 1), (8, 1)]
 
 
 def test_random_runs_never_touch_the_wrong_card():
