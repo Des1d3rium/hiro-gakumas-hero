@@ -8,7 +8,7 @@ from hiro.brain.deciders import ProduceDeciders
 from hiro.brain.llm import MockLLM
 from hiro.brain.state import CAMPUS_HIRO
 from hiro.contracts import Action, ActionKind, ExecutionResult, GameState
-from hiro.loop.events import events_from_step, executed_action
+from hiro.loop.events import apply_event, events_from_step, executed_action
 from hiro.produce import hif
 from hiro.produce import special_guidance as sg
 
@@ -737,7 +737,11 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
     core, _ = _scroll_core(monkeypatch, [], g)
     monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
     dec, llm = _dec(monkeypatch, *replies)
-    g.state.produce = {"deck": [{"card_id": c["id"], "upgrade": c["up"]} for c in g.all] if deck is None else deck}
+    g.state.produce = {
+        "deck": [{"card_id": c["id"], "upgrade": c["up"], "customized": c["old"]} for c in g.all]
+        if deck is None
+        else deck
+    }
     monkeypatch.setattr(ProduceDeciders, "produce_state", lambda self, st: None)
     monkeypatch.setattr("hiro.vision.customize.master_offers", lambda cid, up: [] if cid.startswith("d") else [{}])
     monkeypatch.setattr("hiro.brain.deciders.card_value", lambda cid, up: 0)
@@ -761,8 +765,17 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
 
     g.popup = False
     g.left_page = lambda *a: "ACQUIRE" if g.popup else None
-    g.record = lambda *a, decision=None, **k: g.given.append(decision.action.args) if decision else None
-    g.given = []
+
+    def emit(ev):
+        g.state = GameState(page_fields=g.state.page_fields, produce=apply_event(g.state, ev)[0].produce)
+
+    def record(*a, decision=None, execution=None, **k):  # 和实机一样：做成的级数记进牌组
+        if decision is not None and execution is not None:
+            act, ok = executed_action(decision.action, execution)
+            for ev in events_from_step(sg.PAGE, act, ok, g.state.page_fields, g.state.produce, seq=1):
+                emit(ev)
+
+    g.record, g.emit = record, emit
     monkeypatch.setattr(sg, "enter", lambda pf: NS(ok=True, error=None))
     monkeypatch.setattr(sg, "customize", customize)
     monkeypatch.setattr(sg, "leave", lambda: NS(ok=True))
@@ -771,6 +784,12 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
     while g.popup:  # 主循环点过获得演出后重进
         g.popup = False
         core._special_guidance(None, entered=True)
+    if deck is None and not g.misread:  # 记账：同名的几张各是几级，和实际做的一样
+        booked, real = {}, {}
+        for x, c in zip(g.all, g.state.produce["deck"], strict=True):
+            booked.setdefault(x["id"], []).append(sum((c.get("customize") or {}).values()))
+            real.setdefault(x["id"], []).append(sum(n for u, n in did if u == x["uid"]))
+        assert {k: sorted(v) for k, v in booked.items()} == {k: sorted(v) for k, v in real.items()}
     offered = json.loads(llm.calls[0][1])["可定制的卡"] if llm.calls else []
     return did, offered, llm
 
@@ -874,8 +893,33 @@ def test_half_done_twin_never_continues_on_the_other(monkeypatch, wrong, popup, 
     g.left, g.misread, g.acts = left, {uid: wrong}, [-1 if popup else 1]
     did, _, _ = _twin_run(monkeypatch, g, _plan((uid, (0, 3))))
     assert did[0] == (uid, 1) and {u for u, _ in did} == {uid}, did
-    if not wrong and uid == 0:
-        assert did == [(0, 1), (0, 2)]
+    if not wrong:  # 读对了就要接着做完
+        assert did == [(uid, 1), (uid, 2)]
+
+
+@pytest.mark.parametrize("popup", [False, True])
+def test_half_done_card_continues_beside_a_dimmed_twin(monkeypatch, popup):
+    """12-25 有一张 +1、一张不能定制（压暗）的 +0 同名卡：+1 那张只做成 1 级时照样接着做完。"""
+    g = _Real([{"id": "X", "room": 3}, {"id": "c1"}, {"id": "X", "up": 0, "room": 0}, {"id": "d1", "room": 0}])
+    g.acts = [-1 if popup else 1]
+    assert _twin_run(monkeypatch, g, _plan((0, (0, 3))))[0] == [(0, 1), (0, 2)]
+
+
+@pytest.mark.parametrize(
+    "acts, want", [([0, 3, 0, 3], [(0, 3), (8, 3)]), ([1, 2, 1, 2], [(0, 1), (0, 2), (8, 1), (8, 2)])]
+)
+def test_each_twin_gets_its_own_retry(monkeypatch, acts, want):
+    """两张都选、每张第一次都没做完：各自再试一次，不因为第一张试过就不管第二张。"""
+    g = _Real(_cards_1225())
+    g.acts = acts
+    assert _twin_run(monkeypatch, g, _plan((0, (0, 3)), (8, (0, 3))))[0] == want
+
+
+def test_a_card_is_retried_only_once(monkeypatch):
+    g = _Real(_cards_1225())
+    g.acts = [0, 0, 0, 0, 0, 0]
+    did, _, _ = _twin_run(monkeypatch, g, _plan((3, (0, 1))))
+    assert did == [] and len(g.acts) == 4
 
 
 def test_half_done_twin_with_an_old_badge_on_the_other(monkeypatch):
@@ -932,6 +976,26 @@ def test_table_card_put_back_after_recalculating_does_not_crash(monkeypatch):
     dec.retry_customize(TABLE[1], {"done": 0, "done_items": []})
     d = dec.decide("SPECIAL_GUIDANCE", _state([{**b, "upgrade": None}], left=1))
     assert d.action.args.get("card_id") == TABLE[1]
+
+
+def test_full_twin_from_last_time_is_not_matched(monkeypatch):
+    """上一次特別指導一张做满、一张做了 1 级：能选的只会是没做满的那张，次数和记账都按它算。"""
+    from hiro.state.produce import DeckCard
+
+    monkeypatch.setattr(gp, "card_room", lambda cid, up: 3)
+    o = _opt(0, [40, 40, 70])
+    levels = [{o["id"]: 3}, {o["id"]: 1}]
+    card = _card(0, A, o, customized=True)
+    assert gp.deck_index(card, [{"card_id": A, "upgrade": 1, "customized": True, "customize": z} for z in levels]) == 1
+    assert (
+        gp.deck_index(card, [{"card_id": A, "upgrade": 1, "customized": True, "customize": z} for z in levels[::-1]])
+        == 0
+    )
+    for zs in (levels, levels[::-1]):
+        offer = gp.offers([card], [DeckCard(A, 1, True, z) for z in zs])[0]
+        assert offer["room"] == 2 and offer["opts"][0]["done"] == 1
+    # 徽章没读到：按做过算（宁可少算次数）
+    assert gp.offers([{**card, "customized": None}], [DeckCard(A, 1), DeckCard(A, 1, True, levels[1])])[0]["room"] == 2
 
 
 def test_ledger_follows_the_half_done_twin(monkeypatch):

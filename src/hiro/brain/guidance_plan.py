@@ -109,11 +109,9 @@ def offers(cards: list[dict], deck: list | None = None) -> list[dict]:
     out = []
     for card in cards:
         known: dict = {}
-        # 画面上明确没定制过的卡不套用记账（两张同名卡只定制过一张）
-        for c in (deck or []) if card.get("customized") is not False else []:
-            if c.card_id == card.get("card_id") and c.customize:
-                known = c.customize
-                break
+        # 画面上明确没定制过的卡不套用记账（两张同名卡只定制过一张）；徽章没读到的按做过算
+        if card.get("customized") is not False and (same := _booked({**card, "customized": True}, deck)):
+            known = (deck or [])[same[0]].customize or {}
         opts = []
         for opt in card.get("customizations") or []:
             done = int(known.get(opt.get("id")) or 0)
@@ -131,15 +129,26 @@ def offers(cards: list[dict], deck: list | None = None) -> list[dict]:
     return out
 
 
-def deck_index(card: dict, deck: list | None) -> int | None:
-    """选卡页的一张卡是牌组里的第几张，只在牌组里有同名卡时给（不然记账按卡 ID 找就行）。
-    画面上没有定制徽章的，对到还没定制过的那张；带徽章的对到定制过的那张；先认强化一样的。"""
-    same = [(i, c) for i, c in enumerate(deck or []) if c.get("card_id") == card.get("card_id")]
-    if len(same) < 2:
-        return None
+def _booked(card: dict, deck: list | None) -> list[int]:
+    """牌组里和选卡页这张卡同名的几张的下标，最像的在前（deck：ProduceState.deck 或账本里的 dict）。
+    级数已经做满的不会出现在能定制的卡里，排最后；没有定制徽章的对到还没定制过的，带徽章的对到定制过的；再认强化一样的。"""
+    get = lambda c, k: c.get(k) if isinstance(c, dict) else getattr(c, k, None)  # noqa: E731
     done, up = bool(card.get("customized")), int(card.get("upgrade") or 0)
-    return min(same, key=lambda x: (bool(x[1].get("customize") or x[1].get("customized")) != done,
-                                    int(x[1].get("upgrade") or 0) != up, x[0]))[0]  # fmt: skip
+
+    def rank(i: int) -> tuple:
+        c = (deck or [])[i]
+        cz, cup = get(c, "customize") or {}, int(get(c, "upgrade") or 0)
+        cap = card_room(card.get("card_id"), cup)
+        full = bool(cap) and sum(int(n) for n in cz.values()) >= cap
+        return full, bool(cz or get(c, "customized")) != done, cup != up, i
+
+    return sorted((i for i, c in enumerate(deck or []) if get(c, "card_id") == card.get("card_id")), key=rank)
+
+
+def deck_index(card: dict, deck: list | None) -> int | None:
+    """选卡页的一张卡是牌组里的第几张，只在牌组里有同名卡时给（不然记账按卡 ID 找就行）。"""
+    same = _booked(card, deck)
+    return same[0] if len(same) > 1 else None
 
 
 def max_cost(o: dict) -> int:

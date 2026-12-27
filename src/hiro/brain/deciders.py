@@ -1830,7 +1830,6 @@ class ProduceDeciders:
         """新进一次特別指導（从选行动页）：清掉「这次做过哪些卡 / 这次的方案」。上一次可能没走到「结束」就离开了，
         不清的话这一次不问 LLM 直接结束（12-14、12-20 N.I.A 各白跑一次）。中途重进不能调。"""
         self._customized_here = {}
-        self._customize_retried = set()
         self._guidance_plan = None
         self._guidance_current = None
         self._guidance_replanned = False
@@ -1839,9 +1838,9 @@ class ProduceDeciders:
     def retry_customize(self, card_id: str | None, result: dict | None = None) -> None:
         """刚选的这张没做完、还在选卡页：没做的部分放回方案最前面，再试一次。每张只放回一次，第二次还不行就做方案里的下一张。
         result：执行结果的 customize（done_items = [[定制项画面序号, 做成几级]]，maxed = 画面上已做满的项）。"""
-        seen, retried = dict(getattr(self, "_customized_here", None) or {}), getattr(self, "_customize_retried", set())
+        seen = dict(getattr(self, "_customized_here", None) or {})
         plan, cur = getattr(self, "_guidance_plan", None), getattr(self, "_guidance_current", None)
-        if card_id not in seen or card_id in retried or plan is None or cur is None or cur["card_id"] != card_id:
+        if card_id not in seen or plan is None or cur is None or cur["card_id"] != card_id:
             return
         done = {int(i): int(n) for i, n in (result or {}).get("done_items") or []}
         maxed = set((result or {}).get("maxed") or [])
@@ -1855,15 +1854,16 @@ class ProduceDeciders:
         ]
         if not rest:
             return
-        self._customize_retried = retried | {card_id}
-        started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
-        plan["entries"].insert(
-            0, {**cur, "items": rest, "resume": started, "sure": any(done.values()) or bool(cur.get("sure")),
-                "did": cur.get("did", 0) + sum(done.values())}
-        )  # fmt: skip
         if seen[card_id]["full"]:  # 没做满：这张不会消失
             seen[card_id] = {**seen[card_id], "full": seen[card_id]["full"][:-1]}
             self._customized_here = seen
+        if cur.get("retried"):  # 记在方案的这一条上：两张同名卡各有一次
+            return
+        started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
+        plan["entries"].insert(
+            0, {**cur, "items": rest, "resume": started, "sure": any(done.values()) or bool(cur.get("sure")),
+                "did": cur.get("did", 0) + sum(done.values()), "retried": True}
+        )  # fmt: skip
         if started:  # 已经占了一个名额：这张还算「做过」，不能再当成一张新卡
             return
         m = seen.pop(card_id)
@@ -2129,9 +2129,10 @@ class ProduceDeciders:
                 room = entry.get("room")
                 fills = None if room is None else entry.get("did", 0) + sum(it["levels"] for it in items) >= room
                 self._customized_here[card["card_id"]]["full"].append(fills)
-                self._guidance_current = {**entry, "index": card.get("index"), "items": items,
-                                          "same_n": sum(c.get("card_id") == card["card_id"] for c in cards),
-                                          "old_badge": any(c.get("card_id") == card["card_id"] and c is not card and c.get("customized") for c in cards)}  # fmt: skip
+                # 接着做时拿来核对：能选的同名卡有几张（压暗的不算）、别的那几张原来有没有徽章
+                others = [c for c in cards if c.get("card_id") == card["card_id"] and c is not card and c.get("available") is not False]  # fmt: skip
+                self._guidance_current = {**entry, "index": card.get("index"), "items": items, "same_n": 1 + len(others),
+                                          "old_badge": any(c.get("customized") for c in others)}  # fmt: skip
                 args = {"card_index": card["index"], "card_id": card["card_id"],
                         **{k: items[0][k] for k in ("customize_id", "item_index", "levels")}}  # fmt: skip
                 if len(items) > 1:
