@@ -168,6 +168,27 @@ def is_tower_exam_in_run(img: np.ndarray) -> bool:
     return is_tower_exam(img, white_frame=True)
 
 
+NIA_TURNS_MIN = 0.30  # N.I.A 试镜的「残りターン」：原图最低 0.36，DMM 小窗口（547 宽）最低 0.28；非考试画面最高 0.27（12-22 实测 3 局 + 其他局）
+
+
+def is_nia_strip_exam(img: np.ndarray) -> bool:
+    """已经在 N.I.A 里时的 6 人名次条考试页判据：同 is_tower_exam_in_run，白框认得出自己那列时「残りターン」放宽到 NIA_TURNS_MIN
+    （亮背景 / 小窗口只有 0.3–0.45，按 TURNS_MIN 小窗口下约一半的帧认不出）。白框单独不够：很多非考试页面也碰巧有。"""
+    from hiro.vision import hif
+
+    if is_tower_exam_in_run(img):
+        return True
+    if hif._match(img, "hif_exam_remaining_turns", (0, 0, 160, 45))[0] < NIA_TURNS_MIN:
+        return False
+    if (
+        hif.is_finals_strip(img)
+        or hif._match_white(img, "hif_exam_breakthrough", hif.TOP_STRIP)[0] >= hif.BREAKTHROUGH_MIN
+    ):
+        return False
+    hsv = cv2.cvtColor(img[:170], cv2.COLOR_BGR2HSV)
+    return any(_frame_rank(hsv, cut)[0] is not None for cut in CUTS)
+
+
 # ---------------------------------------------------------------- 偶像之路的非考试页面（Mac 实机采样 11-14，（作者本机，未发布）
 # 判据都是整帧 OCR 的固定字样；字段只读画面上的，读不到给 None / 不写，不猜。boxes：[(去空格的文字, (x1, y1, x2, y2))]。
 ATTRS = ("Vo", "Da", "Vi")

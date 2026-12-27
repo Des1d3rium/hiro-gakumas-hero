@@ -250,15 +250,17 @@ def interval_hp_goal(deciders, max_hp: int) -> int:
     return max(max_hp // 2 + 1, min(max_hp, getattr(deciders, "interval_target_hp", None) or 0))
 
 
-def handoff_screen(img, outcome: bool = False) -> str:
+def handoff_screen(img, outcome: bool = False, texts=None) -> str:
     """再挑戦交给人时看画面（retry_handoff.wait 的 look）：exam（考试中）/ passed、failed（带再挑戦的结算页，outcome=True 时读玩家行
     突破 / 敗退）/ result（结算页但没读或没读出突破 / 敗退，或本战排名页）/ other。过线的结算页也有「再挑戦」按钮，只看按钮会把过线
-    当成没过（12-02 千奈 qualify-2）。读突破 / 敗退要整页 OCR（SIMD 约 1.3 s，RapidOCR 10–20 s），只在你打过之后读。"""
+    当成没过（12-02 千奈 qualify-2）。读突破 / 敗退要整页 OCR（SIMD 约 1.3 s，RapidOCR 10–20 s），只在你打过之后读。
+    texts：调用方已经读好的整屏文字（不重复 OCR）。"""
     from hiro.vision.hif import is_hif_exam, is_hif_result, read_hif_result
 
     if is_hif_exam(img):
         return "exam"
-    if not any(button_text(t.text, "再挑戦") and t.rect.center.y > 900 for t in screen_texts(img)):
+    texts = screen_texts(img) if texts is None else texts
+    if not any(button_text(t.text, "再挑戦") and t.rect.center.y > 900 for t in texts):
         return "other"
     passed = read_hif_result(img).get("passed") if outcome and is_hif_result(img) else None
     return "result" if passed is None else ("passed" if passed else "failed")
@@ -2989,7 +2991,7 @@ class HifCore:
     def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
         """结算页玩家「敗退」时点「再挑戦」：免费 / 再挑戦券都用；确认框里出现ジュエル就取消（用户 2026-11-01 授权）。
         返回是否已发起再挑戦。"""
-        from hiro.vision.hif import is_hif_exam, is_hif_result, read_hif_result
+        from hiro.vision.hif import is_hif_result, read_hif_result
 
         deadline = time.monotonic() + timeout
         img = device.screenshot()
@@ -3039,7 +3041,7 @@ class HifCore:
                     break
                 # 离页要正面证据：进了考试（你点了再挑戦），或整屏读到了字（≥3 框，过渡 / 黑帧不算）却没有结算名单的「突破 / 敗退」。
                 # 不看标题模板（DMM 小窗口 0.61 贴阈值，一帧抖掉就会当成离页）
-                in_exam = in_exam or is_hif_exam(shot)
+                in_exam = in_exam or self._on_exam_screen(shot)
                 left = (
                     left
                     or in_exam
@@ -3079,6 +3081,16 @@ class HifCore:
         self.rec.log("exam_retry", exam=label, retry_kind=kind)
         return True
 
+    def _on_exam_screen(self, img) -> bool:
+        """这一帧是不是考试画面（再挑戦交给人时用）。每种对局只认自己的版式：H.I.F 是突破线 / 3 人名次条；子类换成自己的。"""
+        from hiro.vision.hif import is_hif_exam
+
+        return is_hif_exam(img)
+
+    def _handoff_look(self, img, outcome: bool = False) -> str:
+        """再挑戦交给人时看这一帧（retry_handoff.wait 的 look，返回值见 handoff_screen）。"""
+        return "exam" if self._on_exam_screen(img) else handoff_screen(img, outcome)
+
     def _handoff_retry(self, label: str) -> bool:
         """HIRO_RETRY_HANDOFF=1：没过线时把再挑戦交给人（hiro.runtime.retry_handoff）。返回 True = 人处理过了，程序不再挑戦；
         False = 开关没开 / 交回程序按规则决定。"""
@@ -3090,7 +3102,7 @@ class HifCore:
             return False
 
         def look(outcome: bool = False) -> str:
-            return handoff_screen(device.screenshot(), outcome)
+            return self._handoff_look(device.screenshot(), outcome)
 
         self._handoff_in_exam = False
         self._handoff_ran = True
