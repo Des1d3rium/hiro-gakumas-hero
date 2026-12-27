@@ -880,7 +880,7 @@ func (s *S) examUINetSection(c *ui.Context, st *Settings, changed *bool) {
 	ui.Row(c).Key("exam-uinet-resident").Children(func() {
 		ui.Checkbox(c, &resident, examUINetResidentLabel).Disabled(!on)
 	})
-	kit.Note(c, "开启后在后台预载 UINet 模型供后续培育复用，约占 240 MB 内存。")
+	kit.Note(c, "开启后在后台预载 UINet 模型供后续培育复用，约占 240 MB 内存；用到 H.I.F、N.I.A / 初的专用模型时各再加约 150 MB。")
 	if !on != st.ExamUINetOff {
 		st.ExamUINetOff, *changed = !on, true
 	}
