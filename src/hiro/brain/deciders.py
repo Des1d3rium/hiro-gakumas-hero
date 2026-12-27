@@ -1855,6 +1855,8 @@ class ProduceDeciders:
             for it in cur["items"]
             if (n := done.get(it["item_index"], 0)) < it["levels"] and it["item_index"] not in maxed
         ]
+        if unsure:
+            self._guidance_state("maybe")  # 最后一级没做成的话还在列表里
         if not rest:
             return
         started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
@@ -1928,6 +1930,9 @@ class ProduceDeciders:
             left = [k for k, x in enumerate(copies) if x["state"] not in gone]
             if not left or len(left) != len(lit):
                 continue
+            if "maybe" in gone and any(copies[k]["state"] is not None or c.get("customized") is not False
+                                       for k, c in zip(left, lit, strict=True)):  # fmt: skip
+                return None  # 少的那张也可能是别的没读到：剩下的都没徽章，才能肯定不是做过的那张
             same = all(copies[k]["state"] is not None or c.get(f) is None or c.get(f) == copies[k][f]
                        for k, c in zip(left, lit, strict=True) for f in ("upgrade", "customized"))  # fmt: skip
             return dict(zip(left, lit, strict=True)) if same else None

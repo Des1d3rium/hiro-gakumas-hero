@@ -703,6 +703,7 @@ class _Real(_PixelGrid):
         self.misread, self.tapped = {}, 0  # 做过第一张之后，这几张（uid）读成什么
         self.acts: list = []  # 每次定制实际做成几级（0 = 点击丢了，-n = 做成 n 级后弹获得演出）；不够时全做成
         self.reads_wrong = lambda: True
+        self.left_unread, self.wrong_taps = False, []  # 「あと N枚」读不出；点错的（按每次点击判断）
         self._decision_state, self.last = None, None
 
     def layout(self):
@@ -725,7 +726,9 @@ class _Real(_PixelGrid):
                               "upgrade": x["up"], "customized": x["old"] or bool(self.badge and x["done"]), "available": on, "center": [c, y],
                               "customizations": [_opt(0, [40] * 3)] if on else [], "uid": x["uid"]})  # fmt: skip
                 cards[-1].update(self.misread.get(x["uid"], {}) if self.tapped and self.reads_wrong() else {})
-        f = {"cards": cards, "scrollable": self.max_off > 0, "at_top": self.off == 0, "cards_left": self.left, "produce_point": self.p}  # fmt: skip
+                if not cards[-1]["card_id"] or (not cards[-1]["upgrade"] and x["up"]):
+                    cards[-1]["customizations"] = []  # 没认出 / 强化读错：查不到定制项
+        f = {"cards": cards, "scrollable": self.max_off > 0, "at_top": self.off == 0, "cards_left": None if self.left_unread else self.left, "produce_point": self.p}  # fmt: skip
         self.state = GameState(page_fields={**self.state.page_fields, **f}, produce=self.state.produce)
         return NS(fields=f)
 
@@ -751,20 +754,39 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
     def customize(ci, ii, levels=1, cards=None, items=None):
         cell = next(c for c in cards if c["index"] == ci)
         x, g.tapped = g.all[cell["uid"]], g.tapped + 1
+        # 新开的一张这次没动过；接着做的必须就是上次点的那张
+        if (g.args.get("resume") and x["uid"] != g.last_uid) or (not g.args.get("resume") and x.get("part")):
+            g.wrong_taps.append((x["uid"], g.args.get("resume")))
+        g.last_uid = x["uid"]
         act = g.acts.pop(0) if g.acts else levels
-        n = min(levels, abs(act))
+        # 小数：做成整数那几级之后，下一级点了没看到结果（.5 其实做成了，.25 没做成）
+        k = min(levels, int(abs(act)))
+        unsure = abs(act) % 1 if k < levels else 0
+        n = k + (unsure == 0.5)
+        if g.left <= 0 and not x.get("part"):
+            k = n = unsure = 0  # 压暗的点了没反应
         if n:
             did.append((x["uid"], n))
             g.left -= not x.get("part")
             x["done"], x["part"], g.p = x["done"] + n, True, g.p - 40 * n
         if act < 0:
             g.popup = True
-        cz = {"done": n, "done_items": [[ii, n]] if n else [], "on_grid": act >= 0}
+        cz = {"done": k, "done_items": [[ii, k]] if k else [], "on_grid": act >= 0}
+        if unsure:
+            cz["uncertain"] = [ii, 40]
+            g.unsure = True
         return ExecutionResult(
-            action=Action(ActionKind.CONTINUE, {"customize": cz}), ok=n == levels and act >= 0, page_after=sg.PAGE
+            action=Action(ActionKind.CONTINUE, {"customize": cz}), ok=k == levels and act >= 0, page_after=sg.PAGE
         )
 
-    g.popup = False
+    def decide(page, st, ask=dec.decide):
+        d = ask(page, st)
+        g.args = d.action.args
+        return d
+
+    monkeypatch.setattr(dec, "decide", decide)
+    g.popup = g.unsure = False
+    g.last_uid = None
     g.left_page = lambda *a: "ACQUIRE" if g.popup else None
 
     def emit(ev):
@@ -785,7 +807,9 @@ def _twin_run(monkeypatch, g, *replies, deck=None):
     while g.popup:  # 主循环点过获得演出后重进
         g.popup = False
         core._special_guidance(None, entered=True)
-    if deck is None and not g.misread:  # 记账和实际一样（强化、旧徽章都一样的两张分不开，只比总的）
+    if (
+        deck is None and not g.misread and not g.unsure and not g.left_unread
+    ):  # 记账和实际一样（强化、旧徽章都一样的两张分不开，只比总的）
         booked, real = {}, {}
         for x, c in zip(g.all, g.state.produce["deck"], strict=True):
             booked.setdefault((x["id"], x["up"], x["old"]), []).append(sum((c.get("customize") or {}).values()))
@@ -981,7 +1005,7 @@ def test_table_card_put_back_after_recalculating_does_not_crash(monkeypatch):
 
 
 def _random_run(seed, twins):
-    """随机的卡、方案、点击丢失 / 做一半 / 弹演出 / 某张读错，跑完整个循环 → (选的 {uid: 级数}, 实际做的, 有没有读错, 场面)。"""
+    """随机的卡、方案、点击丢失 / 做一半 / 弹演出 / 某张读错，跑完整个循环 → (选的 {uid: 级数}, 实际做的, 是不是一切正常, 点错的, 场面)。"""
     r = random.Random(seed)
     n = r.randint(3, 14)
     cards = [{"id": f"c{i}", "room": r.choice([1, 2, 3]), "old": r.random() < 0.1} for i in range(n)]
@@ -991,6 +1015,7 @@ def _random_run(seed, twins):
         a, b = pair = r.sample(range(n), 2)
         cards[b]["id"], cards[a]["room"], cards[b]["room"] = cards[a]["id"], 3, 3
         cards[b]["up"] = r.choice([1, 1, 1, 2])
+        cards[a]["old"], cards[b]["old"] = r.random() < 0.5, r.random() < 0.5
         if r.random() < 0.3:
             dims.insert(0, {"id": cards[a]["id"], "up": 0, "room": 0})
         if r.random() < 0.7:
@@ -999,24 +1024,49 @@ def _random_run(seed, twins):
             )
         r.shuffle(pick)
     g = _Real(cards + dims, r.choice([0.8, 1.0, 1.3]))
-    g.left, g.acts = r.choice([1, 2, 2]), [r.choice([0, 1, 2, -1, 3, 3]) for _ in range(6)]
+    g.left, g.acts = r.choice([1, 2, 2]), [r.choice([0, 1, 2, -1, 3, 3, 0.25, 1.5, -1.25, -0.5]) for _ in range(6)]
+    g.left_unread = r.random() < 0.15
+    if r.random() < 0.2:
+        g.acts = []  # 每次都做成
+    easy = not g.acts and not g.left_unread
     if r.random() < 0.4:
-        g.misread = {r.choice(pick + pair): r.choice([*WRONG, {"available": False}])}
-    want = {p: r.randint(1, cards[p]["room"]) for p in pick[: g.left]}
+        g.misread = {
+            r.choice(pick + pair): r.choice([*WRONG, {"available": False}]) for _ in range(r.choice([1, 1, 2]))
+        }
+    # 带旧徽章的不知道做过几级，按做过 1 级算：最多再做 2 级
+    want = {p: r.randint(1, max(1, min(cards[p]["room"], 3 - cards[p]["old"]))) for p in pick[: g.left]}
     scene = f"seed {seed} 同名 {pair} 方案 {want} 每次做成 {g.acts} 读错 {g.misread}"
     with pytest.MonkeyPatch.context() as mp:
         did, _, _ = _twin_run(mp, g, _plan(*((p, (0, k)) for p, k in want.items())), {"plan": []}, {"plan": []})
-    return want, did, bool(g.misread), scene
+    return want, did, easy and not g.misread, g.wrong_taps, scene
+
+
+def test_old_badged_twin_misread_after_the_first_is_done(monkeypatch):
+    """两张都带旧徽章（不知道还能做几级）：做完第一张、它还在列表里，第二张读错时不能把第一张当成第二张。"""
+    for wrong in WRONG[:3]:
+        g = _Real(_cards_1225(old=True))
+        g.all[0]["old"], g.misread = True, {8: wrong}
+        did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 1)), (8, (0, 1))), {"plan": []})
+        assert did == [(0, 1)], wrong
+
+
+def test_last_level_unsure_then_the_other_twin_is_misread(monkeypatch):
+    """第一张最后一级不知道做成没有（其实没成，还在列表里），第二张又没认出：不会把第一张当成第二张。"""
+    g = _Real(_cards_1225(old=True))
+    g.acts, g.misread = [2.25], {8: {"card_id": None}}
+    did, _, _ = _twin_run(monkeypatch, g, _plan((0, (0, 3)), (8, (0, 1))), {"plan": []})
+    assert did == [(0, 2)]
 
 
 def test_random_runs_never_touch_the_wrong_card():
     """不管点击丢了、做一半、弹演出还是读错：只做方案里选的卡、不超过选的级数；没有同名卡的局也一样。"""
     for seed in range(1200):
-        want, did, _, scene = _random_run(seed, twins=seed % 4 != 0)
+        want, did, easy, wrong, scene = _random_run(seed, twins=seed % 4 != 0)
         total: dict = {}
         for uid, k in did:
             total[uid] = total.get(uid, 0) + k
-        assert all(k <= want.get(uid, 0) for uid, k in total.items()), (scene, did)
+        assert not wrong and all(k <= want.get(uid, 0) for uid, k in total.items()), (scene, did, wrong)
+        assert not easy or total == want, (scene, did)  # 没读错、每次都做成：选的都要做完
 
 
 def test_full_twin_from_last_time_is_not_matched(monkeypatch):
