@@ -1179,6 +1179,7 @@ def test_the_copy_with_the_same_upgrade_leaves_the_ledger(kind):
     # 账本里没有这个强化（记错了）：去掉没定制的；事件没给强化：去掉强化最低的（和执行侧一样）
     assert _take_out(kind, [_x(0, **done), _x(0)], 1) == [_x(0, **done)]
     assert _take_out(kind, [_x(), _x(0)], None) == [_x()]
+    assert _take_out(kind, [_x(), _x(0)], "?") == [_x()]  # 插件给的强化不是数字：当成没给，不报错
 
 
 def test_change_with_unread_incoming_card_asks_for_a_deck_review():

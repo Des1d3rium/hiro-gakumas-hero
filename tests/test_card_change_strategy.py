@@ -258,6 +258,37 @@ def test_forced_change_is_recorded_as_change_for_ledger(monkeypatch):
     assert d.action.args["remove_card_id"] == BASIC and d.action.args["remove_upgrade"] == 1
 
 
+@pytest.mark.parametrize("asked, done, left", [(0, 1, [1, 0]), (0, 0, [1, 1]), (1, None, [1, 0])])
+def test_ledger_drops_the_copy_actually_changed(monkeypatch, asked, done, left):
+    """取消几次后执行侧会放宽、改换强化最低的那张：决策要换 +0、实际换走 +1 时，账本去掉的是 +1。"""
+    from hiro.contracts import Decision
+    from hiro.loop.events import apply_event, events_from_step
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(card_ops, "LAST_CHANGED", None)
+    st = _strategy({})
+    st.s = StubSession(
+        {"SKILL_CARD_CHANGE_2": {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}], "deck_complete": True}}
+    )
+    st.CHANGE_OBSERVE_TRIES = 1
+    act = Action(ActionKind.CHANGE_CARD, {"stage": 2, "remove_card_id": BASIC, "remove_upgrade": asked})
+    st.deciders.decide = lambda page, state, **kw: Decision(act, "换", "rule", 0.7)
+    ctx = StubCtx(stage=2)
+    real = ctx.commit_stage2
+
+    def commit(index, **kw):
+        card_ops.LAST_CHANGED = {"card_id": BASIC, "upgrade": done}
+        return real(index, **kw)
+
+    ctx.commit_stage2 = commit
+    st.on_skill_card_change(ctx)
+    did = st.s.records[-1][1]["decision"].action.to_dict()
+    state = GameState(produce={"deck": [{"card_id": BASIC, "upgrade": u} for u in (1, 1, 0)]})
+    for ev in events_from_step("SKILL_CARD_CHANGE_2", did, True, {}, state.produce, seq=1):
+        state = apply_event(state, ev)[0]
+    assert [c["upgrade"] for c in state.produce["deck"]] == left
+
+
 def test_cancel_stays_cancel_in_record():
     st = _strategy({})
     st.s = StubSession(

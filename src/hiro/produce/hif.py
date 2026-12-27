@@ -3121,13 +3121,13 @@ class HifCore:
             self._change_missing = {}
         if changed and not cancel:
             # 记账按记录的动作出 CARD_CHANGE：强制换出时决策还是「取消」（mainz3 r3 04:16 换成了、账本没记），改成实际执行的换卡；
-            # 换出卡的强化次数取执行侧实际点到的那张（决策 / 账本给不出时）
+            # 换出卡的强化次数以执行侧实际点到的那张为准：取消几次后会放宽，改换强化最低的，和决策要的不一样
             from hiro.produce import card_ops
 
             done = card_ops.LAST_CHANGED or {}
-            up = args.get("remove_upgrade")
-            if up is None and done.get("card_id") == card_id:
-                up = done.get("upgrade")
+            up = done.get("upgrade") if done.get("card_id") == card_id else None
+            if up is None:
+                up = args.get("remove_upgrade")
             act_args = {k: v for k, v in args.items() if k != "cancel"} | {
                 "stage": 2,
                 "remove_card_id": card_id,

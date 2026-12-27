@@ -150,10 +150,15 @@ def _apply_deck(s: GameState, e: Event) -> None:
         """同名卡有几张时：先找强化一致的，再找没定制过的（选卡和执行都不换 / 不删定制过的）。
         以前只去掉第一张：换走 +0 那张、账本却少了一张 +，特別指導认不出两张同名卡，定制记录也可能跟着丢。"""
 
+        try:
+            want = None if upgrade is None else int(upgrade)
+        except (TypeError, ValueError):  # 插件给的不是数字：当成没给
+            want = None
+
         def rank(i: int) -> tuple:
             up = int(deck[i].get("upgrade") or 0)
             # 事件没给强化：取强化最低的（同执行侧 card_ops.copy_rank）
-            off = up if upgrade is None else up != int(upgrade)
+            off = up if want is None else up != want
             return off, bool(deck[i].get("customize") or deck[i].get("customized")), i
 
         same = [i for i, c in enumerate(deck) if c.get("card_id") == card_id]
