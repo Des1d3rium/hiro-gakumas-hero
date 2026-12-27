@@ -234,6 +234,7 @@ def test_forced_change_is_recorded_as_change_for_ledger(monkeypatch):
     events_from_step 不出 CARD_CHANGE。强制换出做成后，记录的动作改成实际执行的换卡（换出卡的强化次数取执行侧实际点到的那张）。"""
     from hiro.produce import card_ops
 
+    monkeypatch.setattr(card_ops, "LAST_CHANGED", None)  # 测完还原，不影响后面的测试
     st = _strategy({})
     st.s = StubSession(
         {"SKILL_CARD_CHANGE_2": {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}], "deck_complete": True}}
