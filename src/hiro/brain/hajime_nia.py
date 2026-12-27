@@ -514,6 +514,8 @@ def _master_votes(st: Status, kind: str | None) -> tuple[int, int] | None:
     if not venue or not st.stage or not st.idol or st.family != modes.NIA:
         return None
     try:
+        import hiro.sim  # noqa: F401  引擎路径
+
         from gakumas_produce.hajime_nia import PHASE_OF_STAGE
 
         row = _business_rows(st.mode, st.idol).get((PHASE_OF_STAGE[st.stage], venue))
@@ -524,6 +526,8 @@ def _master_votes(st: Status, kind: str | None) -> tuple[int, int] | None:
 
 @cache
 def _business_rows(mode: str, idol: str) -> dict:
+    import hiro.sim  # noqa: F401  引擎路径
+
     from gakumas_produce.hajime_nia import rules
 
     return dict(rules(mode, idol).business)

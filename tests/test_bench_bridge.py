@@ -399,8 +399,19 @@ def test_setup_puts_engine_on_path(monkeypatch):
         ("from hiro.bench_bridge.advisor import _plan_number as f; print(f('i_card-skin-x-3-000'))", "3"),
         ("from hiro.bench_bridge.advisor import _customize_ids as f; print(f()('p_card-x', 1))", "['cz-1']"),
         ("from hiro.bench_bridge.enchants import Enchants; print(Enchants().cat.name)", "stub"),
+        (
+            "import hiro.state.context as c; c.catalog = lambda: 1 / 0\n"  # KAA 主数据里没有（新偶像）
+            "from hiro.brain.guides import idol_traits as f; print(f('i_card-skin-x-3-000'))",
+            "('logic', 'review')",
+        ),
+        (
+            "from types import SimpleNamespace as NS; from hiro.brain import hajime_nia as h\n"
+            "print(h._master_votes(NS(stage='mid1', idol='i_card-x', family='nia', mode='produce-004'), 'commercial'))",
+            "(2400, 3120)",
+        ),
+        ("from hiro.brain.hajime_nia import _business_rows as f; print(f('m', 'i')['p1', 'produce_card'][0])", "2400"),
     ],
-    ids=["plan", "customize", "enchants"],
+    ids=["plan", "customize", "enchants", "traits", "votes", "business"],
 )
 def test_catalog_reads_put_engine_on_path(tmp_path, call, want):
     """新进程里 hiro.sim 还没导入时也查得到主数据：常驻 UINet 不走 load_algo，续跑停在考试画面时第一场的计划读成空。
@@ -412,7 +423,15 @@ def test_catalog_reads_put_engine_on_path(tmp_path, call, want):
 
     import hiro
 
-    (tmp_path / "gakumas_produce").mkdir()
+    prod = tmp_path / "gakumas_produce"
+    prod.mkdir()
+    (prod / "__init__.py").write_text("", encoding="utf-8")
+    (prod / "hajime_nia.py").write_text(
+        "PHASE_OF_STAGE = {'mid1': 'p1'}\n"
+        "class rules:\n"
+        "    def __init__(self, mode, idol): self.business = {('p1', 'produce_card'): (2400, 3120)}\n",
+        encoding="utf-8",
+    )
     eng = tmp_path / "gakumas_exam"
     eng.mkdir()
     for name in ("__init__.py", "battle.py"):
@@ -424,7 +443,8 @@ def test_catalog_reads_put_engine_on_path(tmp_path, call, want):
         "    def close(self): pass\n"
         "    def one(self, table, key, variant=None):\n"
         "        assert key in ('i_card-x-3-000', 'p_card-x')\n"
-        "        return {'planType': 'ProducePlanType_Plan2', 'produceCardCustomizeIds': ['cz-1']}\n",
+        "        return {'planType': 'ProducePlanType_Plan2', 'produceCardCustomizeIds': ['cz-1'],\n"
+        "                'examEffectType': 'ProduceExamEffectType_ExamReview'}\n",
         encoding="utf-8",
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("HIRO_")}
