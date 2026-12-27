@@ -1127,7 +1127,8 @@ def _assist_start_dialog(f) -> tuple[int, int] | None:
 
 def _confirm_assist_start(rt) -> None:
     """点「H.I.F本戦へ」后弹アシストモード开局确认框就点「決定」（玩家在游戏设置里开着アシストモード，每次开局都弹；
-    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。"""
+    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。
+    框出现得晚也要核对它真的关掉：每点一下重新计时，不和「等它出现」共用 10 秒（#656 审查：第 3 秒才弹时点满三次还在，也走不到停下）。"""
     t0, taps = rt.clock(), 0
     while rt.clock() - t0 < ASSIST_WAIT_S:
         f, done = rt.tick()
@@ -1139,6 +1140,7 @@ def _confirm_assist_start(rt) -> None:
                 rt.device.tap(*pos)
                 taps += 1
                 rt.sleep(ASSIST_RETAP_S)
+                t0 = rt.clock()
                 continue
             if _in_produce(rt, f):
                 return
