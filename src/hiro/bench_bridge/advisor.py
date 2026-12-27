@@ -8,6 +8,7 @@
   （hiro.sim.screen_source 挂在 state.sim_game 上），画面能看到的再用画面覆盖（_overlay_screen）。
 - 依赖（可选，setup 默认装）：gkbench、gkms-uinet、onnxruntime；UINet 模型按固定提交下载并校验 sha256，
   主数据从引擎的 catalog（我们下载的 gakumasu-diff 快照）导出 9 张表。缺任何一样：开局日志写明原因，整场用规则。
+- H.I.F 选拔 / 本战用专用权重（hiro.bench_bridge.hif_model），拿不到时用 UINet 2.1。
 - 退回规则时不调 LLM（RuleLLMAdvisor 去掉 LLM）。
 """
 
@@ -28,7 +29,16 @@ from types import SimpleNamespace
 from typing import Any
 
 from hiro import outcome
-from hiro.bench_bridge import UINET_COMMIT, UINET_TABLES, algo_spec, cache_dir, enabled, hif_permil, permits_uinet
+from hiro.bench_bridge import (
+    UINET_COMMIT,
+    UINET_TABLES,
+    algo_spec,
+    cache_dir,
+    enabled,
+    hif_model,
+    hif_permil,
+    permits_uinet,
+)
 from hiro.contracts import Action, Candidate, Decision, Preview
 from hiro.search.turn_align import align_known_types
 
@@ -129,23 +139,43 @@ def ensure_model(download: bool = True) -> Path:
     return conv
 
 
+def fetch_model(
+    url: str, sha256: str, dst: Path, what: str, *, timeout: float = 120, limit: float | None = None
+) -> None:
+    """下载模型到 dst；sha256 对不上就丢掉并报错。timeout 是多久收不到数据算断网，limit 是整个下载最多多久（秒）。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".part")
+    logger.info("下载%s %s", what, url)
+    start = said = time.monotonic()
+    size = 0
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r, tmp.open("wb") as f:
+            while chunk := r.read1(1 << 20):  # read 会等满 1 MB 才返回，网速很慢时到了时限也停不下来
+                f.write(chunk)
+                size += len(chunk)
+                now = time.monotonic()
+                if limit is not None and now - start > limit:
+                    raise TimeoutError(
+                        f"{what}下载太慢：{limit:.0f} 秒只下了 {size / 1e6:.1f} MB；运行 python -m hiro.bench_bridge setup 可以不限时下载"
+                    )
+                if now - said >= 10:
+                    said = now
+                    logger.info("下载%s：%.1f MB", what, size / 1e6)
+        got = _sha256(tmp)
+        if got != sha256:
+            raise ValueError(f"{what}校验失败：sha256 {got[:12]}… ≠ {sha256[:12]}…")
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _download_model(download: bool) -> Path:
     p = cache_dir() / f"gkms_uinet-{UINET_COMMIT[:12]}.onnx"
     if p.is_file() and _sha256(p) == UINET_MODEL_SHA256:
         return p
     if not download:
         raise FileNotFoundError(f"没有 UINet 模型（{p}）；运行 python -m hiro.bench_bridge setup 下载")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".part")
-    logger.info("下载 UINet 模型 %s", UINET_MODEL_URL)
-    with urllib.request.urlopen(UINET_MODEL_URL, timeout=120) as r, tmp.open("wb") as f:
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-    got = _sha256(tmp)
-    if got != UINET_MODEL_SHA256:
-        tmp.unlink(missing_ok=True)
-        raise ValueError(f"UINet 模型校验失败：sha256 {got[:12]}… ≠ {UINET_MODEL_SHA256[:12]}…")
-    tmp.replace(p)
+    fetch_model(UINET_MODEL_URL, UINET_MODEL_SHA256, p, "UINet 模型")
     return p
 
 
@@ -586,7 +616,12 @@ class BenchAdvisor:
         else:
             self.rules = RuleLLMAdvisor(profile, llm)  # 关掉 bench：就是原来的默认出招（规则 + LLM）
         self.profile = profile
-        self.algo = None  # H.I.F 的算法（HIRO_BENCH_ALGO，缺省 uinet）；也是偶像之路的兜底
+        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F 场次换成专用模型（_use_model）：
+        # 换的是 self.algo 本身，round_algo 照样等于它，本战才会照旧先搜索（SearchAdvisor 看 round_algo is algo）
+        self.algo = None
+        self._base_algo = None  # H.I.F 以外的场次用的（UINet 2.1）
+        self._hif_algo = None  # H.I.F 专用模型（hif_model.HifAlgo），第一次用到时加载
+        self._hif_tried = False
         self.round_algo = None  # 这一场用的算法（偶像之路场次可能是 HIRO_TOWER_ALGO）
         self.round_name = ""  # 这一场算法的名字（写进决策理由）
         self.round_note = ""  # 兜底说明：偶像之路没用上指定算法时写原因
@@ -619,12 +654,33 @@ class BenchAdvisor:
             try:
                 from hiro.bench_bridge.resident import connect
 
-                self.algo = connect() or load_algo()
+                self.algo = self._base_algo = connect() or load_algo()
                 logger.info("考试出牌：bench 算法 %s", algo_spec())
             except Exception as e:  # noqa: BLE001  缺依赖 / 模型下载失败：整场用规则
                 self.load_error = f"{type(e).__name__}: {e}"
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
                 outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
+
+    def prepare_hif(self) -> None:
+        """准备 H.I.F 专用模型（没有就下载）：H.I.F 开局时调，免得考试中途才下载。一局只试一次。"""
+        if self._hif_tried or not hif_model.wanted():
+            return
+        self._hif_tried = True
+        self._hif_algo = hif_model.build(self._base_algo)
+
+    def _use_model(self) -> None:
+        """按场次选画面算法：H.I.F 用专用模型，其余用原来的。"""
+        algo = self._base_algo
+        if hif_model.is_hif(self.label):
+            self.prepare_hif()
+            if self._hif_algo is not None:
+                algo = self._hif_algo
+                algo.label = str(self.label)
+        self.algo = algo
+
+    def _algo_name(self) -> str:
+        """画面算法的名字（写进决策理由）；H.I.F 写明用的是哪个模型。"""
+        return self.algo.title if isinstance(self.algo, hif_model.HifAlgo) else algo_spec().split(":")[0]
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -737,6 +793,7 @@ class BenchAdvisor:
                     self.deck = list(xc["deck"])
                 logger.info("[%s] 编成：%s 回合，审查基准 %s，倍率 %s，最大体力 %s，开局牌组 %d 张", self.label, xc["turns"], xc["crit"],
                             xc["permil_fixed"], xc["max_stamina"], len(self.deck))  # fmt: skip
+        self._use_model()
         self._pick_algo()
         ench = items = None
         if self.round_algo is not None:
@@ -759,7 +816,7 @@ class BenchAdvisor:
 
     def _pick_algo(self) -> None:
         """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
-        self.round_algo, self.round_name, self.round_note = self.algo, algo_spec().split(":")[0], ""
+        self.round_algo, self.round_name, self.round_note = self.algo, self._algo_name(), ""
         label = str(self.label or "").lower()
         if not enabled():
             return
@@ -1345,7 +1402,7 @@ class BenchAdvisor:
                 # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
-                hif_name = algo_spec().split(":")[0]
+                hif_name = self._algo_name()
                 if not isinstance(e, _Waiting):
                     logger.warning("[%s] %s 这一步搜不了，用 %s：%s", self.label, self.round_name, hif_name, why)
                 if isinstance(e, _Waiting):
@@ -1417,12 +1474,13 @@ class BenchAdvisor:
             except Exception:  # noqa: BLE001
                 continue
         q = meta.get("score_quantiles")
-        name = self.round_name or algo_spec().split(":")[0]
+        # 用的是画面算法时按这一步实际用上的模型写（H.I.F 专用模型出错的那步是 2.1）
+        name = self._algo_name() if self.round_algo is self.algo else self.round_name or self._algo_name()
         reason = f"{name}（{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if self.round_note or step_note:
             note = step_note or self.round_note
             if step_note:
-                name = algo_spec().split(":")[0]
+                name = self._algo_name()
             reason = f"{name}（兜底：{note}；{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if q:
             reason += f"；终局分预测中位 {q.get('50%')}"

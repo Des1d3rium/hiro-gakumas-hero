@@ -304,6 +304,8 @@ def build(args, session, device):
     from hiro.loop.landscape import LandscapeGuard
 
     core = HifCore(scenario=args.mode, idol=args.idol)
+    if core.advisor is not None:
+        core.advisor.prepare_hif()  # H.I.F 专用出牌模型开局就备好；放这里是因为初 / N.I.A / 偶像之路也建 HifCore
     # 横屏 LIVE 黑屏切全屏只在 Mac PlayCover（MaaTools）上做；其他设备只用 in_live 让看门狗别在 LIVE 里停（同旧主循环）
     guard = LandscapeGuard(active=getattr(device, "name", "") == "maatools")
     return core, Runtime(raw_device=device, classify=classify, handlers=make_handlers(core), advance=advance, session=session,

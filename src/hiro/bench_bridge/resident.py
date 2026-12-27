@@ -15,11 +15,12 @@ from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
-from hiro.bench_bridge import algo_spec, preflight
+from hiro.bench_bridge import algo_spec, hif_model, preflight
 from hiro.cli import client, play_prefs
 
 logger = logging.getLogger(__name__)
 _algo = None
+_hif_algo = None  # H.I.F 专用模型：第一次用到时才加载
 
 
 def _warm() -> dict | None:
@@ -30,10 +31,18 @@ def _warm() -> dict | None:
     return preflight.runtime_key()
 
 
-def _decide(obs: dict) -> dict:
+def _decide(obs: dict, hif: bool = False) -> dict:
+    global _hif_algo
     assert _algo is not None
-    result = _algo.decide(SimpleNamespace(obs=obs))
-    return {"action": result.action, "meta": result.meta}
+    if not hif:
+        result = _algo.decide(SimpleNamespace(obs=obs))
+        return {"action": result.action, "meta": result.meta}
+    if _hif_algo is None:
+        _hif_algo = hif_model.load(download=False, pinned=True)  # 不看后台服务自己的 HIRO_HIF_MODEL
+    if not obs:
+        return {"model": hif_model.MODEL_SHA256}  # 预热：只加载
+    result = _hif_algo.decide(SimpleNamespace(obs=obs))
+    return {"action": result.action, "meta": result.meta, "model": hif_model.MODEL_SHA256}
 
 
 class ResidentUINet:
@@ -88,12 +97,12 @@ class ResidentUINet:
                 return {"generation": generation, "spec": key["spec"]}
         return {}
 
-    def decide(self, generation: int, obs: dict) -> dict:
+    def decide(self, generation: int, obs: dict, hif: bool = False) -> dict:
         with self.lock:
             if self.pool is None or generation != self.generation:
                 return {}
             try:
-                call = self.pool.submit(_decide, obs)
+                call = self.pool.submit(_decide, obs, hif)
             except BrokenProcessPool:
                 self._stop()
                 return {}
@@ -133,36 +142,48 @@ class RemoteUINet:
     name = "uinet"
     needs_gkms = True
 
-    def __init__(self, generation: int):
+    def __init__(self, generation: int, hif: bool = False):
         self.generation = generation
+        self.hif = hif
         self.local = None
 
     def begin(self, ctx) -> None:
         pass
 
+    def warm(self) -> bool:
+        """让常驻进程先加载 H.I.F 模型，不拖到考试第一步。旧版服务、加载失败、超时都回 False。"""
+        result = client.post_if_running(
+            "exam/uinet/decide", {"generation": self.generation, "obs": {}, "hif": True}, timeout=32
+        )
+        return result.get("model") == hif_model.MODEL_SHA256
+
     def decide(self, ctx):
         if self.local is None:
             result = client.post_if_running(
                 "exam/uinet/decide",
-                {"generation": self.generation, "obs": ctx.obs},
+                {"generation": self.generation, "obs": ctx.obs, **({"hif": True} if self.hif else {})},
                 timeout=32,
             )
             if "error" in result:
                 raise RuntimeError(result["error"])
-            if result:
+            # 更新前就开着的后台服务不认识 hif，会用 2.1 回答；版本不同也不算数：改在当前任务里加载
+            if result and (not self.hif or result.get("model") == hif_model.MODEL_SHA256):
                 from gkbench.algos.base import Decision  # type: ignore[import-not-found]
 
                 return Decision(tuple(result["action"]), result["meta"])
             from hiro import outcome
             from hiro.bench_bridge.advisor import load_algo
 
-            logger.info("常驻 UINet 已不可用，回退到当前任务加载")
-            outcome.degraded("常驻 UINet", "已不可用", fallback="当前任务加载")
-            self.local = load_algo()
+            why = "后台服务是别的版本，没有这个 H.I.F 模型" if result else "已不可用"
+            logger.info("常驻 UINet %s，回退到当前任务加载", why)
+            outcome.degraded("常驻 UINet", why, fallback="当前任务加载")
+            self.local = hif_model.load() if self.hif else load_algo()
         return self.local.decide(ctx)
 
 
-def connect() -> RemoteUINet | None:
+def connect(hif: bool = False) -> RemoteUINet | None:
+    if hif and hif_model.custom():
+        return None  # 自己指定的模型文件：后台服务不知道，在当前任务里加载
     if os.environ.get("HIRO_UINET_RESIDENT") == "1" and (generation := ready(wait=True)) is not None:
-        return RemoteUINet(generation)
+        return RemoteUINet(generation, hif)
     return None
