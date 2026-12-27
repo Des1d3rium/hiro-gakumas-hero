@@ -105,7 +105,7 @@ def test_swipe_is_recorded(on):
     assert json.loads((d / "tap.json").read_text(encoding="utf-8"))["at"] == [360, 1050, 360, 890]
 
 
-@pytest.mark.parametrize("page", ["HIF_EXAM", "TOWER_EXAM", "PRACTICE"])
+@pytest.mark.parametrize("page", ["HIF_EXAM", "TOWER_EXAM", "PRACTICE", "TOPS_EXAM", "TOPS_LESSON"])
 def test_exam_is_skipped(on, page):
     dev = Dev()
     b = _attach(dev, page)
