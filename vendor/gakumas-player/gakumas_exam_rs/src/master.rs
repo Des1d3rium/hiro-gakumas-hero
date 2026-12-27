@@ -53,6 +53,9 @@ pub struct EffectRow {
     pub pick_range: i64,
     pub pick_min: i64,
     pub pick_max: i64,
+    /// 2 = 补足到：张数减去 pick_ref 检索到的张数
+    pub pick_count_type: i64,
+    pub pick_ref: Sym,
     pub move_pos: i64,
     pub target_card: Sym,
     pub target_upgrade: i64,
@@ -76,6 +79,8 @@ impl EffectRow {
             pick_range: gi(v, "pickRangeType"),
             pick_min: gi(v, "pickCountMin"),
             pick_max: gi(v, "pickCountMax"),
+            pick_count_type: gi(v, "pickCountType"),
+            pick_ref: gs(v, "pickCountReferenceProduceCardSearchId"),
             move_pos: gi(v, "movePositionType"),
             target_card: gs(v, "targetProduceCardId"),
             target_upgrade: gi(v, "targetUpgradeCount"),
@@ -165,6 +170,8 @@ pub struct SearchRow {
     pub position: i64,
     pub order: i64,
     pub limit: i64,
+    /// 随机池（ProduceCardPool）
+    pub pool: Sym,
 }
 
 impl SearchRow {
@@ -189,6 +196,7 @@ impl SearchRow {
             position: gi(v, "cardPositionType"),
             order: gi(v, "orderType"),
             limit: gi(v, "limitCount"),
+            pool: gs(v, "produceCardPoolId"),
         }
     }
 }
@@ -311,6 +319,7 @@ pub struct CardEnchantRow {
 pub struct Setting {
     pub id: Sym,
     pub hand_limit: i64,
+    pub fix_deck_random: bool,
     pub turn_start_distribute: i64,
     pub turn_end_recovery: i64,
     pub panic_candidates: Vec<i64>,
@@ -331,6 +340,7 @@ impl Setting {
         Setting {
             id: gs(v, "id"),
             hand_limit: gi(v, "handLimit"),
+            fix_deck_random: v.get("fixMoveCardDeckRandomPositionEnable").and_then(|x| x.as_bool()).unwrap_or(false),
             turn_start_distribute: gi(v, "turnStartDistribute"),
             turn_end_recovery: gi(v, "examTurnEndRecoveryStamina"),
             panic_candidates: gvi(v, "produceExamPanicStaminaCandidates"),
@@ -432,6 +442,8 @@ pub struct Master {
     pub effects: FxHashMap<Sym, Arc<EffectRow>>,
     pub triggers: FxHashMap<Sym, Arc<TriggerRow>>,
     pub searches: FxHashMap<Sym, Arc<SearchRow>>,
+    /// 随机池：id → [(卡, 强化, 份数)]
+    pub card_pools: FxHashMap<Sym, Vec<(Sym, i64, i64)>>,
     pub exam_enchants: FxHashMap<Sym, ExamEnchantRow>,
     pub card_enchants: FxHashMap<Sym, CardEnchantRow>,
     pub grows: FxHashMap<Sym, GrowRow>,
@@ -464,6 +476,12 @@ impl Master {
         let effects = rows(v, "ProduceExamEffect").map(|r| (gs(r, "id"), Arc::new(EffectRow::from_json(r)))).collect();
         let triggers = rows(v, "ProduceExamTrigger").map(|r| (gs(r, "id"), Arc::new(TriggerRow::from_json(r)))).collect();
         let searches = rows(v, "ProduceCardSearch").map(|r| (gs(r, "id"), Arc::new(SearchRow::from_json(r)))).collect();
+        let card_pools = rows(v, "ProduceCardPool")
+            .map(|r| {
+                let ent = r["produceCardRatios"].as_array().into_iter().flatten();
+                (gs(r, "id"), ent.map(|x| (gs(x, "id"), gi(x, "upgradeCount"), gi(x, "ratio"))).collect())
+            })
+            .collect();
         let exam_enchants = rows(v, "ProduceExamStatusEnchant")
             .map(|r| (gs(r, "id"), ExamEnchantRow { id: gs(r, "id"), trigger: gs(r, "produceExamTriggerId"), effects: gvs(r, "produceExamEffectIds") }))
             .collect();
@@ -504,6 +522,7 @@ impl Master {
             effects,
             triggers,
             searches,
+            card_pools,
             exam_enchants,
             card_enchants,
             grows,
@@ -528,6 +547,7 @@ impl Master {
             effects: self.effects.iter().map(|(k, v)| (*k, fresh(v))).collect(),
             triggers: self.triggers.iter().map(|(k, v)| (*k, fresh(v))).collect(),
             searches: self.searches.iter().map(|(k, v)| (*k, fresh(v))).collect(),
+            card_pools: self.card_pools.clone(),
             exam_enchants: self.exam_enchants.clone(),
             card_enchants: self.card_enchants.clone(),
             grows: self.grows.clone(),

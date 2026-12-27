@@ -22,6 +22,8 @@ type Job struct {
 	Pausable   *bool          `json:"pausable,omitempty"`
 	// Degraded 是这个任务里没用上、换了做法的功能（CLI 结束时从结果文件 hiro.outcome 汇总，12-09 日志重构）
 	Degraded []Degraded `json:"degraded,omitempty"`
+	// Notices 是做完了、但要用户留意的事（每日任务没领满；CLI 的 outcome.notice）
+	Notices []string `json:"notices,omitempty"`
 	// Game / Segments / Segment（N126）：一局培育停了再续打会拆成几个任务。Game 是这一局的 trace 基名，Segments 是这一局按顺序的
 	// 任务编号，Segment 是这个任务是第几段（从 1 数）。只有能续打的培育任务有；旧 CLI 没给时为空。
 	Game     string   `json:"game,omitempty"`
@@ -230,6 +232,14 @@ func (v *JobView) FailReason() string {
 // isOtherWhy：CLI 把种类太多的原因并成的「其他 N 种原因」（hiro.outcome._other）。
 func isOtherWhy(w string) bool {
 	return strings.HasPrefix(w, "其他 ") && strings.HasSuffix(w, " 种原因")
+}
+
+// NoticeLines 是这个任务要用户留意的事，一项一行。
+func (v *JobView) NoticeLines() []string {
+	if v == nil || v.Job == nil {
+		return nil
+	}
+	return v.Job.Notices
 }
 
 // DegradedLines 是这个任务没用上的功能，一项一行：

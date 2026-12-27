@@ -363,6 +363,7 @@ def hajime_core(scenario_mode: str):
 
         # ---------------------------------------------------------------- 考试
         def _battle_label(self, ctx) -> str:
+            self._stop_if_lesson_under_card_move()
             if getattr(self, "s", None) is not None:
                 self.s.state.exam_session.lesson = None  # 考试不是课程
             n = self.exam_count
@@ -375,6 +376,21 @@ def hajime_core(scenario_mode: str):
                 or ("mid1" if n == 0 else "final")
             )
             return f"hajime-{stage}"
+
+        def _stop_if_lesson_under_card_move(self) -> None:
+            """停在练习课的技能卡移动框上续跑：框盖着看不出是课程，主循环当考试送进来。停下交给人，不按考试接着打。
+            没有记录（过期了）时分不清，也停；记录说是考试的照旧。"""
+            from hiro.exec.exam import unfinished_exam_label
+            from hiro.vision.card_move import is_card_move
+
+            trace = getattr(getattr(self, "s", None), "trace", None)
+            if trace is None:
+                return
+            label = unfinished_exam_label(trace.dir)
+            if (label is None or label.startswith("hajime-lesson")) and is_card_move(active.device.screenshot()):
+                raise ResumeBlocked(
+                    f"停在技能卡移动框上，这是练习课或分不清是不是练习课（记录：{label or '没有'}），续跑接不上：手动选完这张卡再续跑"
+                )
 
         def _exam_next_from_trace(self) -> str | None:
             """续跑：本进程还没到过选行动页（last_exam_next 是空的）时，取之前 trace 段里最后一次读到的页头 exam_next

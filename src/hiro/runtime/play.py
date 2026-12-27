@@ -33,7 +33,7 @@ QUICK_WAIT_TAP_S = 15.0
 QUICK_WAIT_TAP_BY_KIND = {"gift_effect": 1.0, "day_countdown": 4.0}
 # 选拔 / 本战通关后的结算流程开头几页（选回忆照片、选拔突破证书），判页认不出：交 finish.finish_produce_end 一路点到开始确认页停
 # （同旧主循环 HiroController._is_produce_finished）
-END_MARKERS = ("メモリーにするフォト", "選抜試験突破者")
+END_MARKERS = ("選抜試験突破者",)  # 选照片页用 photo_pick.on_photo_page（标题会读成「フオト」，12-21）
 # 剧情 SKIP（左下 (225,1200)）在选行动页上正是饮料栏第 3 格（协调 11-18 初 MASTER 20:31：剧情帧上隔 0.36 秒点了两次 SKIP，
 # 第一下已经跳过、第二下落在刚出来的选行动页上，点开「Pドリンク詳細」盖住页面，选行动读不到选项停机）。
 # 点过 SKIP 这么久之内不再点；点之前对新截的帧再核一次底栏还在
@@ -50,8 +50,14 @@ COUNTDOWN_QUIET_S = 10.0
 
 
 def _produce_finished(frame) -> bool:
+    from hiro.runtime import photo_pick
+
     texts = [t.text.strip() for t in frame.texts]
-    return any(m in t for t in texts for m in END_MARKERS) or "完了する" in texts
+    return (
+        any(m in t for t in texts for m in END_MARKERS)
+        or "完了する" in texts
+        or photo_pick.on_photo_page(texts, least=2)
+    )
 
 
 RESULT_BUBBLE_WORDS = (
@@ -304,6 +310,8 @@ def build(args, session, device):
     from hiro.loop.landscape import LandscapeGuard
 
     core = HifCore(scenario=args.mode, idol=args.idol)
+    if core.advisor is not None:
+        core.advisor.prepare_hif()  # H.I.F 专用出牌模型开局就备好；放这里是因为初 / N.I.A / 偶像之路也建 HifCore
     # 横屏 LIVE 黑屏切全屏只在 Mac PlayCover（MaaTools）上做；其他设备只用 in_live 让看门狗别在 LIVE 里停（同旧主循环）
     guard = LandscapeGuard(active=getattr(device, "name", "") == "maatools")
     return core, Runtime(raw_device=device, classify=classify, handlers=make_handlers(core), advance=advance, session=session,

@@ -626,17 +626,22 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			ui.Text(c, "已手动停止。").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		})
 	}
+	warnBlock(c, v, "请留意", v.NoticeLines()) // 每日任务没领满（12-21）：做完了也要看得到
 	degradedBlock(c, v)
 }
 
 // degradedBlock 是这个任务里没用上、换了做法的功能（出牌搜索退回 uinet、LLM 兜底、Vision 改用 RapidOCR…），一项一行、黄色提示。
 // 单独一块，不混进结果（结果每项打绿勾）和出错原因（12-09：偶像之路整场退回 uinet，任务结果里一个字都没有）。
 func degradedBlock(c *ui.Context, v *plugin.JobView) {
-	lines := v.DegradedLines()
-	if len(lines) == 0 || plugin.LiveStates[v.State] { // 没有降级（含 v == nil）
+	warnBlock(c, v, "没用上的功能", v.DegradedLines())
+}
+
+// warnBlock 是结束后的一块黄色提示，一项一行；没有内容（含 v == nil）或任务还在跑时不画。
+func warnBlock(c *ui.Context, v *plugin.JobView, title string, lines []string) {
+	if len(lines) == 0 || plugin.LiveStates[v.State] {
 		return
 	}
-	block(c, "没用上的功能", func() {
+	block(c, title, func() {
 		for _, line := range lines {
 			ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
 				ui.Icon(c, kit.IcAlert).FontSize(kit.IconS).TextColor(kit.WarnInk).Shrink(0).Margin(kit.S0, 0, 0, 0)

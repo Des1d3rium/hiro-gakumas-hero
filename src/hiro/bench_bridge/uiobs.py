@@ -113,6 +113,15 @@ def _turns(s: dict) -> int:
     return int(s.get("turn", -1)) + (0 if s.get("passing") else 1)
 
 
+# 这两种减益层 GKMS 不记「本回合刚挂上」，剩余回合和 FLAG_KIND 一样算（_turns）
+_PLAIN_LAYERS = {"stamina_consumption_add_fix", "lesson_debuff"}
+
+
+def _layer_turns(s: dict) -> int:
+    """增益层、姿态锁定、附魔的剩余回合（_PLAIN_LAYERS 除外）：GKMS 从挂上那回合起就等于引擎的 turn，不分 passing（120 题逐步对照，2026-12-24）。"""
+    return int(s.get("turn", -1)) if s.get("limited") else INF
+
+
 def _value(kind: str, v: Any) -> float:
     v = float(v or 0)
     return v / 1000.0 if kind in PERMIL_KINDS else v
@@ -135,11 +144,11 @@ def statuses(state: dict) -> list:
             if t > 0:
                 out.append(["parameter_buff", float(t), t])
         elif cls in FLAG_KIND:
-            t = _turns(s)
+            t = _layer_turns(s) if FLAG_KIND[cls] == "stance_lock" else _turns(s)
             if t == INF or t > 0:
                 out.append([FLAG_KIND[cls], 1.0, t])
         elif cls in LAYER_KIND:
-            t = _turns(s)
+            t = _turns(s) if LAYER_KIND[cls] in _PLAIN_LAYERS else _layer_turns(s)
             if t == INF or t > 0:
                 kind = LAYER_KIND[cls]
                 out.append([kind, _value(kind, s.get("value")), t])
@@ -164,7 +173,7 @@ def enchants(state: dict) -> list:
     out = []
     for s in (state.get("status") or {}).get("effects") or ():
         trig = s.get("trig")
-        if not trig:
+        if not trig or _timer_phase(trig):  # 预约效果写在 timers 里，不是附魔图标
             continue
         left = int(trig.get("limit_count", -1))
         if left == 0:
@@ -173,9 +182,60 @@ def enchants(state: dict) -> list:
             [
                 trig.get("enchant_id") or (trig.get("trigger") or {}).get("id") or "",
                 INF if left < 0 else left,
-                _turns(s),
+                _layer_turns(s),
             ]
         )
+    return out
+
+
+# 触发时机（ProduceExamPhaseType）：几回合后的回合开始 / 回合结束发动的预约效果
+_TURN_TIMER, _END_TURN_TIMER = 21, 42
+
+
+def _timer_phase(trig: dict) -> int:
+    """预约效果的触发时机（21 / 42）；普通附魔 0。"""
+    phases = [int(p) for p in (trig.get("trigger") or {}).get("phaseTypes") or ()]
+    # 带附魔 id 的是真正的附魔（回忆附魔也有用回合计时触发的），只有卡 / 饮料效果直接挂的预约才没有 id
+    return (
+        phases[0]
+        if len(phases) == 1 and phases[0] in (_TURN_TIMER, _END_TURN_TIMER) and not trig.get("enchant_id")
+        else 0
+    )
+
+
+def timers(state: dict) -> list:
+    """预约效果 → UIObs timers：[还有几回合发动, 效果 id, 是不是回合末]，先回合开始的、后回合末的，各按时间排。"""
+    out = []
+    for s in (state.get("status") or {}).get("effects") or ():
+        trig = s.get("trig") or {}
+        phase = _timer_phase(trig)
+        if not phase or int(trig.get("limit_count", -1)) == 0:
+            continue
+        values = (trig.get("trigger") or {}).get("phaseValues") or [0]
+        left = max(0, int(values[0]) - int(trig.get("turn_count") or 0))
+        out += [[left, e.get("id"), int(phase == _END_TURN_TIMER)] for e in trig.get("effects") or ()]
+    return sorted(out, key=lambda r: (r[2], r[0]))
+
+
+def costs(state: dict) -> list:
+    """指定卡的体力消费变化 → UIObs costs：[卡的检索条件, 改成多少（0 = 不花体力）, 还剩几次]。"""
+    out = []
+    for s in (state.get("status") or {}).get("effects") or ():
+        if s.get("cls") == "SearchPlayCardStaminaConsumptionChangeStatusEffect":
+            x = s.get("extra") or {}
+            if int(x.get("_count") or 0) > 0:
+                out.append([x.get("_searchId"), int(s.get("value") or 0), int(x["_count"])])
+    return out
+
+
+def play_counts(state: dict) -> list:
+    """指定卡的发动次数追加 → UIObs pcount：[卡的检索条件, 多发动几次, 还剩几次, 剩余回合]。"""
+    out = []
+    for s in (state.get("status") or {}).get("effects") or ():
+        if s.get("cls") == "PlayCountBuffStatusEffect":
+            x = s.get("extra") or {}
+            if int(x.get("_count") or 0) > 0:
+                out.append([x.get("_searchId"), int(s.get("value") or 0), int(x["_count"]), _turns(s)])
     return out
 
 
@@ -266,7 +326,7 @@ def from_engine(state: dict, exam: dict, legal: Iterable, *, customize_ids=None,
         else [card_spec(cards[i], customize_ids) for i in (log[-plays:] if plays else [])],
         "drinks": list(state.get("drinks") or ()),
         "legal": legal,
-        "timers": [],
-        "costs": [],
-        "pcount": [],
+        "timers": timers(state),
+        "costs": costs(state),
+        "pcount": play_counts(state),
     }

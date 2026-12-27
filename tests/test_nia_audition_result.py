@@ -109,4 +109,11 @@ def test_after_handoff_timeout_rechecks_current_screen(monkeypatch):
     core._click_retry = lambda *a, **k: clicked.append(a) or "free"
     core._handoff_retry = lambda label: False  # 开了交给人、超时交回程序
     monkeypatch.setattr("hiro.runtime.retry_handoff.enabled", lambda: True)
-    assert core._retry_if_failed("nia-final#audition-4", timeout=1) is False and clicked == []
+
+    def stop(page, why, **kw):
+        raise RuntimeError(why)
+
+    core._stop = stop  # 黑屏读不准：停下交人，不返回 False（收尾会点「次へ」，不合格时就是结束培育）
+    with pytest.raises(RuntimeError, match="不点次へ"):
+        core._retry_if_failed("nia-final#audition-4", timeout=1)
+    assert clicked == []

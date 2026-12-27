@@ -14,6 +14,8 @@
   对话文字逐字打出来也算变化，那只在有人点了之后才发生。
 - 授業开场（左上页签只写「授業」，只是训练员的提示）例外：点キャンセル后再点一下台词框，点完剧情就没了（进了授業三选一）就不等人、
   不通知；进了下一句 / 认不出照常等人（用户 12-16）。真剧情不多点这一下。
+- 突破过场（选拔打完的「第N回突破!」，有底栏、没台词）例外：点キャンセル后自己走进结算（右上「審査基準」HUD），不等人、不通知；
+  后面的「〜を削除しました」是结算的一部分（用户 11-24、12-21）。出了台词 / 一直认不出照常等人。这一步不点画面。
 - 等的时间按暂停计（pause_flag.hold），空转看门狗、收尾超时不会把它算成没进展。
 - 进入等待时存一帧到 reports/live/unread/（剧情框位置的校准样本）。
 另外 stop 时开局的「早送り設定」不再打开「未読コミュでも早送り」，「演出スキップ設定」不动剧情类开关（skip_settings）。
@@ -52,6 +54,14 @@ INTRO_CHECK_S = 5.0  # 授業开场点完到授業三选一的过渡时长没有
 INTRO_BAR_WAIT_S = 1.5  # 点キャンセル后等剧情底栏重新认出来最多这么久（确认框淡出、底栏淡入）
 INTRO_SURE = 2  # 连续这么多帧认出游戏页才算授業开场结束（单帧 OCR 漏读剧情底栏时不误判，同 LEFT_POLLS_SURE）
 INTRO_POLL_S = 0.5
+# 选拔「第N回突破!」过场也弹未读确认框，但没有台词，自己走进结算。12-21 实机：点キャンセル后约 1 秒就是结算演出；
+# 本机 155 张未读帧里真剧情基本没有「審査基準」；例外：剧情里花 P / 掉体力时 HUD 会盖出来（11-24 おでかけ -50P），台词框还在，
+# 所以还要台词框位置没有台词
+HUD_WORD = "審査基準"
+HUD_TAB = "選抜試験"  # 左上页签「H.I.F選抜試験」
+HUD_MAX_Y = 140  # 右上 HUD 的字中心 y 小于这个（720×1280）
+LINE_Y = (900, 1130)  # 名字条 + 台词的中心 y（720×1280）
+PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；连续两帧有台词就判定，不等满
 
 
 class UnreadStoryTimeout(ResumeBlocked):
@@ -230,6 +240,50 @@ def is_commu(texts) -> bool:
     return any(w in t for t in texts for w in FF_WORDS) and any(k in t for t in up for k in BAR_KEYS)
 
 
+def has_hud(items) -> bool:
+    """选拔后的删卡画面：顶上有「審査基準」HUD 和「H.I.F選抜試験」页签，没有剧情底栏。items：[(文字, 中心 y)]。
+    授業 / 外出 / 本戦的 HUD 页签不同，不算（用户 12-21：凑数剧情也不跳）。"""
+    from hiro.vision.textnorm import contains
+
+    top = [it[0] for it in items if not isinstance(it, str) and it[1] < HUD_MAX_Y]
+    return not is_commu(items) and all(any(contains(t, w) for t in top) for w in (HUD_WORD, HUD_TAB))
+
+
+def _line_box(items) -> bool:
+    """台词框的位置有台词（不看底栏）。结算提示「〜を削除しました」也在这一带，不算；背景读出的单个乱字不算。"""
+    text = "".join(_norm(it[0]) for it in items if not isinstance(it, str) and LINE_Y[0] <= it[1] <= LINE_Y[1])
+    if any(w in text for w in GAME_PAGE_WORDS if w.endswith("した")):
+        return False
+    return sum("ぁ" <= ch <= "ヺ" or "一" <= ch <= "鿿" for ch in text) >= 2
+
+
+def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
+    """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是选拔的 HUD、又没有台词返回 True（突破过场，自己走完了）；
+    连续 INTRO_SURE 帧有台词返回 False（确认框淡出时的残字只有一帧）；PASSED_CHECK_S 内都看不出也返回 False。"""
+    from hiro.runtime.loop import _pass_through
+
+    t0, sure, talk = clock(), 0, 0
+    while True:
+        try:
+            cur = texts()
+        except _pass_through():
+            raise
+        except Exception as e:  # noqa: BLE001  截图失败：再看一次
+            logger.info("未读剧情：看是不是突破过场时截图失败：%r", e)
+            cur = None
+        if cur is not None:
+            sure = sure + 1 if has_hud(cur) and not _line_box(cur) and not is_unread_dialog(cur) else 0
+            if sure >= INTRO_SURE:
+                return True
+            # 不用 dialog_text：它含底栏那一行，▷▷ 图标读成「DD」会把没有台词的过场当成有台词
+            talk = talk + 1 if is_commu(cur) and not is_unread_dialog(cur) and _line_box(cur) else 0
+            if talk >= INTRO_SURE:
+                return False
+        if clock() - t0 >= PASSED_CHECK_S:
+            return False
+        sleep(INTRO_POLL_S)
+
+
 def has_game_word(texts) -> bool:
     """画面上有明确的游戏页面词（GAME_PAGE_WORDS），不是只靠假名数量猜的。"""
     up = [_norm(t).upper() for t in _texts_only(texts)]
@@ -264,8 +318,13 @@ TOAST_PS = (
 )
 
 
+# 标题、正文当参数传，不拼进脚本：AppleScript 的字符串只认双引号，拼的话还要转义（CodeRabbit #661）
+MAC_NOTIFY = ("on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run")
+
+
 def notify(title: str, body: str) -> None:
-    """系统通知，尽力而为（失败只记日志）：Windows 发 Toast（TOAST_PS），macOS 用 osascript（没实测）。HIRO_NOTIFY=0 关掉。"""
+    """系统通知，尽力而为（失败只记日志）：Windows 发 Toast（TOAST_PS），macOS 用 osascript（MAC_NOTIFY，没实测）。
+    HIRO_NOTIFY=0 关掉。"""
     if os.environ.get("HIRO_NOTIFY") == "0":
         return
     try:
@@ -274,7 +333,7 @@ def notify(title: str, body: str) -> None:
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", TOAST_PS], env=env,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
         elif sys.platform == "darwin":
-            subprocess.Popen(["osascript", "-e", f"display notification {body!r} with title {title!r}"])
+            subprocess.Popen(["osascript", *(x for line in MAC_NOTIFY for x in ("-e", line)), title, body])
     except Exception as e:  # noqa: BLE001
         logger.warning("发通知失败：%r", e)
 
@@ -287,14 +346,14 @@ def allow_skip(now: float | None = None) -> bool:
     return (time.monotonic() if now is None else now) < _allow_until[0]
 
 
-def _save_frame(snap) -> None:
+def _save_frame(snap, folder: str = "unread") -> None:
     if snap is None:
         return
     try:
         import cv2
 
         img = snap()
-        d = Path("reports/live/unread")
+        d = Path("reports/live") / folder
         d.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(d / f"{time.strftime('%Y%m%d-%H%M%S')}.png"), img)
     except Exception as e:  # noqa: BLE001
@@ -339,7 +398,8 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     """未读确认框在屏幕上时调。skip 模式 / 刚同意过跳过：点「決定」返回 "skipped"。
     stop 模式：点「キャンセル」，等人；返回 "user"（删了等人文件）/ "left"（剧情页不在了）；超时关游戏并抛 UnreadStoryTimeout。
     intro() 为真（授業开场）且给了 advance（点台词框）：先点一下，点完剧情就没了返回 "intro"（不等人、不通知）；
-    还有下一句就照常等人。真剧情不多点（不跳过第一句）。"""
+    还有下一句就照常等人。真剧情不多点（不跳过第一句）。
+    点キャンセル后没有台词、自己走进结算（突破过场）：返回 "passed"（不等人、不通知）。"""
     env = env if env is not None else os.environ
     if not stopping(env) or allow_skip(clock()):
         confirm()
@@ -350,6 +410,13 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
             logger.info("未读剧情：授業开场，点一下就结束了（只是提示，不是剧情），不暂停")
             return "intro"
         logger.info("未读剧情：授業开场点一下后还有下一句（或认不出），按剧情暂停等人")
+    from hiro.loop.pause_flag import hold
+
+    with hold():
+        passed = _scene_passes(texts, sleep, clock)
+    if passed:
+        logger.info("未读剧情：没有台词、已经到选拔后的删卡画面（突破过场），不暂停")
+        return "passed"
     _show_game(env)
     path = wait_file(env)
     limit = timeout_s(env)
@@ -366,8 +433,6 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
         "数字小广：遇到未读剧情",
         f"已暂停。看完会自动继续；删掉 {path.name} 就跳过；剧情 {limit:.0f} 秒没推进会关闭游戏。",
     )
-    from hiro.loop.pause_flag import hold
-
     with hold():
         last_change, away, sure, last_text, playing_since = clock(), 0, 0, None, None
         while True:

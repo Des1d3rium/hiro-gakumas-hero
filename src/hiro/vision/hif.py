@@ -6,9 +6,12 @@ KAA 的考试判定依赖普通考试的排名文字模板，H.I.F 考试布局�
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from functools import cache, lru_cache
 from pathlib import Path
+from typing import Any
 
 from hiro import master
 from hiro.vision import layout
@@ -20,6 +23,8 @@ from hiro.vision.items import read_drink_slots, read_pitems
 from hiro.vision.ocr import Box, ocr, ocr_batch
 from hiro.vision.ocr import engine as ocr_engine
 from hiro.vision.region_cache import RegionCache, cached
+from hiro.vision.stance import REGION as STANCE_REGION
+from hiro.vision.stance import merge_slot, read_stance
 from hiro.vision.status import read_status_column, status_summary
 from hiro.vision.ui_templates import normalize
 
@@ -904,6 +909,65 @@ def _is_plus(m: np.ndarray) -> bool:
     return row > 0.75 and col > 0.75 and corners < 0.2
 
 
+def _name_glyphs(m: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]:
+    """卡名栏掩码里的字块（去掉碎点和贴边的）→ (连通域标号, 统计, [(左端 x, 标号)] 从左到右)。"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8))
+    h = m.shape[0]
+    comps = sorted(
+        (st[i][0], i)
+        for i in range(1, n)
+        if st[i][4] >= 20 and st[i][0] > 0 and st[i][1] > 0 and st[i][1] + st[i][3] < h
+    )
+    return lab, st, comps
+
+
+# 卡名居中排版：整串越长左端越靠左，每多一个「+」左移半个「+」的字距。本机 11 局 2106 张手牌（720 宽）实测：全角字距 19.45、
+# 「+」左移 6.3，同名同强化的左端抖动约 ±1，首字左边的留白带来 -2.4–+1.3
+NAME_CHAR_W = 19.45
+NAME_PLUS_SHIFT = 6.3
+NAME_LEFT_BIAS = -0.6  # 首字留白的中间值
+NAME_LAYOUT_TOL = 0.4  # 算出来的「+」数离整数多远以内才认（卡认错、差一个字时差 1.5 个，不一定拦得住：见 _name_fits）
+NAME_LEFT_MAX = 85.5  # 左端离中心超过它 = 名字长到开始缩字，左端不再随「+」移动
+NAME_LAYOUT_CHARS = 8  # 9 个字起不带「+」就顶到上面那条线
+NAME_WIDE_BEARING = "ト"  # 首字左边留白比实测过的都大（约 1/3 字宽），会少算一个「+」
+MAX_PLUS = 3
+
+
+def plus_by_layout(crop: MatLike, name: str | None, *, center_x: int) -> int | None:
+    """按卡名左端的位置反推「+」的个数（不看「+」本身，被下一张卡盖住也能算）。name：不带「+」的卡名；center_x：卡片中心在 crop 里的 x。
+    名字太长、带半角字、位置对不上整数个「+」时返回 None。"""
+    name = (name or "").rstrip("+")
+    if not name or len(name) > NAME_LAYOUT_CHARS or name[0] in NAME_WIDE_BEARING:
+        return None
+    if any(unicodedata.east_asian_width(c) not in "WF" for c in name):
+        return None
+    _, _, comps = _name_glyphs(_name_mask(crop))
+    if not comps:
+        return None
+    left = center_x - comps[0][0] / 3  # 掩码放大了 3 倍
+    if left > NAME_LEFT_MAX:
+        return None
+    k = (left - len(name) * NAME_CHAR_W / 2 - NAME_LEFT_BIAS) / NAME_PLUS_SHIFT
+    n = round(k)
+    return n if 0 <= n <= MAX_PLUS and abs(k - n) <= NAME_LAYOUT_TOL else None
+
+
+def hand_plus(crop: MatLike, name: str | None, *, center_x: int, covered: bool) -> int | None:
+    """手牌的强化次数：先按卡名左端反推，用不上时数露出来的「+」（plus_count；盖住了可能有看不到的「+」= None）。
+    数「+」会把末字「キ / 手 / 芋 / チ」当成「+」多数一个，第二个「+」被盖住时会少数一个，所以左端优先。"""
+    k = plus_by_layout(crop, name, center_x=center_x)
+    return k if k is not None else plus_count(crop, center_x=center_x if covered else None)
+
+
+def _name_fits(name_text: str, name: str) -> bool:
+    """卡名栏读出的字和这张卡的名字大体对得上（OCR 错一两个字、右边被盖住都算）：卡面没把握时，对得上才按它的字数反推「+」。"""
+    text, name = name_text.rstrip("+"), name.rstrip("+")
+    return bool(text) and SequenceMatcher(None, text, name[: len(text)], autojunk=False).ratio() >= NAME_FITS
+
+
+NAME_FITS = 0.6
+
+
 CENTER_TOL = 15  # 放大 3 倍后，实际右端与按居中推算的右端之差在此以内视为卡名完整可见
 
 
@@ -912,13 +976,8 @@ def plus_count(crop: MatLike, *, center_x: int | None = None) -> int | None:
     center_x：卡片中心在 crop 里的 x（原始像素）。卡名居中排版，可由可见文字左端推出完整卡名的右端；
     右端超出可见区（4 张以上手牌时被下一张卡盖住）说明末尾可能有看不到的「+」，返回 None（未知）。"""
     m = _name_mask(crop)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8))
-    h, w_all = m.shape
-    comps = sorted(
-        (st[i][0], i)
-        for i in range(1, n)
-        if st[i][4] >= 20 and st[i][0] > 0 and st[i][1] > 0 and st[i][1] + st[i][3] < h
-    )
+    lab, st, comps = _name_glyphs(m)
+    w_all = m.shape[1]
     k = 0
     for _, i in reversed(comps):
         x, y, w, ch = st[i][:4]
@@ -1017,7 +1076,11 @@ def _read_card(img: MatLike, slot: int, letter: Box, next_cx: int | None = None)
         }
     cx = letter.x1 + letter.w // 2
     covered = next_cx is not None and next_cx - CARD_HALF_W < cx + 95
-    plus = plus_count(_name_crop(img, letter, next_cx), center_x=(cx - max(0, cx - 95)) if covered else None)
+    # 卡面没把握、卡名也对不上：字数不可信，只数露出来的「+」
+    sure = named is not None or name_text is None or _name_fits(name_text, found.name)
+    plus = hand_plus(
+        _name_crop(img, letter, next_cx), found.name if sure else None, center_x=cx - max(0, cx - 95), covered=covered
+    )
     card = (
         card_version(found._id, plus or 0) or found
     )  # 强化次数未知（被盖住）时按基础版给效果，plus 为 None 提示调用方
@@ -1302,7 +1365,9 @@ def _read_hif_exam(img: MatLike, cache: RegionCache | None) -> dict:
         {"attr": _attr_crop(img)} if finals else {"attr": _attr_crop(img), "break": _breakthrough_crop(img)}, cache
     )
     hand, missing = read_hand(img, letters=letters, cache=cache)
-    statuses = read_status_column(img, cache=cache)
+    x1, y1, x2, y2 = STANCE_REGION
+    stance: Any = cached(cache, "stance", img[y1:y2, x1:x2], lambda: read_stance(img))
+    statuses = merge_slot(read_status_column(img, cache=cache), stance)
 
     def num(name: str, box) -> int | None:
         x1, y1, x2, y2 = box
@@ -1332,6 +1397,7 @@ def _read_hif_exam(img: MatLike, cache: RegionCache | None) -> dict:
         "drink_slots": drink_slots,
         "pitems": read_pitems(img, cache=cache),
         "statuses": statuses,
+        "stance": stance,
         "status": status_summary(statuses),
         "hand": hand,
         "hand_layout": "overlay" if _overlay_on_hand(img, letters) else hand_layout([r.x1 + r.w // 2 for r in letters]),

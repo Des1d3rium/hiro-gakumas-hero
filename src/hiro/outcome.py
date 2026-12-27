@@ -12,6 +12,7 @@ ERROR 日志、再没有就 traceback 尾行、句尾「…停下」，「结果
 - ``stop(message)``：要停下、且原因要给人看时（等价于原来的 print("停下：…")，但写进结果文件）。
 - ``degraded(what, why, fallback=…, where=…)``：某个功能没用上、换成了别的做法（出牌搜索 → uinet、LLM → 规则、
   SIMD → RapidOCR…）。同一件事按 (what, fallback) 合并计数，日志里只提示第一次。由兜底机制自己调，不靠调用方记得。
+- ``notice(text)``：任务做完了、但有件事要用户知道（每日任务没领满）。界面在结果旁边单独黄色提示，不算出错、不算降级。
 - ``result(text)``：做成了什么（等价于原来的 print("结果：…")）。
 
 结果文件路径由任务管理通过环境变量 HIRO_OUTCOME 传进来（包装进程和里面的任务、一键全收集的各步共用一份）；
@@ -49,6 +50,7 @@ _announced: set[tuple[str, str]] = set()  # 这个进程里日志已提示过的
 _last_error: list[logging.LogRecord] = []  # 这个进程里最近一条 ERROR 以上的日志（返回非 0 又没写原因时用）
 _usage: list[str] = []  # 这次 main 里 argparse 报的错（「the following arguments are required: --idol」）
 _local: list[dict[str, Any]] = []  # 这个进程记的降级（没有结果文件时，最外层 main 结束打一行汇总）
+_said: list[str] = []  # 这个进程说过的 notice（发系统通知用）
 _depth = [0]  # main 套了几层（包装和里面的任务在同一进程时，只在最外层汇总）
 logger = logging.getLogger("hiro.outcome")
 
@@ -58,6 +60,7 @@ def _reset_for_tests() -> None:
     _last_error.clear()
     _usage.clear()
     _local.clear()
+    _said.clear()
     _depth[0] = 0
 
 
@@ -127,6 +130,20 @@ def degraded(what: str, why: str, *, fallback: str | None = None, where: str | N
             + f"：{why}{tail}（之后同样的不再逐条提示，任务结束时汇总）"
         )
     _write(rec)
+
+
+def notice(text: str) -> None:
+    """要用户留意的一件事（不影响做没做成）。"""
+    text = " ".join(str(text).split())
+    if text:
+        _said.append(text)
+        _say(f"⚠ {text}")
+        _write({"type": "notice", "text": text})
+
+
+def said_notices() -> list[str]:
+    """这个进程里说过的 notice（去重，按先后）。"""
+    return list(dict.fromkeys(_said))
 
 
 def stop_for(e: BaseException) -> int:
@@ -326,6 +343,7 @@ class Outcome:
     # 按 (what, fallback) 合并：count / why{原因: 次数} / where[]（前 WHERE_MAX 个）/ where_n（一共几处）
     degraded: list[dict[str, Any]] = field(default_factory=list)
     results: list[str] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)  # 要用户留意的事，重复的只留一条
 
     @property
     def stop(self) -> dict[str, Any] | None:
@@ -372,6 +390,9 @@ def _merge(recs: list[dict[str, Any]]) -> Outcome:
         t = rec.get("type")
         if t == "result" and rec.get("text"):
             o.results.append(str(rec["text"]))
+        elif t == "notice" and rec.get("text"):
+            if str(rec["text"]) not in o.notices:
+                o.notices.append(str(rec["text"]))
         elif t == "degraded" and rec.get("what"):
             key = (str(rec["what"]), str(rec.get("fallback") or ""))
             d = merged.setdefault(

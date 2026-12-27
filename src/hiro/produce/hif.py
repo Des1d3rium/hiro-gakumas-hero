@@ -250,15 +250,17 @@ def interval_hp_goal(deciders, max_hp: int) -> int:
     return max(max_hp // 2 + 1, min(max_hp, getattr(deciders, "interval_target_hp", None) or 0))
 
 
-def handoff_screen(img, outcome: bool = False) -> str:
+def handoff_screen(img, outcome: bool = False, texts=None) -> str:
     """再挑戦交给人时看画面（retry_handoff.wait 的 look）：exam（考试中）/ passed、failed（带再挑戦的结算页，outcome=True 时读玩家行
     突破 / 敗退）/ result（结算页但没读或没读出突破 / 敗退，或本战排名页）/ other。过线的结算页也有「再挑戦」按钮，只看按钮会把过线
-    当成没过（12-02 千奈 qualify-2）。读突破 / 敗退要整页 OCR（SIMD 约 1.3 s，RapidOCR 10–20 s），只在你打过之后读。"""
+    当成没过（12-02 千奈 qualify-2）。读突破 / 敗退要整页 OCR（SIMD 约 1.3 s，RapidOCR 10–20 s），只在你打过之后读。
+    texts：调用方已经读好的整屏文字（不重复 OCR）。"""
     from hiro.vision.hif import is_hif_exam, is_hif_result, read_hif_result
 
     if is_hif_exam(img):
         return "exam"
-    if not any(button_text(t.text, "再挑戦") and t.rect.center.y > 900 for t in screen_texts(img)):
+    texts = screen_texts(img) if texts is None else texts
+    if not any(button_text(t.text, "再挑戦") and t.rect.center.y > 900 for t in texts):
         return "other"
     passed = read_hif_result(img).get("passed") if outcome and is_hif_result(img) else None
     return "result" if passed is None else ("passed" if passed else "failed")
@@ -2908,6 +2910,8 @@ class HifCore:
         if scene != "HIF_EXAM":
             # 选拔也要等：11-24 mao4 选拔第 2 场进考试那一刻还在过场，判成 lesson-1（不探圆盘、场次错），
             # 再挑戦后计数往回减又成了 qualify-1。公開レッスン 等满 EXAM_SCENE_SETTLE_S 还不是 HIF_EXAM 才算课程
+            if (label := self._label_under_card_move()) is not None:
+                return label
             scene = self._settle_exam_scene(scene)
         if scene == "HIF_EXAM" and self.scenario == "qualify":
             # 界面续跑 H.I.F 一律带 --mode qualify（不知道停在哪一段）：只开本战续跑时本战考试被标成 qualify-N、
@@ -2971,6 +2975,35 @@ class HifCore:
 
     EXAM_SCENE_SETTLE_S = 6.0  # 本战流程里考试开头认不出 HIF_EXAM 时，再看这么久才当成レッスン
 
+    def _label_under_card_move(self) -> str | None:
+        """停在考试的技能卡移动框上续跑（12-24 选拔「保留へ移動」）：框盖着考试画面，认不出是哪一场，照旧往下走会标成 lesson-N。
+        取这一局没打完的那场考试的标签，计数跟着它；找不到就停下交给人，不猜。没开着这个框返回 None。"""
+        from hiro.exec.exam import unfinished_exam_label
+        from hiro.vision.card_move import is_card_move
+
+        if not is_card_move(device.screenshot()):
+            return None
+        label = unfinished_exam_label(self.s.trace.dir) if self.s is not None else None
+        if label is None:
+            raise ResumeBlocked(
+                "停在考试的技能卡移动框上，找不到这一局没打完的考试记录，不知道是第几场：手动选完这张卡再续跑"
+            )
+        # 框盖着画面，没法核对：停机后人自己打完这场、又进了下一场的话会标错，留一条日志
+        logger.warning("续跑停在技能卡移动框上：看不到第几场，按上一段的记录接着打 %s", label)
+        kind, _, no = label.partition("-")
+        if kind == "lesson" and no.isdigit():
+            self.lesson_count = int(no)
+            type(self).lessons_done = self.lesson_count
+            return label
+        if kind == "qualify" and no.isdigit():
+            self.exam_count = int(no)
+        else:
+            self.exam_count += 1
+            if label in ("r1", "r2"):
+                self.scenario = "main"  # 界面续跑一律带 --mode qualify，同 _battle_label 看名次条那条
+        type(self).exams_done = self.exam_count
+        return label
+
     def _settle_exam_scene(self, scene: str, *, clock=time.monotonic, sleep=sleep) -> str:
         """考试刚开始的过场里 classify_current 认不出：本战流程再连看几秒，认出 HIF_EXAM 就用它（截图快的后端更容易撞上）。"""
         from hiro.vision.scene import classify_current
@@ -2989,7 +3022,7 @@ class HifCore:
     def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
         """结算页玩家「敗退」时点「再挑戦」：免费 / 再挑戦券都用；确认框里出现ジュエル就取消（用户 2026-11-01 授权）。
         返回是否已发起再挑戦。"""
-        from hiro.vision.hif import is_hif_exam, is_hif_result, read_hif_result
+        from hiro.vision.hif import is_hif_result, read_hif_result
 
         deadline = time.monotonic() + timeout
         img = device.screenshot()
@@ -3039,7 +3072,7 @@ class HifCore:
                     break
                 # 离页要正面证据：进了考试（你点了再挑戦），或整屏读到了字（≥3 框，过渡 / 黑帧不算）却没有结算名单的「突破 / 敗退」。
                 # 不看标题模板（DMM 小窗口 0.61 贴阈值，一帧抖掉就会当成离页）
-                in_exam = in_exam or is_hif_exam(shot)
+                in_exam = in_exam or self._on_exam_screen(shot)
                 left = (
                     left
                     or in_exam
@@ -3079,6 +3112,16 @@ class HifCore:
         self.rec.log("exam_retry", exam=label, retry_kind=kind)
         return True
 
+    def _on_exam_screen(self, img) -> bool:
+        """这一帧是不是考试画面（再挑戦交给人时用）。每种对局只认自己的版式：H.I.F 是突破线 / 3 人名次条；子类换成自己的。"""
+        from hiro.vision.hif import is_hif_exam
+
+        return is_hif_exam(img)
+
+    def _handoff_look(self, img, outcome: bool = False) -> str:
+        """再挑戦交给人时看这一帧（retry_handoff.wait 的 look，返回值见 handoff_screen）。"""
+        return "exam" if self._on_exam_screen(img) else handoff_screen(img, outcome)
+
     def _handoff_retry(self, label: str) -> bool:
         """HIRO_RETRY_HANDOFF=1：没过线时把再挑戦交给人（hiro.runtime.retry_handoff）。返回 True = 人处理过了，程序不再挑戦；
         False = 开关没开 / 交回程序按规则决定。"""
@@ -3090,7 +3133,7 @@ class HifCore:
             return False
 
         def look(outcome: bool = False) -> str:
-            return handoff_screen(device.screenshot(), outcome)
+            return self._handoff_look(device.screenshot(), outcome)
 
         self._handoff_in_exam = False
         self._handoff_ran = True

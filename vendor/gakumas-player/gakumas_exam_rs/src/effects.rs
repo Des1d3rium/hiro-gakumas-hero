@@ -1,12 +1,12 @@
 //! 效果执行器（gakumas_exam/effects.py）：按 ProduceExamEffectType 分派。
 
 use crate::card::{Card, CardId};
-use crate::enums::{cls, et, ph};
-use crate::exam::{ck, Cmd, Ctx, Exam};
-use crate::master::{EffectRow, TriggerRow};
+use crate::enums::{cls, et, mv, ph, pos};
+use crate::exam::{ck, Cmd, Ctx, Ev, Exam};
+use crate::master::{EffectRow, SearchRow, TriggerRow};
 use crate::num::{ceil_i, floor_i, i2f, permil, ratio_int, trunc_i, EPS32, INT_MAX, NEG_EPS32};
 use crate::status::{rules, Rule, Status};
-use crate::sym::NONE;
+use crate::sym::{Sym, NONE};
 use std::sync::Arc;
 
 /// CalculateAddingParameter 的倍率附加（_lesson_with_rate）
@@ -177,6 +177,58 @@ impl Exam {
     fn pick(&mut self, e: &EffectRow, ctx: Option<Ctx>) -> Vec<CardId> {
         let s = if e.search != NONE { self.search(e.search) } else { None };
         self.pick_search_cards(s.as_deref(), e.pick_range, e.pick_min, e.pick_max, ctx)
+    }
+
+    /// 从随机池生成卡的效果 → 它的检索条件；检索别的位置时 None。
+    fn pool_search(&self, e: &EffectRow) -> Option<Arc<SearchRow>> {
+        self.search(e.search).filter(|s| s.position == pos::RandomPool)
+    }
+
+    /// 从随机池（ProduceCardPool）随机生成卡，还没放进任何卡区。每张卡按份数展开成候选，只留共通和本流派的；
+    /// 掷随机数的次数和顺序同 GKMS 的 apply_card_create_search。
+    fn create_from_pool(&mut self, e: &EffectRow, search: &SearchRow) -> Vec<CardId> {
+        let m = self.m.clone();
+        let Some(pool) = m.card_pools.get(&search.pool) else {
+            self.unimplemented += 1; // 主数据里没有这个池：别悄悄什么都不做
+            return vec![];
+        };
+        let mut cand: Vec<(Sym, i64)> = vec![];
+        for &(id, up, ratio) in pool {
+            if m.card(id, up).is_some_and(|r| r.plan == 1 || r.plan == self.plan_type) {
+                cand.extend(std::iter::repeat_n((id, up), ratio.max(0) as usize));
+            }
+        }
+        let shortage = e.pick_count_type == 2 && e.pick_ref != NONE;
+        let held = if shortage { self.get_search_card_list(m.search(e.pick_ref).map(|s| &**s), None).len() as i64 } else { 0 };
+        let (lo, hi) = ((e.pick_min - held).max(0), (e.pick_max - held).max(0));
+        for _ in 0..cand.len() {
+            self.rng.signed();
+        }
+        if hi == 0 || cand.is_empty() {
+            return vec![];
+        }
+        let mut order: Vec<(i64, usize)> = (0..cand.len()).map(|i| (self.rng.signed(), i)).collect();
+        order.sort();
+        let n = (self.rng.integer(lo, hi + 1) as usize).min(cand.len());
+        let mut chosen: Vec<usize>;
+        if shortage && e.move_pos == mv::DeckRandom {
+            let mut key: Vec<(i64, usize)> = (0..order.len()).map(|j| (self.rng.signed(), j)).collect();
+            key.sort();
+            chosen = key[..n].iter().map(|x| order[x.1].1).collect();
+            chosen.sort();
+        } else {
+            chosen = order[..n].iter().map(|x| x.1).collect();
+            for _ in 0..n {
+                self.rng.signed();
+            }
+        }
+        chosen
+            .into_iter()
+            .map(|i| {
+                let g = self.new_guid();
+                self.add_card_obj(Card::new(cand[i].0, cand[i].1, vec![], g))
+            })
+            .collect()
     }
 
     fn depend(&mut self, e: &EffectRow, res: Res) {
@@ -686,6 +738,13 @@ impl Exam {
             et::ExamParameterBuffMultiplePerTurnReduce => self.status.consume_turn(cls::ParameterBuffMultiplePerTurnStatusEffect, e.v1),
             et::ExamFullPowerPointReduce => self.status.consume_value(cls::FullPowerPointStatusEffect, e.v1),
             // ---- 卡
+            et::ExamCardCreateSearch if self.pool_search(e).is_some() => {
+                let Some(pool) = self.pool_search(e) else { return };
+                let made = self.create_from_pool(e, &pool);
+                if !made.is_empty() {
+                    self.add_card(&made, e.move_pos, ctx);
+                }
+            }
             et::ExamCardCreateSearch => {
                 let copies = e.v1.max(1);
                 let found = self.pick(e, ctx);
@@ -714,6 +773,14 @@ impl Exam {
             }
             et::ExamForcePlayCardSearch | et::ExamForcePlayCardSearchWithCost => {
                 let with_cost = t == et::ExamForcePlayCardSearchWithCost;
+                if let Some(pool) = self.pool_search(e) {
+                    // 随机池里的卡直接使用：先放进手牌（不做支援强化），use_pool 再取出来打
+                    for c in self.create_from_pool(e, &pool) {
+                        self.hand.push(c);
+                        self.queue.push_back(Cmd::UsePool(c, with_cost));
+                    }
+                    return;
+                }
                 let picked = self.pick(e, ctx);
                 let found: Vec<CardId> =
                     picked.into_iter().filter(|&c| self.row(c).play_effects.iter().all(|x| x.1.effect_type != et::ExamForcePlayCardSearch)).collect();

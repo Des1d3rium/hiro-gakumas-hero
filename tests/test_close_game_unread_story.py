@@ -99,6 +99,9 @@ def test_close_at_exit_respects_switch_and_parent():
 # ---------------------------------------------------------------- 未读剧情
 DIALOG = ["スキップ確認", "未読のコミュです", "スキップしますか？", "キャンセル", "決定"]
 COMMU = ["ログ", "AUTO", "SKIP", "早送り"]
+TALK = [
+    [*COMMU, ("おはようございます", 1000)]
+] * us.INTRO_SURE  # 点キャンセル后连续这么多帧有台词 = 判定是剧情，进入等人
 HOME = ["プロデュース", "ホーム"]
 
 
@@ -211,7 +214,7 @@ def test_idle_timer_resets_while_story_advances(tmp_path):
             "少し休憩しようか", "うん、大丈夫", "まだまだいけるよ", "本番が楽しみ", "それじゃあ、また明日"]  # fmt: skip
     lines = [[("麻央", 880), (t, 960), ("SKIP", 1220), ("早送り", 1220)] for t in says]
     screens = [lines[i // 4] for i in range(40)] + [lines[9]]  # 每 4 次（12 秒）换一句，换到最后一句后不动
-    r = Rig(tmp_path, screens, timeout="60")
+    r = Rig(tmp_path, [lines[0]] * us.INTRO_SURE + screens, timeout="60")  # 前几帧用来判定是剧情
     with pytest.raises(us.UnreadStoryTimeout):
         r.run()
     assert r.t >= 40 * us.POLL_S - 12 + 60  # 最后一次换句之后又等满 60 秒
@@ -285,13 +288,13 @@ def _landscape(items):
 def test_in_story_live_does_not_time_out_or_resume(tmp_path):
     """剧情里插的 LIVE（横屏、没有底栏，字幕里一堆假名）：不计空闲、也不当成回到游戏（用户 11-21）。"""
     live = _landscape(["きらきらひかるステージのうえで", "作詞 なにがし"])
-    r = Rig(tmp_path, [COMMU] + [live] * 60 + [HOME] * us.LEFT_POLLS, timeout="60")
+    r = Rig(tmp_path, [*TALK, COMMU] + [live] * 60 + [HOME] * us.LEFT_POLLS, timeout="60")
     assert r.run() == "left" and r.t > 180  # LIVE 播了 3 分钟也没关游戏
 
 
 def test_portrait_cutscene_without_bar_does_not_time_out(tmp_path):
     cut = ["……"]
-    r = Rig(tmp_path, [COMMU] + [cut] * 40 + [COMMU] * 30, timeout="60")
+    r = Rig(tmp_path, [*TALK, COMMU] + [cut] * 40 + [COMMU] * 30, timeout="60")
     with pytest.raises(us.UnreadStoryTimeout):
         r.run()
     assert r.t >= 40 * us.POLL_S + 60  # 过场播完回到剧情页后才开始计 60 秒

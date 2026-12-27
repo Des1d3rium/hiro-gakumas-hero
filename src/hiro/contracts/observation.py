@@ -42,7 +42,7 @@ FIELD_CATALOG: dict[str, tuple[str, ...]] = {
                       "param_cap", "options", "complete", "advice", "drinks", "drink_capacity"),
     "HIF_EXAM": ("remaining_turns", "hp", "genki", "score", "hand", "drinks", "motivation", "impression", "buffs",
                  "deck_count", "attr", "multiplier_pct", "rank_line", "participants", "pitems", "unrecognized_cards", "exam_label",
-                 "npc_scores", "my_rank_index", "multiplier_permil", "statuses", "drink_slots", "finals", "finals_round", "pitem_charges"),
+                 "npc_scores", "my_rank_index", "multiplier_permil", "statuses", "stance", "drink_slots", "finals", "finals_round", "pitem_charges"),
     "SELECT_CARD": ("candidates", "recommended", "rerolls_left", "excludes_left"),
     "SELECT_DRINK": ("candidates", "held", "full"),
     "SELECT_PITEM": ("pitems", "selected", "confirm_enabled"),

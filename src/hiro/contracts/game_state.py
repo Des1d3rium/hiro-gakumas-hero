@@ -57,6 +57,9 @@ class ExamSession:
     # 上一次采信剩余回合之后见过结算 / 名次 / 再挑戦确认 / 过场 / 加载页（hiro.loop.reduce.LEFT_EXAM_PAGES）：剩余回合上跳 2 以上
     # 可以直接当新的一场（N352）；False 时不写
     left_exam: bool = field(default=False, metadata=OPTIONAL)
+    # 这一场审查日程面板读到的 exam 字段（turn_types / attr_permil / …，hiro.exec.schedule_probe）：面板在状态进考试页之前就读了，
+    # 进页时 exam 清空，按它填回；新的一场开始时清掉（schedule_probe.forget_panel）。没读过时不写
+    panel: dict[str, Any] | None = field(default=None, metadata=OPTIONAL)
 
 
 @dataclass

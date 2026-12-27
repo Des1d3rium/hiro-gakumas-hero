@@ -42,7 +42,8 @@ pub fn effect_to_json(e: &EffectRow) -> Value {
     json!({
         "id": s(e.id), "effectType": e.effect_type, "effectValue1": e.v1, "effectValue2": e.v2, "effectCount": e.count,
         "effectTurn": e.turn, "produceCardSearchId": s(e.search), "pickRangeType": e.pick_range, "pickCountMin": e.pick_min,
-        "pickCountMax": e.pick_max, "movePositionType": e.move_pos, "targetProduceCardId": s(e.target_card),
+        "pickCountMax": e.pick_max, "pickCountType": e.pick_count_type, "pickCountReferenceProduceCardSearchId": s(e.pick_ref),
+        "movePositionType": e.move_pos, "targetProduceCardId": s(e.target_card),
         "targetUpgradeCount": e.target_upgrade, "produceExamStatusEnchantId": s(e.status_enchant),
         "chainProduceExamEffectIds": ss(&e.chain_ids), "chainProduceExamEffectId": s(e.chain_id),
         "produceCardGrowEffectIds": ss(&e.grow_ids), "effectGroupIds": ss(&e.group_ids),

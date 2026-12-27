@@ -27,7 +27,13 @@ STEP_TYPES = {
     "mid2": "ProduceStepType_AuditionMid2",
     "final": "ProduceStepType_AuditionFinal",
 }
-PLAN_TYPES = {"ProducePlanType_Plan1": 1, "ProducePlanType_Plan2": 2, "ProducePlanType_Plan3": 3}
+# 引擎的 plan_type 用主数据枚举 ProducePlanType（1 是共通），不是第几个流派
+PLAN_TYPES = {
+    "ProducePlanType_Common": 1,
+    "ProducePlanType_Plan1": 2,
+    "ProducePlanType_Plan2": 3,
+    "ProducePlanType_Plan3": 4,
+}
 
 
 # ProduceStepType（课程那几种）→ (这节课的属性 1 Vo / 2 Da / 3 Vi, 种类)。1–9 = LESSON_<属性>_<NORMAL|SP|HARD>，

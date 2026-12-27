@@ -18,6 +18,7 @@ import logging
 import random
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger("hiro.search.tower")
 
@@ -174,7 +175,7 @@ class TowerGnrpa:
 
     # ---------------------------------------------------------------- 对齐
     def _align(self, obs: dict) -> None:
-        rx = self.rx
+        rx: Any = self.rx
         guard = 0
         while not rx.ended and rx.current_turn < int(obs["exam"]["turn"]) and guard < 4:
             rx.step(("end",))
@@ -185,10 +186,12 @@ class TowerGnrpa:
             for g in rx.zone(z):
                 pools[z][rx.card_info(g)[0]].append(g)
 
-        def take(cid, zone, u=0):
+        def take(cid, zone, u=0, exact=False):
             for z in [zone] + [x for x in pools if x != zone]:
-                if pools[z].get(cid):
-                    return pools[z][cid].pop(0)
+                if pool := pools[z].get(cid):
+                    # exact：同一张卡有几份、强化不同时，先拿强化和画面一致的那份
+                    i = next((i for i, g in enumerate(pool) if exact and rx.card_info(g)[1] == int(u or 0)), 0)
+                    return pool.pop(i)
             # 引擎牌组里没有：眠気这类机关 / 效果生成的卡（或编成没读到的牌），按画面新建一张接住
             if hasattr(rx, "new_card"):
                 try:
@@ -199,7 +202,12 @@ class TowerGnrpa:
                 return g
             return None
 
-        hand = [take(c["id"], "hand", c.get("u")) for c in obs["hand"]]
+        # 强化读到了的先挑（同名两张时，读不到的那张不能把它对应的那份拿走），再按画面槽位放回
+        order = sorted(range(len(obs["hand"])), key=lambda i: bool(obs["hand"][i].get("u_guess")))
+        got = {
+            i: take(c["id"], "hand", c.get("u"), exact=not c.get("u_guess")) for i in order for c in [obs["hand"][i]]
+        }
+        hand = [got[i] for i in range(len(order))]
         grave = [take(c["id"], "grave", c.get("u")) for c in obs.get("grave") or []]
         lost = [take(c["id"], "lost", c.get("u")) for c in obs.get("lost") or []]
         ups = {c["id"]: c.get("u") for c in obs.get("deck") or []}
@@ -215,6 +223,12 @@ class TowerGnrpa:
         ]
         if None in hand:
             raise RuntimeError(f"手牌对不上引擎牌组：{[c['id'] for c, g in zip(obs['hand'], hand) if g is None]}")
+        # 考试中的支援强化是随机的，引擎掷的和实机不同：手牌强化次数按画面（同 hiro.sim.track._order_hand；12-25 选拔 1：
+        # 画面是「頂点へ+」、引擎按没强化算，之后每次加分少 4–13%；引擎多掷了强化的牌反过来多算 29%）
+        if hasattr(rx, "set_card_upgrade"):
+            for c, g in zip(obs["hand"], hand):
+                if c.get("u") is not None and not c.get("u_guess") and rx.set_card_upgrade(g, int(c["u"])):
+                    self.stats["hand_upgrade"] += 1
         rx.set_zone("hand", hand)
         rx.set_zone("grave", [g for g in grave if g])
         rx.set_zone("lost", [g for g in lost if g])
@@ -258,8 +272,6 @@ class TowerGnrpa:
 
     # ---------------------------------------------------------------- 一步
     def decide(self, ctx) -> Decision:
-        import gakumas_exam_rs as rs
-
         obs = ctx.obs
         t0 = time.monotonic()
         # 引擎比画面快（上一步我们选的动作实际没执行：退回了规则 / 画面上没生效）：回到上一步对齐后的局面再对齐
@@ -273,6 +285,30 @@ class TowerGnrpa:
         free = getattr(self, "free", None)
         if free is None:
             free = list(range(int(self.rx.current_turn), int(self.rx.limit_turn)))
+        r = self._search(ctx, free, secs)
+        self.policy = r.get("policy") or {}
+        best = tuple(r["best"]) if r.get("best") else ("end",)
+        if legal and best not in legal:
+            ok = [tuple(v[0]) for v in r.get("votes") or [] if tuple(v[0]) in legal]
+            best = ok[0] if ok else (("end",) if ("end",) in legal else sorted(legal)[0])
+            self.stats["illegal"] += 1
+        self.rx.step(best)
+        self.rx.advance()
+        ws = r.get("worlds") or []
+        raw = [w[4] for w in ws if len(w) > 4]
+        stars = [w[5] for w in ws if len(w) > 5]
+        meta = {"algo": self.name, "seconds": round(time.monotonic() - t0, 2), "worlds": len(ws),
+                "votes": [[list(a), n, m] for a, n, m in (r.get("votes") or [])[:4]],
+                "known_prefix": self.prefix,
+                "score_quantiles": {"50%": int(sorted(raw)[len(raw) // 2])} if raw else {},
+                "stars": collections.Counter(stars).most_common(3)}  # fmt: skip
+        meta.update(r.get("meta") or {})
+        return Decision(best, meta)
+
+    def _search(self, ctx, free: list[int], secs: float) -> dict:
+        """对齐好的 self.rx 上搜这一步（不改 self.rx）→ gakumas_exam_rs.search 的结果写法。"""
+        import gakumas_exam_rs as rs
+
         extra = {}
         if self.greedy:
             extra["greedy"] = self.greedy
@@ -297,20 +333,4 @@ class TowerGnrpa:
             self.stats["no_newer_kwargs"] += 1
             kw = {k: v for k, v in kw.items() if k not in NEWER_OBJECTIVE}
             r = rs.search(self.rx.clone(), self.prefix, free, **kw)
-        self.policy = r.get("policy") or {}
-        best = tuple(r["best"]) if r.get("best") else ("end",)
-        if legal and best not in legal:
-            ok = [tuple(v[0]) for v in r.get("votes") or [] if tuple(v[0]) in legal]
-            best = ok[0] if ok else (("end",) if ("end",) in legal else sorted(legal)[0])
-            self.stats["illegal"] += 1
-        self.rx.step(best)
-        self.rx.advance()
-        ws = r.get("worlds") or []
-        raw = [w[4] for w in ws if len(w) > 4]
-        stars = [w[5] for w in ws if len(w) > 5]
-        meta = {"algo": self.name, "seconds": round(time.monotonic() - t0, 2), "worlds": len(ws),
-                "votes": [[list(a), n, m] for a, n, m in (r.get("votes") or [])[:4]],
-                "known_prefix": self.prefix,
-                "score_quantiles": {"50%": int(sorted(raw)[len(raw) // 2])} if raw else {},
-                "stars": collections.Counter(stars).most_common(3)}  # fmt: skip
-        return Decision(best, meta)
+        return r

@@ -521,6 +521,29 @@ def consult_end_confirm(frame, rt) -> str | None:
     return "相談終了確認：点「決定」"
 
 
+EXCHANGE_CANCEL = (180, 1160)
+EXCHANGE_GAP_S = 3.0  # 比 TAP_GAP_S 长：框关掉后同一位置是饮料栏，连点会点开饮料详情
+
+
+def exchange_confirm(frame, rt) -> str | None:
+    """相談 / 轮间的「交換確認」（Pポイントを使用して交換しますか?）留在画面上：点「キャンセル」，回到货架重新决策。
+    12-23 本战轮间「交換」没点上、框一直挂着，DIALOG 没有处理器，180 秒停机，续跑又停在同一个框上。执行器买东西时自己点「交換」，
+    不走到这里；走到这里不知道是不是还要买，不点「交換」。日常商店也有「交換確認」（マニー），由它自己处理：
+    正文是「Pポイント」才管。"""
+    if not frame.has_dialog or (frame.dialog or {}).get("kind") != "exchange":
+        return None
+    texts = [t.text.replace(" ", "") for t in frame.texts]
+    if not any("ポイントを使用" in t for t in texts) or any("マニー" in t or "ジュエル" in t for t in texts):
+        return None
+    if _recently(rt, "exchange_confirm", EXCHANGE_GAP_S):
+        return "交換確認：刚点过「キャンセル」，等框关"
+    cancel = _cancel(frame)
+    pos = cancel.rect.center if cancel is not None and cancel.rect.center.x < 360 else EXCHANGE_CANCEL
+    rt.device.tap(*pos)
+    _tapped(rt, "exchange_confirm")
+    return "交換確認：残留的购买确认框，点「キャンセル」回货架重新决策"
+
+
 INTERVAL_END_GO = (500, 1160)
 
 
@@ -928,6 +951,7 @@ DEFAULT: tuple[Interrupt, ...] = (
     live_setting,
     consult_end_confirm,
     interval_end_confirm,
+    exchange_confirm,
     drink_detail,
     rest_confirm,
     kenshu_guide,

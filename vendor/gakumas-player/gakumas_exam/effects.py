@@ -661,8 +661,49 @@ def _full_power_point_reduce(ex, e, ctx):
 
 # ---------------------------------------------------------------- 卡
 
+def _pool_search(ex, e):
+    """从随机池生成卡的效果 → 它的检索条件；检索别的位置时 None。"""
+    s = ex.master.search(e['produceCardSearchId']) if e.get('produceCardSearchId') else None
+    return s if s and s.get('cardPositionType') == E('ProduceCardPositionType')['RandomPool'] else None
+
+
+def _create_from_pool(ex, e, search):
+    """从随机池（ProduceCardPool）随机生成卡，还没放进任何卡区。每张卡按份数展开成候选，只留共通和本流派的；
+    掷随机数的次数和顺序同 GKMS 的 apply_card_create_search。"""
+    from .cards import ExamCard
+    pool = ex.master.get('ProduceCardPool', search.get('produceCardPoolId'))
+    if not pool:
+        ex.log('unimplemented', effect=e.get('id'))
+        return []
+    cand = []
+    for r in pool['produceCardRatios']:
+        if ex.master.card(r['id'], r['upgradeCount'])['planType'] in (1, ex.plan_type):
+            cand += [(r['id'], r['upgradeCount'])] * r['ratio']
+    ref = e.get('pickCountReferenceProduceCardSearchId')
+    shortage = e.get('pickCountType') == 2 and bool(ref)   # 补足到 N 张
+    held = len(ex.GetSearchCardList(ex.master.search(ref), None)) if shortage else 0
+    lo, hi = max(0, e['pickCountMin'] - held), max(0, e['pickCountMax'] - held)
+    for _ in cand:
+        ex.rng.signed()
+    if hi == 0 or not cand:
+        return []
+    order = [i for _, i in sorted((ex.rng.signed(), i) for i in range(len(cand)))]
+    n = min(ex.rng.integer(lo, hi + 1), len(cand))
+    if shortage and e['movePositionType'] == MOVE['DeckRandom']:
+        chosen = sorted(order[j] for _, j in sorted((ex.rng.signed(), j) for j in range(len(order)))[:n])
+    else:
+        chosen = order[:n]
+        for _ in chosen:
+            ex.rng.signed()
+    return [ExamCard(ex.master, *cand[i], guid=new_guid(ex)) for i in chosen]
+
+
 def _card_create_search(ex, e, ctx):
     from .cards import ExamCard
+    if pool := _pool_search(ex, e):
+        if made := _create_from_pool(ex, e, pool):
+            ex.AddCard(made, e['movePositionType'], ctx)
+        return
     copies = max(e['effectValue1'], 1)
     search = ex.master.search(e['produceCardSearchId']) if e.get('produceCardSearchId') else None
     found = ex.PickSearchCards(search, e['pickRangeType'], e['pickCountMin'], e['pickCountMax'], ctx)
@@ -689,6 +730,11 @@ def _card_duplicate(ex, e, ctx):
 
 def _force_play(with_cost):
     def run(ex, e, ctx):
+        if pool := _pool_search(ex, e):   # 随机池里的卡直接使用：先放进手牌（不做支援强化），use_pool 再取出来打
+            for c in _create_from_pool(ex, e, pool):
+                ex.zones['hand'].append(c)
+                ex.queue.append(('call', lambda c=c: ex.use_pool(c, consume_cost=with_cost)))
+            return
         search = ex.master.search(e['produceCardSearchId']) if e.get('produceCardSearchId') else None
         found = [c for c in ex.PickSearchCards(search, e['pickRangeType'], e['pickCountMin'], e['pickCountMax'], ctx)
                  if all(x['effectType'] != ET['ExamForcePlayCardSearch'] for _, x, _ in c.play_effects())]

@@ -98,6 +98,7 @@ type App struct {
 	hidden      atomic.Bool // 窗口隐藏（轮询降速）
 	busyJobs    atomic.Bool // 有活任务或没读过的任务（每秒查；否则 5 秒）
 	notified    map[string]bool
+	endHeld     map[string]int     // 事件说结束了、状态还没跟上的任务等了几轮（staleEnds）
 	autoFixJobs map[string]bool    // 出错自动分析的修复卡按权限档自动开始的任务（它再出错时不再自动开始，防循环）
 	analysisOf  map[string]*Thread // 任务编号 → 自动分析新建的「出错分析」对话（首页出错卡上的「看 AI 分析」用）
 	ended       map[string]bool    // 已调过 OnJobEnd 的局

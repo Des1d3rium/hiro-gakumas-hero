@@ -651,6 +651,11 @@ def _pitem(prod: dict, args: dict, seq: int) -> list[Prediction]:
     return _pred(seq, {"produce.items": expect(sorted(items))}, due="any", basis="master")
 
 
+def _no_change(prod: dict, args: dict, seq: int) -> list[Prediction]:
+    """PITEM_TRIGGER {trigger?, day}：只记账（produce.pitem_triggers），画面上没有读数可核对。"""
+    return []
+
+
 def _wappen(prod: dict, args: dict, seq: int) -> list[Prediction]:
     """WAPPEN_TRIGGER {gain?}：次数 -1，星星 + gain（演出读出）或 +10×star_permil。"""
     if args.get("gain") is not None and prod.get("star") is not None:
@@ -781,7 +786,7 @@ PREDICTORS = {
     "CARD_EXCLUDE": _card_exclude, "CARD_UPGRADE": _card_upgrade, "CARD_DELETE": _card_delete, "CARD_CHANGE": _card_change,
     "CARD_AUTO_PROCESS": _card_auto_process, "CARD_CUSTOMIZE": _card_customize, "SHOP_BUY": _shop_buy,
     "DRINK_ACQUIRE": _drink_acquire, "DRINK_USE": _drink_use, "DRINK_DISCARD": _drink_discard,
-    "PITEM_ACQUIRE": _pitem, "PITEM_CUSTOMIZE": _pitem, "WAPPEN_TRIGGER": _wappen, "EXAM_START": _exam_start,
+    "PITEM_ACQUIRE": _pitem, "PITEM_CUSTOMIZE": _pitem, "PITEM_TRIGGER": _no_change, "WAPPEN_TRIGGER": _wappen, "EXAM_START": _exam_start,
     "EXAM_RESULT": _exam_result, "ROUND_INTERVAL_BUY": _interval_buy, "UNMODELED_CHANGE": _unmodeled, "DECK_REVIEW": _deck_review,
 }  # fmt: skip
 assert set(PREDICTORS) == set(EVENT_KINDS)

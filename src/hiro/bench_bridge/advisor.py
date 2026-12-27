@@ -8,6 +8,7 @@
   （hiro.sim.screen_source 挂在 state.sim_game 上），画面能看到的再用画面覆盖（_overlay_screen）。
 - 依赖（可选，setup 默认装）：gkbench、gkms-uinet、onnxruntime；UINet 模型按固定提交下载并校验 sha256，
   主数据从引擎的 catalog（我们下载的 gakumasu-diff 快照）导出 9 张表。缺任何一样：开局日志写明原因，整场用规则。
+- H.I.F 选拔 / 本战用专用权重（hiro.bench_bridge.hif_model），拿不到时用 UINet 2.1。
 - 退回规则时不调 LLM（RuleLLMAdvisor 去掉 LLM）。
 """
 
@@ -28,7 +29,16 @@ from types import SimpleNamespace
 from typing import Any
 
 from hiro import outcome
-from hiro.bench_bridge import UINET_COMMIT, UINET_TABLES, algo_spec, cache_dir, enabled, hif_permil, permits_uinet
+from hiro.bench_bridge import (
+    UINET_COMMIT,
+    UINET_TABLES,
+    algo_spec,
+    cache_dir,
+    enabled,
+    hif_model,
+    hif_permil,
+    permits_uinet,
+)
 from hiro.contracts import Action, Candidate, Decision, Preview
 from hiro.search.turn_align import align_known_types
 
@@ -129,23 +139,43 @@ def ensure_model(download: bool = True) -> Path:
     return conv
 
 
+def fetch_model(
+    url: str, sha256: str, dst: Path, what: str, *, timeout: float = 120, limit: float | None = None
+) -> None:
+    """下载模型到 dst；sha256 对不上就丢掉并报错。timeout 是多久收不到数据算断网，limit 是整个下载最多多久（秒）。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".part")
+    logger.info("下载%s %s", what, url)
+    start = said = time.monotonic()
+    size = 0
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r, tmp.open("wb") as f:
+            while chunk := r.read1(1 << 20):  # read 会等满 1 MB 才返回，网速很慢时到了时限也停不下来
+                f.write(chunk)
+                size += len(chunk)
+                now = time.monotonic()
+                if limit is not None and now - start > limit:
+                    raise TimeoutError(
+                        f"{what}下载太慢：{limit:.0f} 秒只下了 {size / 1e6:.1f} MB；运行 python -m hiro.bench_bridge setup 可以不限时下载"
+                    )
+                if now - said >= 10:
+                    said = now
+                    logger.info("下载%s：%.1f MB", what, size / 1e6)
+        got = _sha256(tmp)
+        if got != sha256:
+            raise ValueError(f"{what}校验失败：sha256 {got[:12]}… ≠ {sha256[:12]}…")
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _download_model(download: bool) -> Path:
     p = cache_dir() / f"gkms_uinet-{UINET_COMMIT[:12]}.onnx"
     if p.is_file() and _sha256(p) == UINET_MODEL_SHA256:
         return p
     if not download:
         raise FileNotFoundError(f"没有 UINet 模型（{p}）；运行 python -m hiro.bench_bridge setup 下载")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".part")
-    logger.info("下载 UINet 模型 %s", UINET_MODEL_URL)
-    with urllib.request.urlopen(UINET_MODEL_URL, timeout=120) as r, tmp.open("wb") as f:
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-    got = _sha256(tmp)
-    if got != UINET_MODEL_SHA256:
-        tmp.unlink(missing_ok=True)
-        raise ValueError(f"UINet 模型校验失败：sha256 {got[:12]}… ≠ {UINET_MODEL_SHA256[:12]}…")
-    tmp.replace(p)
+    fetch_model(UINET_MODEL_URL, UINET_MODEL_SHA256, p, "UINet 模型")
     return p
 
 
@@ -199,6 +229,7 @@ def tower_algo_spec() -> str:
 
 
 EXAM_DEFAULT_ALGO = "hiro.search.exam_algo:ExamGnrpa"
+HIF_NET_ALGO = "hiro.search.net_algo:ExamNetSearch"  # HIRO_HIF_SEARCH=net 时 H.I.F 选拔用它
 
 
 def exam_search_algo_spec(label: str = "") -> str:
@@ -217,7 +248,9 @@ def exam_search_algo_spec(label: str = "") -> str:
     if base.startswith("nia-") and base[len("nia-") :] in nia_search_rounds():
         return EXAM_DEFAULT_ALGO
     if base in hif_qualify_search_rounds():
-        return EXAM_DEFAULT_ALGO
+        from hiro.search import net_search
+
+        return HIF_NET_ALGO if net_search.wanted() else EXAM_DEFAULT_ALGO
     return ""
 
 
@@ -336,6 +369,8 @@ def _plan_number(idol: str | None) -> int | None:
     if not idol:
         return None
     try:
+        from hiro.search.exam_env import PLAN_TYPES
+
         from gakumas_exam.catalog import Catalog
 
         cat = Catalog()
@@ -343,13 +378,7 @@ def _plan_number(idol: str | None) -> int | None:
             row = cat.one("IdolCard", idol.replace("i_card-skin-", "i_card-"))  # skin id（续跑 / 开局参数）也认
         finally:
             cat.db.close()
-        plan = (row or {}).get("planType") or ""
-        return {
-            "ProducePlanType_Common": 1,
-            "ProducePlanType_Plan1": 2,
-            "ProducePlanType_Plan2": 3,
-            "ProducePlanType_Plan3": 4,
-        }.get(plan)
+        return PLAN_TYPES.get((row or {}).get("planType") or "")
     except Exception:  # noqa: BLE001
         return None
 
@@ -383,10 +412,13 @@ def _overlay_screen(obs: dict, screen: dict, state) -> dict:
     """引擎局面转出的 UIObs 上，画面能看到的一律换成画面的。模拟器合成开局只按画面粗对齐（dmmw1 R1 离线重放）：
     回合属性是模板的占位顺序；手牌强化被模拟器自己的随机支援强化抬高（画面 + 引擎 +++）；やる気 / 好印象 / 分数有偏差。
     引擎只补画面看不到的：山札 / 弃牌 / 除外 / 保留的内容、附魔、其余状态。"""
+    from hiro.bench_bridge.screen import LOGIC, SENSE
+
     for k in ("turn", "limit", "types", "permil"):
         obs["exam"][k] = screen["exam"][k]
     if [c["id"] for c in obs["hand"]] == [c["id"] for c in screen["hand"]]:
-        obs["hand"] = [dict(c, u=h["u"], p=h["p"]) for c, h in zip(obs["hand"], screen["hand"])]
+        # 卡 ID / 强化 / 能不能打（和「强化是猜的」标记）都用画面的，引擎多知道的特别指导留着
+        obs["hand"] = [{**c, **h} for c, h in zip(obs["hand"], screen["hand"])]
     else:
         obs["hand"] = screen["hand"]  # 手牌顺序 / 内容和画面对不上：动作要落到画面，用画面的
     obs["drinks"], obs["legal"] = screen["drinks"], screen["legal"]
@@ -397,6 +429,13 @@ def _overlay_screen(obs: dict, screen: dict, state) -> dict:
     for k, attr in (("aggressive", "motivation"), ("review", "impression")):
         if getattr(state, attr, None) is not None:
             screen_kinds[k] = int(getattr(state, attr))
+    shown = getattr(state, "stance", None) or {}
+    if obs["exam"].get("plan") in (SENSE, LOGIC):
+        shown = {}  # 和 from_screen 一致：这两个流派没有架势，读到了也是读错
+    if shown.get("step") is not None or shown.get("type") not in (None, obs["stance"][0]):
+        obs["stance"] = list(screen["stance"])  # 架势一样、只有段数没读到时留引擎的段数
+    if shown.get("full_power_point") is not None:
+        screen_kinds["full_power_point"] = int(shown["full_power_point"])
     if screen_kinds:
         obs["status"] = [x for x in obs["status"] if x[0] not in screen_kinds] + [
             [k, float(v), -1] for k, v in screen_kinds.items() if v
@@ -586,7 +625,12 @@ class BenchAdvisor:
         else:
             self.rules = RuleLLMAdvisor(profile, llm)  # 关掉 bench：就是原来的默认出招（规则 + LLM）
         self.profile = profile
-        self.algo = None  # H.I.F 的算法（HIRO_BENCH_ALGO，缺省 uinet）；也是偶像之路的兜底
+        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F 场次换成专用模型（_use_model）：
+        # 换的是 self.algo 本身，round_algo 照样等于它，本战才会照旧先搜索（SearchAdvisor 看 round_algo is algo）
+        self.algo = None
+        self._base_algo = None  # H.I.F 以外的场次用的（UINet 2.1）
+        self._hif_algo = None  # H.I.F 专用模型（hif_model.HifAlgo），第一次用到时加载
+        self._hif_tried = False
         self.round_algo = None  # 这一场用的算法（偶像之路场次可能是 HIRO_TOWER_ALGO）
         self.round_name = ""  # 这一场算法的名字（写进决策理由）
         self.round_note = ""  # 兜底说明：偶像之路没用上指定算法时写原因
@@ -597,6 +641,9 @@ class BenchAdvisor:
         self._number: int | None = None
         self._live_built = False
         self._history: list = []
+        self._opening: tuple[bool, int | None, list] | None = (
+            None  # 这一场第一次决策：(没出过牌的第 1 回合, 剩余回合, 状态图标)
+        )
         self._calc_pm: dict = {}  # 按三属性粗算的倍率（只当比例用）
         self._seen_pm: dict = {}  # 这一场画面实读到的倍率（每属性最后一次非 0 的读数）
         self._live_wait: str | None = None  # 实机拼编成在等什么（倍率没读到）：这一步用 uinet、下一步再拼
@@ -619,12 +666,33 @@ class BenchAdvisor:
             try:
                 from hiro.bench_bridge.resident import connect
 
-                self.algo = connect() or load_algo()
+                self.algo = self._base_algo = connect() or load_algo()
                 logger.info("考试出牌：bench 算法 %s", algo_spec())
             except Exception as e:  # noqa: BLE001  缺依赖 / 模型下载失败：整场用规则
                 self.load_error = f"{type(e).__name__}: {e}"
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
                 outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
+
+    def prepare_hif(self) -> None:
+        """准备 H.I.F 专用模型（没有就下载）：H.I.F 开局时调，免得考试中途才下载。一局只试一次。"""
+        if self._hif_tried or not hif_model.wanted():
+            return
+        self._hif_tried = True
+        self._hif_algo = hif_model.build(self._base_algo)
+
+    def _use_model(self) -> None:
+        """按场次选画面算法：H.I.F 用专用模型，其余用原来的。"""
+        algo = self._base_algo
+        if hif_model.is_hif(self.label):
+            self.prepare_hif()
+            if self._hif_algo is not None:
+                algo = self._hif_algo
+                algo.label = str(self.label)
+        self.algo = algo
+
+    def _algo_name(self) -> str:
+        """画面算法的名字（写进决策理由）；H.I.F 写明用的是哪个模型。"""
+        return self.algo.title if isinstance(self.algo, hif_model.HifAlgo) else algo_spec().split(":")[0]
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -657,6 +725,7 @@ class BenchAdvisor:
         self.exam["permil_default"], self.exam["allocation"] = _round_defaults(self.label, self.deck, self.max_hp)
         if self.max_hp and not self.exam.get("max_stamina"):
             self.exam["max_stamina"] = int(self.max_hp)  # 画面帧没给最大体力时（screen.from_screen 的退路）用开考读数
+        self._opening = None
         self._history: list = []  # 这一场执行过的 (UIObs, 动作)：编成晚拼时交给搜索补放（ExamGnrpa._replay）
         self.tower_loadout = None
         self.known_draws = None
@@ -737,6 +806,7 @@ class BenchAdvisor:
                     self.deck = list(xc["deck"])
                 logger.info("[%s] 编成：%s 回合，审查基准 %s，倍率 %s，最大体力 %s，开局牌组 %d 张", self.label, xc["turns"], xc["crit"],
                             xc["permil_fixed"], xc["max_stamina"], len(self.deck))  # fmt: skip
+        self._use_model()
         self._pick_algo()
         ench = items = None
         if self.round_algo is not None:
@@ -759,7 +829,7 @@ class BenchAdvisor:
 
     def _pick_algo(self) -> None:
         """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
-        self.round_algo, self.round_name, self.round_note = self.algo, algo_spec().split(":")[0], ""
+        self.round_algo, self.round_name, self.round_note = self.algo, self._algo_name(), ""
         label = str(self.label or "").lower()
         if not enabled():
             return
@@ -796,6 +866,8 @@ class BenchAdvisor:
             else:
                 self.round_algo, self.round_name = got, spec.split(":")[-1] if ":" in spec else spec
                 logger.info("[%s] %s出牌：%s", self.label, what, spec)
+                if (prepare := getattr(got, "prepare", None)) is not None:
+                    prepare()  # 开考就起搜索进程，不占第一步的时间
                 return
         outcome.degraded("出牌搜索", self.round_note, fallback=self.round_name, where=self.label)
 
@@ -804,8 +876,6 @@ class BenchAdvisor:
         牌组 = 执行层给的培育牌组账本；P 道具 / 支援卡 / 回忆附魔 = hiro.search.loadout.run_loadout（培育记账 + 开局编成方案）；
         倍率 / 体力 = 这一帧画面（倍率只读到当前属性时按编成的 permil_fixed，没有就是画面补齐的值）；
         场次 + 档位 = 标签（nia-mid2#audition-3）→ 主数据的试镜行（exam、audition：搜索按场次的目标要用）。拼不出返回 None。"""
-        import os
-
         from hiro.search.exam_env import ExamUnsupported, audition_row
 
         base = str(self.label or "").split("#", 1)[0].lower()
@@ -843,30 +913,31 @@ class BenchAdvisor:
                             "produce_exam_battle_npc_group_id": row["produceExamBattleNpcGroupId"]},
                       audition={k: row.get(k) for k in ("rankThreshold", "baseScore", "forceEndScore", "voteCount", "isStaticNpcScore", "number")})  # fmt: skip
         try:
-            from hiro.search.loadout import run_loadout
+            from hiro.search.loadout import current_plan, next_exam_enchants, run_loadout, start_skills
 
             produce_state = (
                 (getattr(getattr(self._session, "state", None), "produce", None) or {})
                 if self._session is not None
                 else {}
             )
-            plan = None
-            if os.environ.get("HIRO_FORMATION_PLAN", "").lower() != "off":
-                try:
-                    from hiro.brain.formation_plan import load
-
-                    plan = load(os.environ.get("HIRO_FORMATION_PLAN") or None)
-                except Exception as e:  # noqa: BLE001
-                    logger.info("开局编成方案读不了：%s", e)
-            run, notes = run_loadout(produce_state, plan)
+            run, notes = run_loadout(produce_state, current_plan(), idol=idol)
             # 回忆附魔（run["skills"]）只认 H.I.F 回忆技能（触发 p_trigger-start_audition-for_hif_memory，只在 H.I.F 考试生效），
-            # 初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
+            # 选拔也带（12-25 选拔 1 开考就有「はじけるパッション 1回」），初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
             items = list(run["items"])
             seen = [i for i in items_from_enchants(obs.get("ench")) if i not in items]
             if seen:  # 账本没记的 P 道具：UIObs 附魔列表里有它的附魔（p_item_effect_<id>-encNN）就补上
                 logger.info("[%s] 拼编成：P 道具按 UIObs 附魔补 %s（账本没有）", self.label, seen)
                 items += seen
-            lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=[])
+            skills: tuple = ()
+            if base in HIF_QUALIFY_ROUNDS:
+                fresh, left, icons = self._opening or (False, None, [])
+                first = fresh and left is not None and left == (obs.get("exam") or {}).get("limit")
+                skills, why = start_skills(run["skills"], icons, first=first)
+                once, said = next_exam_enchants(produce_state, idol)
+                if once:
+                    lo["start_enchant_ids"] = once
+                notes = list(notes) + [w for w in (why, said) if w]
+            lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=list(skills))
             if notes:
                 logger.info("[%s] 拼编成：%s", self.label, "；".join(notes))
         except Exception as e:  # noqa: BLE001  道具 / 支援卡拼不出：按没有搜
@@ -1230,7 +1301,10 @@ class BenchAdvisor:
         )  # 不算降级（撤销上一步，不是换做法）
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
+        from hiro.search import net_search
+
         logger.info("[%s] 考试出牌统计：bench %d 步，规则 %d 步", self.label, self.stats["bench"], self.stats["rules"])
+        net_search.close()  # 培育期间不留着搜索进程占内存，下一场再起
         self.rules.on_round_end(result)
 
     # ---------------------------------------------------------------- 决策
@@ -1297,6 +1371,14 @@ class BenchAdvisor:
             return self.rules.decide(state, memory, previews, legal)
         t0 = time.monotonic()
         try:
+            # 编成可能晚几步才拼（等倍率），那时状态栏已经不是开考的样子：存第一次决策的；剩余回合没读到的那帧不算，下一次重存
+            if self._opening is None or self._opening[1] is None:
+                fresh = (getattr(memory, "turn", None) or 1) <= 1 and not getattr(memory, "history", None)
+                self._opening = (
+                    fresh,
+                    getattr(state, "remaining_turns", None),
+                    list(getattr(state, "statuses", None) or ()),
+                )
             obs, slot_of, origin = self._obs(state, memory, legal)
             self._remaining = getattr(state, "remaining_turns", None)  # 回合表编号判断用（_table_actual）
             self._seen_pm.update({k: v for k, v in (getattr(state, "attr_permils", None) or {}).items() if v})
@@ -1345,7 +1427,7 @@ class BenchAdvisor:
                 # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
-                hif_name = algo_spec().split(":")[0]
+                hif_name = self._algo_name()
                 if not isinstance(e, _Waiting):
                     logger.warning("[%s] %s 这一步搜不了，用 %s：%s", self.label, self.round_name, hif_name, why)
                 if isinstance(e, _Waiting):
@@ -1417,13 +1499,16 @@ class BenchAdvisor:
             except Exception:  # noqa: BLE001
                 continue
         q = meta.get("score_quantiles")
-        name = self.round_name or algo_spec().split(":")[0]
+        # 用的是画面算法时按这一步实际用上的模型写（H.I.F 专用模型出错的那步是 2.1）
+        name = self._algo_name() if self.round_algo is self.algo else self.round_name or self._algo_name()
         reason = f"{name}（{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if self.round_note or step_note:
             note = step_note or self.round_note
             if step_note:
-                name = algo_spec().split(":")[0]
+                name = self._algo_name()
             reason = f"{name}（兜底：{note}；{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
+        if meta.get("note") and not (self.round_note or step_note):
+            reason += f"；{meta['note']}"
         if q:
             reason += f"；终局分预测中位 {q.get('50%')}"
         if getattr(self, "_label_note", None):

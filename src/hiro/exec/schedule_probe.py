@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
@@ -278,7 +279,8 @@ def exam_from_panel(exam: str | None, panel: dict | None) -> str | None:
 
 def apply_panel(panel: dict | None, session, memory) -> None:
     """面板读数写进考试局面（来源 screen）：exam.turn_types（下标 0 = 第 1 回合，读不到的回合 None）、exam.attr_permil（三属性倍率，
-    画面真值，8a3a1e7 的搜索用）、exam.pass_line {rank, score, stage（过线条件原文）}；倍率也记进本场考试记忆（ExamMemory.attr_permil）。"""
+    画面真值，8a3a1e7 的搜索用）、exam.pass_line {rank, score, stage（过线条件原文）}；倍率也记进本场考试记忆（ExamMemory.attr_permil）。
+    同一份记在 exam_session.panel：这时状态多半还没进考试页，进页清空 exam 时按它填回（hiro.loop.reduce._enter）。"""
     if not panel:
         return
     from hiro.contracts import Source
@@ -288,13 +290,13 @@ def apply_panel(panel: dict | None, session, memory) -> None:
     if session is None:
         return
     st = session.state
-    ex = dict(st.exam or {})
+    ex: dict = {}
     seq = getattr(st, "seq", 0)
     if panel.get("turn_types"):
         ex["turn_types"] = list(panel["turn_types"])
         st.sources["exam.turn_types"] = Source("screen", seq)
     if panel.get("permil"):
-        ex["attr_permil"] = {**(ex.get("attr_permil") or {}), **panel["permil"]}
+        ex["attr_permil"] = {**((st.exam or {}).get("attr_permil") or {}), **panel["permil"]}
         st.sources["exam.attr_permil"] = Source("screen", seq)
     if panel.get("turn_effects"):
         ex["turn_effects"] = list(panel["turn_effects"])  # 每回合的回合效果文字（gimmick），下标同 turn_types
@@ -307,7 +309,23 @@ def apply_panel(panel: dict | None, session, memory) -> None:
             "stage": panel.get("pass_text"),
         }
         st.sources["exam.pass_line"] = Source("screen", seq)
-    st.exam = ex
+    if ex:
+        st.exam_session.panel = copy.deepcopy(ex)
+    st.exam = {**(st.exam or {}), **ex}
+
+
+def forget_panel(session) -> bool:
+    """新的一场开始（含同一场再挑戦）：上一场的日程面板作废，没探测到新的就当不知道。返回有没有作废掉一份（有就该重新探测）。"""
+    st = getattr(session, "state", None)
+    es = getattr(st, "exam_session", None)
+    old = getattr(es, "panel", None)
+    if st is None or es is None or not old:
+        return False
+    es.panel = None
+    st.exam = {k: v for k, v in (st.exam or {}).items() if k not in old}
+    for k in old:
+        st.sources.pop(f"exam.{k}", None)
+    return True
 
 
 def _report(out: dict, exam: str, note) -> None:

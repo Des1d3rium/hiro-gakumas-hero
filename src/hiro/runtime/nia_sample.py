@@ -566,6 +566,104 @@ def nia_core(scenario_mode: str):
         def retry_allowed(self) -> bool:
             return os.environ.get("HIRO_NIA_RETRY", "1").strip().lower() not in ("0", "false", "off")
 
+        def _on_exam_screen(self, img) -> bool:
+            """N.I.A 试镜：6 人名次条（一次 / 二次），最終是 2 人条（is_hif_exam 认得）。父类只认 H.I.F 版式，12-22 月村手毬 PRO
+            交给人亲手打时一帧都没认出，程序当成人走开了、中途抢着点。已经在 N.I.A 里，自己那列按白框认（底色随偶像变，N184）。"""
+            from hiro.vision.tower import is_nia_strip_exam
+
+            return super()._on_exam_screen(img) or is_nia_strip_exam(img)
+
+        def _handoff_look(self, img, outcome: bool = False) -> str:
+            """人打过之后（outcome）按试镜名次页读合格 / 不合格：合格页也有「再挑戦」，父类只认 H.I.F 版式的突破 / 敗退，
+            在这里读不出来，会让人过线后再干等一轮。"""
+            from hiro.produce.hif import handoff_screen
+            from hiro.vision.nia import read_exam_result
+            from hiro.vision.ocr import screen_texts
+
+            if self._on_exam_screen(img):
+                return "exam"
+            texts = screen_texts(img)
+            if outcome and (res := read_exam_result(texts, img)) is not None:
+                if res.get("failed"):
+                    return "failed"
+                return "passed" if res.get("rank") == 1 else "result"
+            return handoff_screen(img, outcome, texts)
+
+        RECHECK_POLLS = (
+            15  # 交回后最多看几拍（1 秒一拍）：到时间前才点再挑戦的话，确认框 + 读取要好几秒（实测点「決定」后约 5 秒）
+        )
+        GONE_POLLS = 5  # 连着这么多拍都没有名次页的字才算离开（读取画面也有字，一两拍不算）
+        RESULT_PAGE_WORDS = ("合格", "再挑戦", "次へ")  # 名次页（含盖在上面的再挑戦確認框）上的字：都没有才算离开了
+
+        def _recheck_after_handoff(self, label: str):
+            """交给人、到时间交回程序：画面可能早就变了，按新画面定（同 H.I.F）。返回 True = 已经在考试里，同一场重进；False = 不再挑戦
+            （连着两拍合格 / 次数用完 / 已离开名次页）；(btn, texts, 读数) = 还是不合格页，去点再挑戦。
+            连看几拍都定不下来就停下交人：返回 False 收尾会点「次へ」，不合格时就是结束培育，不可逆。"""
+            import hiro.produce.hif as hifmod
+            from hiro.produce.ops import button_text
+            from hiro.vision.nia import read_exam_result
+            from hiro.vision.ocr import screen_texts
+
+            passes = gone = 0
+            for i in range(self.RECHECK_POLLS):
+                if i:
+                    hifmod.sleep(1.0)
+                img = hifmod.device.screenshot()
+                if self._on_exam_screen(img):
+                    logger.info("%s 交回程序时已经在考试里（你点了再挑戦），接着打这一场", label)
+                    self._arm_rerun(label)
+                    return True
+                texts = screen_texts(img)
+                now = read_exam_result(texts, img)
+                if now is None:
+                    passes = 0
+                    away = len(texts) >= 3 and not any(w in t.text for t in texts for w in self.RESULT_PAGE_WORDS)
+                    gone = gone + 1 if away else 0
+                    if gone >= self.GONE_POLLS:
+                        logger.info("%s 交回程序时已经离开名次页，不再挑戦", label)
+                        return False
+                    continue
+                gone = 0
+                if not now.get("failed"):
+                    # 等人时最后读到的是不合格，就不信这里没读到「不合格」的帧
+                    ok = now.get("rank") == 1 and self._handoff_outcome != "failed"
+                    passes = passes + 1 if ok else 0
+                    if passes >= 2:
+                        self._record_rank_result(label, img, now)
+                        return False
+                    continue
+                passes = 0
+                btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
+                if btn is None:
+                    continue
+                left = (now.get("retry") or {}).get("left")
+                used_up = left == 0 or hifmod.retry_button_greyed(img, btn.rect)
+                if not used_up and not left:
+                    continue  # 「あと N回」没读出来：再看一拍
+                if self._handoff_tried:  # 人打过、又没过的那次；没打过就是交出去前记过的同一张，不重复记
+                    self._record_rank_result(label, img, now)
+                return False if used_up else (btn, texts, now)
+            self._stop(
+                "HIF_EXAM_RESULT",
+                f"{label}：交回程序时连看 {self.RECHECK_POLLS} 帧都读不准名次页（合格没有、还能不能再挑戦）：不点再挑戦也不点次へ，"
+                "停下交给人。请在游戏里自己点「再挑戦」或「次へ」、离开名次页后再续跑",
+            )
+            return False
+
+        def _record_played_pass(self, label: str) -> None:
+            """人亲手打过线、画面还在名次页：把这次的分和名次补记进 trace / nia_tiers（12-22 那局报告里只有前两次不合格）。"""
+            import hiro.produce.hif as hifmod
+            from hiro.vision.nia import read_exam_result
+            from hiro.vision.ocr import screen_texts
+
+            try:
+                img = hifmod.device.screenshot()
+                res = read_exam_result(screen_texts(img), img)
+                if res is not None and not res.get("failed") and res.get("rank") == 1:
+                    self._record_rank_result(label, img, res)
+            except Exception:  # noqa: BLE001  补记失败不影响接着走
+                logger.warning("%s 补记亲手打的结果失败，跳过", label, exc_info=True)
+
         def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
             """试镜结算：H.I.F 版式的结算页交回 HifCore；N.I.A 的「合格 / 不合格」名次页（同初，1st / 2nd + Pt）按 hajime.exam_rank 读，
             记 HIF_EXAM_RESULT（my_score / rank / passed）。N176 / N175（12-03 Mac 倉本千奈 N.I.A PRO）：原来只认 H.I.F 版式，
@@ -614,18 +712,15 @@ def nia_core(scenario_mode: str):
                 # HIRO_RETRY_HANDOFF=1：再挑戦交给人（同 H.I.F）；交回时还在考试里 = 人点了再挑戦，同一场重开
                 if self._handoff_in_exam:
                     self._retry_label = label  # 场次已由 _handoff_retry 减回、标了 exam_restarted
+                elif self._handoff_outcome == "passed":
+                    self._record_played_pass(label)
                 return self._handoff_in_exam
             if handoff_on:
-                # 交给人后超时交回程序：画面可能早就变了（人打过一次、又是新结果），按交回时的画面重新确认还是免费再挑戦（CodeRabbit #327）
-                img = hifmod.device.screenshot()
-                now = hv.exam_rank(img)
-                again = (now or {}).get("retry") or {}
-                if now is None or not now.get("failed") or not again.get("left"):
-                    return False
-                texts = screen_texts(img)
-                btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
-                if btn is None:
-                    return False
+                # 交给人后超时交回程序：画面可能早就变了（人打过一次、又是新结果），按交回时的画面重新确认（CodeRabbit #327）
+                got = self._recheck_after_handoff(label)
+                if isinstance(got, bool):
+                    return got
+                btn, texts, res = got
             # 用户 12-03 下午改定（N199）：免费用完也用再挑戦チケット（同 H.I.F）；要花ジュエル的照旧在 _click_retry 里取消
             kind = self._click_retry(label, btn, texts, require_cost=True)  # 读不出花免费还是券就不点确认
             if kind is None or not self._retry_took_effect(label):

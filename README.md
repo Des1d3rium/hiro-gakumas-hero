@@ -246,6 +246,7 @@ open /tmp/hiro-view/demo-run.html
 
 - [初星攻略站（gakumas-bench）](https://github.com/matto49/gakumas-bench)：[gakumas.wiki](https://gakumas.wiki/)，学マス中文攻略站、配置统计与考试出牌算法评测。
 - [GKMSUINet](https://github.com/yuzeis/GKMSUINet)（yuzeis）：H.I.F 出牌网络（ONNX），本项目考试出牌的退路模型。
+- [shuki-gakumas-model](https://github.com/bjan1234/shuki-gakumas-model)：H.I.F 专用的出牌网络「薯ki」，由 UINet 2.2 继续训练得到，本项目的 H.I.F 选拔用它出牌，本战搜索用不上的步也用它。
 - [GKMSMainWheel](https://github.com/exysakuya/GKMSMainWheel)：考试引擎与原生核心、培育模拟器、出牌网络合在一起的仓库，本项目的搜索算法改进也提交到这里。
 - [gakumas-engine](https://github.com/huochai67/gakumas-engine)（huochai67）：独立的考试引擎，本项目把它接成可选的考试出牌插件。
 - [gakumasu-diff](https://github.com/vertesan/gakumasu-diff)（vertesan）：追踪游戏主数据变化，本项目的主数据来源。

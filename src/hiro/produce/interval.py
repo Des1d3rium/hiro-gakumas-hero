@@ -124,7 +124,7 @@ def _end(r: Run) -> ExecutionResult:
 
 def _wait_ready(r: Run) -> bool:
     """等进入动画结束、主画面出现（相談同一判据）。"""
-    ok, img = r.until(shop.consult_idle, ENTER_TIMEOUT)
+    ok, img = r.until(shop.shelf_shown, ENTER_TIMEOUT)
     r.snap(img, "open")
     return ok
 
@@ -212,7 +212,7 @@ def _recover(r: Run, info: dict | None, target_hp: int | None = None) -> Executi
             amount = _set_amount(r, times)
 
     def recovered(im) -> bool:
-        if not shop.consult_idle(im) or _recover_dialog(r.ocr(im)):  # 确认框还开着不算（P 点读错曾让它提前判成功）
+        if not shop.shelf_shown(im) or _recover_dialog(r.ocr(im)):  # 确认框还开着不算（P 点读错曾让它提前判成功）
             return False
         hp, p = read_hp(im, r.ocr), shop.read_p(im, r.ocr)
         return (hp0 is not None and hp is not None and hp[0] > hp0[0]) or (p0 is not None and p is not None and p < p0)
@@ -231,7 +231,7 @@ def _recover(r: Run, info: dict | None, target_hp: int | None = None) -> Executi
     r.snap(img, "back")
     if not ok:
         return r.result(False, f"点「回復」后 {SETTLE_TIMEOUT:.0f}s 内体力没增加、P 点也没减少（体力 {hp0}，P {p0}）",
-                        page_after=PAGE if shop.consult_idle(img) else None)  # fmt: skip
+                        page_after=PAGE if shop.shelf_shown(img) else None)  # fmt: skip
     hp, p = read_hp(img, r.ocr), shop.read_p(img, r.ocr)
     logger.info(
         "轮间：回复体力 %s → %s（%d 格，确认框读到 +%s），P %s → %s（%.1fs）",
@@ -269,7 +269,7 @@ def _upgrade(
         choose = (lambda cards: choose_card("enhance", cards)) if choose_card is not None else None
         done = _card_op("enhance", card_id, shoot=r.shoot, click=r.click_fn, clock=r.clock, sleep=r.sleep, ocr=r.ocr,
                         calib=r.calib is not None, choose=choose, expected_size=deck_size)  # fmt: skip
-        back, img = r.until(shop.consult_idle, SETTLE_TIMEOUT)
+        back, img = r.until(shop.shelf_shown, SETTLE_TIMEOUT)
         r.snap(img, "back")
         return r.result(
             done,
@@ -305,7 +305,7 @@ def _upgrade_by_index(r: Run, card_index: int) -> ExecutionResult:
         if find_text(boxes, UPGRADE_DONE) is not None:
             state["toast"] = True
             return True
-        if shop.consult_idle(im) and p0 is not None and (p := shop.read_p(im, r.ocr)) is not None and p < p0:
+        if shop.shelf_shown(im) and p0 is not None and (p := shop.read_p(im, r.ocr)) is not None and p < p0:
             return True
         if r.clock() - last[0] >= SKIP_EVERY and (btn := find_text(boxes, UPGRADE_CONFIRM, region=DIALOG_BUTTONS)):
             r.snap(im, "confirm")
@@ -320,7 +320,7 @@ def _upgrade_by_index(r: Run, card_index: int) -> ExecutionResult:
             False, f"确认强化后 {SETTLE_TIMEOUT:.0f}s 内没看到「強化しました」，P 点也没减少", page_after=None
         )
     if state.get("toast"):  # 结果页：等它自己回主画面，不回来就交主循环
-        back, img = r.until(shop.consult_idle, SETTLE_TIMEOUT)
+        back, img = r.until(shop.shelf_shown, SETTLE_TIMEOUT)
         r.snap(img, "returned" if back else "not-returned")
         logger.info("轮间：强化第 %d 张（%.1fs）", card_index, r.clock() - r.t0)
         return r.result(True, page_after=PAGE if back else None)
@@ -367,6 +367,7 @@ def execute_interval(
         return shop._reroll(r, "interval", interval.get("refresh"))
     if (comm := shop.clear_comm_error(r)) is not None:
         return comm
+    shop.cancel_exchange_dialog(r)
     stale = _clear_recover_dialog(r, accept=is_recover)
     if stale is not None and is_recover:  # 想回体力、正好停在它的确认框上：点了「回復する」就是这一步
         return r.result(bool(stale), None if stale else "「体力回復確認」点了「回復する」没关掉", page_after=PAGE)

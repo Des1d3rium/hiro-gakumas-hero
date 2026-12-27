@@ -442,7 +442,7 @@ def make_server(home: Path) -> tuple[ThreadingHTTPServer, str]:
                 generation, obs = body.get("generation"), body.get("obs")
                 if not isinstance(generation, int) or not isinstance(obs, dict):
                     return self._send(400, _err("bad_request", "缺少 generation 或 obs"))
-                res = {"ok": True, "data": uinet.decide(generation, obs)}
+                res = {"ok": True, "data": uinet.decide(generation, obs, body.get("hif") is True)}
             elif path in ("preview/input", "preview/control"):
                 from hiro.cli.preview import control, manual_input
 

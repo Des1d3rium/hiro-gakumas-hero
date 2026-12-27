@@ -18,6 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from hiro.sim.env import SimGame, clone, fast_apply
+from hiro.sim.policies import ATTR_LESSON
 
 
 def def_card_id(key: str) -> str:
@@ -53,23 +54,21 @@ class SyncResult:
 
 
 class SimTracker:
-    """game：最近一次核对过的局面（这一步决策用的那一份）。extra_turns：建立时存档里的追加回合数（scalars.extraTurn）。"""
+    """game：最近一次核对过的局面（这一步决策用的那一份）。"""
 
-    def __init__(self, game: SimGame, extra_turns: int, meta: dict | None):
+    def __init__(self, game: SimGame, meta: dict | None):
         self.game = game
         self.meta = meta
-        self.extra0 = extra_turns - getattr(game.env, "extra_turns_added", 0)
         self.pending: dict | None = None  # 已执行、还没和画面核对的动作
         self.steps = 0  # 自上次读到存档以来续推了几步
 
     def executed(self, action: dict) -> None:
         self.pending = action
 
-    def extra_turns(self, env) -> int:
-        return self.extra0 + getattr(env, "extra_turns_added", 0)
-
-    def screen_remaining(self, env) -> int:
-        return len(env.turns) - env.turn - self.extra_turns(env)
+    @staticmethod
+    def screen_remaining(env) -> int:
+        """引擎局面对应的画面剩余回合：画面读数是圆盘数字 + 「+n」追加回合（hiro.vision.hif._with_extra），env.turns 也含追加回合。"""
+        return len(env.turns) - env.turn
 
     def sync(self, screen: Screen) -> SyncResult:
         if any(cid is None for cid, _ in screen.hand):
@@ -106,8 +105,7 @@ class SimTracker:
             notes.append(f"{FIELD_NAMES[f]}：模拟器 {getattr(env, f)} → 画面 {v}")
             setattr(env, f, v)
         _order_hand(env, screen.hand, notes)
-        game = SimGame(env, self.game.exam, self.game.profile)
-        game.memory = self.game.memory
+        game = self.game.moved(env)
         self.game, self.pending = game, None
         self.steps += 1
         return SyncResult(game, None, notes)
@@ -154,9 +152,8 @@ class SimTracker:
         diffs: dict = {}
         if screen.remaining is not None:
             expect = self.screen_remaining(env)
-            # 最后的追加回合画面显示 0 还是 1 没有实测，两者都接受
-            if screen.remaining != expect and not (expect <= 0 and screen.remaining in (0, 1)):
-                notes.append(f"剩余回合：模拟器 {expect}（+{self.extra_turns(env)}）≠ 画面 {screen.remaining}")
+            if screen.remaining != expect:
+                notes.append(f"剩余回合：模拟器 {expect} ≠ 画面 {screen.remaining}")
                 return "remaining", diffs
         if Counter(_ids(env, env.zones["hand"])) != Counter(cid for cid, _ in screen.hand):
             return "hand", diffs
@@ -212,6 +209,26 @@ class SimTracker:
             return best
         # 仍不同：多出来的手牌与山札 / 弃牌里画面上的那张互换（近似：不重放抽牌触发）
         return _swap_in(clone(best), want, notes)
+
+
+def set_turn_attrs(env, bonus: dict, attrs: dict[int, str], *, public: bool = True) -> None:
+    """把已经公开的回合属性写进引擎局面。attrs：{env.turns 下标: Vo / Da / Vi}；bonus：三属性倍率（meta["bonus"]）。
+    public：记进 env.known_turns，预演的随机世界（hiro.sim.policies.determinize）不再打乱它们。"""
+    changed = False
+    last = len(env.turn_attributes) - 1
+    if last in attrs:  # 追加回合沿用最后一回合的属性（打出追加回合时照抄的是改之前的）
+        attrs = {**dict.fromkeys(range(last + 1, len(env.turns)), attrs[last]), **attrs}
+    for i, a in attrs.items():
+        lesson = ATTR_LESSON[a]
+        if i < len(env.turns) and env.turns[i].get("lesson") != lesson:
+            env.turns[i] = dict(env.turns[i], bonus_permil=bonus[a], lesson=lesson)
+            changed = True
+        if i < len(env.turn_attributes):
+            env.turn_attributes[i] = a
+    if public:
+        env.known_turns = frozenset(getattr(env, "known_turns", ())) | frozenset(attrs)
+    if changed:
+        env._sync_turns()  # 回合表 → 引擎的 turn_types：搜索直接用引擎局面，不等下一次动作
 
 
 END_TURN = {"kind": "end_turn"}

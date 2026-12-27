@@ -166,6 +166,12 @@ def test_schedule_probe_once_per_exam_before_first_move(env, monkeypatch):
     done = iter([False, True])
     ex.run_exam(Brain(), "r1", Rec(), lambda img: next(done), source=src, advisor=adv)  # 再挑戦同一场
     assert calls == ["r1"]
+    # 上次探测读到过日程：新的一场开始时作废了，要重新探一次，不然整场没有日程
+    monkeypatch.setattr(ex.schedule_probe, "forget_panel", lambda session: True)
+    src, adv = Source([]), Advisor()
+    done = iter([False, False, True])
+    ex.run_exam(Brain(), "r1", Rec(), lambda img: next(done), source=src, advisor=adv)
+    assert calls == ["r1", "r1"]
 
 
 def test_stall_watchdog_returns_to_main_loop(env, monkeypatch):

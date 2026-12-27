@@ -690,7 +690,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
                         plan = load_plan(os.environ.get("HIRO_FORMATION_PLAN") or None)
                     except Exception:  # noqa: BLE001
                         plan = None
-                run, _notes = run_loadout(ps, plan)
+                run, _notes = run_loadout(ps, plan, idol=idol_id)
                 items = list(run.get("items") or [])
                 supports = _normalize_support_cards(run.get("supports") or [])
             except Exception:  # noqa: BLE001

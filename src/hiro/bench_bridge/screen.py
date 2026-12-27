@@ -6,6 +6,7 @@ ScreenTracker 每场考试一个，每个决策点 observe() 一次：
   画面看不到的移动（检索、保留、生成卡）会让牌区和实机有出入，算法只把它当参考。
 - 每回合属性：见过的回合照记；最后三回合按偶像流向（流3 → 流2 → 流1）；其余未知回合按 流1 填。
 - 状态栏：ProduceExamEffectType_* → UIObs 状态种类；やる気 / 好印象 用 BattleState 的读数。
+- 架势、段数、全力値（只有 アノマリー）：BattleState.stance；这一帧没读到时沿用本场上一次的（ScreenTracker.stance）。
 - 持续效果（ench）：画面上只有来源卡名。开考时放进偶像自带 P 道具的附魔；自己打出的卡挂的附魔按主数据记上（enchants.Enchants），
   有回合数的每回合减 1；触发次数画面上看不到，按初始值。没给主数据查询时不记。
 """
@@ -44,6 +45,7 @@ EFFECT_KIND = {
     "ProduceExamEffectType_ExamReviewMultiple": ("review_multiple", "pct"),
     "ProduceExamEffectType_ExamGimmickLessonDebuff": ("lesson_debuff", "value"),
 }
+SENSE, LOGIC, ANOMALY = 2, 3, 4  # exam.plan（ProducePlanType 的编号）；偶像之路是 0、偶像没认出是 None
 logger = logging.getLogger(__name__)
 RESHUFFLE_AT = 2  # 山札剩这么多张以内时，抽到山札里没有的卡才当作洗牌（每回合抽 3 张，抽空才洗）
 UIOBS_KINDS = {k for k, _ in EFFECT_KIND.values()} | {"parameter_buff", "stance_lock", "extra_turn"}
@@ -145,6 +147,7 @@ class ScreenTracker:
         self.last_play_once = False
         self.started = False
         self.last: dict = {}  # 最近一次读到的画面数值（分数 / 体力 / 元気）
+        self.last_stance: tuple | None = None  # 最近一次读到的架势 (架势名 / None, 段数, 回合)
         self.notes: list[str] = []
 
     @staticmethod
@@ -278,6 +281,26 @@ class ScreenTracker:
         if value is not None:
             self.last[key] = int(value)
         return int(self.last.get(key, 0))
+
+    def stance(self, read: dict | None, turn: int) -> list:
+        """画面架势 → UIObs stance [架势名, 段数]。没读到（动画盖住）和「没有架势」是两回事：没读到时沿用本场上一次的并记日志。"""
+        read = read or {}
+        kind, step = read.get("type"), read.get("step")
+        last = self.last_stance
+        if kind is None and step is None:
+            if last is None:
+                logger.info("架势没读到，本场还没有读到过：按没有架势")
+                return [None, 0]
+            if last[0] == "FullPower" and last[2] != turn:
+                logger.info("架势没读到：上一次是 %s 回合的 全力，只到回合结束，按没有架势", last[2])
+                return [None, 0]
+            logger.info("架势没读到，沿用第 %s 回合读到的 %s %s 段", last[2], last[0], last[1])
+            return [last[0], last[1]]
+        if step is None:
+            step = last[1] if last is not None and last[0] == kind else 1
+            logger.info("架势 %s 的段数没读到，按 %s 段", kind, step)
+        self.last_stance = (kind, int(step), turn)
+        return [kind, int(step)]
 
     def played_card(self, card: Any) -> None:
         """自己决定打出这张（下一次 observe 时据手牌变化确认去向）。"""
@@ -415,6 +438,7 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
         elif kind in ("skip", "end"):
             lg.append(["end"])
     base = [h[1][1] for h in tracker.hand] if len(tracker.hand) == sum(1 for c in state.hand if c.card_id) else None
+    # 故意不含全力値：卡可能带「全力値消費 -1」的特别指导，考试画面上看不出来，按原价排除会丢掉打得出的牌
     have = {k: v for k, v, _ in _status_rows(state)}
     hand = []
     for i, c in enumerate(x for x in state.hand if x.card_id):
@@ -423,7 +447,21 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
             plays.discard(c.slot)
             lg = [a for a in lg if a != ["play", c.slot]]
             logger.info("出不了 %s：%s（画面上卡没变灰，按代价排除）", c.card_id, why)
-        hand.append({"id": c.card_id, "u": int(u or 0), "p": int(c.slot in plays)})
+        row = {"id": c.card_id, "u": int(u or 0), "p": int(c.slot in plays)}
+        if c.upgrade is None:
+            row["u_guess"] = 1  # u 不是画面读到的：搜索对齐时不拿它改引擎里的级数（引擎可能知道考试中的强化）
+        hand.append(row)
+    stance, status = [None, 0], _status_rows(state)
+    plan, shown = exam.get("plan"), getattr(state, "stance", None)
+    # 只有 アノマリー 有架势和全力値。流派不知道时（偶像之路的 plan 是 0）看画面：本场读到过就是
+    if plan == ANOMALY or (plan not in (SENSE, LOGIC) and (shown or tracker.last_stance)):
+        stance = tracker.stance(shown, turn)
+        read = (shown or {}).get("full_power_point")
+        points = tracker.num("full_power_point", read)
+        if read is None:
+            logger.info("全力値没读到，按 %s（本场上一次的读数，没有就是 0）", points)
+        if points and not any(x[0] == "full_power_point" for x in status):
+            status.append(["full_power_point", float(points), INF])
     obs = {
         "v": SCHEMA,
         "exam": {
@@ -443,8 +481,8 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
             "playable": max(1, int(getattr(state, "actions_left", None) or 0), tracker.plays_left()),
             "plays": len(tracker.played),
         },
-        "stance": [None, 0],
-        "status": _status_rows(state),
+        "stance": stance,
+        "status": status,
         "ench": [list(e) for e in tracker.ench],
         "hand": hand,
         "deck": _cards(tracker.deck),

@@ -39,7 +39,7 @@
 | 页面 | 契约字段 | 识别来源 |
 |---|---|---|
 | ACTION_SELECT | `mode` `step` `stamina` `max_stamina` `produce_point` `params` `growth_permil` `star` `param_cap` `options` `complete` `advice` | `read_action_select` → `produce_observation` |
-| HIF_EXAM | `remaining_turns` `hp` `genki` `score` `hand[]`(CardView，含 `badge_score`) `drinks[]`(DrinkView) `motivation` `impression` `buffs` `deck_count`（恒为 None，见下）`pitem_charges` `attr` `multiplier_pct` `rank_line` `participants` `pitems` `unrecognized_cards` | `read_hif_exam` → `battle_observation` |
+| HIF_EXAM | `remaining_turns` `hp` `genki` `score` `hand[]`(CardView，含 `badge_score`) `drinks[]`(DrinkView) `motivation` `impression` `buffs` `stance` `deck_count`（恒为 None，见下）`pitem_charges` `attr` `multiplier_pct` `rank_line` `participants` `pitems` `unrecognized_cards` | `read_hif_exam` → `battle_observation` |
 | SELECT_CARD | `candidates[] {slot, card_id, upgrade, name, recommended}` `recommended`（第一张带「おすすめ」的 index，可为 None）`rerolls_left` `excludes_left`（「あと N回」角标，读不到为 None） | `extract._select_card`；识别读不到 `recommended` 时 `produce/hif.py` 可用 KAA `fetch_recommend_card` 补（来源记 kaa）。`upgrade` 只能区分 0 / 1 |
 | SELECT_DRINK | `candidates[] {slot, drink_id, name, score}` `held[] {index, drink_id, name, center, method}`（底栏已有饮料，index 为底栏格号，格式同 PDRINK_MAX.held）`full`（「Pドリンク所持上限」） | `read_drink_dialog`、`items.read_held_drinks` |
 | HIF_EXAM_RESULT | `score`（玩家 Pt）`rank`（玩家在名单里的名次，名单滚动时为 None）`passed` `exam_no` `rank_line` `participants` `entries[] {name, score, passed, me}` | `read_hif_result` |
@@ -54,6 +54,8 @@ HIF_EXAM 的 `hand[]`：卡面相关定卡，相关分 < 0.7 时 OCR 卡名栏�
 5 张手牌时前几张的末位可能压在下一张卡底下，此时给 None）。手牌不在 1–5 张的稳定布局（有卡被选中抬起 / 动画中）时整个 `hand` 为 None，
 `field_meta.hand` 置信度 0 并写明原因。`pitem_charges` 是 P 道具图标右上角的剩余次数；H.I.F 考试画面没有山札张数，`deck_count` 恒为 None
 （旧版 `deck_count` 读的其实是 `pitem_charges`）。
+HIF_EXAM 的 `stance`（只有 アノマリー，别的流派为 None）：`{type, step, full_power_point}`。`type` 是 `Concentration` / `Preservation` / `OverPreservation` / `FullPower`；
+没有架势是 `type=None, step=0`，架势这一帧没读到（动画盖住）是 `type=None, step=None`，连全力値那一条也被盖住时整项为 None；段数、全力値没把握时单独为 None。
 HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底槽都认出图标时，没有该图标记 0（note 说明）；否则读不到为 None。
 
 ## GameState
@@ -64,7 +66,7 @@ HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底�
 | `page` | `{name, area, since_seq, stable, frames}` |
 | `produce` | `hiro.state.produce.ProduceState` 的字段（协议名），允许部分 `None`；齐全时 `produce_state()` 给出对象 |
 | `exam` | `BattleState.build` 的观测参数（与 HIF_EXAM 的 Observation.fields 同名） |
-| `exam_session` | `{label, turn, last_remaining, brief_permil, brief_exam_no, lesson, pending_remaining, unread_remaining, left_exam}`；`lesson` 只在初的练习课里有（见变更记录 2026-11-18）；`pending_remaining` / `unread_remaining` / `left_exam` 是可省略字段（见变更记录 2026-12-15） |
+| `exam_session` | `{label, turn, last_remaining, brief_permil, brief_exam_no, lesson, pending_remaining, unread_remaining, left_exam, panel}`；`lesson` 只在初的练习课里有（见变更记录 2026-11-18）；`pending_remaining` / `unread_remaining` / `left_exam` 是可省略字段（见变更记录 2026-12-15）；`panel` 也是（见变更记录 2026-12-25） |
 | `page_fields` | 只属于当前页面的字段（`options` `complete` `advice` `candidates` `recommended`），换页即清空 |
 | `sources` | `"produce.stamina"` → `{origin, seq}`，`origin ∈ save > screen > infer` |
 | `pending_page` | 防抖中的候选页面 |
@@ -176,3 +178,5 @@ HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底�
 | 2026-11-25 | **1.3**（插件架构，`docs/ryugi/specs/2026-11-25-strategy-plugins-design.md`）：`Observation.source` 新增 `plugin`，加 `by`（插件 id@版本）、`trust`（插件声明的档位 save / screen / infer，reduce 当来源用）、`hidden`（画面上看不到的字段）；`GameState.hidden`、`Source.by`；`Decision.SOURCES` 新增 `plugin`，加 `Decision.plugin`。只增字段，旧 trace 照常读。 |
 | 2026-11-26 | 1.3 的 `by` / `trust` / `hidden` / `plugin` 改成可省略字段（默认值时不写，schema 的 required 里去掉）；`GameState.hidden` 换页清空（和 `page_fields` 一样只管当前页）。读旧 trace 不受影响。 |
 | 2026-12-15 | N352：`ExamSession.pending_remaining`、`ExamSession.unread_remaining`、`ExamSession.left_exam`（可省略字段，默认值 None / 0 / false 时不写，版本号不变）。剩余回合比上一次采信的少了 2 以上、且中间没有没读到的拍时，reduce 这一拍不写 `exam.remaining_turns`、不计换回合，读数记进 `pending_remaining`；下一拍和它对得上（相同或差 1）才采信（`hiro.brain.state.plausible_remaining`）。`unread_remaining` 是上一次采信之后连着几拍没读到剩余回合，每拍多允许少 1（数据来源插件的补充观测和画面是同一张截图，不计）。上跳 2 以上只在上一次采信的 ≤ 2、或 `left_exam`（上一次采信之后观测到过结算 / 名次 / 再挑戦确认 / 过场 / 加载页，`hiro.loop.reduce.LEFT_EXAM_PAGES`，瞬态页面也记）时直接采信（新的一场），否则同样先挂起；采信后 `left_exam` 清掉。超过 `hiro.brain.state.REMAINING_MAX`（28 = 主数据最长 25 回合 + 3 个追加回合）的读数不采信、不挂起，按没读到计。读旧 trace 不受影响。 |
+| 2026-12-25 | `ExamSession.panel`（可省略字段，默认 None 时不写，版本号不变）：这一场审查日程面板读到的 `exam` 字段（`turn_types` / `attr_permil` / `turn_effects` / `pass_line`）。面板在状态进考试页之前就读了，reduce 进考试页清空 `exam` 时按它填回；新的一场开始时清掉。 |
+| 2026-12-25 | 事件表加 `PITEM_TRIGGER`（`trigger`：lesson / shop / outing / present，不触发的行动不带；`day`）；`produce.pitem_triggers`：定制 P 道具拿到这一段之后的触发记录，换段清空，没读到拿的是哪一件时为 null，旧账本（没有这个键）续跑后以 `unrecorded` 开头（只增，版本号不变）。选拔拼编成时把「次の試験開始時」的加成按次数当开考附魔给搜索；`produce.items` 里定制 P 道具的计划编号一律记 02，用的时候按偶像改正 |
