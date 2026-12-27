@@ -145,10 +145,10 @@ def _booked(card: dict, deck: list | None) -> list[int]:
     return sorted((i for i, c in enumerate(deck or []) if get(c, "card_id") == card.get("card_id")), key=rank)
 
 
-def deck_index(card: dict, deck: list | None) -> int | None:
-    """选卡页的一张卡是牌组里的第几张，只在牌组里有同名卡时给（不然记账按卡 ID 找就行）。"""
+def deck_index(card: dict, deck: list | None, taken=()) -> int | None:
+    """选卡页的一张卡是牌组里的第几张，只在牌组里有同名卡时给（不然记账按卡 ID 找就行）。taken：这次已经对给别的同名卡的。"""
     same = _booked(card, deck)
-    return same[0] if len(same) > 1 else None
+    return next((i for i in same if i not in taken), same[0]) if len(same) > 1 else None
 
 
 def max_cost(o: dict) -> int:

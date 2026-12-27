@@ -152,6 +152,9 @@ class ProduceDeciders:
         self.profile = profile
         self.llm = llm
         self.main_attr = main_attr
+        self._guidance_copies: dict[
+            str, list[dict]
+        ] = {}  # 特別指導的同名卡：card_id → 每一张的状态（_guidance_number）
         self.unavailable_options = frozenset(unavailable_options)
         # 授業セレクトチェンジ 的换入 / 换出是否由决策器指定（执行侧按 change_pick / change_remove 的结果点击）。
         # False（默认）：换入 / 换出没有接 change_pick / choose_card_to_change（96c7acc 起执行侧只保护核心卡、认不出就取消），
@@ -1833,7 +1836,7 @@ class ProduceDeciders:
         self._guidance_plan = None
         self._guidance_current = None
         self._guidance_replanned = False
-        self._guidance_twins: set = set()  # 这次特別指導里有同名卡的 card_id：认卡要从严
+        self._guidance_copies = {}
 
     def retry_customize(self, card_id: str | None, result: dict | None = None) -> None:
         """刚选的这张没做完、还在选卡页：没做的部分放回方案最前面，再试一次。每张只放回一次，第二次还不行就做方案里的下一张。
@@ -1854,12 +1857,11 @@ class ProduceDeciders:
         ]
         if not rest:
             return
-        if seen[card_id]["full"]:  # 没做满：这张不会消失
-            seen[card_id] = {**seen[card_id], "full": seen[card_id]["full"][:-1]}
-            self._customized_here = seen
+        started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
+        # 没做完：这张不会消失。再试一次还不成的不再当成没做过的卡
+        self._guidance_state("maybe" if unsure else "part" if started or cur.get("retried") else None)
         if cur.get("retried"):  # 记在方案的这一条上：两张同名卡各有一次
             return
-        started = any(done.values()) or bool(unsure) or bool(cur.get("resume"))  # 可能已经生效的也按占了名额算
         plan["entries"].insert(
             0, {**cur, "items": rest, "resume": started, "sure": any(done.values()) or bool(cur.get("sure")),
                 "did": cur.get("did", 0) + sum(done.values()), "retried": True}
@@ -1873,6 +1875,7 @@ class ProduceDeciders:
 
     def guidance_card_missing(self) -> None:
         """刚给的那张滑着也没找到：LLM 的方案重定一次（一次特別指導只重定一次）；优先表的方案会自己换下一张。"""
+        self._guidance_state("part")  # 没点过，还在列表里
         plan = getattr(self, "_guidance_plan", None)
         if plan is not None and plan["source"] == "llm" and not getattr(self, "_guidance_replanned", False):
             self._guidance_replanned, self._guidance_plan = True, None
@@ -1880,55 +1883,91 @@ class ProduceDeciders:
     def _mark_customized(self, cards: list[dict], card: dict) -> None:
         """记下这次特別指導定制了 card：card_id → 做了几张、第一次做时列表里有几张同名卡、最后做的格子序号。"""
         cid, seen = card.get("card_id"), dict(getattr(self, "_customized_here", None) or {})
-        same = [c for c in cards if c.get("card_id") == cid]
-        old = seen.get(cid) or {
-            "n": 0,
-            "total": len(same),
-            "badged": sum(bool(c.get("customized")) for c in same),
-            "full": [],
-        }
-        seen[cid] = {**old, "n": old["n"] + 1, "index": card.get("index")}
+        old = seen.get(cid) or {"n": 0, "total": sum(c.get("card_id") == cid for c in cards)}
+        seen[cid] = {"n": old["n"] + 1, "total": old["total"], "index": card.get("index")}
         self._customized_here = seen
 
     def _not_customized_yet(self, cards: list[dict]) -> list[dict]:
         """这次特別指導还没做过的卡。不能按格子序号认：做满的卡会从列表消失、后面的往前移。做过 n 张同名卡，列表里少了几张就当
         做过的那几张不见了，剩下的从同名卡里去掉（先去掉带定制徽章的、序号没变的）。"""
         skip: set[int] = set()
+        copies = self._guidance_copies
+        for cid in copies:  # 有同名卡：按编号认，对不上就都不给
+            at = self._guidance_align(cid, cards) or {}
+            fresh = {id(c) for k, c in at.items() if copies[cid][k]["state"] is None}
+            skip |= {id(c) for c in cards if c.get("card_id") == cid and id(c) not in fresh}
         for cid, m in (getattr(self, "_customized_here", None) or {}).items():
+            if cid in copies:
+                continue
             same = [c for c in cards if c.get("card_id") == cid]
             same.sort(key=lambda c: (not c.get("customized"), c.get("index") != m["index"]))
-            # 做满的才会消失。少掉的比做满的多：有一张这次没读到，分不清剩下的是哪张，同名的都不做
-            if cid in getattr(self, "_guidance_twins", set()) and m["total"] - len(same) > sum(f is not False for f in m["full"]):  # fmt: skip
-                skip |= {id(c) for c in same}
-                continue
-            # 少的那几张也可能只是这次没读到：定制徽章比做之前多了几张，至少去掉几张
-            badged = min(m["n"], sum(bool(c.get("customized")) for c in same) - m["badged"])
-            skip |= {id(c) for c in same[: max(0, badged, m["n"] - (m["total"] - len(same)))]}
+            skip |= {id(c) for c in same[: max(0, m["n"] - (m["total"] - len(same)))]}
         return [c for c in cards if id(c) not in skip]
 
-    def _guidance_pick(self, entry: dict, same: list[dict], cards_left: int | None) -> dict | None:
-        """方案里的一张 → 画面上的哪一张（same：现在能选的同 ID 的卡）；分不清给 None。
-        有同名卡时从严：认错会把 P 花在另一张上。只有一张时照旧，强化 / 徽章读错也还是它。"""
-        want, nth = entry["card"], entry.get("nth") or (0, 0)
-        twins = entry["card_id"] in getattr(self, "_guidance_twins", set())
-        if entry.get("resume"):
-            # 接着做的那张带定制徽章；它标着「カスタマイズ中」，强化会读错（12-24 seq 1136），不比强化
-            if not twins:
-                return min(
-                    same, key=lambda c: (not c.get("customized"), c.get("index") != entry["index"]), default=None
-                )
-            badged = [c for c in same if c.get("customized")]
-            # 没做完的卡不会消失，张数要和上次一样（少一张可能就是它没读到）；「あと0枚」时别的卡都压暗，不比张数
-            # 别的同名卡本来就带徽章时，剩下的那个徽章说明不了是哪张
-            whole = cards_left == 0 or (len(same) == entry.get("same_n") and not entry.get("old_badge"))
-            return badged[0] if entry.get("sure") and len(badged) == 1 and whole else None
-        if twins:
-            same = [c for c in same if all(c.get(k) == want.get(k) for k in ("upgrade", "customized"))]
-        alike = _alike(want, same)
-        # 做满的卡会消失、后面的往前移：先看是不是同一种状态（定制过没有、强化）；同样的几张都还在就还是选的第几张；再看序号
-        return min(same, key=lambda c: (bool(c.get("customized")) != bool(want.get("customized")), c.get("upgrade") != want.get("upgrade"),
-                                        nth[1] > 1 and len(alike) == nth[1] and c is not alike[nth[0]],
-                                        c.get("index") != entry["index"]), default=None)  # fmt: skip
+    def _guidance_number(self, cards: list[dict], deck: list) -> None:
+        """有同名卡时（画面上或记账的牌组里不止一张）给能选的每一张编号，之后按先后顺序认。
+        state：None 没做过；part 还在列表里（做了一半 / 试过没成）；gone 做满了，会从列表消失；maybe 不知道做满没有。"""
+        ids = [c.get("card_id") for c in cards if c.get("card_id")]
+        booked = [c.get("card_id") for c in deck]
+        started = getattr(self, "_guidance_plan", None) is not None
+        for cid in dict.fromkeys(ids):
+            if cid in self._guidance_copies or max(ids.count(cid), booked.count(cid)) < 2:
+                continue
+            lit = [c for c in cards if c.get("card_id") == cid and c.get("available") is not False]
+            late = started or cid in (getattr(self, "_customized_here", None) or {})  # 中途才发现有同名卡：认不准，不做
+            self._guidance_copies[cid] = [] if late else [
+                {"upgrade": c.get("upgrade"), "customized": c.get("customized"), "state": None, "deck": None} for c in lit
+            ]  # fmt: skip
+
+    def _guidance_align(self, card_id: str, cards: list[dict]) -> dict[int, dict] | None:
+        """同名卡：编号 → 画面上的哪一张。做满的消失、其他的先后顺序不变，所以张数对得上就按顺序对应；
+        张数不对，或者没做过的那张强化 / 徽章变了，就是有哪张读错了，给 None（同名的都不做）。"""
+        copies = self._guidance_copies.get(card_id) or []
+        lit = [c for c in cards if c.get("card_id") == card_id and c.get("available") is not False]
+        for gone in (("gone",), ("gone", "maybe")):
+            left = [k for k, x in enumerate(copies) if x["state"] not in gone]
+            if not left or len(left) != len(lit):
+                continue
+            same = all(copies[k]["state"] is not None or c.get(f) is None or c.get(f) == copies[k][f]
+                       for k, c in zip(left, lit, strict=True) for f in ("upgrade", "customized"))  # fmt: skip
+            return dict(zip(left, lit, strict=True)) if same else None
+        return None
+
+    def _guidance_state(self, state: str | None) -> None:
+        """改刚给出的那张同名卡的状态（没有同名卡时什么都不做）。"""
+        cur = getattr(self, "_guidance_current", None) or {}
+        if cur.get("copy") is not None:
+            self._guidance_copies[cur["card_id"]][cur["copy"]]["state"] = state
+
+    def _guidance_pick(self, entry: dict, cards: list[dict], todo: list[dict], cards_left: int | None) -> dict | None:
+        """方案里的一张 → 画面上的哪一张；分不清给 None。有同名卡时从严：认错会把 P 花在另一张上。"""
+        cid, want, resume = entry["card_id"], entry["card"], bool(entry.get("resume"))
+        lit = [c for c in (cards if resume else todo) if c.get("card_id") == cid and c.get("available") is not False]
+        if cid not in self._guidance_copies:
+            if resume and not entry.get("sure") and len(lit) > 1:
+                return None  # 不确定做没做成、又有同名卡：分不清是哪张，剩下的不做
+            if resume:
+                # 接着做的那张带定制徽章；它标着「カスタマイズ中」，强化会读错（12-24 seq 1136），不比强化
+                return min(lit, key=lambda c: (not c.get("customized"), c.get("index") != entry["index"]), default=None)
+            # 做满的卡会消失、后面的往前移：先看是不是同一种状态（定制过没有、强化），再看序号
+            return min(lit, key=lambda c: (bool(c.get("customized")) != bool(want.get("customized")),
+                                           c.get("upgrade") != want.get("upgrade"), c.get("index") != entry["index"]), default=None)  # fmt: skip
+        nth = entry.get("copy")
+        if nth is None:
+            return None
+        if resume and cards_left == 0:
+            # 「あと0枚」：没做过的都压暗，亮着的只会是做了一半的。别的同名卡也动过没做满时，亮着的可能是它
+            others = [
+                x for k, x in enumerate(self._guidance_copies[cid]) if k != nth and x["state"] in ("part", "maybe")
+            ]
+            card = lit[0] if len(lit) == 1 and not others else None
+        else:
+            card = (self._guidance_align(cid, cards) or {}).get(nth)
+        if card is None:
+            return None
+        if resume:
+            return card if entry.get("sure") and card.get("customized") else None
+        return card if all(card.get(f) == want.get(f) for f in ("upgrade", "customized")) else None
 
     def special_guidance(self, state: GameState) -> Decision:
         """特別指導：第一次调用时定下整份方案（哪几张卡、每张做哪几项几级），之后每次调用给出方案里的下一张卡，做完给「结束」。
@@ -1976,11 +2015,7 @@ class ProduceDeciders:
             return Decision(
                 end, "这一次能定制的张数用完了", "rule", 0.9, cands, warnings=warn, decider="special_guidance"
             )
-        ids = [c.get("card_id") for c in cards if c.get("card_id")]
-        booked = [c.get("card_id") for c in (state.produce or {}).get("deck") or []]
-        self._guidance_twins = getattr(self, "_guidance_twins", set()) | {
-            i for i in ids if ids.count(i) > 1 or booked.count(i) > 1
-        }
+        self._guidance_number(cards, (state.produce or {}).get("deck") or [])
         todo = self._not_customized_yet(cards)
 
         def levels_for(card_id: str, price, p, steps=None) -> int | None:
@@ -2090,13 +2125,12 @@ class ProduceDeciders:
             return self._ask_guidance_plan(state, out, offer_list, p, slots, full_levels)
 
         def number(entries: list[dict]) -> list[dict]:
-            """方案里的每张卡：是分不开的几张里的第几张、一共还能做几级（知道时）、做之前已经做了几级。"""
+            """方案里的每张卡：一共还能做几级（知道时）、已经做了几级、是同名卡里的第几张（没有同名卡是 None）。"""
             left = {id(o["card"]): min(o["room"], sum(len(x["costs"]) for x in o["opts"]))
                     for o in gp.offers(todo, ps.deck if ps is not None else None) if o["room_known"]}  # fmt: skip
             for e in entries:
-                alike = _alike(e["card"], todo)
-                e.update(nth=(next((i for i, c in enumerate(alike) if c is e["card"]), 0), len(alike)),
-                         room=left.get(id(e["card"])), did=0)  # fmt: skip
+                at = self._guidance_align(e["card_id"], cards) or {}
+                e.update(copy=next((k for k, c in at.items() if c is e["card"]), None), room=left.get(id(e["card"])), did=0)  # fmt: skip
             return entries
 
         for _ in range(3):  # LLM 方案里的卡在画面上对不上：重定一次；优先表的方案做完还有名额：按现在的画面再算一次
@@ -2105,9 +2139,7 @@ class ProduceDeciders:
                 number(plan["entries"])
             while plan["entries"]:
                 entry = plan["entries"].pop(0)
-                pool = cards if entry.get("resume") else todo
-                same = [c for c in pool if c.get("card_id") == entry["card_id"] and c.get("available") is not False]
-                card = self._guidance_pick(entry, same, cards_left)
+                card = self._guidance_pick(entry, cards, todo, cards_left)
                 items = _affordable_items(card, entry["items"], p) if card is not None else []
                 if card is None or not items:
                     why = "画面上找不到了" if card is None else "P 不够或这几项做不了了"
@@ -2123,24 +2155,24 @@ class ProduceDeciders:
                         self._guidance_replanned, plan = True, None
                         break
                     continue
+                copy = None if entry.get("copy") is None else self._guidance_copies[entry["card_id"]][entry["copy"]]
                 if not entry.get("resume"):
                     self._mark_customized(cards, card)
-                    entry["deck_index"] = gp.deck_index(card, (state.produce or {}).get("deck"))
+                    if copy is not None and copy["deck"] is None:
+                        taken = {x["deck"] for x in self._guidance_copies[entry["card_id"]]}
+                        copy["deck"] = gp.deck_index(card, (state.produce or {}).get("deck"), taken)
+                self._guidance_current = {**entry, "index": card.get("index"), "items": items}
                 room = entry.get("room")
-                fills = None if room is None else entry.get("did", 0) + sum(it["levels"] for it in items) >= room
-                self._customized_here[card["card_id"]]["full"].append(fills)
-                # 接着做时拿来核对：能选的同名卡有几张（压暗的不算）、别的那几张原来有没有徽章
-                others = [c for c in cards if c.get("card_id") == card["card_id"] and c is not card and c.get("available") is not False]  # fmt: skip
-                self._guidance_current = {**entry, "index": card.get("index"), "items": items, "same_n": 1 + len(others),
-                                          "old_badge": any(c.get("customized") for c in others)}  # fmt: skip
+                full = room is not None and entry.get("did", 0) + sum(it["levels"] for it in items) >= room
+                self._guidance_state("maybe" if room is None else "gone" if full else "part")
                 args = {"card_index": card["index"], "card_id": card["card_id"],
                         **{k: items[0][k] for k in ("customize_id", "item_index", "levels")}}  # fmt: skip
                 if len(items) > 1:
                     args["items"] = [{k: it[k] for k in ("customize_id", "item_index", "levels")} for it in items]
                 if entry.get("resume"):
                     args["resume"] = True
-                if entry.get("deck_index") is not None:
-                    args["deck_index"] = entry["deck_index"]
+                if copy is not None and copy["deck"] is not None:
+                    args["deck_index"] = copy["deck"]
                 plan["given"] = True
                 d = Decision(Action(ActionKind.CUSTOMIZE_CARD, args), entry["why"], plan["source"],
                              0.85 if plan["source"] == "rule" else 0.3 if plan["source"] == "fallback" else None, cands,
@@ -5765,12 +5797,6 @@ def _customize_args(card: dict, opt: dict) -> dict:
         "item_index", next((k for k, o in enumerate(opts) if o is opt or o.get("id") == opt.get("id")), None)
     )
     return {"card_index": card["index"], "card_id": card["card_id"], "customize_id": opt["id"], "item_index": index}
-
-
-def _alike(card: dict, pool: list[dict]) -> list[dict]:
-    """pool 里和 card 同名同强化、徽章也一样的几张（含自己）：光看卡分不开，按先后顺序认。"""
-    key = lambda c: (c.get("card_id"), c.get("upgrade"), bool(c.get("customized")))  # noqa: E731
-    return [c for c in pool if key(c) == key(card)]
 
 
 def _affordable_items(card: dict, items: list[dict], p: int | None) -> list[dict]:
