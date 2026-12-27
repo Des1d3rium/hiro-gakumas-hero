@@ -39,7 +39,9 @@ ACTS = ("tap", "real_tap", "swipe")  # 做完开始连拍
 CUTS = (*ACTS, "connect", "close")  # 做之前先让正在拍的停下
 LOCKED = ("screenshot", "orientation", "type_text", "backspace", "shell", "connect", "close")  # 只加锁
 NO_BURST = ("scrcpy",)  # 见模块说明
-EXAM = frozenset({"HIF_EXAM", "EXAM", "TOWER_EXAM", "EXAM_CARD_MOVE", "PRACTICE", "TOPS_EXAM", "TOPS_LESSON"})  # 出牌的页面；考前说明、结算页照拍
+EXAM = frozenset(
+    {"HIF_EXAM", "EXAM", "TOWER_EXAM", "EXAM_CARD_MOVE", "PRACTICE", "TOPS_EXAM", "TOPS_LESSON"}
+)  # 出牌的页面；考前说明、结算页照拍
 
 
 def enabled(env=None) -> bool:
