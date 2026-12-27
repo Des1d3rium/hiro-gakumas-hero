@@ -3103,16 +3103,14 @@ class ProduceDeciders:
         return True
 
     def _guidance_guess(self, ps: ProduceState) -> tuple[list[str], int]:
-        """没有定制表的偶像，特別指導由 LLM 从整副牌组里挑，事先不知道挑哪张：每张卡按最贵的一项做满算（不超过这张卡的总级数），
-        取最贵的两张。12-25 篠澤広 选拔：巻き返し 40+40+70、心のアルバム 100，和第 19 天实际花的 250P 一样。"""
+        """没有定制表的偶像，特別指導由 LLM 从整副牌组里挑，事先不知道挑哪张：每张卡按总级数全用上、
+        挑最贵的几项算（级数可以分给几项），取最贵的两张。算的是上限，宁可多留：12-25 篠澤広 选拔第 19 天实际花了 250P，
+        这里算 290P。之后又强化 / 拿到的卡会多出定制项，不再加留：已经留的够做现在这两张。"""
         from hiro.brain import guidance_plan as gp
 
         if self.llm is None or not llm_path_on("special_guidance"):
             return [], 0  # 没有 LLM、也没有表：到时候什么都不会做
-        costs = []
-        for o in gp.offers(_master_customize_offers(ps), ps.deck):
-            best = max(sum(x["costs"][: o["room"]]) for x in o["opts"])
-            costs.append((best, _card_label(o["card"])))
+        costs = [(gp.max_cost(o), _card_label(o["card"])) for o in gp.offers(_master_customize_offers(ps), ps.deck)]
         costs.sort(key=lambda x: -x[0])
         top = costs[: gp.DEFAULT_SLOTS]
         return [f"{name} 最多 {c}P" for c, name in top], sum(c for c, _ in top)
@@ -3162,7 +3160,7 @@ class ProduceDeciders:
         1. 补全核心卡（必拿、牌组里没有）：可以动用给特別指導的预留；
         2. 补全饮料（hiro.brain.drinks：社区默认 + 模拟偏离；「事故」时可以动用预留）；
         3. 删 眠気（只删 眠気：选拔①② 后游戏会各随机删 2 张，R2 不满 22 张会被応援棒塞基础卡 [wiki][もなみ][いおん ep07]）；
-        4. 强化核心卡（可重复，价格逐次上涨）；
+        4. 强化核心卡（每种服务一次相談只能用一次，用过写「交換済」）；
         5. 最后一次相談（选拔③ 前，模板只在第 12 天来）预算还有剩：空栏补期望不为负的饮料（3 档及以上）。
         普通卡不买（もなみ），除非是缺的核心卡。预算 = 当前 P − 给第 19 天特別指導的预留。牌组未识别时强化 / 删卡打开对话框，在对话框里选。"""
         from hiro.state.knowledge import SELECTION_CONSULT_DAYS

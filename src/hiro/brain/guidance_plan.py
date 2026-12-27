@@ -131,6 +131,15 @@ def offers(cards: list[dict], deck: list | None = None) -> list[dict]:
     return out
 
 
+def max_cost(o: dict) -> int:
+    """这张卡的总级数全用上最多花多少 P：级数可以分给几项，每项只能从下一级起按顺序做。o 是 offers() 的一条。"""
+    best = [0] * (o["room"] + 1)  # best[n] = 最多做 n 级的最大花费
+    for x in o["opts"]:
+        costs = x["costs"]
+        best = [max(best[n - k] + sum(costs[:k]) for k in range(min(n, len(costs)) + 1)) for n in range(len(best))]
+    return best[-1]
+
+
 def item(o: dict, levels: int, args: dict) -> dict:
     """offers 里的一项 + 要做几级 → 方案里的一项。args：CustomizeCard 的参数（取定制 ID 和画面序号）。"""
     return {"customize_id": args["customize_id"], "item_index": args["item_index"], "levels": levels, "costs": o["costs"][:levels]}  # fmt: skip

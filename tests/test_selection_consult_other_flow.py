@@ -50,16 +50,44 @@ def test_other_flow_buys_upgrade(pd):
 
 
 def test_reserve_covers_what_guidance_spends(pd):
-    """每张按最贵的一项做满算、取前两张：巻き返し 40+40+70、心のアルバム 100 → 250P，减第 13–18 天进账 90P。"""
+    """总级数全用上、取最贵的两张：巻き返し 40+40+70、盛り上げ上手 2 级分给两项 70+70 → 290P，减第 13–18 天进账 90P。"""
     s = _state(DECK, 500)
     reserve, why = pd._guidance_reserve(s, pd.produce_state(s), True)
-    assert reserve == 160, why
+    assert reserve == 200, why
 
 
 def test_upgrade_does_not_eat_the_reserve(pd):
-    d = pd.decide("CONSULT", _state(DECK, 250))  # 250 − 160 = 90 < 100
+    d = pd.decide("CONSULT", _state(DECK, 290))  # 290 − 200 = 90 < 100
     assert d.action.kind.value == "ShopEnd", d.reason
-    assert "预留 160P" in d.reason
+    assert "预留 200P" in d.reason
+
+
+def test_max_cost_splits_levels_between_options():
+    """一张卡的总级数可以分给几项；每项只能从前往后做，不能只挑后面贵的那级。"""
+    from hiro.brain.guidance_plan import max_cost
+
+    def o(room, *costs):
+        return {"room": room, "opts": [{"costs": list(c)} for c in costs]}
+
+    assert max_cost(o(2, [70], [70], [70])) == 140
+    assert max_cost(o(3, [40, 40, 70], [60])) == 150
+    assert max_cost(o(2, [40, 40, 70], [60])) == 100
+    assert max_cost(o(3, [30])) == 30
+
+
+def test_nemuke_does_not_eat_the_reserve(pd):
+    """预留对删卡同样算数（和广一样）：P 不够两头时先保特別指導。"""
+    d = pd.decide("CONSULT", _state([*DECK, (NEMUKE, 0)], 290, delete={"used": False, "price": 100}))
+    assert d.action.kind.value == "ShopEnd", d.reason
+
+
+def test_idol_with_own_table_reserves_by_it(pd, monkeypatch):
+    """偶像有自己的定制表：按表里的卡和级数留，不估。"""
+    table = [(MAKIKAESHI, "巻き返し", ("元気",), "")], {MAKIKAESHI: (1, False)}
+    monkeypatch.setattr("hiro.brain.idol_know.customize_plan", lambda *a, **k: table)
+    monkeypatch.setattr("hiro.brain.deciders._customize_cost", lambda cid, keys, n: 140)
+    s = _state(DECK, 500)
+    assert pd._guidance_reserve(s, pd.produce_state(s), True)[0] == 50
 
 
 def test_no_reserve_when_guidance_would_do_nothing(pd):
@@ -91,6 +119,20 @@ def test_interval_fallback_uses_the_same_guide(pd):
     s = _state(DECK, 500, mode="produce-008", step=8)
     ps = pd.produce_state(s)
     assert pd._upgrade_pick(s, ps)[0] == 3
+
+
+def test_interval_sim_gets_the_guide(pd, monkeypatch):
+    """_interval_by_sim 真的把攻略表交给 plan_tiered；广 / 开关关着时不给。"""
+    from hiro.sim import interval as iv
+
+    seen = []
+    monkeypatch.setattr(iv, "plan_tiered", lambda *a, **k: seen.append(k["upgrade_guide"]))
+    monkeypatch.setattr("hiro.brain.deciders._sim_ready", lambda: True)
+    s = _state(DECK, 500, mode="produce-008", step=8)
+    for flag in ("1", "0"):
+        monkeypatch.setenv("HIRO_HIF_GUIDES", flag)
+        assert pd._interval_by_sim(s, pd.produce_state(s), set(), {}) is None
+    assert seen == [GUIDE, None]
 
 
 def test_interval_sim_plan_upgrades_by_guide():
