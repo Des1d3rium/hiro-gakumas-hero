@@ -37,6 +37,14 @@ def owned_cards(steps: Iterable[dict], memory_cards: Iterable[str] = ()) -> Coun
         if not (st.get("execution") or {}).get("ok"):
             continue
         kind = act.get("kind")
+        if page == "SKILL_CARD_CHANGE_2" and not act:  # 换卡确认框晚弹出：这一步没有决策，只补记了事件
+            for e in st.get("events") or []:
+                if e.get("kind") == "CARD_CHANGE":
+                    out, into = e["args"].get("remove_card_id"), e["args"].get("card_id")
+                    owned.update({into: 1} if into else {})
+                    owned[out] -= 1
+                    pending_in = None
+            continue
         if page == "SELECT_CARD" and kind == "ActivateEffect":
             cands = pf.get("candidates") or []
             for i in args.get("pick_indexes") or []:

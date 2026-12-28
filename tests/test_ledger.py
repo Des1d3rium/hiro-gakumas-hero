@@ -35,3 +35,25 @@ def test_change_cancel_keeps_cards():
         _st("SKILL_CARD_CHANGE_2", "ChangeCard", {"cancel": True}),
     ]
     assert set(owned_cards(steps, memory_cards=[A])) == {A}
+
+
+def test_late_confirmed_change_is_counted_on_resume():
+    """换卡确认框晚弹出那一步没有决策，只有 CARD_CHANGE 事件：续跑记账也要算上，普通换卡不重复算。"""
+
+    def step(page, args=None, events=(), **state):
+        act = {"decision": {"action": {"kind": "ChangeCard", "args": args}}} if args else {}
+        return {
+            "observation": {"page": {"name": page}, "fields": {}},
+            "state": state,
+            "execution": {"ok": True},
+            "events": list(events),
+            **act,
+        }
+
+    pick = step("SKILL_CARD_CHANGE_1", {"pick_index": 0}, page_fields={"candidates": [{"card_id": "new"}]})
+    booked = {"kind": "CARD_CHANGE", "args": {"remove_card_id": "old", "card_id": "new"}}
+    failed = {**step("SKILL_CARD_CHANGE_2", {"remove_card_id": "old"}), "execution": {"ok": False}}
+    late = step("SKILL_CARD_CHANGE_2", None, [booked])
+    assert owned_cards([pick, failed, late], memory_cards=["old", "keep"]) == {"keep": 1, "new": 1}
+    normal = step("SKILL_CARD_CHANGE_2", {"remove_card_id": "old"}, [booked])
+    assert owned_cards([pick, normal], memory_cards=["old", "keep"]) == {"keep": 1, "new": 1}

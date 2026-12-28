@@ -2934,7 +2934,7 @@ class HifCore:
             act = Action(ActionKind.CHANGE_CARD, args).to_dict()
             events = events_from_step("SKILL_CARD_CHANGE_2", act, True, {}, None, seq=seq)  # 换入的接第 1 步选的
         else:
-            why = "换卡确认框晚弹出，说不准换走的是哪张"
+            why = "换卡确认晚了一步，说不准换成了没有、换走的是哪张"
             events = [Event(seq=seq, kind="UNMODELED_CHANGE", origin="inferred", args={"field": "produce.deck", "why": why},
                             basis="observe_only")]  # fmt: skip
         assert self.s is not None
@@ -3159,6 +3159,12 @@ class HifCore:
             if d.action.kind is not ActionKind.CHANGE_CARD or d.action.args != act_args:
                 d = replace(d, action=Action(ActionKind.CHANGE_CARD, act_args))
         result = self.s.verify(d.action, page_before="SKILL_CARD_CHANGE_2", taps=[], retries=0)
+        if not changed and not cancel and result.ok and result.page_after != "SKILL_CARD_CHANGE_1":
+            from hiro.produce import card_ops
+
+            # 点了「チェンジ」、等确认框超时，画面却自己离开了换卡页：多半换成了，不猜，标待核对
+            if card_ops.UNCONFIRMED:
+                self._book_late_change(obs.seq, left=False)
         result = replace(
             result,
             ok=bool(changed) or cancel,

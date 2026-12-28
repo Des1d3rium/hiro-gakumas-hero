@@ -554,3 +554,33 @@ def test_late_confirm_that_did_not_leave_the_page_is_not_booked_yet(monkeypatch)
     st.s.left = True
     st.on_skill_card_change(StubCtx(stage=2))
     assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.booked.count("CARD_CHANGE") == 1
+
+
+@pytest.mark.parametrize("unconfirmed, page_after, review", [
+    ({"card_id": BASIC, "upgrade": 0}, "ACTION_SELECT", True),
+    ({"card_id": BASIC, "upgrade": 0}, "SKILL_CARD_CHANGE_1", False),  # 回到第 1 步：没换成
+    ({"card_id": BASIC, "upgrade": 0}, "SKILL_CARD_CHANGE_2", False),  # 还在换卡页：确认框会走晚弹出那条路
+    (None, "ACTION_SELECT", False),  # 根本没点到「チェンジ」
+])  # fmt: skip
+def test_change_that_finished_after_the_timeout_asks_for_a_deck_review(monkeypatch, unconfirmed, page_after, review):
+    """快到时限才点上「決定」：执行侧报没换成，画面随后自己离开换卡页。多半换成了，标成待核对。"""
+    from hiro.contracts import Decision
+
+    st = _late(monkeypatch, None)
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(st.s, "observe", lambda scene, **_: setattr(st.s.state, "page_fields", {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}]}) or type("O", (), {"seq": 9})())  # fmt: skip
+    monkeypatch.setattr(
+        st.s,
+        "verify",
+        lambda action, *, page_before, **_: ExecutionResult(
+            action=action, ok=page_after != page_before, page_before=page_before, page_after=page_after
+        ),
+    )
+    act = Action(ActionKind.CHANGE_CARD, {"stage": 2, "remove_card_id": BASIC, "remove_upgrade": 0})
+    st.deciders.decide = lambda page, state, **kw: Decision(act, "换", "rule", 0.7)
+    ctx = StubCtx(stage=2)
+    ctx.commit_stage2 = lambda index, **kw: setattr(card_ops, "UNCONFIRMED", unconfirmed) or False
+    st.on_skill_card_change(ctx)
+    assert not st.s.records[-1][1]["execution"].ok
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == (["produce.deck"] if review else [])
