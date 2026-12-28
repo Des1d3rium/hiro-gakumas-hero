@@ -192,9 +192,15 @@ def _apply_deck(s: GameState, e: Event) -> None:
             cz[a["customize_id"]] = int(cz.get(a["customize_id"]) or 0) + int(a.get("levels") or 1)
             c["customized"] = True
     elif e.kind == "CARD_UPGRADE":
-        c = next((c for c in deck if c.get("card_id") == a.get("card_id") and not c.get("upgrade")), None)
-        if c is not None:
-            c["upgrade"] = 1
+        plain = [c for c in deck if c.get("card_id") == a.get("card_id") and not c.get("upgrade")]
+        if a.get("source") in ("consult", "interval"):
+            untouched = [c for c in plain if not (c.get("customize") or c.get("customized"))]
+            # 不知道是哪张 / 账本里没有能强化的 / 同名的有定制过的也有没定制的：说不准，重读牌组
+            if not plain or 0 < len(untouched) < len(plain):
+                review()
+            plain = untouched or plain
+        if plain:
+            plain[0]["upgrade"] = 1
     elif e.kind == "DECK_REVIEW" and a.get("deck") is not None:
         # 牌组页只读得到「有没有定制」：照读数记（12-04 千奈：回忆带来的定制 積み重ね+ 记成没定制，相談选它删、删卡框不删，
         # 重复 3 次停机）；特別指導记下的明细（哪几项、几级）从账本带过去（任务 ②，规则见 carry_customize）
@@ -269,6 +275,15 @@ def events_from_step(
         cands = page_fields.get("candidates") or []
         i = args.get("pick_index")
         E("CARD_EXCLUDE", card_id=cands[i].get("card_id") if isinstance(i, int) and 0 <= i < len(cands) else None)
+    elif (
+        page == "CONSULT" and (kind == "ShopUpgradeCard" or (kind == "ShopBuy" and args.get("service") == "upgrade"))
+    ) or (page == "HIF_ROUND_INTERVAL" and kind == "IntervalUpgradeCard"):
+        # 相談 / 轮间強化（12-28 选拔 18a1：相談强化 軌道修正 没记，选拔 2 整场用旧牌组）。card_id 是对话框里实际选的那张（主循环写回）；
+        # 只有 card_index 时说不准是哪张（选卡页的排列和账本不一定一样）：不带 card_id，牌组标成待核对
+        interval = page == "HIF_ROUND_INTERVAL"
+        info = ((page_fields.get("interval") if interval else page_fields.get("services")) or {}).get("upgrade") or {}
+        E("CARD_UPGRADE", card_id=args.get("card_id"), upgrade=args.get("upgrade"), price=info.get("price"),
+          source="interval" if interval else "consult")  # fmt: skip
     elif page == "CONSULT" and kind == "ShopBuy":
         if args.get("service") == "delete":
             deck = (produce or {}).get("deck") or []

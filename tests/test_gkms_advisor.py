@@ -222,3 +222,18 @@ def test_i5_consult_used_cleared_on_action_select(monkeypatch):
         plugins.reset()
         strategy.reset()
     assert dec.consult_used == set()
+
+
+def test_interval_upgrade_names_the_card():
+    """轮间强化要写明是哪张卡：只给下标的话执行层按格子点、牌组账本记不上，R2 整场用旧牌组。"""
+    adv = GkmsProduceAdvisor(client=FakeClient(values=values({}, up={"p_card-a": 0.1, "p_card-b": 0.4})))
+    deck = [
+        {"card_id": "p_card-b", "upgrade": 1},
+        {"card_id": "p_card-a", "upgrade": 0},
+        {"card_id": "p_card-b", "upgrade": 0},
+    ]
+    fields = {"interval": {"cards": [], "upgrade": {"price": 50, "available": True, "left": 1}}}
+    st = make("HIF_ROUND_INTERVAL", mode="produce-008", deck=deck, page_fields=fields, p_points=500)
+    adv.begin({"mode": "produce-008", "idol": "i_card-shro-3-007", "trace_dir": None})
+    d = adv._card_decide("HIF_ROUND_INTERVAL", st, 500)
+    assert d.action.args == {"card_index": 2, "card_id": "p_card-b"}

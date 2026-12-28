@@ -4620,6 +4620,8 @@ class ProduceDeciders:
         d.warnings = d.warnings + warn
         return d
 
+    _interval_up_tried: tuple | None = None  # 兜底规则在哪次轮间（mode, step）给过强化
+
     def _interval_rule(self, state: GameState, ps: ProduceState, unknown: set, items: dict) -> Decision:
         """兜底（模拟器算不了时）。用户 2026-11-01：体力不回满——広 有回血，エウレカ 要 HP ≤ 50% 才触发，回到角色的体力目标
         （広：刚过半血）就够；不为星星买废卡（ワッペン 每张 +15 星，约 R2 +1.5%，抵不过废卡稀释）。
@@ -4711,13 +4713,17 @@ class ProduceDeciders:
                         Action(ActionKind.INTERVAL_BUY, {"index": it["index"]}),
                         f"补到 22 张：买 {_card_label(it)}（{it['price']}P；牌组 {len(deck)} 张，不拿冲突卡）",
                     )
-        if ps.deck and "deck" not in unknown and upgrade.get("available", True) and _affordable(upgrade, budget):
+        # 一次轮间只试一次强化：没做成（选卡框里找不到这张、已取消）还照给，同一动作连续 3 次没效果会整局停机
+        visit = (ps.mode, ps.step)
+        if ps.deck and "deck" not in unknown and upgrade.get("available", True) and _affordable(upgrade, budget) \
+                and self._interval_up_tried != visit:  # fmt: skip
             up = self._upgrade_pick(
                 state, ps
             )  # 别复用 target：后面的「回体力到目标」要用体力目标（原来写成 target 被覆盖成 None）
             if up is not None:
+                self._interval_up_tried = visit
                 return done(
-                    Action(ActionKind.INTERVAL_UPGRADE_CARD, {"card_index": up[0]}),
+                    Action(ActionKind.INTERVAL_UPGRADE_CARD, {"card_index": up[0], "card_id": ps.deck[up[0]].card_id}),
                     f"强化核心卡 {up[1]}（{upgrade['price']}P）",
                 )
         if recover_ok:

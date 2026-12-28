@@ -360,7 +360,10 @@ class GkmsProduceAdvisor:
                 v, cid = max(ups)
                 idx = next(i for i, c in enumerate(full_deck) if _cid(c) == cid and not _upg(c))
                 if v >= tau:
-                    opts.append((v, "upgrade", Decision(Action(up_kind, {"card_index": idx}),
+                    args: dict[str, Any] = {"card_index": idx}
+                    if page != "CONSULT":  # 轮间没有选卡回调：写明是哪张，执行层按卡核对，牌组账本才记得上
+                        args["card_id"] = cid
+                    opts.append((v, "upgrade", Decision(Action(up_kind, args),
                                                         f"{lab}：强化 {cid}（V × 强化率 {v:g}；{up_sv['price']}P）", "plan", 0.8, decider="gkms_pickv")))  # fmt: skip
         if not opts:
             self._note(page, nothing=True, budget=budget)
