@@ -606,16 +606,49 @@ def pick_finals_idol(rt, f, skin_id: str) -> None:
     )
 
 
+IDOL_PAGE_WAIT_S = 3.0  # 暂停恢复后等第 1 步 / 偶像一览认出来（页面切换动画）
+
+
+def _idol_page_after_takeover(rt):
+    """选偶像中途被接管 / 暂停期间画面变了：看现在在哪。返回 ("step1", 帧)（先核对是不是已经选好）、("list", 帧)
+    （还在偶像一览：直接从现在的位置接着翻）；都不是返回 (None, 帧)。"""
+    t0 = rt.clock()
+    while True:
+        f = rt.screen.shot()
+        if nav.find(f, "Produce.IdolOverview.ButtonConfirm") is not None:
+            logger.info("第 1 步：暂停期间画面变了，从偶像一览现在的位置接着找")
+            return "list", f
+        if _on_step1(f):
+            logger.info("第 1 步：暂停期间画面变了，重新核对选中的偶像")
+            return "step1", f
+        if rt.clock() - t0 >= IDOL_PAGE_WAIT_S:
+            return None, f
+        rt.sleep(0.5)
+
+
 def pick_idol(rt, f, skin_id: str) -> None:
     """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
     本战用 pick_finals_idol。"""
-    for n in range(IDOL_TRIES):
-        if _selected_settled(rt, f, skin_id):
-            return
-        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
-        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
-        select_idol(rt, skin_id, by_name=n >= 1)
-        f = rt.screen.shot()
+    n, page = 0, "step1"
+    while n < IDOL_TRIES:
+        try:
+            if page == "takeover":
+                page, f = _idol_page_after_takeover(rt)
+            if page is None:
+                break
+            if page == "step1" and _selected_settled(rt, f, skin_id):
+                return
+            logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
+            # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
+            select_idol(rt, skin_id, by_name=n >= 1)
+            page, f = "step1", rt.screen.shot()
+        except TakeoverInterrupted:
+            getattr(rt, "takeover_handled", lambda: None)()
+            page = "takeover"
+            continue
+        n += 1
+    if page is None:
+        raise TakeoverInterrupted()  # 不在第 1 步也不在一览：交给 prepare 按现在的页面接
     raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
 
 

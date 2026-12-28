@@ -89,7 +89,16 @@ def fallback_click():
     """控件点了没反应时的兜底点击（produce.ops.Run.real_click）：当前设备的 real_tap（MaaToolsDevice：PlayCover 用真实鼠标，
     MaaTools 偶尔点不进饮料详情等弹窗）；其他设备、或没接上 Runtime 返回 None（adb / DMM 的点击没有这个问题）。"""
     fn = getattr(getattr(_RT, "raw_device", None), "real_tap", None)
-    return None if fn is None else (lambda x, y: fn(int(x), int(y)))
+    if fn is None:
+        return None
+    before_act = getattr(_RT, "before_act", None)
+
+    def click(x, y) -> Any:
+        if before_act is None or before_act():  # 不经 GuardedDevice，暂停关口自己过
+            return fn(int(x), int(y))
+        return None
+
+    return click
 
 
 def page_name(img) -> str | None:

@@ -34,7 +34,7 @@ _PASS: list = []
 
 
 class TakeoverInterrupted(Exception):
-    pass
+    """暂停期间有人接管过、或画面变了：手上按旧画面做的这一步作废，回到外层重新看画面。"""
 
 
 def _pass_through() -> tuple[type[BaseException], ...]:
@@ -79,6 +79,10 @@ EXEC_STALL_LIMIT = 3  # 本局第几次打断就停机（一直卡住）
 # 两个检查点之间隔这么久 = 进程 / 系统被卡住（N225，12-04 卡了 20 分钟），那段不算没进展。比单次长调用（Codex 最长约 240s、
 # DMM 慢截图约 140s）都长：每轮都含一次长调用的循环照样会被看门狗管到
 EXEC_GAP_S = 300.0
+# 暂停前后两张图比：90×160 灰度缩图里差 PAUSE_DIFF 以上的像素占到 PAUSE_CHANGED = 画面变了。比 repeat_guard.SCREEN_DIFF（整图平均差）
+# 严：列表滑了一行、换了选中的格子都要算变。误判成变了只是重新看一次画面
+PAUSE_DIFF = 20.0
+PAUSE_CHANGED = 0.003
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -115,7 +119,8 @@ class _Flow:
     def request_resume(self) -> None:
         self._go.set()
 
-    def wait(self) -> bool:
+    def wait(self, on_pause: Callable[[], None] | None = None) -> bool:
+        """暂停中就等到恢复；返回这期间有没有人接管过。on_pause：真要停下时、告诉界面「已暂停」之前调一次。"""
         if pause_flag.ENABLED:
             self.watcher.tick()
         ready = (
@@ -125,6 +130,8 @@ class _Flow:
         if ready is not None:
             manual = pause_flag.FLAG.with_suffix(".flag.manual")
             manual.unlink(missing_ok=True)
+            if on_pause is not None:
+                on_pause()
             ready.touch()
             logger.info("已暂停：自动操作已停到检查点")
         try:
@@ -177,6 +184,18 @@ class ExecStalled(HandBack):
     """处理器 EXEC_STALL_S 秒没有进展：Runtime.checkpoint 抛，打断处理器里的执行层循环。"""
 
 
+_NO_FRAME = object()
+
+
+def _pause_changed(before, after) -> bool:
+    """暂停前后的两张图不一样（截不到、尺寸变了也算）。"""
+    if before is None or after is None or before.shape != after.shape:
+        return True
+    from hiro.loop.repeat_guard import _thumb
+
+    return float((np.abs(_thumb(before) - _thumb(after)) > PAUSE_DIFF).mean()) >= PAUSE_CHANGED
+
+
 def _loading_beat(f) -> bool:
     """这一拍是读取画面（右下 NOW LOADING、整屏浅色花纹底）：classify.loading（上方 35% 二值化后只剩 ≤2 种颜色，同 KAA）且整屏偏白。
     私有样例 888 张竖屏帧只命中 3 张，都是读取 / 下载页（12-09 核对）。"""
@@ -219,11 +238,16 @@ class Runtime:
 
     def __post_init__(self) -> None:
         self._progress_page = ""
-        self.screen = Screen(self.raw_device, self.clock)
+        # 暂停关口（before_look / before_act）：交给流程的截图和设备都过它，流程自己写的循环不用记得过检查点
+        self._thread = threading.get_ident()  # 只拦跑流程的这个线程；连拍、插件等旁路线程不能停在这里
+        self.voided = 0  # 有几次暂停作废了暂停前的画面
+        self._void_frame: object = _NO_FRAME  # 作废的那一帧：screen.frame 还是它 = 还没重新截图，不能照着点
+        self._taken_over = False  # 这一步里已经抛过 TakeoverInterrupted
+        self.screen = Screen(self.raw_device, self.clock, before=self.before_look)
         # 执行层看门狗：处理器在跑时的 [页面, 上次有进展的时刻, 那时会话的 guard.progress_t, 上次过检查点的时刻]；不在处理器里时 None
         self._exec: list | None = None
         self._handbacks: dict[str, int] = {}  # 本局各类 HandBack 的累计次数
-        self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
+        self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words, pause=self)
         tap_burst.attach(self.raw_device, self._page_now)  # 开发者用，缺省关
         self.flow.watcher.session = self.session
         self._unknown_since: float | None = None
@@ -251,6 +275,8 @@ class Runtime:
             yield
         finally:
             self._step_depth -= 1
+            if not self._step_depth:
+                self._taken_over = False
 
     def _page_now(self) -> str:
         """现在在哪一页：处理器里是那一页，否则是主循环最近判的页；开局等多步流程（drive）里没有页名，记 main。"""
@@ -260,9 +286,61 @@ class Runtime:
     def checkpoint(self) -> None:
         """暂停检查点：录屏暂停旗标在（pause_flag.Watcher 置的）就等到恢复；处理器里的执行层没有进展太久就打断（_check_exec）。
         执行层的 sleep / Loop 每拍都经过这里（hiro.devices.active._tick），主循环的 tick 也是。"""
-        if self.flow.wait() and self._step_depth > 0:
-            raise TakeoverInterrupted()
+        self._pause_point()
         self._check_exec()
+
+    def _pause_point(self) -> None:
+        """暂停中就等到恢复。被接管过、或前后两张图不一样：暂停前的画面作废（before_act 不照着点）；
+        接管过而且在步骤里，抛 TakeoverInterrupted 让外层重新看画面。"""
+        if self._taken_over:
+            self._interrupt()  # 上次抛的被执行层的 except Exception 吞了：旧步骤不能接着做
+        shots: list = []
+        manual = self.flow.wait(lambda: shots.append(self._peek()))
+        if manual or (shots and _pause_changed(shots[0], self._peek())):
+            self._void_frame = self.screen.frame
+            self.voided += 1
+        if manual and self._step_depth > 0:
+            self._interrupt()
+
+    def _interrupt(self) -> None:
+        self._taken_over = True
+        raise TakeoverInterrupted()
+
+    def takeover_handled(self) -> None:
+        """步骤里自己接住 TakeoverInterrupted、要重新截图接着做的地方调（opening.pick_idol）；步骤结束时自动清。"""
+        self._taken_over = False
+
+    def _peek(self):
+        """暂停前后各看一眼画面，只用来比有没有变；截不到返回 None（当变了），设备的问题留给下一次正式截图报。"""
+        try:
+            return self.raw_device.screenshot()  # type: ignore[attr-defined]
+        except Exception as e:  # noqa: BLE001
+            logger.info("暂停前后核对画面时没截到图：%r", e)
+            return None
+
+    def before_look(self) -> None:
+        """截图前的暂停关口。只管暂停，不查执行层看门狗（_check_exec 仍只在 checkpoint）。"""
+        if threading.get_ident() == self._thread:
+            self._pause_point()
+
+    def looked(self) -> None:
+        """流程直接用 device.screenshot() 看过新画面了（没更新 screen.frame）：最近一帧作废，点击前的危险检查重截。"""
+        if self.screen.frame is self._void_frame:
+            self.screen.frame, self._void_frame = None, _NO_FRAME
+
+    def before_act(self, voided: int | None = None) -> bool:
+        """点击 / 滑动前的暂停关口。返回能不能发：暂停前的画面作废了、又还没重新截图，这一下就不能发——
+        步骤里抛 TakeoverInterrupted 重新看画面，步骤外返回 False（同点击丢了一下，外面的循环会再看再点）。
+        voided：这一下开始时的 self.voided，变了 = 中途作废过，哪怕已经补截了新图。"""
+        if threading.get_ident() != self._thread:
+            return True
+        self._pause_point()
+        if self.screen.frame is not self._void_frame and voided in (None, self.voided):
+            return True
+        if self._step_depth > 0:
+            self._interrupt()
+        logger.warning("暂停期间画面变了：按旧画面算出的这一下操作不发，重新看画面")
+        return False
 
     def _progress_mark(self) -> object:
         """会话的进展时刻（Session.observe 观测到新局面时变：guard.progress_t）；没有会话时 None。"""
@@ -298,7 +376,13 @@ class Runtime:
         self._shot_t0 = self.clock()
         f = self.screen.shot()
         try:
-            done = _interrupts.check(f, self, self.interrupts)
+            with self.step_scope():
+                done = _interrupts.check(f, self, self.interrupts)
+        except TakeoverInterrupted:
+            if self._step_depth:
+                raise  # 外层步骤也在用旧画面，由它重新判页
+            self._base = self._err = None
+            done = "暂停期间画面变了，重新看画面"
         except Exception as e:  # noqa: BLE001  中断层的识别异常：记下来，这一拍当「处理过」（不拿这一帧做判断），下一拍重截
             if isinstance(e, _pass_through()):
                 raise

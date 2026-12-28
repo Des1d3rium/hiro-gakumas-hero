@@ -42,10 +42,13 @@ class Frame:
 class Screen:
     """设备截图 → Frame；记住最近一帧（守卫和处理器看的都是它）。"""
 
-    def __init__(self, device, clock):
+    def __init__(self, device, clock, before=None):
         self.device, self.clock = device, clock
+        self.before = before  # 截图前调（Runtime.before_look：暂停就停在这里）
         self.frame: Frame | None = None
 
     def shot(self) -> Frame:
+        if self.before is not None:
+            self.before()
         self.frame = Frame(self.device.screenshot(), self.clock())
         return self.frame
