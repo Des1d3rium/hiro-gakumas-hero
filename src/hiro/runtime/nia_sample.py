@@ -404,6 +404,24 @@ QUIET_TAP_MAX = 6  # 一段认不出最多点这么多下；还没变就照旧 s
 QUIET_BUTTON_Y = (1050, 1180)  # 底部按钮区：这里有字就不点
 
 
+SALES_BANNER_Y = (430, 930)  # 营业结算的效果横幅（最多 4 条）所在的高度
+SALES_BANNER_WORDS = ("終了", "削除", "強化", "交換", "チェンジ")  # 横幅的效果说明里会出现；写在按钮上时整行就是这个词
+
+
+def _not_banner(texts) -> list[str]:
+    """交给禁点词检查的文字。营业结算页（左上「営業」、横幅写着「営業終了時…」）的效果说明会带「終了」「削除」，不是按钮：
+    去掉横幅高度内、比禁点词长的那几行里的这些词，其余照查（12-28 审查：这类画面判 unknown 后兜底永远不点，16 秒停机）。"""
+    rows = [(t.text, t.rect.center.x, t.rect.center.y) for t in texts]
+    sales = any(s == "営業" and x < 180 and y < 140 for s, x, y in rows) and any("営業終了時" in s for s, _, _ in rows)
+    out = []
+    for s, _, y in rows:
+        if sales and SALES_BANNER_Y[0] <= y <= SALES_BANNER_Y[1] and len(s) > 6:
+            for w in SALES_BANNER_WORDS:
+                s = s.replace(w, "")
+        out.append(s)
+    return out
+
+
 def _quiet_tap(rt, frame, state) -> bool:
     """没有任何界面元素的过场 / 剧情（あさり先生白板讲解、休む后偶像站着、「最終オーディションまで」过场…，协调 11-18：N.I.A 第二局
     这类判 unknown 停了 4 次，点空白就过去）：同一段认不出持续 QUIET_WAIT_S 秒、画面上没有按钮危险词（同主循环 advance.BLOCK_WORDS）、
@@ -418,7 +436,7 @@ def _quiet_tap(rt, frame, state) -> bool:
     if now - state["unknown_since"] < QUIET_WAIT_S or state["quiet"] >= QUIET_TAP_MAX or frame.img is None:
         return False
     texts = frame.texts
-    if adv.blocked([t.text for t in texts]) is not None or dialog_header(frame.img) is not None:
+    if adv.blocked(_not_banner(texts)) is not None or dialog_header(frame.img) is not None:
         return False
     if any(QUIET_BUTTON_Y[0] <= t.rect.center.y <= QUIET_BUTTON_Y[1] for t in texts):
         return False

@@ -831,3 +831,43 @@ def test_unfinished_exam_label_ignores_stale_label_of_previous_exam(tmp_path):
     assert core_with([step("HIF_EXAM", old)])._unfinished_exam_label_from_trace() == old
     # 同一场再挑戦、标签没变：宁缺勿错，返回 None
     assert core_with([*done, step("HIF_EXAM", old)])._unfinished_exam_label_from_trace() is None
+
+
+# ---------------------------------------------------------------- 营业结算的效果横幅写着「営業終了時…」：不算按钮上的「終了」（12-27 / 12-28 N.I.A）
+def _sales_texts(*extra):
+    from hiro.vision.ocr import Box, Text
+
+    rows = [
+        ("営業", 110, 62),
+        ("授業·営業終了時、ボーカル上", 284, 478),
+        ("昇+7", 150, 514),
+        ("ランダムなスキルカードを削除", 377, 608),
+        *extra,
+    ]
+    return lambda img: [Text(t, Box(x - 40, y - 12, x + 40, y + 12)) for t, x, y in rows]
+
+
+def test_quiet_taps_sales_result_banners(monkeypatch):
+    monkeypatch.setattr("hiro.runtime.frame.screen_texts", _sales_texts())
+    first, second, taps, _ = _quiet(np.full((1280, 720, 3), 90, np.uint8))
+    assert first is False and second is True and taps == [(12, 12)]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [("キャンセル", 200, 900), ("終了", 360, 1000), ("削除", 360, 1000), ("交換", 360, 200), ("決定", 360, 1120)],
+)
+def test_quiet_sales_result_still_respects_buttons(monkeypatch, extra):
+    monkeypatch.setattr("hiro.runtime.frame.screen_texts", _sales_texts(extra))
+    _, second, taps, _ = _quiet(np.full((1280, 720, 3), 90, np.uint8))
+    assert second is False and taps == []
+
+
+def test_quiet_end_word_blocks_without_sales_header(monkeypatch):
+    from hiro.vision.ocr import Box, Text
+
+    monkeypatch.setattr(
+        "hiro.runtime.frame.screen_texts", lambda img: [Text("営業終了時、ボーカル上昇", Box(100, 466, 460, 490))]
+    )
+    _, second, taps, _ = _quiet(np.full((1280, 720, 3), 90, np.uint8))
+    assert second is False and taps == []
