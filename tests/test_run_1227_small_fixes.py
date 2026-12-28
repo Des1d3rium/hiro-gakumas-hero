@@ -111,7 +111,7 @@ def _drink_core(monkeypatch, *, full: bool, lit: bool):
     log = {"slow": 0, "confirm": 0, "records": []}
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: img))
     monkeypatch.setattr(items, "drink_full_badge", lambda im: full)
-    monkeypatch.setattr(ops, "fast_acquire", lambda c: lit)
+    monkeypatch.setattr(ops, "fast_acquire", lambda c, **kw: lit)
     monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda im: True)
     monkeypatch.setattr(card_ops, "drink_select_commit", lambda i: log.__setitem__("slow", log["slow"] + 1) or not full)
     st = hif.HifCore.__new__(hif.HifCore)
@@ -131,6 +131,26 @@ def test_full_badge_after_tap_goes_back_to_the_loop(monkeypatch):
     st.on_select_drink()
     assert log["slow"] == 0 and log["confirm"] == 0  # 不再对着灰按钮补点
     assert [r.ok for r in log["records"]] == [False]  # 没拿到：不能记成拿了
+
+
+def test_full_drink_bar_does_not_wait(monkeypatch, tmp_path):
+    """真的 fast_acquire + _act + Session.verify，假时钟：点一次、看到红标就走，不等满 8 秒的离开核对。"""
+    from hiro.contracts import TraceWriter
+    from hiro.loop.session import Session
+
+    fast = ops.fast_acquire
+    st, log = _drink_core(monkeypatch, full=True, lit=False)
+    now, clicks, img = [0.0], [], np.zeros((1280, 720, 3), np.uint8)
+    wait = lambda s: now.__setitem__(0, now[0] + s)  # noqa: E731
+    monkeypatch.setattr(ops, "fast_acquire", lambda c, **kw: fast(
+        c, shoot=lambda: img, click=lambda x, y: clicks.append((x, y)), sleep=wait, clock=lambda: now[0], **kw))  # fmt: skip
+    session = Session(TraceWriter(name="t", root=tmp_path), shoot=lambda: img, sleep=wait, clock=lambda: now[0],
+                      classify=lambda: ("SELECT_DRINK", "produce"))  # fmt: skip
+    st.s.verify = session.verify
+    del st._act
+    st.on_select_drink()
+    assert len(clicks) == 1 and now[0] < 2.0
+    assert [r.ok for r in log["records"]] == [False]
 
 
 @pytest.mark.parametrize("lit", [True, False])
@@ -184,12 +204,12 @@ def test_sales_result_effects_are_not_topics(ys):
     assert read_sales_event([SALES_TITLE, *(_line("ダンス上昇", y) for y in ys)]) is None
 
 
-@pytest.mark.parametrize("ys", [(697, 799, 900), (697, 799), (600, 697, 799, 900)])
+@pytest.mark.parametrize("ys", [(697, 799, 900), (697, 799), (601, 699, 800, 901), (627, 697, 799, 900)])
 def test_sales_topics_still_read(ys):
     from hiro.vision.nia import read_sales_event
 
     got = read_sales_event([SALES_TITLE, *(_line("学生時代の話", y) for y in ys)])
-    assert [c["center"][1] for c in got["choices"]] == list(ys)
+    assert [c["center"][1] for c in got["choices"]] == [y for y in ys if y > 650]
 
 
 # ---------------------------------------------------------------- 找偶像：底部露出一半的行
@@ -204,26 +224,38 @@ def test_card_cut_by_list_bottom_is_compared_whole(monkeypatch):
     img = np.zeros((1280, 720, 3), np.uint8)
     _x0, y0, _w, h = idol_select.box("Produce.BoxIdolOverviewIdols").xywh
     bottom = y0 + h
-    y = next(v for v in range(y0 - 8, bottom, idol_select.ROW_STEP) if v + idol_select.CARD_H > bottom + 40)
+    y = 912  # 实机那张停在 904 附近：底边以上只露 80 多像素
     img[y, idol_select.COLS[0]] = 200
     got = idol_select.find_on_page(img, "i_card-ttmr-3-007", sure=True)
     assert got is not None and got.y1 == y and got.y2 == bottom
 
 
-DRIFT = 360 / 220  # 实机（12-27 DMM，9 次）：手指滑 220px，画面走 336–392px
+@pytest.mark.parametrize("sure", [True, False])
+def test_covered_card_needs_a_clear_lead(monkeypatch, sure):
+    """底边以下盖着筛选栏：按整张比时浅色卡距离也能小于 8，但只领先一点（实机认错的几格都 < 2），不算。"""
+    monkeypatch.setattr(idol_select.idols, "query_margin", lambda crop: (
+        "i_card-skin-kllj-1-001_0.png", *((6.9, 7.3) if crop[0, 0, 0] == 200 else (13.0, 13.2))))  # fmt: skip
+    img = np.zeros((1280, 720, 3), np.uint8)
+    img[912, idol_select.COLS[0]] = 200
+    assert idol_select.find_on_page(img, "i_card-kllj-1-001", sure=sure) is None
+
+
+# 实机（12-27 DMM，9 次）：手指滑 220px，画面走 336–392px。松手后多走的部分按比例、按固定值两种算法都要放得下
+MOVED, SWIPED = 392, 220
 
 
 def test_swipe_never_jumps_over_a_row(monkeypatch):
     """不管卡停在哪，翻页途中总有一屏把它露到认得出（窗口起点在能查的范围里）。"""
     _x0, y0, _w, h = idol_select.box("Produce.BoxIdolOverviewIdols").xywh
-    lo, hi = y0 - 8, y0 + h - idol_select.MIN_H
+    lo, hi = y0 - 8, y0 + h - idol_select.MIN_SHOWN
     moves = []
     monkeypatch.setattr(idol_select, "has_image", lambda skin: True)
     monkeypatch.setattr(idol_select.idols, "query_margin", lambda crop: None)
     frames = iter(np.full((1280, 720, 3), i, np.uint8) for i in range(1, 200))
     idol_select.locate("i_card-ttmr-3-007", shoot=lambda: next(frames), sleep=lambda s: None,
                        swipe=lambda x1, y1, x2, y2, d: moves.append(y1 - y2))  # fmt: skip
-    assert max(moves) * DRIFT * 1.1 < hi - lo
+    assert max(moves) * MOVED / SWIPED < hi - lo
+    assert max(moves) + (MOVED - SWIPED) < hi - lo
 
 
 # ---------------------------------------------------------------- 未读剧情确认框自己关了

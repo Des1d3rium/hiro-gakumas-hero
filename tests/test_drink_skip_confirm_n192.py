@@ -119,7 +119,7 @@ def test_take_decision_retires_skip_permission(monkeypatch):
     monkeypatch.setattr(strat, "_drink_full_skip", lambda: False, raising=False)
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None))
     monkeypatch.setattr(hif, "_confirm_on_top", lambda img: False)
-    monkeypatch.setattr(hif, "ops", NS(fast_acquire=lambda pos: True))
+    monkeypatch.setattr(hif, "ops", NS(fast_acquire=lambda pos, **kw: True))
     monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda img: True)
     strat.on_select_drink(None)
     assert strat._skip_incoming_drink is False

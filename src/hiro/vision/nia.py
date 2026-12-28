@@ -374,8 +374,16 @@ def read_sales_event(texts, img=None) -> dict | None:
         for s, x, y in tx
         if 600 <= y <= 960 and 90 <= x <= 470 and len(s) >= 3 and not re.fullmatch(r"[\d/,.%+-]+", s)
     )
-    if not any(TOPIC_GAP[0] <= b[0] - a[0] <= TOPIC_GAP[1] for a, b in pairwise(opts)):
-        # 不到两行，或相邻两行的间距不是按钮的：结算动画上的获得物、效果说明（左上同样有「営業」，12 月实机 116 帧里混进 32 帧）
+    # 只留间距连得上的那一串：结算动画上的获得物、效果说明（左上同样有「営業」，12 月实机 116 帧里混进 32 帧）没有这样的串；
+    # 选中话题后按钮上方浮出的效果说明也不是按钮，它离第一个按钮有时恰好 98，所以最多取下面 3 行
+    runs = [[opts[0]]] if opts else []
+    for a, b in pairwise(opts):
+        if TOPIC_GAP[0] <= b[0] - a[0] <= TOPIC_GAP[1]:
+            runs[-1].append(b)
+        else:
+            runs.append([b])
+    opts = max(runs, key=len, default=[])[-3:]
+    if len(opts) < 2:
         return None
     choices = [
         {"index": i, "text": _option_text(img, y, s), "attr": _icon_attr(img, y), "center": [360, y]}

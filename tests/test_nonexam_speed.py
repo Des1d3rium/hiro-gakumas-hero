@@ -93,7 +93,7 @@ def test_select_drink_uses_fast_acquire(monkeypatch):
     from hiro.contracts import Action, Decision, ExecutionResult, GameState
 
     got = []
-    monkeypatch.setattr(ops, "fast_acquire", lambda c: got.append(c) or True)
+    monkeypatch.setattr(ops, "fast_acquire", lambda c, **kw: got.append(c) or True)
     st = hif.HifCore.__new__(hif.HifCore)
     st._drink_full_skip = lambda: False
     st._note_fallback = lambda *a: None

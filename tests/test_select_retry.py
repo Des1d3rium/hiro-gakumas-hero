@@ -60,7 +60,7 @@ def _run(monkeypatch, frames):
 
     monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda img: False)
     monkeypatch.setattr(card_ops, "drink_select_commit", lambda drink: committed.append("abc"[drink]))
-    monkeypatch.setattr(ops, "fast_acquire", lambda c: False)  # 走慢提交，记下选了哪瓶
+    monkeypatch.setattr(ops, "fast_acquire", lambda c, **kw: False)  # 走慢提交，记下选了哪瓶
     monkeypatch.setattr("hiro.vision.items.drink_full_badge", lambda img: False)  # 饮料栏没满
     return st, None, seen, committed
 

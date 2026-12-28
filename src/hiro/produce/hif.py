@@ -277,6 +277,10 @@ def handoff_screen(img, outcome: bool = False, texts=None) -> str:
     return "result" if passed is None else ("passed" if passed else "failed")
 
 
+class _DrinkFull(Exception):
+    """选饮料：点了一瓶才看到「所持上限」，没拿到（只在 on_select_drink 里用）。"""
+
+
 class HifCore:
     """H.I.F 培育的决策和执行（不依赖 KAA）：每个页面的 observe → decide → act → record。
     新主循环（hiro.runtime）的处理器调这里（hiro.produce.handlers）。
@@ -448,6 +452,7 @@ class HifCore:
         if self._maybe_review_deck():
             # 牌组一览是另一个页面：换页时这一页读到的字段（options 等）全清掉了，不重读决策器就拿不到当天的选项
             # （12 月 H.I.F 实机：翻过牌组的 256 次里 254 次没有选项）
+            assert self.s is not None
             obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
             if getattr(self.s, "settle_lost", False):
                 return self._action_page_gone()
@@ -2201,19 +2206,18 @@ class HifCore:
             self._stop("SELECT_DRINK", f"不能跳过，但决策没选饮料（{d.action}，来源 {d.source}）", obs=obs, decision=d)
 
         skip_missed = [False]  # 不拿但没找到「受け取らない」、什么都没点（N192 复审）
-        full_after_tap = [False]  # 点了这瓶才出现「所持上限」：没拿到
 
         def commit():
             if drink is not None:
                 # 快速提交（点饮料 → 等「受け取る」亮 → 点 → 等消失），亮不起来才退回慢提交（同 KAA：固定 sleep 0.5 + 2s 再循环）
                 x1, y1, x2, y2 = DRINK_SELECT_BOXES[drink]
-                if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2)):
+                if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2), blocked=drink_full_badge):
                     self._confirm_acquire()  # 万一按钮还在（没关掉）再补点
                     return
                 if drink_full_badge(device.screenshot()):
-                    # 红标要选中一瓶才出现，进页面时看不到（12-27 N.I.A 持有 3 瓶）：「受け取る」点不动，不补点
-                    full_after_tap[0] = True
-                    return
+                    # 红标要选中一瓶才出现，进页面时看不到（12-27 N.I.A 持有 3 瓶）：「受け取る」点不动。不补点（10 秒），
+                    # 也不等页面离开（_act 的核对要等满 8 秒）
+                    raise _DrinkFull
             done = drink_select_commit(drink)
             if drink is None and done is False:
                 skip_missed[0] = True
@@ -2221,7 +2225,12 @@ class HifCore:
             if drink is not None:
                 self._confirm_acquire()
 
-        result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        try:
+            result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        except _DrinkFull:
+            logger.info("选饮料：点了才显示「所持上限」，饮料栏满了，下一拍按换饮料处理")
+            result = ExecutionResult(action=act, ok=False, page_before="SELECT_DRINK", page_after="SELECT_DRINK",
+                                     error="饮料栏满（点了才显示「所持上限」），没拿到；交回主循环换饮料")  # fmt: skip
         if skip_missed[0]:
             # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框。
             # 这次没提交「不拿」，不给之后的確認框放行：恢复成决策前的值（CodeRabbit #338）
@@ -2229,9 +2238,6 @@ class HifCore:
             if hasattr(self.deciders, "overflow_skip"):
                 self.deciders.overflow_skip = overflow_before  # 决策器那边这次写的「确认跳过」也撤回
             result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
-        if full_after_tap[0]:
-            logger.info("选饮料：点了才显示「所持上限」，饮料栏满了，下一拍按换饮料处理")
-            result = replace(result, ok=False, error="饮料栏满（点了才显示「所持上限」），没拿到；交回主循环换饮料")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
