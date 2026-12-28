@@ -87,7 +87,7 @@ def _traits(cid: str) -> tuple[str | None, str | None]:
     if not row:
         import hiro.sim  # noqa: F401  引擎路径
 
-        from gakumas_exam.catalog import Catalog
+        from gakumas_exam.catalog import Catalog  # type: ignore[import-not-found]
 
         cat = Catalog()
         try:
