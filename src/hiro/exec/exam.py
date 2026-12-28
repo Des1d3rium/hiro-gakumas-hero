@@ -395,7 +395,8 @@ RETAP_MAX = 2  # 同一位置 RETAP_WINDOW_S 内最多再点几次
 RETAP_WINDOW_S = 30.0
 _RETAP: dict = {"pos": None, "n": 0, "t0": 0.0}
 WAIT_INFO: dict = {
-    "select": False
+    "select": False,
+    "dialog": False,
 }  # 最近一次 _wait_change 里处理过停在选中态的 SELECT（补点 / 取消选中）：局面不一定变了
 UNPLAYABLE: dict = {"hit": False}  # 再点上限触发：主循环把本次动作本回合禁用
 
@@ -1443,7 +1444,7 @@ def _wait_change(before: tuple) -> bool:
     弹出的确认框（ターン終了 / 使用確認）压暗画面、签名不变时照常处理，签名变了的由主循环下一轮处理。"""
     start = active_clock()
     deadline = start + CHANGE_TIMEOUT
-    WAIT_INFO["select"] = False
+    WAIT_INFO["select"] = WAIT_INFO["dialog"] = False
     while active_clock() < deadline:
         img = device.screenshot()
         with _phase("wait_frame"):
@@ -1454,6 +1455,7 @@ def _wait_change(before: tuple) -> bool:
         with _phase("wait_dialogs"):
             # 出牌第二下之后卡还在选中态 / 飞出动画里，SELECT 是残影：SELECT_GRACE 内只查弹窗，之后还在才算卡住
             if _handle_dialogs(img, select=active_clock() - start >= SELECT_GRACE):
+                WAIT_INFO["dialog"] = True  # 返回的是「按过弹窗」，画面本身还没变（_play_not_taken 用）
                 return True
         sleep(CHANGE_POLL)
     return False
@@ -1482,13 +1484,18 @@ def _turn_ending(frame) -> bool:
     return a is None or b is None or not _lite_same(a, b)
 
 
+def _master_card(card_id: str | None, upgrade: int | None):
+    """主数据里的这张牌；没认出 / 查不到返回 None。"""
+    from hiro import master
+
+    return master.card(card_id, upgrade or 0) if card_id else None
+
+
 def _play_observable(card_id: str | None, upgrade: int | None) -> bool:
     """打出这张牌会不会动元気 / 体力（D34 拿它们没变当「没打出去」的证据）。0 消耗、不加元気的牌（眠気等）打出后两者都不变，
     用掉本回合最后一次出牌时回合自然结束，不能据此判没打出去（偶像之路 Mac 15 层 11-14：除外区的眠気一步步从 2 涨到 8）。
     主数据里查不到的牌按「会动」算（保持原判法）。"""
-    from hiro import master
-
-    c = master.card(card_id, upgrade or 0) if card_id else None
+    c = _master_card(card_id, upgrade)
     if c is None:
         return True
     text = (c.produce_descriptions or "") + c.effect_display_text
@@ -1521,6 +1528,50 @@ def _play_missed(frame, confirmed: bool, observable: bool = True) -> bool:
         return False
     (rem_a, hp_a, genki_a), (rem_b, hp_b, genki_b) = a[0], b[0]
     return rem_a is not None and rem_b is not None and rem_b < rem_a and hp_a == hp_b and genki_a == genki_b
+
+
+HAND_SAME_GAP = 0.3  # 核对「手牌没变」要连着两帧，隔这么久
+
+
+def _play_not_taken(frame, slot: int | None, *, confirmed: bool, text: str | None) -> bool:
+    """没看到 SELECT、没点第二下的出牌：画面变了，但手牌一张没少、顺序也没变 = 游戏没收这一下点击，牌没打出去。
+    点在上一张牌的结算演出里就会这样，这时扣体力的道具、上一张牌的加分照样让画面变（12-28 选拔 3 seq 2040、本战 R2 seq 763），
+    所以体力 / 分数变了不能当成打出的证据。只判断、不补点：判没打出去就重新读画面再决策。
+    text：点的那张牌的效果文字（None = 不知道）。以下情况不判（返回 False，照旧算打出）：
+    - 打出后又抽回同名卡：新抽的排在最右边，只有点的那张右边全是同名卡（或没认出）时才会看起来没变。这时只在这张牌自己不动手牌时才判；
+    - 残影 / 动画：要连着两帧都读得出手牌、都没变；一直读不出就算没有证据；
+    - 卡停在选中态（有 SELECT）、等变化时补点过 SELECT 或按过弹窗：牌正在打出。"""
+    if confirmed or WAIT_INFO.get("select") or WAIT_INFO.get("dialog") or UNPLAYABLE.get("hit"):
+        return False
+
+    def ids(f) -> list[tuple]:
+        return [(c.get("card_id"), c.get("upgrade")) for c in getattr(f, "hand", None) or []]
+
+    def same(a: tuple, b: tuple) -> bool:  # 「+」漏读（None）不算变
+        return a[0] == b[0] and (None in (a[1], b[1]) or a[1] == b[1])
+
+    before = ids(frame)
+    if slot is None or not 0 <= slot < len(before) or before[slot][0] is None:
+        return False
+    moves_hand = text is None or "手札" in text or "引く" in text
+    if moves_hand and all(cid in (None, before[slot][0]) for cid, _ in before[slot + 1 :]):
+        return False
+    deadline, seen = active_clock() + TURN_END_CHECK_S, 0
+    while active_clock() < deadline:
+        f = Frame(device.screenshot())
+        if f.remaining is not None and f.remaining != frame.remaining:
+            return False
+        now = ids(f)
+        if f.remaining is None or not now:
+            seen = 0
+        elif len(now) != len(before) or not all(map(same, before, now)) or _selects(f.img):
+            return False
+        else:
+            seen += 1
+            if seen >= 2:
+                return True
+        sleep(HAND_SAME_GAP)
+    return False
 
 
 def _screen_hand_names(frame) -> list | None:
@@ -2285,17 +2336,19 @@ def run_exam(
                 _RUN["move_src"] = None
             with _phase("wait_change"):
                 changed = _wait_change(frame.signature)
-            missed = None
+            missed = missed_kind = None
             if changed and todo.kind == "play":
                 with _phase("play_verify"):
                     card = state.hand[d.slot] if d.kind == "play" and 0 <= d.slot < len(state.hand) else None
-                    observable = (
-                        _play_observable(getattr(card, "card_id", None), getattr(card, "upgrade", None))
-                        if card
-                        else True
-                    )
+                    cid, up = getattr(card, "card_id", None), getattr(card, "upgrade", None)
+                    observable = _play_observable(cid, up)  # 不知道是哪张：按「会动」算
                     if _play_missed(frame, PLAY_RESULT["confirmed"], observable):
                         missed = "回合自动结束了，牌没打出去（没看到 SELECT、没点确认；剩余回合减少、元気 / 体力没变）"
+                        missed_kind = "missed_turn_end"
+                    elif _play_not_taken(frame, todo.slot, confirmed=PLAY_RESULT["confirmed"],
+                                         text=getattr(_master_card(cid, up), "effect_display_text", None)):  # fmt: skip
+                        missed = "点击没被接收，牌没打出去（没看到 SELECT、没点确认；手牌没变）"
+                        missed_kind = "not_taken"
             t_done = time.monotonic()
             _LAST_EXEC["t"] = t_done
             result = ExecutionResult(action=Action.from_legal(todo.action), ok=changed and missed is None, taps=taps,
@@ -2305,11 +2358,11 @@ def run_exam(
             if missed is not None:
                 logger.warning("[%s] %s：%s，回到主循环重读", exam, d.action, missed)
                 _not_executed(advisor, d.action, missed)
-                rec.log("battle_play_missed_turn_end", exam=exam, action=d.action, remaining=frame.remaining)
+                rec.log(f"battle_play_{missed_kind}", exam=exam, action=d.action, remaining=frame.remaining)
                 memory.plan = []
                 if session is not None:
                     session.recover("tap_no_effect", f"{d.action} {missed}")
-                    session.note(f"blunder:play_missed_turn_end D34 {d.action}")
+                    session.note(f"blunder:play_{missed_kind} D34 {d.action}")
             elif changed:
                 if todo.kind != "play" or PLAY_RESULT["confirmed"]:
                     # 没看到 SELECT、没点确认的出牌：画面变了可能只是卡停在选中态（G1-F6），不算进展；真打出去了剩余回合会变
