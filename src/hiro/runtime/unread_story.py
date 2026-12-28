@@ -7,6 +7,8 @@
   - 删掉等人文件 → 继续；如果还停在剧情里，接下来 ALLOW_SKIP_S 秒内的未读确认框按「決定」（= 你同意跳过这段）；
   - 连续 LEFT_POLLS 次认出是日文原版的游戏页面、不在剧情里（你自己看完 / 手动跳过了）→ 删掉等人文件，继续；
     汉化插件开着（界面是中文、认不出页面）时不算，接着等：关掉汉化后程序才继续；
+  - 剧情完了、紧接着又是一页带剧情底栏的提示（N.I.A 営業开头那句，12-28）：左上的剧情标题没了、中间离开过剧情页、台词 OVER_POLLS 次
+    没动 → 交回主循环点 SKIP（真是另一段未读剧情会再弹确认框、再停下，不会漏）；
   - 剧情框的文字 HIRO_UNREAD_TIMEOUT_S 秒（缺省 60）没变（没人在推进剧情）→ 关游戏 / 模拟器（hiro.runtime.close_game，目标按 HIRO_CLOSE_GAME，没开时关模拟器），
     抛 UnreadStoryTimeout（ResumeBlocked 的子类：run_hif 退出码 3）。培育进度在服务器上，下次 `run_hif resume` 接着跑。
   「有没有人在看」只看剧情框文字（OCR）：剧情里人物待机、风吹等画面一直在动，按像素变化判不了（用户 11-20）。
@@ -29,7 +31,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from hiro.loop.errors import ResumeBlocked
@@ -62,6 +64,12 @@ HUD_TAB = "選抜試験"  # 左上页签「H.I.F選抜試験」
 HUD_MAX_Y = 140  # 右上 HUD 的字中心 y 小于这个（720×1280）
 LINE_Y = (900, 1130)  # 名字条 + 台词的中心 y（720×1280）
 PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；连续两帧有台词就判定，不等满
+
+
+# 左上角的剧情标题（「おでかけ」「プロデュースコミュ」、支援卡名 + 话名）：12 月 197 段等人里留有截图的，剧情没完时一直都在
+TITLE_BOX = LESSON_TAB_BOX
+TITLE_SAME = 0.5  # 标题相似度达到这个算同一个（淡入淡出时会错读几个字：「小恩魔」「秘密の道味」）
+OVER_POLLS = 3  # 标题没了、台词没动，连续这么多次（约 9 秒）才算剧情已经完了
 
 
 class UnreadStoryTimeout(ResumeBlocked):
@@ -116,9 +124,10 @@ def dialog_text(items) -> str:
 
 
 class Screen(list):
-    """一帧的 OCR 结果 [(文字, 中心 y)]，带 portrait（竖屏）、page（主循环判页结果的页名，没判 None）。"""
+    """一帧的 OCR 结果 [(文字, 中心 y)]，带 portrait（竖屏）、page（主循环判页结果的页名，没判 None）、tab（左上角的字）。"""
 
     portrait = True
+    tab: Sequence[str] = ()
     page: str | None = None
 
 
@@ -139,7 +148,10 @@ def read_screen(img, classify: Callable | None = None) -> Screen:
     """截图 → Screen（等人时用）。横屏（LIVE / 部分过场）记 portrait=False；给了 classify（img → PageHit）时记页名。"""
     from hiro.vision.ocr import screen_texts
 
-    out = Screen((b.text, b.rect.center.y) for b in screen_texts(img))
+    boxes = screen_texts(img)
+    out = Screen((b.text, b.rect.center.y) for b in boxes)
+    x, y = TITLE_BOX
+    out.tab = [n for b in boxes if b.rect.center.x < x and b.rect.center.y < y and len(n := _norm(b.text)) >= 2]
     out.portrait = img is None or img.shape[0] >= img.shape[1]
     if classify is not None and img is not None:
         try:
@@ -155,6 +167,13 @@ def _changed(a: str | None, b: str) -> bool:
     from difflib import SequenceMatcher
 
     return a != b and SequenceMatcher(None, a, b).ratio() < SAME_TEXT
+
+
+def _same_title(a: Sequence[str], b: Sequence[str]) -> bool:
+    """两帧左上角的字里有一个对得上（容错读）。"""
+    from difflib import SequenceMatcher
+
+    return any(SequenceMatcher(None, x, y).ratio() >= TITLE_SAME for x in a for y in b)
 
 
 def is_unread_dialog(texts) -> bool:
@@ -435,6 +454,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     )
     with hold():
         last_change, away, sure, last_text, playing_since = clock(), 0, 0, None, None
+        title, gap, over = (), False, 0  # 这段剧情的标题；读到标题后离开过剧情页；标题没了、台词没动的次数
         while True:
             sleep(POLL_S)
             if not path.exists():
@@ -459,6 +479,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
                     logger.warning("未读剧情：剧情页已经不在了（看完 / 手动跳过），继续")
                     return "left"
                 if not portrait or not is_commu(cur):
+                    gap, over = bool(title), 0
                     # 过场动画 / 剧情里的 LIVE：剧情自己在播，不算没人推进（最多 PLAYING_MAX_S，之后照常计时）
                     playing_since = clock() if playing_since is None else playing_since
                     if clock() - playing_since < PLAYING_MAX_S:
@@ -469,6 +490,17 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
                 else:
                     playing_since = None
                     text = dialog_text(cur)
+                    tab = getattr(cur, "tab", ())
+                    if not title:
+                        title = tab
+                    elif _same_title(title, tab):
+                        gap, over = False, 0  # 还是同一段剧情（中间只是过场）
+                    elif gap:
+                        over = 0 if _changed(last_text, text) else over + 1
+                        if over >= OVER_POLLS:
+                            path.unlink(missing_ok=True)
+                            logger.warning("未读剧情：剧情已经完了，现在是另一页（%s…），继续", text[:20])
+                            return "left"
                     if _changed(last_text, text):
                         if last_text is not None:
                             logger.info("未读剧情：剧情在推进（%s…）", text[:20])
