@@ -119,6 +119,7 @@ class Rig:
         }
         self.screens, self.delete_at, self.t, self.calls, self.notes = list(screens), delete_at, 0.0, [], []
         us._allow_until[0] = 0.0
+        us._over[:] = [float("-inf"), None]
 
     def sleep(self, s):
         self.t += s
@@ -550,7 +551,6 @@ def test_prompt_after_story_ends_resumes_instead_of_closing_game(tmp_path):
         [_tabbed(STORY, STORY_TAB)] * 60,  # 剧情没完、人走开了
         [_tabbed(STORY, ["小恩魔になっちゃえ", "こすぶれ?"])] * 60,  # 标题错读一两个字
         [_tabbed(CARD_GET, [])] + [_tabbed(STORY, STORY_TAB)] * 60,  # 中间插了过场，回来还是同一段剧情
-        [_tabbed(STORY, [])] * 60,  # 标题没了但没离开过剧情页（比如标题自己淡掉）
     ],
 )
 def test_story_not_over_still_times_out(tmp_path, after):
@@ -559,11 +559,34 @@ def test_story_not_over_still_times_out(tmp_path, after):
         w.run()
 
 
-def test_story_without_title_never_ends_early(tmp_path):
-    """一开始就没读到标题：没法比，照旧等人。"""
-    w = Rig(tmp_path, [_tabbed(STORY, [])] * 5 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, [])] * 60)
+@pytest.mark.parametrize(
+    "screens",
+    [
+        [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(SALES_INTRO, [])] * 60,  # 拿卡页点得快，一帧都没抓到
+        [_tabbed(STORY, STORY_TAB)] * 2 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, [])] * 60,  # 立刻手动跳过
+    ],
+)
+def test_prompt_resumes_even_when_transition_was_missed(tmp_path, screens):
+    w = Rig(tmp_path, screens)
+    assert w.run() == "left" and 27 <= w.t < 60 and w.calls == ["cancel"]
+
+
+def test_next_story_with_other_title_is_not_rushed(tmp_path):
+    """紧接着的另一段剧情（标题不同）：人在一句上看 20 秒不打断；停到时限的一半才交回。"""
+    screens = [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, ["親愛度第28話"])] * 90
+    w = Rig(tmp_path, screens, timeout="180")
+    assert w.run() == "left" and w.t >= 90
+
+
+def test_untitled_unread_story_is_handed_back_only_once(tmp_path):
+    """没标题的未读剧情：交回后 SKIP 又弹确认框、停在同一句 → 不再交回，照常计时关游戏（不能反复点 SKIP、永远等不到超时）。"""
+    w = Rig(tmp_path, [_tabbed(STORY, [])] * 200)
+    assert w.run() == "left"
+    w.t += 5
     with pytest.raises(us.UnreadStoryTimeout):
         w.run()
+    w.t += 300  # 过了很久又碰到同样的一句（営業开头每次都一样）：照常交回
+    assert w.run() == "left"
 
 
 def test_reader_still_tapping_is_not_interrupted(tmp_path):
