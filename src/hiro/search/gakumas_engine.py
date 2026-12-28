@@ -516,6 +516,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
+        self._ge_seed = ""  # 种子还原走到哪了：""（还没锁到）/ locked / lost（锁过又断了）/ retired（放弃）
         self._ge_stats = {"engine": 0, "fallback": 0}
         self._ge_options: dict[str, Any] = {}
 
@@ -542,6 +543,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
+        self._ge_seed = ""
         self._ge_stats = {"engine": 0, "fallback": 0}
         ctx = context or {}
         if isinstance(ctx.get("options"), dict):
@@ -586,7 +588,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         if self._ge_stats["engine"] or self._ge_stats["fallback"]:
             logger.info(
-                "[%s] gakumas-engine 出牌统计：引擎 %d 步，退回 %d 步（模式 %s）",  # 不算降级：每步退回在 _fallback_super 记
+                "[%s] gakumas-engine 决策统计：引擎 %d 次，退回 %d 次（含没生效重做的；模式 %s）",  # 不算降级：每步退回在 _fallback_super 记
                 self.label,
                 self._ge_stats["engine"],
                 self._ge_stats["fallback"],
@@ -602,6 +604,25 @@ class GakumasEngineAdvisor(SearchAdvisor):
                 "[%s] 上一个决策 %s 未生效（%s）：gakumas-engine 状态回退=%s", self.label, action, why, restored
             )
         super().not_executed(action, why)
+
+    def _note_seed(self, locked: bool, retired: bool, turn: Any) -> None:
+        """种子还原的变化各写一行：锁过又断了、重新锁上、放弃改走 public-tree（第一次锁上由「已锁种」那行写）。"""
+        was = self._ge_seed
+        now = "locked" if locked else "retired" if retired else "lost" if was in ("locked", "lost") else was
+        if now == was:
+            return
+        self._ge_seed = now
+        if now == "lost":
+            what = "这一步没锁住种子，先按公开信息出牌、接着找"
+        elif now == "retired":
+            what = f"放弃（{'锁到过又断了' if was else '从没锁到'}），改走 public-tree，不再看种子"
+        elif was:
+            what = "重新锁上"
+        else:
+            return
+        logger.info(  # 不算降级：还是同一个引擎在出牌，只是不看种子
+            "[%s] gakumas-engine 种子还原：第 %s 回合%s", self.label, turn, what
+        )
 
     def _ensure_client(self) -> GakumasEngineClient:
         if self._ge_client is not None and self._ge_client.alive:
@@ -885,6 +906,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
 
         self._ge_last_used = True
         self._ge_stats["engine"] += 1
+        self._last_by = "gakumas-engine"
         locked = bool(rep.get("locked"))
         retired = bool(rep.get("public_retired"))
         if locked:
@@ -900,6 +922,8 @@ class GakumasEngineAdvisor(SearchAdvisor):
                 rep.get("seed"),
                 rep.get("burn"),
             )
+        if self._ge_mode != SAFE_MODE:
+            self._note_seed(locked, retired, getattr(memory, "turn", None))
         elapsed_ms = float(rep.get("elapsed_ms") or (time.monotonic() - t0) * 1000.0)
         rollouts = int(rep.get("rollouts") or 0)
         tag = self._ge_mode

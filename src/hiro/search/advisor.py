@@ -144,12 +144,14 @@ class SearchAdvisor(BenchAdvisor):
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         st = self.search_stats
-        if self.search_expected or st["search"]:
+        off = f"（{self.off_why}）" if self.off_why else ""
+        # 本来就不归这一层搜、或没轮到它（独立引擎出的牌）：不写「搜索 0 步」，像是没搜成
+        if searched := bool(st["search"] or (self.search_expected and st["fallback"])):
             logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, st["search"], st["fallback"],  # 不算降级：每步退回在 _back 记
-                        f"（{self.off_why}）" if self.off_why else "")  # fmt: skip
-        else:  # 这场本来就不归这一层搜：写「搜索 0 步，退回 0 步」像是没搜成
-            logger.info("[%s] 这场由 %s 出牌%s", self.label, getattr(self, "round_name", "") or "bench 中转层",
-                        f"（{self.off_why}）" if self.off_why else "")  # fmt: skip
+                        off)  # fmt: skip
+        # 按每一步实际是谁给的动作写，不按开局选的算法（12-28 选拔三场都是独立引擎出的牌，却写成 ExamNetSearch）
+        if who := self._who_played(result):
+            logger.info("[%s] %s", self.label, who + ("" if searched else off))
         if self.search_expected and not self.round_degraded and st["fallback"] and not st["search"]:
             # 每步都在等对齐（不逐步记），结果一整场一步都没搜成：补记一条（审查 #3）
             outcome.degraded("出牌搜索", f"这一场一步都没搜成（{NOT_ALIGNED}）", fallback="bench 中转层（UINet）",
@@ -247,6 +249,7 @@ class SearchAdvisor(BenchAdvisor):
             if dv is not None:
                 self.tracker.drank(getattr(dv, "drink_id", None))
         self.search_stats["search"] += 1
+        self._last_by = "大薯ki 搜索" if self.net else "GNRPA 搜索"
         self.unaligned = 0
         cands = []
         for a, n, mean in r.get("votes") or []:

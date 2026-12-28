@@ -327,8 +327,9 @@ def test_round_end_names_the_algo_that_searched_itself(monkeypatch, caplog):
     class ExamGnrpa: ...
 
     a = _search(monkeypatch, "final", ExamGnrpa())
-    a.round_name = "ExamGnrpa"
     _step(a)
+    a._last_by = "ExamGnrpa"  # 替身的 BenchAdvisor.decide 不记是谁出的，照真的那样记上
+    a.executed(Action.skip())
     with caplog.at_level("INFO"):
         a.on_round_end(None)
     assert "搜索 0 步" not in caplog.text and "ExamGnrpa" in caplog.text

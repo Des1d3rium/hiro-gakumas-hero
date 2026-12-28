@@ -1760,9 +1760,11 @@ class GuardedAdvisor:
         self.plugin_id, self.mode, self.idol = plugin_id, mode, idol
         self.broken: str | None = None  # 这一场开局回调出错的原因；None = 能用
         self._pending = False  # 最近一次 decide 是插件定的、还没确认执行
+        self.steps = {"plugin": 0, "fallback": 0}  # 这一场各打出几步
 
     def on_round_start(self, round_no, context) -> None:
         plugin_ctx = context
+        self.steps = {"plugin": 0, "fallback": 0}
         pid = self.plugin_id or getattr(self.plugin, "id", None)
         if pid:
             from hiro import strategy as _strategy
@@ -1777,6 +1779,7 @@ class GuardedAdvisor:
             self.fallback.on_round_start(round_no, context)
 
     def on_round_end(self, result) -> None:
+        logger.info("出招插件 %s 打出 %d 步，原来的出招打出 %d 步", self.label, *self.steps.values())
         self._guard(lambda: self.plugin.on_round_end(result), "on_round_end")
         if self.fallback is not None:
             self.fallback.on_round_end(result)
@@ -1788,8 +1791,11 @@ class GuardedAdvisor:
                 self._guard(lambda hook=hook: hook(action, why), "not_executed")
 
     def executed(self, action) -> None:
-        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」，插件有 executed 钩子时告诉它。"""
+        """这一步的动作在游戏里生效了（run_exam 调）：如果是插件定的，计一次「已定」，插件有 executed 钩子时告诉它；
+        是原来的出招定的，告诉原来的出招。"""
+        self.steps["plugin" if self._pending else "fallback"] += 1
         if not self._pending:
+            _executed(self.fallback, action)
             return
         from hiro.plugin_record import RECORD
 
@@ -2054,10 +2060,12 @@ def run_exam(
         if session is not None:
             setattr(session, "exam_stall", stall)  # noqa: B010  Session 上没有声明这个字段
     left = _LeftExam()
+    resumed_turn = None  # 接着打的那场从第几回合起（出牌来源日志用）
     if session is not None:
         session.state.exam_session.label = exam
         if (got := load_exam_memory(session.trace.dir, exam)) is not None:
             memory, restored = got
+            resumed_turn = memory.turn
             rec.log(
                 "exam_memory_restored",
                 exam=exam,
@@ -2192,6 +2200,7 @@ def run_exam(
                         memory_remaining=memory.last_remaining,
                     )
                     memory = brain.new_memory(exam)  # 画面剩余回合比记忆多：不是同一场（再挑戦 / 新开）
+                    resumed_turn = None
                     if schedule_probe.forget_panel(session):
                         SCHEDULE_PROBED.discard(exam)
                     seed_max_hp(memory, session, rec, brain.profile)
@@ -2401,7 +2410,7 @@ def run_exam(
             _anim["taps"] = 0
             t_cycle = t_done
             animating = animating or changed
-        result_info = {"exam": exam, "turns": memory.turn, "history": memory.history}
+        result_info = {"exam": exam, "turns": memory.turn, "history": memory.history, "resumed_turn": resumed_turn}
     except TakeoverInterrupted:
         # 保留已执行动作的历史；复制效果、P 道具次数等可能已被玩家用掉，交给新画面确认。
         memory.plan.clear()
