@@ -1051,6 +1051,27 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 
 
 # ---------------------------------------------------------------- 串起来
+RESUME_PAGE_WAIT_S = 4.0  # 暂停恢复后等步骤页认出来（页面切换动画）
+
+
+def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
+    """编成中途被接管 / 暂停期间画面变了：现在在第几步（1–4）、"finals_start"（本战开始确认页）、"produce"（已在培育里）；
+    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。"""
+    t0 = rt.clock()
+    while True:
+        f = rt.screen.shot()
+        if mode != "qualify" and _finals_start(f):
+            return "finals_start"
+        for step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
+            if (mode == "qualify" or step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
+                return step
+        if _in_produce(rt, f):
+            return "produce"
+        if rt.clock() - t0 >= RESUME_PAGE_WAIT_S:
+            return None
+        rt.sleep(0.5)
+
+
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
             note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
@@ -1109,18 +1130,15 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                 step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
                 return False
         except TakeoverInterrupted:
-            f = rt.screen.shot()
-            if mode != "qualify" and _finals_start(f):
-                continue
-            for first_step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
-                if (mode == "qualify" or first_step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
-                    break
-            else:
-                if _in_produce(rt, f):
-                    if mode != "qualify":
-                        return True
-                    raise ResumeBlocked("接管后培育已开始，请改用 resume 继续") from None
-                raise ResumeBlocked("接管后不在开局编成或开始确认页，无法继续开局") from None
+            step = _prepare_page_after_takeover(rt, mode)
+            if step == "produce":
+                if mode != "qualify":
+                    return True
+                raise ResumeBlocked("暂停或接管后培育已开始，请改用 resume 继续") from None
+            if step is None:
+                raise ResumeBlocked("暂停或接管后不在开局编成或开始确认页，无法继续开局") from None
+            if isinstance(step, int):  # "finals_start"：起步不变，再走一遍会认出开始确认页
+                first_step = step
 
 
 def _press_finals_start(rt) -> bool:

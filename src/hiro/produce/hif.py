@@ -837,7 +837,7 @@ class HifCore:
                     sleep(0.3)
                     continue
                 # 续跑 / 定制后停在菜单页或提示上（q12-r1：菜单页读不到卡格，决策判「卡未识别」直接结束，少做一次定制）：先退回一览
-                if not sg._to_grid(sg._runner(None, None, None, time.monotonic, sleep, None, True), tries=3):
+                if not sg._to_grid(sg._runner(None, None, None, active_clock, sleep, None, True), tries=3):
                     sleep(1.0)
             if o is not None and (gone := self.s.left_page("SPECIAL_GUIDANCE", o, ("cards",))) is not None:
                 logger.warning("特別指導：画面已经是 %s，退出定制循环", gone)
@@ -1048,8 +1048,8 @@ class HifCore:
         点「再抽選する」。按钮左边的「→」会和字连在一起读成「→ 再抽選する」，比对前去掉符号和空格（Mac 原来认不出，协调 11-14）。
         框上有ジュエル等消耗字样就点キャンセル，返回 False（不算刷新）。没弹框返回 True。
         判断和中断层 hiro.runtime.interrupts.reroll_confirm 共用 ops.reroll_confirm_action。"""
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
+        end = active_clock() + timeout
+        while active_clock() < end:
             sleep(0.8)
             act = ops.reroll_confirm_action(screen_texts(device.screenshot()))
             if act is None:
@@ -1442,8 +1442,8 @@ class HifCore:
             self._stop("LEGEND_CARD_PICK", "「SELECT 獲得」底部没找到「獲得」按钮", obs=obs, decision=d)
         bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
         device.click(bx, by)
-        end, left = time.monotonic() + self.LEGEND_PICK_WAIT, False
-        while time.monotonic() < end:  # 等页面换掉（获得演出等交给主循环）
+        end, left = active_clock() + self.LEGEND_PICK_WAIT, False
+        while active_clock() < end:  # 等页面换掉（获得演出等交给主循环）
             sleep(0.5)
             after = device.screenshot()
             # 选中卡读不到不一定是离开了（详情栏和卡格对不上也是 None）：还要底部「獲得」按钮也不在了才算领到（CodeRabbit #211）
@@ -1539,8 +1539,8 @@ class HifCore:
             self._stop("SKILL_CARD_COPY", "「コピー」页底部没找到「コピー」键", obs=obs, decision=d)
         bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
         device.click(bx, by)
-        end, left = time.monotonic() + self.COPY_WAIT, False
-        while time.monotonic() < end:  # 等页面换掉（复制演出 / toast 交给主循环）
+        end, left = active_clock() + self.COPY_WAIT, False
+        while active_clock() < end:  # 等页面换掉（复制演出 / toast 交给主循环）
             sleep(0.5)
             after = device.screenshot()
             if read_card_dialog(after).get("selected_card") is None and not any(
@@ -1593,12 +1593,12 @@ class HifCore:
         会被认成三个「ロボ」（DMM 11-14 own2 seq 170，决策只好兜底）。等不到就用最后一帧，交给识别给 None、决策给 Wait。"""
         from hiro.vision.pitem_custom import candidates_present
 
-        deadline = time.monotonic() + self.PITEM_CUSTOM_WAIT
+        deadline = active_clock() + self.PITEM_CUSTOM_WAIT
         while True:
             img = device.screenshot()
             texts = [t.text for t in screen_texts(img)]
             custom = force_custom or any(self._is_custom_pitem_title(t) for t in texts)
-            if not custom or all(candidates_present(img)) or time.monotonic() >= deadline:
+            if not custom or all(candidates_present(img)) or active_clock() >= deadline:
                 return img, texts, custom
             sleep(0.5)
 
@@ -2474,8 +2474,8 @@ class HifCore:
         崩到续跑；这里先等一会儿再读，还没有就给空（_event_page 再按识别层 choices 或停机）。"""
         from hiro.vision.classify import option_regions
 
-        end = time.monotonic() + self.OPTION_WAIT_S
-        while not (buttons := option_regions(device.screenshot())) and time.monotonic() < end:
+        end = active_clock() + self.OPTION_WAIT_S
+        while not (buttons := option_regions(device.screenshot())) and active_clock() < end:
             sleep(0.4)
         return buttons
 
@@ -2491,8 +2491,8 @@ class HifCore:
 
     def _outing_ap_check(self) -> None:
         """外出选完后盯 3 秒「AP 已满」确认框，出了点确定。"""
-        end = time.monotonic() + 3.0
-        while time.monotonic() < end:
+        end = active_clock() + 3.0
+        while active_clock() < end:
             img = device.screenshot()
             if tpl("InProduce.OutingApMaxOutDialog.Title").exists(img):
                 logger.info("外出：AP 已满确认框，点确定")
@@ -3572,7 +3572,7 @@ class HifCore:
         type(self).exams_done = self.exam_count
         return label
 
-    def _settle_exam_scene(self, scene: str, *, clock=time.monotonic, sleep=sleep) -> str:
+    def _settle_exam_scene(self, scene: str, *, clock=active_clock, sleep=sleep) -> str:
         """考试刚开始的过场里 classify_current 认不出：本战流程再连看几秒，认出 HIF_EXAM 就用它（截图快的后端更容易撞上）。"""
         from hiro.vision.scene import classify_current
 
@@ -3592,17 +3592,17 @@ class HifCore:
         返回是否已发起再挑戦。"""
         from hiro.vision.hif import is_hif_result, read_hif_result
 
-        deadline = time.monotonic() + timeout
+        deadline = active_clock() + timeout
         img = device.screenshot()
         while not is_hif_result(img):
-            if time.monotonic() >= deadline:
+            if active_clock() >= deadline:
                 return False
             sleep(0.5)
             img = device.screenshot()
         # 结算名单有入场动画：玩家行的「突破 / 敗退」和分数要过一两秒才出来。读到 passed 为止（最多再等 8s）
         res = read_hif_result(img)
-        settle = time.monotonic() + 8.0
-        while res.get("passed") is None and time.monotonic() < settle:
+        settle = active_clock() + 8.0
+        while res.get("passed") is None and active_clock() < settle:
             sleep(1.0)
             img = device.screenshot()
             res = read_hif_result(img)
@@ -3736,9 +3736,9 @@ class HifCore:
         主循环的中断层回首页续跑，回到结果页再按画面判断）；别的弹窗盖着 → 这一帧不算「消失」。"""
         self._retry_interrupted = False
         span = self.RETRY_EFFECT_WAIT if wait is None else wait
-        deadline = time.monotonic() + span
+        deadline = active_clock() + span
         gone, covered, texts = 0, False, []
-        while time.monotonic() < deadline:
+        while active_clock() < deadline:
             sleep(1.0)
             img = device.screenshot()
             texts = screen_texts(img)
@@ -3969,11 +3969,11 @@ class HifCore:
             return None
         device.click(*btn.rect.center)
         # 确认框可能晚弹（第二十局 04:06 日期切换后：6 秒窗口过了才弹，没点「決定」就当成已再挑戦，主循环 UNKNOWN 60 秒）
-        end = time.monotonic() + self.RETRY_CONFIRM_WAIT
+        end = active_clock() + self.RETRY_CONFIRM_WAIT
         kind = "free" if free_hint else None
         dialog_kind = None  # 确认框上读到的花费（require_cost 只认它；结果页的「無料」不算，CodeRabbit #351）
         clicks, last, tickets = 0, -1e9, None
-        while time.monotonic() < end:
+        while active_clock() < end:
             sleep(0.8)
             boxes = screen_texts(device.screenshot())
             words = " ".join(t.text for t in boxes)
@@ -4019,10 +4019,10 @@ class HifCore:
             if require_cost and dialog_kind is None:
                 continue  # 还没读出花什么：不点确认，接着读（到时限还读不出就取消）
             # 第二十五局 R2：确认框淡入时点了「決定」没响应，以前点一下就当完成，确认框挂 46s。还在就隔一会儿再点（最多 3 次）
-            if clicks >= self.RETRY_CONFIRM_TAPS or time.monotonic() - last < 1.5:
+            if clicks >= self.RETRY_CONFIRM_TAPS or active_clock() - last < 1.5:
                 continue
             device.click(*hit.rect.center)
-            clicks, last = clicks + 1, time.monotonic()
+            clicks, last = clicks + 1, active_clock()
             if clicks > 1:
                 logger.info("%s 再挑戦确认框点了「%s」还在，再点一次（第 %d 次）", label, hit.text.strip(), clicks)
         if require_cost and not clicks:
@@ -4282,10 +4282,10 @@ class HifCore:
             return
 
         recorded_ranking = set()
-        deadline = time.monotonic() + EXAM_END_LOOP_TIMEOUT
+        deadline = active_clock() + EXAM_END_LOOP_TIMEOUT
         for _ in Loop():
             if (
-                time.monotonic() > deadline
+                active_clock() > deadline
             ):  # kotonebot Loop 不检查 timeout：main13 R1 后在日期切换弹窗下点「次へ」空转 5 分钟
                 logger.warning("%s 考试收尾 %.0fs 还没走完，交回主循环重新判断", label, EXAM_END_LOOP_TIMEOUT)
                 break

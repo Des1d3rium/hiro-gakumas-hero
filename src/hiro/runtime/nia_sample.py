@@ -671,16 +671,17 @@ def nia_core(scenario_mode: str):
             不合格就再挑戦：先免费，免费用完用再挑戦チケット（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。绝不花ジュエル。"""
             import hiro.produce.hif as hifmod
             import hiro.vision.hajime as hv
+            from hiro.devices.active import clock as active_clock
             from hiro.vision.hif import is_hif_result
 
-            deadline = time.monotonic() + timeout
+            deadline = active_clock() + timeout
             while True:
                 img = hifmod.device.screenshot()
                 if is_hif_result(img):
                     # H.I.F 版式：父类等入场动画过去、稳定读到结果后调 _on_exam_result 记档位
                     return super()._retry_if_failed(label, timeout=timeout)
                 res = hv.exam_rank(img)
-                if res is not None or time.monotonic() >= deadline:
+                if res is not None or active_clock() >= deadline:
                     break
                 hifmod.sleep(0.5)
             if res is None:

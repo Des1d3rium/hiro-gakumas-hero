@@ -31,10 +31,10 @@ class ToolDevice(GuardedDevice):
         self._interrupted = False
 
     def _checkpoint(self) -> None:
-        if self._interrupted or (self._flow is not None and self._flow.wait()):
+        if self._interrupted or (self._flow is not None and self._flow.hold(self._device, time.sleep)):
             from hiro.runtime.loop import TakeoverInterrupted
 
-            self._interrupted = True  # 旧步骤的清理代码也可能点击，不能在接管后的页面继续执行。
+            self._interrupted = True  # 旧步骤的清理代码也可能点击，不能在接管后 / 变了的页面继续执行。
             raise TakeoverInterrupted()
 
     def screenshot(self):

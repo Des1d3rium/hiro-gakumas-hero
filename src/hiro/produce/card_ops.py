@@ -11,6 +11,7 @@ from collections.abc import Callable
 from functools import partial
 
 from hiro import imgio
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device
 from hiro.devices.active import sleep as _sleep
 from hiro.vision.ocr import screen_texts  # noqa: F401
@@ -97,7 +98,7 @@ def read_loaded(
     sleep=_sleep,
     img=None,
     *,
-    clock=time.monotonic,
+    clock=_clock,
     timeout: float = CARD_ART_WAIT_S,
     geometry: str | None = None,
     gaps: bool = False,
@@ -205,10 +206,10 @@ def find_card_marks(img, region, threshold: float | None = None) -> list:
 
 def _poll(check, timeout: float):
     """截图后调用 check(img)，直到返回真值或超时；返回最后一次结果。"""
-    deadline = time.monotonic() + timeout
+    deadline = _clock() + timeout
     while True:
         result = check(device.screenshot())
-        if result or time.monotonic() >= deadline:
+        if result or _clock() >= deadline:
             return result
         _sleep(CHANGE_POLL)
 
@@ -268,8 +269,8 @@ def change_stage1(self, index: int = 0, cancel: bool = False, x: float | None = 
         logger.info(  # 不算降级：正常流程（阶段 2 才有取消键）
             "换卡阶段 1：决策不换，但阶段 1 没有取消键——照常进入阶段 2，在阶段 2 取消"
         )
-    deadline = time.monotonic() + CHANGE_STAGE_TIMEOUT
-    while time.monotonic() < deadline:
+    deadline = _clock() + CHANGE_STAGE_TIMEOUT
+    while _clock() < deadline:
         img = device.screenshot()
         if tpl("InProduce.DialogCardChange2.Title").exists(img):
             return True
@@ -511,7 +512,7 @@ def _change_run():
 
     if getattr(_change_run, "run", None) is None or time.monotonic() - _change_run.t > 60:
         _change_run.run = Run(Action(ActionKind.CONTINUE, {"skill_card_change": True}), "SKILL_CARD_CHANGE", device.screenshot,
-                              device.click, time.monotonic, _sleep, label="换卡", calib=True)  # fmt: skip
+                              device.click, _clock, _sleep, label="换卡", calib=True)  # fmt: skip
     _change_run.t = time.monotonic()
     return _change_run.run
 
@@ -772,10 +773,10 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
         logger.warning("换卡阶段 2：画面不在阶段 2（阶段 1 未完成？），交回主循环")
         return False
     run = _change_run()
-    deadline = time.monotonic() + CHANGE_STAGE_TIMEOUT
+    deadline = _clock() + CHANGE_STAGE_TIMEOUT
     img, dialog = device.screenshot(), {"cards": []}
     layout = {"event": False, "area": CHANGE2_CARD_AREA}
-    while time.monotonic() < deadline:
+    while _clock() < deadline:
         img = device.screenshot()
         layout = change2_layout(img)
         dialog = read_card_dialog(img, layout["area"])
@@ -1000,9 +1001,9 @@ def change_stage2(self, index: int = 0, card_id: str | None = None, cancel: bool
     )
     up = target.get("upgrade")
     leaving = {"card_id": target["card_id"], "upgrade": chosen_up if up is None else up}
-    deadline = time.monotonic() + CHANGE_STAGE_TIMEOUT
+    deadline = _clock() + CHANGE_STAGE_TIMEOUT
     gone = 0
-    while time.monotonic() < deadline:
+    while _clock() < deadline:
         _sleep(CHANGE_POLL)
         img = device.screenshot()
         if confirm_change_dialog(img, run):
@@ -1072,7 +1073,7 @@ SKIP_CONFIRM_WAIT = 3.0
 RETAP_HINT = ("再タップで選択", "再タップ")  # 这种强化页第一下点卡只是预览，卡上出现这几个字，要再点一下才算选中
 
 
-def confirm_skip_after_cancel(*, shoot=None, click=None, sleep=_sleep, clock=time.monotonic, ocr=None) -> bool:
+def confirm_skip_after_cancel(*, shoot=None, click=None, sleep=_sleep, clock=_clock, ocr=None) -> bool:
     """点了强化 / 删卡页的「キャンセル」之后：游戏弹「スキップ確認：選択せずスキップしますか？」（対象選択画面に戻る /
     選択せず次へ）时点「選択せず次へ」（= 不选、继续，正是取消的本意）。11-24 mao4：认不出这个框，回到选卡页再来，
     同一页转了 25 分钟。没弹框（相談的删卡页取消就是回相談）返回 False。"""
@@ -1098,7 +1099,7 @@ def _card_op(
     *,
     shoot=None,
     click=None,
-    clock=time.monotonic,
+    clock=_clock,
     sleep=_sleep,
     ocr=None,
     calib: bool = True,
@@ -1349,7 +1350,7 @@ def acquire_lit(img, base_val: float | None = None) -> bool:
     return orange_lit(img, PITEM_ACQUIRE_BTN, base_val)
 
 
-def pitem_commit(self, index: int, *, shoot=None, click=None, clock=time.monotonic, sleep=_sleep) -> bool:
+def pitem_commit(self, index: int, *, shoot=None, click=None, clock=_clock, sleep=_sleep) -> bool:
     """H.I.F P 道具三选一：点第 index 个背包 → 等「受け取る」变亮 → 点它 → 等按钮消失。成功返回 True，点不动返回 False。"""
     from hiro.produce.ops import wait_change
 

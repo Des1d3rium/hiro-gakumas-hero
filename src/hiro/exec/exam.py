@@ -484,7 +484,7 @@ SETTLE_FAST_MAX = 4.0  # 等动画结束的上限；超时交回 _stable_frame
 SETTLE_SIG_GAP = 0.15  # 两次读数之间等多久（轻量签名本身约 25ms）
 
 
-def _settle_fast(img, *, on_tick=None, clock=time.monotonic):
+def _settle_fast(img, *, on_tick=None, clock=active_clock):
     """动作生效后等动画结束，返回稳定的那一帧（Frame）或 None（超时 / 出弹窗 / 读不到，交回 _stable_frame）。
     连续读帧（HUD + 手牌 + 饮料签名，与 _stable_frame 同一判据，HUD 一边读成 None 也算一致），两次一致就直接用第二帧决策，
     不再另做一轮两帧核对；每读一帧之前按 _anim_tap 的规则点一下舞台推进。
@@ -742,15 +742,15 @@ def _skill_card_move() -> bool:
         logger.info("技能卡移动：没找到卡")
         return False
     _save_once("技能卡移动框", first)
-    start, closed_at, taps = time.monotonic(), None, 0
+    start, closed_at, taps = active_clock(), None, 0
     for _ in Loop():
-        if time.monotonic() - start >= MOVE_MAX_S:
+        if active_clock() - start >= MOVE_MAX_S:
             logger.warning("技能卡移动：%.0fs 对话框还在（双击了 %d 次），放手交回考试循环", MOVE_MAX_S, taps)
             break
         img = device.screenshot()
         if not tpl("InProduce.IconTitleSkillCardMove").exists(img):
-            closed_at = closed_at if closed_at is not None else time.monotonic()
-            if time.monotonic() - closed_at >= MOVE_CLOSED_S:
+            closed_at = closed_at if closed_at is not None else active_clock()
+            if active_clock() - closed_at >= MOVE_CLOSED_S:
                 logger.info("技能卡移动：对话框已关闭")
                 break
             continue
@@ -987,8 +987,8 @@ def _card_move_page(img) -> bool:
         c_btn = find_text(img, "キャンセル", rect=Box(fx1, fy1, fx2, fy2))
         cx, cy = (int(c_btn.rect.center.x), int(c_btn.rect.center.y)) if c_btn is not None else (238, 1159)
         device.click(cx, cy)
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < CARD_MOVE_CLOSE_S:
+        t0 = active_clock()
+        while active_clock() - t0 < CARD_MOVE_CLOSE_S:
             sleep(0.3)
             if not card_move.bubble(device.screenshot()):
                 break
@@ -1021,8 +1021,8 @@ def _card_move_page(img) -> bool:
     if btn is None:
         raise ResumeBlocked("考试里的技能卡移动页：选好了卡，底部没读到「移動」按钮，停下交给人")
     device.click(int(btn.rect.center.x), int(btn.rect.center.y))
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < CARD_MOVE_CLOSE_S:
+    t0 = active_clock()
+    while active_clock() - t0 < CARD_MOVE_CLOSE_S:
         sleep(0.3)
         shot = device.screenshot()
         if not card_move.bubble(shot):
@@ -1232,7 +1232,7 @@ class _LeftExam:
 class BoundedWait:
     """有界等待：start() 后 expired() 在 limit 秒后为 True；reset() 清零。clock 可注入（测试）。"""
 
-    def __init__(self, limit: float, clock=time.monotonic):
+    def __init__(self, limit: float, clock=active_clock):
         self.limit, self.clock, self.since = limit, clock, None
 
     def start(self) -> None:
@@ -1258,8 +1258,8 @@ DRINK_DIALOG_TOP = 1000  # 「Pドリンク詳細」弹窗底部按钮（キャ�
 def _screen_calm(max_s: float = 3.0) -> bool:
     """等画面停在可操作的考试帧：没有弹窗标题条、两次轻量签名（剩余回合 / 体力 / 元気 / 手牌位置）一致，最多 max_s 秒。
     第二十五局：两次在出牌演出 / 「スキルカードサポート」横幅期间点饮料，游戏不响应，6 秒后被当成「使用条件不满足」本回合禁用。"""
-    deadline, prev = time.monotonic() + max_s, None
-    while time.monotonic() < deadline:
+    deadline, prev = active_clock() + max_s, None
+    while active_clock() < deadline:
         img = device.screenshot()
         sig = _lite_sig(img) if img is not None and _dialog_top(img) is None else None
         if sig is not None and prev is not None and _lite_same(prev, sig):
@@ -1285,9 +1285,9 @@ def _confirm_drink_use(retap=None) -> list[int] | None:
     retap()：点了 DRINK_RETAP_AFTER 秒还没出详情框（演出期间点的，游戏没响应）→ 等画面停稳后再点一次饮料。
     做不成时 UNPLAYABLE 置位（主循环本回合禁用这个动作），UNPLAYABLE["why"] 区分：详情框出来了但没有「使う」= 使用条件不满足；
     两次都没打开详情框 = 点饮料没反应（不是使用条件）。注意：kotonebot 的 Loop(timeout=...) 不检查超时，这里自己按时间封顶。"""
-    start = time.monotonic()
+    start = active_clock()
     deadline, retapped, seen = start + DRINK_USE_TIMEOUT, False, False
-    while time.monotonic() < deadline:
+    while active_clock() < deadline:
         sleep(0.3)
         img = device.screenshot()
         shown, btn = _drink_detail(img)
@@ -1297,7 +1297,7 @@ def _confirm_drink_use(retap=None) -> list[int] | None:
             device.click(x, y)
             _after_use()
             return [x, y]
-        if not shown and not retapped and retap is not None and time.monotonic() - start >= DRINK_RETAP_AFTER:
+        if not shown and not retapped and retap is not None and active_clock() - start >= DRINK_RETAP_AFTER:
             retapped = True
             logger.info("点饮料 %.1fs 没出详情框（演出中？）：等画面停稳再点一次", DRINK_RETAP_AFTER)
             if _screen_calm():
@@ -1314,8 +1314,8 @@ def _confirm_drink_use(retap=None) -> list[int] | None:
 
 def _after_use() -> None:
     """「使う」之后可能再弹「Pドリンク使用確認」，最多看 1.5s（有标题条才 OCR）。"""
-    deadline = time.monotonic() + 1.5
-    while time.monotonic() < deadline:
+    deadline = active_clock() + 1.5
+    while active_clock() < deadline:
         sleep(0.5)
         img = device.screenshot()
         top = _dialog_top(img)
@@ -1365,11 +1365,11 @@ def _play_card(x: int, y: int, img=None) -> list[list[int]]:
         for attempt in range(1 + PLAY_RETAPS):
             device.click(x, y)
             taps.append([x, y])
-            t0 = time.monotonic()
+            t0 = active_clock()
             seen: list[Text] = []
             markers: list[Text] = []
             now = None
-            while time.monotonic() - t0 < PLAY_CONFIRM_TIMEOUT:
+            while active_clock() - t0 < PLAY_CONFIRM_TIMEOUT:
                 sleep(PLAY_POLL)
                 now = device.screenshot()
                 band = _roi_texts(now, *SELECT_BAND)
@@ -1378,7 +1378,7 @@ def _play_card(x: int, y: int, img=None) -> list[list[int]]:
                 sel = next((t for t in markers if abs(t.rect.center.x - x) <= SELECT_DX), None)
                 if sel is not None:
                     # 点下去 → 看到 SELECT 的时间（第三十局：第一下丢点 21 次、每次等满 1.6s 才补点；按这个分布再定能不能早点判「没收到」）
-                    PHASES["play_select_ms"] = PHASES.get("play_select_ms", 0.0) + (time.monotonic() - t0) * 1000
+                    PHASES["play_select_ms"] = PHASES.get("play_select_ms", 0.0) + (active_clock() - t0) * 1000
                     _count(f"play_select_try{attempt + 1}")
                     device.click(x, y)
                     PLAY_RESULT["confirmed"] = True
@@ -1441,10 +1441,10 @@ def _wait_change(before: tuple) -> bool:
     返回得早不会误读中间帧——主循环下一步还要 _stable_frame 两帧一致才决策。
     先看签名再查弹窗：出牌成功后手牌已变，不必再识别卡下方残留的 SELECT（第十六局每步都在这里多等 0.8s 复核残影）；
     弹出的确认框（ターン終了 / 使用確認）压暗画面、签名不变时照常处理，签名变了的由主循环下一轮处理。"""
-    start = time.monotonic()
+    start = active_clock()
     deadline = start + CHANGE_TIMEOUT
     WAIT_INFO["select"] = False
-    while time.monotonic() < deadline:
+    while active_clock() < deadline:
         img = device.screenshot()
         with _phase("wait_frame"):
             f = Frame(img)
@@ -1453,7 +1453,7 @@ def _wait_change(before: tuple) -> bool:
             return True
         with _phase("wait_dialogs"):
             # 出牌第二下之后卡还在选中态 / 飞出动画里，SELECT 是残影：SELECT_GRACE 内只查弹窗，之后还在才算卡住
-            if _handle_dialogs(img, select=time.monotonic() - start >= SELECT_GRACE):
+            if _handle_dialogs(img, select=active_clock() - start >= SELECT_GRACE):
                 return True
         sleep(CHANGE_POLL)
     return False
@@ -1509,8 +1509,8 @@ def _play_missed(frame, confirmed: bool, observable: bool = True) -> bool:
         a = _lite_sig(frame.img)
         if a is None:
             return False
-        deadline, b = time.monotonic() + TURN_END_CHECK_S, None
-        while time.monotonic() < deadline:
+        deadline, b = active_clock() + TURN_END_CHECK_S, None
+        while active_clock() < deadline:
             b = _lite_sig(device.screenshot())
             if b is not None:
                 break
@@ -2080,7 +2080,7 @@ def run_exam(
                                limit=EXAM_STALL_LIMIT, category="unhandled")  # fmt: skip
             img = device.screenshot()
             with _phase("dialogs"):
-                slow = unusable_since is not None and time.monotonic() - unusable_since >= SLOW_DIALOG_AFTER
+                slow = unusable_since is not None and active_clock() - unusable_since >= SLOW_DIALOG_AFTER
                 if _handle_dialogs(img, slow=slow):
                     _guard_dialog_loop(img, session, memory, last_action, exam)
                     left.reset()  # 中间处理过弹窗：之前问到的判页不算「连续」
@@ -2103,15 +2103,15 @@ def run_exam(
                 PHASES["settle"] = PHASES.get("settle", 0.0) + (time.monotonic() - t_cycle) * 1000
             if frame is None:
                 if unusable_since is None:
-                    unusable_since = time.monotonic()
-                elif (page := left.check(img, time.monotonic() - unusable_since)) is not None:
+                    unusable_since = active_clock()
+                elif (page := left.check(img, active_clock() - unusable_since)) is not None:
                     if page in EXAM_END_PAGES:
                         logger.warning("[%s] 画面已经是 %s（结束判断没认出来）：按考试结束，交给收尾", exam, page)
                         rec.log("exam_left", exam=exam, page=page, ended=True)
                         break
                     rec.log("exam_left", exam=exam, page=page, ended=False)
                     raise HandBack(
-                        f"[{exam}] 考试里画面变成 {page}（不是考试帧 {time.monotonic() - unusable_since:.0f}s）：交回主循环处理",
+                        f"[{exam}] 考试里画面变成 {page}（不是考试帧 {active_clock() - unusable_since:.0f}s）：交回主循环处理",
                         kind="exam_left",
                         category="page_misjudged",
                     )

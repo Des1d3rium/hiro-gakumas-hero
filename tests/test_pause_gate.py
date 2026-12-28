@@ -10,8 +10,8 @@ from types import SimpleNamespace as NS
 from hiro.loop import pause_flag
 from hiro.produce import card_search_filter, idol_select
 from hiro.runtime import DONE, STAY, UNKNOWN, PageHit, Runtime, guard, opening
-from hiro.runtime.frame import Frame
-from hiro.runtime.loop import TakeoverInterrupted
+from hiro.runtime.frame import Frame, Screen
+from hiro.runtime.loop import TakeoverInterrupted, _Flow
 from hiro.vision.ocr import Box
 
 import numpy as np
@@ -389,3 +389,143 @@ def test_paused_time_is_not_counted(world, monkeypatch):
     pauser.press()
     rt.screen.shot()
     assert pauser.stops == [0] and rt.clock() - t0 < 1
+
+
+def test_pause_at_the_next_look_voids_coordinates_from_the_old_picture(world):
+    """步骤先算好坐标、再截一张图、然后点旧坐标（选卡、选偶像确认都这么写）：暂停落在那次截图上也不能点。"""
+    game, rt, pauser = world
+    pauser.user = lambda: setattr(game, "pos", 7)
+    with pytest.raises(TakeoverInterrupted), rt.step_scope():
+        rt.screen.shot()
+        old = (5, 5)
+        pauser.press()
+        rt.device.screenshot()
+        rt.device.tap(*old)
+    assert game.acts == []
+
+
+def animate(game, rt, *, until, spot=(slice(0, 160), slice(0, 160))):
+    """画面一角在动：时钟走到 until 为止每 0.1 秒换个样子（选中动画 / 舞台循环动画）。"""
+    still = game.screenshot
+
+    def shot():
+        img = still()
+        img[spot] = int(min(rt.clock.now, until) * 10) * 97 % 256
+        return img
+
+    game.screenshot = shot
+
+
+@pytest.mark.parametrize("until", [0.6, 1e9])  # 播一会儿就停 / 一直在动
+def test_an_animation_is_not_a_changed_picture(world, until):
+    """只点了暂停、没碰游戏：刚点下去的动画、循环动画不算画面变了，恢复后照做。"""
+    game, rt, pauser = world
+    animate(game, rt, until=until)
+    pauser.user = lambda: setattr(rt.clock, "now", rt.clock.now + 60)
+    rt.screen.shot()
+    pauser.press()
+    with rt.step_scope():
+        rt.device.tap(5, 5)
+    assert pauser.stops and len(game.acts) == 1
+
+
+def test_a_change_beside_an_endless_animation_is_still_seen(world):
+    game, rt, pauser = world
+    animate(game, rt, until=1e9)
+    pauser.user = lambda: setattr(game, "pos", 7)
+    rt.screen.shot()
+    pauser.press()
+    with pytest.raises(TakeoverInterrupted), rt.step_scope():
+        rt.device.tap(5, 5)
+    assert game.acts == []
+
+
+def test_a_hung_window_does_not_delay_the_pause(world):
+    """游戏窗口无响应：不为了比图去等它（截图要等一分钟），恢复后当画面变了。"""
+    game, rt, pauser = world
+    rt.screen.shot()
+    game.hung = lambda: True
+    game.screenshot = lambda: pytest.fail("无响应时还去截图")
+    pauser.press()
+    with pytest.raises(TakeoverInterrupted), rt.step_scope():
+        rt.device.tap(5, 5)
+    assert pauser.stops == [0] and game.acts == []
+
+
+@pytest.mark.parametrize("shown_after", [2.0, None])
+def test_prepare_waits_for_the_step_page_after_resume(idol_world, monkeypatch, shown_after):
+    """恢复时页面还在切换：等几秒再认步骤页；一直认不出才停机。"""
+    _game, rt, _ = idol_world
+    find = opening.nav.find
+
+    def late(f, name, **kw):
+        return None if shown_after is None or rt.clock.now < shown_after else find(f, name, **kw)
+
+    monkeypatch.setattr(opening.nav, "find", late)
+    monkeypatch.setattr(opening, "_finals_start", lambda f: False)
+    monkeypatch.setattr(opening, "_in_produce", lambda rt, f: False)
+    assert opening._prepare_page_after_takeover(rt, "qualify") == (1 if shown_after else None)
+    assert rt.clock.now >= (shown_after or opening.RESUME_PAGE_WAIT_S)
+
+
+def test_tool_device_stops_when_the_picture_changed_without_takeover(monkeypatch, tmp_path):
+    """写编成：只点暂停、直接在游戏窗口里动过，恢复后也不能接着点。"""
+    from hiro import tool_device
+
+    monkeypatch.setattr(tool_device.time, "sleep", lambda s: None)
+    monkeypatch.setattr(guard, "word_at", lambda f, x, y: None)
+    monkeypatch.setattr(Frame, "has_dialog", False)
+    monkeypatch.setattr(Frame, "texts", [])
+    game = Game()
+    flow = _Flow()
+    dev = tool_device.ToolDevice(game, Screen(game, lambda: 0.0), flow=flow)
+    pauser = Pauser(monkeypatch, tmp_path, NS(flow=flow, raw_device=game))
+    dev.screenshot()
+    pauser.press()
+    dev.tap(5, 5)
+    assert len(game.acts) == 1  # 没动过：照做
+    pauser.user = lambda: setattr(game, "pos", 7)
+    pauser.press()
+    with pytest.raises(TakeoverInterrupted):
+        dev.tap(5, 5)
+    assert len(game.acts) == 1 and len(pauser.stops) == 2
+
+
+def test_execution_waits_do_not_count_paused_time(world, monkeypatch):
+    """出牌后等画面变化时暂停了很久：恢复后还接着等剩下的时间，不当成超时（会再打一遍）。"""
+    from hiro.devices import active
+    from hiro.exec import exam
+
+    _game, rt, _ = world
+    monkeypatch.setattr(active, "_RT", rt)
+    real = [1000.0]
+    monkeypatch.setattr(exam.time, "monotonic", lambda: real[0])
+    looks = []
+
+    def frame(img):
+        looks.append(1)
+        real[0] += 600  # 墙钟走了十分钟，活动时钟没走
+        return NS(remaining=5, signature="new" if len(looks) == 3 else "old")
+
+    monkeypatch.setattr(exam, "Frame", frame)
+    monkeypatch.setattr(exam, "_handle_dialogs", lambda img, select: False)
+    assert exam._wait_change("old") and len(looks) == 3
+
+
+def test_execution_layer_has_no_wall_clock_deadlines():
+    """新写的等待也得用活动时钟（devices.active.clock），墙钟会把暂停算进超时。计时用的 time.monotonic 不管。"""
+    import re
+    from pathlib import Path
+
+    import hiro
+
+    bad = re.compile(r"(while |deadline|\bend\b|settle = |clock.{0,30}= ?).*time\.monotonic")
+    root = Path(hiro.__file__).parent
+    hits = [
+        f"{p.name}:{n}"
+        for d in ("exec", "produce")
+        for p in sorted((root / d).rglob("*.py"))
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if bad.search(line)
+    ]
+    assert hits == []

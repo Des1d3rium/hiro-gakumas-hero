@@ -8,8 +8,8 @@ KAA 的两个休息循环没有超时，这里各给 10 秒，超时抛 TimeoutE
 from __future__ import annotations
 
 import logging
-import time
 
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device, sleep
 from hiro.vision.action_buttons import ActionButton
 from hiro.vision.ui_templates import tpl
@@ -20,7 +20,7 @@ DISAPPEAR_TIMEOUT = 10.0
 REST_TIMEOUT = 10.0
 
 
-def action_commit(button: ActionButton, *, clock=time.monotonic) -> None:
+def action_commit(button: ActionButton, *, clock=_clock) -> None:
     if button.option == "rest":
         _rest(clock)
         return

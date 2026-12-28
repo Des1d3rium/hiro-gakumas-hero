@@ -120,7 +120,7 @@ def main() -> int:
                                  on_write=on_write, name=name,
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
     except TakeoverInterrupted:
-        outcome.stop("手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
+        outcome.stop("暂停或手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
         return 3
     except FormationWriteError as e:
         outcome.stop(f"{e}{shot_note()}")

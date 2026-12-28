@@ -472,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             rc = _main_with_opts(opts, inner)
         except TakeoverInterrupted:
-            rc = _stop("手动接管后编成页面可能已变，请确认游戏画面后重新开局", 6)
+            rc = _stop("暂停或手动接管后编成页面可能已变，请确认游戏画面后重新开局", 6)
     return rc
 
 

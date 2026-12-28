@@ -79,10 +79,16 @@ EXEC_STALL_LIMIT = 3  # 本局第几次打断就停机（一直卡住）
 # 两个检查点之间隔这么久 = 进程 / 系统被卡住（N225，12-04 卡了 20 分钟），那段不算没进展。比单次长调用（Codex 最长约 240s、
 # DMM 慢截图约 140s）都长：每轮都含一次长调用的循环照样会被看门狗管到
 EXEC_GAP_S = 300.0
-# 暂停前后两张图比：90×160 灰度缩图里差 PAUSE_DIFF 以上的像素占到 PAUSE_CHANGED = 画面变了。比 repeat_guard.SCREEN_DIFF（整图平均差）
-# 严：列表滑了一行、换了选中的格子都要算变。误判成变了只是重新看一次画面
+# 暂停前后比图：90×160 灰度缩图里差 PAUSE_DIFF 以上的像素占到 PAUSE_CHANGED = 画面变了。比 repeat_guard.SCREEN_DIFF（整图平均差）
+# 严：实机偶像一览滑一下只有 0.9%–2.5% 的像素变，平均差不到 2
 PAUSE_DIFF = 20.0
 PAUSE_CHANGED = 0.003
+# 「暂停前」那张等画面停稳再取（刚点下去的动画还没播完就取，恢复后一定不一样）：每 PAUSE_LOOK_S 看一眼，连着 PAUSE_QUIET 次没变算停稳；
+# 最多看 PAUSE_LOOKS 眼，还在动的是循环动画（舞台、闪光），最近 PAUSE_MOVING 次里动过的地方不参加比较
+PAUSE_LOOK_S = 0.25
+PAUSE_QUIET = 3
+PAUSE_LOOKS = 9
+PAUSE_MOVING = 4
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -105,6 +111,66 @@ def download_percent(f) -> float | None:
     return None
 
 
+def _glance(device):
+    """暂停前后看一眼画面，只用来比有没有变：返回 (截图尺寸, 缩略图)；截不到 / 游戏窗口无响应返回 None（当变了），
+    设备的问题留给下一次正式截图报。无响应时不等：等它恢复要一分钟，那段时间界面一直显示不出「已暂停」。"""
+    from hiro.loop.repeat_guard import _thumb
+
+    try:
+        if (hung := getattr(device, "hung", None)) is not None and hung():
+            return None
+        img = device.screenshot()
+        return img.shape, _thumb(img)
+    except Exception as e:  # noqa: BLE001
+        logger.info("暂停前后核对画面时没截到图：%r", e)
+        return None
+
+
+def _moved(a, b):
+    return np.abs(a[1] - b[1]) > PAUSE_DIFF
+
+
+def _settled_look(device, sleep):
+    """等画面停稳看一眼：(这一眼, 一直在动的地方)；截不到返回 (None, None)。"""
+    import cv2
+
+    last, moves, quiet = _glance(device), [], 0
+    for _ in range(PAUSE_LOOKS - 1):
+        if last is None:
+            return None, None
+        sleep(PAUSE_LOOK_S)
+        now = _glance(device)
+        if now is None or now[0] != last[0]:
+            last, moves, quiet = now, [], 0
+            continue
+        moves.append(_moved(last, now))
+        last = now
+        quiet = quiet + 1 if moves[-1].mean() < PAUSE_CHANGED else 0
+        if quiet >= PAUSE_QUIET:
+            return last, np.zeros_like(moves[-1])
+    if last is None or not moves:
+        return None, None
+    moving = np.any(moves[-PAUSE_MOVING:], axis=0).astype(np.uint8)
+    return last, cv2.dilate(moving, np.ones((3, 3), np.uint8)).astype(bool)
+
+
+def _pause_changed(before, device, sleep) -> bool:
+    """恢复后的画面和暂停前（_settled_look）不一样：截不到、尺寸变了、大半个画面一直在动（比不了）也算。"""
+    look, moving = before
+    if look is None:
+        return True
+
+    def same(now, skip) -> bool:
+        if now is None or now[0] != look[0] or skip.mean() > 0.5:
+            return False
+        return float((_moved(look, now) & ~skip).mean()) < PAUSE_CHANGED
+
+    if same(_glance(device), moving):
+        return False
+    now, still_moving = _settled_look(device, sleep)
+    return now is None or not same(now, moving | still_moving)
+
+
 class _Flow:
     """检查点直接核对暂停旗标，开局尚未进入 run 时也能暂停。"""
 
@@ -118,6 +184,13 @@ class _Flow:
 
     def request_resume(self) -> None:
         self._go.set()
+
+    def hold(self, device, sleep: Callable[[float], None]) -> bool:
+        """暂停关口：暂停中就等到恢复。返回暂停前看到的画面还算不算数——True = 作废（被接管过，或画面变了）。
+        没有接管标记也比图：界面上只点了「暂停」，也可能直接在游戏窗口里动过。"""
+        before: list = []
+        manual = self.wait(lambda: before.append(_settled_look(device, sleep)))
+        return manual or (bool(before) and _pause_changed(before[0], device, sleep))
 
     def wait(self, on_pause: Callable[[], None] | None = None) -> bool:
         """暂停中就等到恢复；返回这期间有没有人接管过。on_pause：真要停下时、告诉界面「已暂停」之前调一次。"""
@@ -185,15 +258,6 @@ class ExecStalled(HandBack):
 
 
 _NO_FRAME = object()
-
-
-def _pause_changed(before, after) -> bool:
-    """暂停前后的两张图不一样（截不到、尺寸变了也算）。"""
-    if before is None or after is None or before.shape != after.shape:
-        return True
-    from hiro.loop.repeat_guard import _thumb
-
-    return float((np.abs(_thumb(before) - _thumb(after)) > PAUSE_DIFF).mean()) >= PAUSE_CHANGED
 
 
 def _loading_beat(f) -> bool:
@@ -290,16 +354,15 @@ class Runtime:
         self._check_exec()
 
     def _pause_point(self) -> None:
-        """暂停中就等到恢复。被接管过、或前后两张图不一样：暂停前的画面作废（before_act 不照着点）；
-        接管过而且在步骤里，抛 TakeoverInterrupted 让外层重新看画面。"""
+        """暂停中就等到恢复。被接管过、或前后画面不一样：暂停前的画面作废。在步骤里就抛 TakeoverInterrupted 让外层重新看画面
+        （不管停在截图、等待还是点击前：步骤手里的坐标都是照旧画面算的）；不在步骤里由 before_act 拦下一下操作。"""
         if self._taken_over:
             self._interrupt()  # 上次抛的被执行层的 except Exception 吞了：旧步骤不能接着做
-        shots: list = []
-        manual = self.flow.wait(lambda: shots.append(self._peek()))
-        if manual or (shots and _pause_changed(shots[0], self._peek())):
-            self._void_frame = self.screen.frame
-            self.voided += 1
-        if manual and self._step_depth > 0:
+        if not self.flow.hold(self.raw_device, self.sleep):
+            return
+        self._void_frame = self.screen.frame
+        self.voided += 1
+        if self._step_depth > 0:
             self._interrupt()
 
     def _interrupt(self) -> None:
@@ -309,14 +372,6 @@ class Runtime:
     def takeover_handled(self) -> None:
         """步骤里自己接住 TakeoverInterrupted、要重新截图接着做的地方调（opening.pick_idol）；步骤结束时自动清。"""
         self._taken_over = False
-
-    def _peek(self):
-        """暂停前后各看一眼画面，只用来比有没有变；截不到返回 None（当变了），设备的问题留给下一次正式截图报。"""
-        try:
-            return self.raw_device.screenshot()  # type: ignore[attr-defined]
-        except Exception as e:  # noqa: BLE001
-            logger.info("暂停前后核对画面时没截到图：%r", e)
-            return None
 
     def before_look(self) -> None:
         """截图前的暂停关口。只管暂停，不查执行层看门狗（_check_exec 仍只在 checkpoint）。"""

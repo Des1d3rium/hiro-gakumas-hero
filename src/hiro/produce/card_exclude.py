@@ -13,10 +13,10 @@
 """
 
 import logging
-import time
 from collections.abc import Callable
 
 from hiro.contracts import Action, ExecutionResult
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device
 from hiro.devices.active import sleep as _sleep
 from hiro.produce.ops import Run, button_sv, find_text, orange_lit, roi_diff
@@ -53,7 +53,7 @@ def exclude_card(
     action: Action | None = None,
     shoot: Callable[[], np.ndarray] | None = None,
     click: Callable[[int, int], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
     ocr=None,
     calib: bool = True,
