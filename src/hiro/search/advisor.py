@@ -143,9 +143,13 @@ class SearchAdvisor(BenchAdvisor):
             net_search.prepare()
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
-        logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, self.search_stats["search"], self.search_stats["fallback"],  # 不算降级：每步退回在 _back 记
-                    f"（{self.off_why}）" if self.off_why else "")  # fmt: skip
         st = self.search_stats
+        if self.search_expected or st["search"]:
+            logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, st["search"], st["fallback"],  # 不算降级：每步退回在 _back 记
+                        f"（{self.off_why}）" if self.off_why else "")  # fmt: skip
+        else:  # 这场本来就不归这一层搜：写「搜索 0 步，退回 0 步」像是没搜成
+            logger.info("[%s] 这场由 %s 出牌%s", self.label, getattr(self, "round_name", "") or "bench 中转层",
+                        f"（{self.off_why}）" if self.off_why else "")  # fmt: skip
         if self.search_expected and not self.round_degraded and st["fallback"] and not st["search"]:
             # 每步都在等对齐（不逐步记），结果一整场一步都没搜成：补记一条（审查 #3）
             outcome.degraded("出牌搜索", f"这一场一步都没搜成（{NOT_ALIGNED}）", fallback="bench 中转层（UINet）",
@@ -162,6 +166,8 @@ class SearchAdvisor(BenchAdvisor):
 
     def _back(self, state, memory, previews, legal, why: str) -> Decision:
         self.search_stats["fallback"] += 1
+        if not self.search_expected:  # 选拔 / 中间试镜、玩家选了快速出牌：本来就由这一层打，不算「没用上」
+            return super().decide(state, memory, previews, legal)
         logger.info("[%s] 这一步不搜：%s", self.label, why)
         # 不算降级的「没对齐」（审查 #3 / 复审 #1，按 12-04～12-08 的 H.I.F 日志）：每场开头几步（审查日程探测前）；
         # 搜过之后单独一步（审查日程改回合属性，下一步就重新对齐接着搜）。搜过之后连着 2 步起没对齐 = 跟踪丢了，这几步都记
@@ -171,7 +177,7 @@ class SearchAdvisor(BenchAdvisor):
             n = 2 if self.unaligned == 2 else int(self.unaligned > 2)  # 第 2 步时把第 1 步补上
         elif why != NOT_ALIGNED:
             n = 1
-        if self.search_expected and n:
+        if n:
             self.round_degraded = True
             for _ in range(n):
                 outcome.degraded("出牌搜索", why, fallback="bench 中转层（UINet）", where=self.label or None)

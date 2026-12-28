@@ -152,6 +152,10 @@ SCREEN_W = 720  # 画面统一缩到 720×1280
 OK_MIN_X = 450  # 「スキップ確認」的「決定」在右边（中心 x 523）；居中的「決定」是别的框
 
 
+class _DialogGone(Exception):
+    """重截的画面上已经没有「スキップ確認」框了（只在 unread_confirm 里用）。"""
+
+
 def unread_confirm(rt) -> bool:
     """剧情点 SKIP 后弹的「スキップ確認：未読のコミュです」（HIRO_UNREAD_STORY=stop）：交给 unread_story.handle——
     点キャンセル、停下等人（看完自动继续 / 删等人文件 = 跳过 / 剧情框文字 60 秒没变就关游戏，抛 UnreadStoryTimeout 停机）。
@@ -164,6 +168,10 @@ def unread_confirm(rt) -> bool:
         """读到的字、位置写日志，另存无损帧（trace 里的 JPEG 离线可能读得对，查不出当时读成了什么）。
         不放进异常：主循环按异常文字数「同一异常连续几次」，读数一抖就永远数不到停机。"""
         read = [(b.text, tuple(b.rect), round(b.conf, 2)) for b in boxes]
+        if not any("スキップ確認" in b.text for b in boxes) and not unread_story.is_unread_dialog(boxes):
+            # 框自己关了（判页的帧是关之前截的，12-27 N.I.A 4 次）：不是读不出，不点、不报错，下一拍按新画面判
+            logger.info("未读剧情确认框已经不在了，交回主循环")
+            raise _DialogGone
         logger.warning("未读剧情确认框上没找到「%s」，读到：%s", word, read)
         unread_story._save_frame(lambda: img)
 
@@ -203,10 +211,13 @@ def unread_confirm(rt) -> bool:
 
     from hiro.vision.pages import EVENT_TAP
 
-    got = unread_story.handle(cancel=cancel, confirm=confirm, texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
-                              snap=lambda: rt.screen.shot().img, sleep=rt.sleep,
-                              intro=lambda: unread_story.is_lesson_intro(screen_texts(rt.screen.shot().img)),
-                              advance=lambda: rt.device.tap(*EVENT_TAP))  # fmt: skip
+    try:
+        got = unread_story.handle(cancel=cancel, confirm=confirm, texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
+                                  snap=lambda: rt.screen.shot().img, sleep=rt.sleep,
+                                  intro=lambda: unread_story.is_lesson_intro(screen_texts(rt.screen.shot().img)),
+                                  advance=lambda: rt.device.tap(*EVENT_TAP))  # fmt: skip
+    except _DialogGone:
+        return True
     logger.warning("未读剧情确认框：%s", got)
     if rt.session is not None:
         rt.session.recover("dialog", f"未读剧情：{got}")

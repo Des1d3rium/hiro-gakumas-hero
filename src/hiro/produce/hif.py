@@ -445,7 +445,12 @@ class HifCore:
         if getattr(self.s, "settle_lost", False):
             return self._action_page_gone()
         # 先等选行动页读完整（淡入结束、能点了）再开牌组一览（第二十局开局：页面刚出来就点，一览很晚才弹）
-        self._maybe_review_deck()
+        if self._maybe_review_deck():
+            # 牌组一览是另一个页面：换页时这一页读到的字段（options 等）全清掉了，不重读决策器就拿不到当天的选项
+            # （12 月 H.I.F 实机：翻过牌组的 256 次里 254 次没有选项）
+            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+            if getattr(self.s, "settle_lost", False):
+                return self._action_page_gone()
         buttons = self._with_page_buttons(available_actions(device.screenshot()))
         d = self.deciders.decide("ACTION_SELECT", self.s.state)
         for _ in range(self.ACTION_WAIT_RETRIES):
@@ -2157,6 +2162,7 @@ class HifCore:
     def on_select_drink(self, ctx=None):
         """选饮料三选一（差し入れ / 活動支給 等）：识别 → 决策 → 选第 i 瓶或不拿（card_ops.drink_select_*，替换 KAA DrinkSelectContext）。"""
         from hiro.produce.card_ops import DRINK_SELECT_BOXES, drink_select_can_skip, drink_select_commit
+        from hiro.vision.items import drink_full_badge
 
         if full := self._drink_full_skip():
             return None if full is True else full
@@ -2195,6 +2201,7 @@ class HifCore:
             self._stop("SELECT_DRINK", f"不能跳过，但决策没选饮料（{d.action}，来源 {d.source}）", obs=obs, decision=d)
 
         skip_missed = [False]  # 不拿但没找到「受け取らない」、什么都没点（N192 复审）
+        full_after_tap = [False]  # 点了这瓶才出现「所持上限」：没拿到
 
         def commit():
             if drink is not None:
@@ -2202,6 +2209,10 @@ class HifCore:
                 x1, y1, x2, y2 = DRINK_SELECT_BOXES[drink]
                 if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2)):
                     self._confirm_acquire()  # 万一按钮还在（没关掉）再补点
+                    return
+                if drink_full_badge(device.screenshot()):
+                    # 红标要选中一瓶才出现，进页面时看不到（12-27 N.I.A 持有 3 瓶）：「受け取る」点不动，不补点
+                    full_after_tap[0] = True
                     return
             done = drink_select_commit(drink)
             if drink is None and done is False:
@@ -2218,6 +2229,9 @@ class HifCore:
             if hasattr(self.deciders, "overflow_skip"):
                 self.deciders.overflow_skip = overflow_before  # 决策器那边这次写的「确认跳过」也撤回
             result = replace(result, ok=False, error="不拿，但画面上没找到「受け取らない」，没点；交回主循环重新识别")
+        if full_after_tap[0]:
+            logger.info("选饮料：点了才显示「所持上限」，饮料栏满了，下一拍按换饮料处理")
+            result = replace(result, ok=False, error="饮料栏满（点了才显示「所持上限」），没拿到；交回主循环换饮料")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
@@ -2530,9 +2544,10 @@ class HifCore:
     EMPTY_REVIEW_TRIES = 3
     _empty_review_fails: tuple[int, int] | None = None  # (考试段, 失败次数)
 
-    def _maybe_review_deck(self) -> None:
+    def _maybe_review_deck(self) -> bool:
         """pending_review 含牌组、每场考试之间第一次到选行动页、或调试模式（同一考试段只看一次）时，打开牌组一览读全量，
-        作为 DECK_REVIEW 事件写入。读不全只记 pending，不下结论；没关掉一览就停下。"""
+        作为 DECK_REVIEW 事件写入。读不全只记 pending，不下结论；没关掉一览就停下。
+        返回有没有打开过一览（打开过的话，选行动页要重新读）。"""
         import os
 
         # 牌组为空（本战开局：本战牌组来自选拔，开局时 produce.deck 是空的；第十九局保护卡 / 必拿因此按空牌组算）：一定读一次。
@@ -2547,7 +2562,7 @@ class HifCore:
         pending = pending and getattr(self, "_pending_reviewed_at", None) != (self.exam_count, prod.get("step"))
         if not ((empty and due) or pending):  # noqa: SIM102
             if flag != "1" or not due:
-                return
+                return False
         if pending:
             self._pending_reviewed_at = (self.exam_count, prod.get("step"))
         from hiro.contracts import Event
@@ -2615,6 +2630,7 @@ class HifCore:
             logger.warning("主动查看牌组没读全：%s", "；".join(r["problems"]))
         if r["opened"] and not r["closed"]:
             self._stop("DECK_LIST", "主动查看牌组后一览没关掉")
+        return bool(r["opened"])
 
     # ---------------------------------------------------------------- 兜底总开关（用户规则 3f）
     def _stop(

@@ -23,9 +23,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_PAGES = 40  # 100 张卡约 25 行，一页挪约 1 行：原来 20 页翻不到底（11-28 用户 100 张）
+MAX_PAGES = 55  # 100 张卡约 25 行，一页挪约 1 行：原来 20 页翻不到底（11-28 用户 100 张）
 TOP_SWIPES = 8
-SWIPE_PX = 220  # 约 1 行，页间有重叠
+# 手指滑的距离；松手后画面还会再滑一段。原来 220 实际走 336–392（12-27 DMM 9 次），大于一屏里认得出卡的范围（约 310）：
+# 正好卡在底边的那一行，这一屏露一半认不出、下一屏已经滑过去，两遍都漏掉（月村手毬 3-007，改走读名字多花 1 分钟）
+SWIPE_PX = 160
 SETTLE = 1.2
 COLS = (30, 200, 371, 541)  # 720x1280 下四列卡片的左边缘
 CARD_W, CARD_H = 149, 197
@@ -291,16 +293,17 @@ def find_on_page(img, skin_id: str, *, sure: bool = False, learned: LearnedThumb
     best = None  # (距离, x, y, 高)：所有窗口里这张卡距离最小的（对得最齐的）
     for x in COLS:
         for y in range(y0 - 8, bottom - MIN_H, ROW_STEP):
-            crop = img[y : min(y + CARD_H, bottom), x : x + CARD_W]
-            if crop.shape[0] < MIN_H:
-                continue
-            hit = idols.query_margin(crop) if extra is None else idols.query_margin(crop, extra)
-            if hit is None or card_key(hit[0]) != want or hit[1] >= MATCH_THRESHOLD:
-                continue
-            if sure and hit[1] >= SURE_HIT and hit[2] - hit[1] < MIN_MARGIN:  # 哪张都不太像、只是恰好最小
-                continue
-            if best is None or hit[1] < best[0]:
-                best = (hit[1], x, y, crop.shape[0])
+            # 底边只是「決定」按钮上方的界线，卡在它下面多半还露着一截：靠底的行按截到底边、按整张卡各比一次，取近的
+            # （12-27 y 904 的卡截短比过不了线，按整张 9.5、领先 8；反过来下面被盖住的卡截短比更近）
+            for hh in dict.fromkeys((min(CARD_H, bottom - y), CARD_H)):
+                crop = img[y : y + hh, x : x + CARD_W]
+                hit = idols.query_margin(crop) if extra is None else idols.query_margin(crop, extra)
+                if hit is None or card_key(hit[0]) != want or hit[1] >= MATCH_THRESHOLD:
+                    continue
+                if sure and hit[1] >= SURE_HIT and hit[2] - hit[1] < MIN_MARGIN:  # 哪张都不太像、只是恰好最小
+                    continue
+                if best is None or hit[1] < best[0]:
+                    best = (hit[1], x, y, min(CARD_H, bottom - y))  # 点的位置（卡位中心）仍留在列表里
     if best is None:
         return None
     # 取最小的，不取第一个过线的：窗口一半盖着上一行时距离 10–12 也会过线，点它的中心就落到上一行别的卡上

@@ -73,15 +73,19 @@ CENTER_OK = Text("決定", Box(334, 1145, 388, 1177))  # 只有一个居中按�
     [
         [Text("お知らせ", Box(60, 920, 245, 955)), CENTER_OK],  # 变成别的框
         [Text("早送り", Box(500, 1175, 600, 1200)), OK],  # 回到剧情页，「決定」还在淡出
-        [*HEAD, CENTER_OK],  # 「決定」不在右边按钮的位置
         [],
     ],
 )
 def test_fallback_never_taps_when_the_screen_changed(monkeypatch, later):
-    """重截到的画面已经不是这个确认框：什么都不点，抛错让主循环下一拍重判。"""
+    """重截到的画面已经不是这个确认框：什么都不点、不报错（框自己关了，12-27），主循环下一拍重判。"""
+    assert _run(monkeypatch, later) == ([], [])
+
+
+def test_fallback_never_taps_when_ok_is_not_on_the_right(monkeypatch):
+    """框还在、「決定」不在右边按钮的位置：什么都不点，抛错让主循环下一拍重判。"""
     taps: list = []
     with pytest.raises(RuntimeError, match="没找到「キャンセル」"):
-        _run(monkeypatch, later, taps=taps)
+        _run(monkeypatch, [*HEAD, CENTER_OK], taps=taps)
     assert taps == []
 
 

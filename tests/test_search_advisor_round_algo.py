@@ -35,6 +35,7 @@ def test_round_with_own_search_algo_defers_without_fallback_note(monkeypatch):
 def test_fallback_algo_still_says_why(monkeypatch):
     a = _adv(monkeypatch)
     a.round_algo = a.algo  # 这一场用的就是兜底算法：外层照旧写明为什么没搜
+    a.search_expected = True  # 本战 R1 / R2、没选快速出牌（on_round_start 定）
     d = a.decide(_state(), SimpleNamespace(turn=1), None, [Action.skip()])
     assert any("搜索没用上" in w for w in d.warnings)
     assert a.search_stats["fallback"] == 1
