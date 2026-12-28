@@ -50,9 +50,9 @@ type Settings struct {
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`
 	// OpenIn：打开时进哪种界面："chat" = 问 AI，其余 = 页面（首页，缺省；11-26 用户定）
 	OpenIn string `json:"open_in,omitempty"`
-	// LibraryGrid：资料库的偶像卡 / 支援卡 / 回忆按网格显示（带搜索、筛选、翻页；缺省列表）。
-	// 对话右侧窄面板里的资料库仍是列表（common.GridView 读它）
-	LibraryGrid bool `json:"library_grid,omitempty"`
+	// LibraryList：资料库的偶像卡 / 支援卡 / 回忆改回列表显示。缺省网格（带搜索、筛选、翻页；12-28 用户定）：没写就是网格，
+	// 玩家选了列表才记 true；原来的 library_grid（缺省列表时选网格才写）不再读。对话右侧窄面板里的资料库始终是列表（common.GridView 读它）
+	LibraryList bool `json:"library_list,omitempty"`
 	// 培育（11-27 设置页「培育」一节；hiro.cli.play_prefs 在任务启动时变成环境变量）：
 	// Live：play（缺省）/ play_pick / watch / pick / auto；UnreadStory：skip / stop；RetryMax："0"–"3"（空 = 3）。
 	// 每场考试用哪种算法在「开局默认」和开局页按场次选（start-prefs.json），不在这里

@@ -437,29 +437,29 @@ func TestReinstallRefreshesTheOcrLine(t *testing.T) {
 	}
 }
 
-// 「卡片布局」缺省列表，点「网格」存 library_grid
+// 「卡片布局」缺省网格（12-28 用户定），点「列表」存 library_list
 func TestCardViewSetting(t *testing.T) {
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
 	p := New(f.deps()).Plugin()
 	h := plugintest.New(map[string]string{})
 	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 1200)
 	tt.Frame()
-	if !tt.HasText("卡片布局") || f.s.LibraryGrid {
-		t.Fatalf("界面一节应有卡片布局、缺省列表：%+v %q", f.s, tt.Texts())
-	}
-	if err := tt.Click("网格"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !f.s.LibraryGrid {
-		t.Fatalf("点网格后应保存：%+v", f.s)
+	if !tt.HasText("卡片布局") || f.s.LibraryList {
+		t.Fatalf("界面一节应有卡片布局、缺省网格：%+v %q", f.s, tt.Texts())
 	}
 	if err := tt.Click("列表"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if f.s.LibraryGrid {
-		t.Fatalf("点回列表后应关：%+v", f.s)
+	if !f.s.LibraryList {
+		t.Fatalf("点列表后应保存：%+v", f.s)
+	}
+	if err := tt.Click("网格"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.s.LibraryList {
+		t.Fatalf("点回网格后应清掉：%+v", f.s)
 	}
 }
 

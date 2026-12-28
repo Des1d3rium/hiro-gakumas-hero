@@ -51,7 +51,7 @@ func buildApp(d appDeps) *shell.App {
 	// 插件的 requires.hiro 按这个版本比（开发构建为空，一律算满足）；官方插件清单查 main 上的最新版
 	mgr := &extplugin.Manager{Home: d.Home, Reg: reg, AppVersion: mygo.App.Version(), OfficialURL: extplugin.OfficialURL}
 	cache := &settingsCache{a: d.Assistant}
-	common.GridView = func() bool { return cache.Get().LibraryGrid } // 设置「卡片布局：网格」（资料库每帧问）
+	common.GridView = func() bool { return !cache.Get().LibraryList } // 设置「卡片布局」，缺省网格（资料库每帧问）
 	common.ExamSettings = func() common.ExamConfig {
 		s := cache.Get()
 		return common.ExamConfig{NeuralOff: s.ExamUINetOff, Engine: s.ExamEngineGakumas, Seedlock: s.ExamEngineSeedlock && s.ExamScheduleProbe}

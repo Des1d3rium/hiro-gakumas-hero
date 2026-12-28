@@ -11,11 +11,11 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/kit"
 )
 
-// GridView 是设置「卡片布局：网格」（设置 → 常规 → 界面，settings.json 的 library_grid）：main 里接上设置缓存，
+// GridView 是设置「卡片布局：网格」（设置 → 常规 → 界面，settings.json 没写 library_list）：main 里接上设置缓存，
 // 没接（测试）= 列表。资料库三类卡每帧问一次，要快。
 var GridView func() bool
 
-// Grid 是现在按不按网格显示卡片（缺省列表）。
+// Grid 是现在按不按网格显示卡片（设置缺省网格；没接设置时是列表）。
 func Grid() bool { return GridView != nil && GridView() }
 
 // PageRange 把 page 夹在 [0, 页数) 里，返回这一页的 [from, to) 和总页数（没有条目也算 1 页）。

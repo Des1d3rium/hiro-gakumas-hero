@@ -132,15 +132,15 @@ func (s *S) generalTab(c *ui.Context) {
 		changed := false
 		kit.SettingBox(c, "box-ui", "界面", func() {
 			changed = choose(c, "open-in", "启动页面", "", &st.OpenIn, 0, []string{"", "chat"}, []string{"首页", "AI 助手"}) || changed
-			grid := 0
-			if st.LibraryGrid {
-				grid = 1
+			grid := 1
+			if st.LibraryList {
+				grid = 0
 			}
 			kit.SettingRow(c, "card-view", "卡片布局", "适用于资料库，开局页和编成方案页固定为网格", func() ui.Element {
 				return ui.Segmented(c, &grid, "列表", "网格").Shrink(0)
 			})
-			if (grid == 1) != st.LibraryGrid {
-				st.LibraryGrid, changed = grid == 1, true
+			if (grid == 0) != st.LibraryList {
+				st.LibraryList, changed = grid == 0, true
 			}
 		})
 		return changed
