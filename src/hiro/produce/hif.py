@@ -456,6 +456,7 @@ class HifCore:
             obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
             if getattr(self.s, "settle_lost", False):
                 return self._action_page_gone()
+        self._carry_from_qualify()
         buttons = self._with_page_buttons(available_actions(device.screenshot()))
         d = self.deciders.decide("ACTION_SELECT", self.s.state)
         for _ in range(self.ACTION_WAIT_RETRIES):
@@ -1967,6 +1968,34 @@ class HifCore:
         self.s.state.produce = {**prod, "items": [item]}
         self.s.state.sources["produce.items"] = Source("infer", 0)
         logger.info("P 道具账本：放入偶像固有道具 %s", item)
+
+    _qualify_checked = False
+
+    def _carry_from_qualify(self) -> None:
+        """本战第一次知道牌组时，从对应的那局选拔带来定制 P 道具和卡的定制明细（hiro.produce.qualify_carry）。只试一次。"""
+        assert self.s is not None
+        prod = self.s.state.produce or {}
+        from hiro.contracts import Source
+        from hiro.produce import qualify_carry
+
+        if self._qualify_checked or prod.get("mode") != qualify_carry.MAIN or not prod.get("deck"):
+            return
+        self._qualify_checked = True
+
+        try:
+            fields, note = qualify_carry.carry(Path(self.s.trace.dir), prod)
+        except Exception as e:  # noqa: BLE001  旧 trace 读不了：照没有带的打，不停机
+            logger.warning("本战账本：从选拔带定制信息出错（%s: %s），按没有算", type(e).__name__, e)
+            return
+        if note:
+            logger.info(note)
+            self.s.note(note)
+        if not fields:
+            return
+        self.s.state.produce = {**prod, **fields}
+        for k in ("items", "pitem_triggers"):  # 牌组的来源不动：卡还是画面读的，只补了明细
+            if k in fields:
+                self.s.state.sources[f"produce.{k}"] = Source("infer", self.s.state.seq)
 
     def _seed_produce_from_trace(self) -> None:
         """续跑：画面还没读到 P / 体力 / 模式（续跑停在相談等不读头部的页面）时，用之前 trace 段最后一个有 produce 的状态打底
