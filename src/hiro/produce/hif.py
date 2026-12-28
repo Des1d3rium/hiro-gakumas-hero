@@ -1495,6 +1495,7 @@ class HifCore:
         from hiro.produce.card_ops import read_loaded
         from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
         from hiro.vision.ocr import screen_texts
+        from hiro.vision.pages import is_copy_label
 
         s = self.s
         assert s is not None
@@ -1544,7 +1545,7 @@ class HifCore:
                 obs=obs,
                 decision=d,
             )
-        btn = next((t for t in screen_texts(img) if t.text.strip().endswith("コピー") and t.rect.center.y > 1100), None)
+        btn = next((t for t in screen_texts(img) if is_copy_label(t.text) and t.rect.center.y > 1100), None)
         if btn is None:
             self._stop("SKILL_CARD_COPY", "「コピー」页底部没找到「コピー」键", obs=obs, decision=d)
         bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
@@ -1554,7 +1555,7 @@ class HifCore:
             sleep(0.5)
             after = device.screenshot()
             if read_card_dialog(after).get("selected_card") is None and not any(
-                t.text.strip().endswith("コピー") and t.rect.center.y > 1100 for t in screen_texts(after)
+                is_copy_label(t.text) and t.rect.center.y > 1100 for t in screen_texts(after)
             ):
                 left = True
                 break

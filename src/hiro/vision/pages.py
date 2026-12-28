@@ -434,6 +434,15 @@ def dialog_lookalike(dialog: dict, boxes) -> str | None:
     return None
 
 
+COPY_LABEL = re.compile(r"(^|[^ァ-ヶ])コピ[ー一\-—–]?$")
+
+
+def is_copy_label(text: str) -> bool:
+    """「コピー」页左上标题 / 底部按钮的字。长音常漏读或读成横线、「一」（12-28 N.I.A：标题读成「コピ」，整页没认出，15 秒停机）；
+    按钮前的图标可能并进来，所以只看结尾。toast「○○を1枚コピーしました」不算。"""
+    return COPY_LABEL.search(text.strip()) is not None
+
+
 def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     from hiro.vision.tower import tower_dialog, tower_page
 
@@ -481,8 +490,8 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     ):
         return "LEGEND_CARD_PICK", {}
     # N.I.A P 道具（ポーチ）「スキルカードを選択してコピー」：左上标题「コピー」、底部「コピー」键（N171，12-03 Windows）
-    if any(t.strip() == "コピー" and b[3] <= 90 and b[0] < 200 for t, b in boxes) and any(
-        t.strip().endswith("コピー") and 1100 <= (b[1] + b[3]) // 2 <= 1220 for t, b in boxes
+    if any(is_copy_label(t) and b[3] <= 90 and b[0] < 200 for t, b in boxes) and any(
+        is_copy_label(t) and 1100 <= (b[1] + b[3]) // 2 <= 1220 for t, b in boxes
     ):
         return "SKILL_CARD_COPY", {}
     if (_has(boxes, "突破ライン") and _has(boxes, "合格条件")) or _has(boxes, "優勝条件"):
