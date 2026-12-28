@@ -153,8 +153,8 @@ def test_copy_done_toast_tapped_by_nia_bubble():
     assert taps == [ns.BUBBLE_TAP]
 
 
-@pytest.mark.parametrize("title", ["コピー", "コピ", "コピ一"])
-@pytest.mark.parametrize("button", ["コピー", "コピ"])
+@pytest.mark.parametrize("title", ["コピー", "コピ", "コピ一", "コピ－"])
+@pytest.mark.parametrize("button", ["コピー", "コピ", "ロコピー"])
 def test_copy_page_recognized_when_long_vowel_misread(monkeypatch, title, button):
     """12-28 N.I.A MASTER（job 0b05）：左上标题「コピー」读成「コピ」，整页判 unknown，15 秒停机。漏读 / 错读长音也认。"""
     from hiro.vision import pages
@@ -171,7 +171,7 @@ def test_copy_page_recognized_when_long_vowel_misread(monkeypatch, title, button
     assert pages._classify_page(np.zeros((1280, 720, 3), np.uint8)) == ("SKILL_CARD_COPY", {})
 
 
-@pytest.mark.parametrize("title", ["コピーしました", "コピック", "コ"])
+@pytest.mark.parametrize("title", ["コピーしました", "コピック", "コ", "ロコピー"])
 def test_other_titles_not_copy_page(monkeypatch, title):
     from hiro.vision import pages
 

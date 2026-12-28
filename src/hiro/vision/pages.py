@@ -434,13 +434,15 @@ def dialog_lookalike(dialog: dict, boxes) -> str | None:
     return None
 
 
-COPY_LABEL = re.compile(r"(^|[^ァ-ヶ])コピ[ー一\-—–]?$")
+COPY_LABEL = re.compile(r"コピ[ー一―－ｰ\-—–]?$")  # noqa: RUF001  长音的各种错读
+COPY_TITLE = re.compile(r"(^|[^ァ-ヶ])" + COPY_LABEL.pattern)
 
 
-def is_copy_label(text: str) -> bool:
-    """「コピー」页左上标题 / 底部按钮的字。长音常漏读或读成横线、「一」（12-28 N.I.A：标题读成「コピ」，整页没认出，15 秒停机）；
-    按钮前的图标可能并进来，所以只看结尾。toast「○○を1枚コピーしました」不算。"""
-    return COPY_LABEL.search(text.strip()) is not None
+def is_copy_label(text: str, *, title: bool = False) -> bool:
+    """「コピー」页底部按钮（title=True：左上标题）的字。长音常漏读或读成横线、「一」（12-28 N.I.A：标题读成「コピ」，整页没认出，
+    15 秒停机）；按钮前的双方框图标可能并进来读成「ロ」「コ」，所以按钮只看结尾，标题前面不能是片假名。
+    toast「○○を1枚コピーしました」不算。"""
+    return (COPY_TITLE if title else COPY_LABEL).search(text.strip()) is not None
 
 
 def _classify_page(img: MatLike) -> tuple[str, dict] | None:
@@ -490,7 +492,7 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     ):
         return "LEGEND_CARD_PICK", {}
     # N.I.A P 道具（ポーチ）「スキルカードを選択してコピー」：左上标题「コピー」、底部「コピー」键（N171，12-03 Windows）
-    if any(is_copy_label(t) and b[3] <= 90 and b[0] < 200 for t, b in boxes) and any(
+    if any(is_copy_label(t, title=True) and b[3] <= 90 and b[0] < 200 for t, b in boxes) and any(
         is_copy_label(t) and 1100 <= (b[1] + b[3]) // 2 <= 1220 for t, b in boxes
     ):
         return "SKILL_CARD_COPY", {}
