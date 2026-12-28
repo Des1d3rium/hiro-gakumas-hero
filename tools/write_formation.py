@@ -26,6 +26,8 @@ from pathlib import Path
 
 from hiro import outcome
 
+RESUME_TRIES = 3  # 写到一半点暂停、画面变了：最多重新进编成菜单几次
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="编成菜单里按方案写支援卡 / 回忆")
@@ -111,14 +113,29 @@ def main() -> int:
         （本来就记着的号不撤，返回 None）。别的偶像方案对这个号的 written 也在这时作废（#227：写了一半停下也不会留着）。"""
         from hiro.brain.formation_plan import claim_slot
 
+        started.add(kind)
         return claim_slot(home, args.mode, (plan.get("idol") or {}).get("idol_card_id"), kind, number)
 
-    try:
-        out = formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
+    started: set[str] = set()  # 已经动手写过的：重来时编成位不是全空的，是自己写的，不按 blank_only 拒绝
+
+    def write():
+        return formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
                                  read_list=read_support_list, dry_run=args.dry_run,
-                                 blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
+                                 blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip() and w.strip() not in started),
                                  on_write=on_write, name=name,
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
+
+    try:
+        for left in range(RESUME_TRIES, -1, -1):
+            try:
+                out = write()
+                break
+            except TakeoverInterrupted:
+                if getattr(d, "manual", True) or not left:
+                    raise
+                # 只点了暂停、画面变了（列表读完了等）：从当前画面重新进编成菜单（Menu.open 会先退出选择列表），已写好的不会再改
+                logging.getLogger("write_formation").info("暂停期间画面变了：重新进编成菜单接着写")
+                d.resume()
     except TakeoverInterrupted:
         outcome.stop("暂停或手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
         return 3

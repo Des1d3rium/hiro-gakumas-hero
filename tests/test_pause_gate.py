@@ -529,3 +529,134 @@ def test_execution_layer_has_no_wall_clock_deadlines():
         if bad.search(line)
     ]
     assert hits == []
+
+
+def _receive(game, rt):
+    """三选一：点选项 → 「受け取る」亮 → 点它 → 等它消失（produce.ops.fast_acquire 的样子）。返回后调用方记账。"""
+    rt.device.screenshot()
+    rt.device.tap(5, 5)
+    rt.sleep(0.2)
+    while game.pos == 0:
+        rt.checkpoint()
+        rt.device.screenshot()
+    return True
+
+
+def test_pause_after_the_confirm_tap_still_books_the_step(world):
+    """点完「受け取る」、等它消失时只点了暂停，游戏自己换了页：步骤要做完、记上账，不能被打断。"""
+    game, rt, pauser = world
+    pauser.user = lambda: setattr(game, "pos", 7)  # 暂停时动画播完，页面换了
+    game.on_act = pauser.press
+    booked = []
+
+    def handler(rt, f, hit):
+        booked.append(_receive(game, rt))
+        return DONE
+
+    rt.classify, rt.handlers = (lambda img: PageHit("P", "t")), {"P": handler}
+    assert rt.step() == DONE and booked == [True] and len(pauser.stops) == 1
+
+
+def test_real_fast_acquire_survives_the_pause(world, monkeypatch):
+    from hiro.devices import active
+    from hiro.produce import ops
+
+    game, rt, pauser = world
+    monkeypatch.setattr(active, "_RT", rt)
+    monkeypatch.setattr(ops, "button_sv", lambda img, roi: (0.0, 0.0))
+    monkeypatch.setattr(ops, "orange_lit", lambda img, *a: len(game.acts) >= 1 and game.pos == 0)
+    monkeypatch.setattr(ops, "find_receive", lambda img: None)
+    pause_after(game, pauser, 2)  # 选项、受け取る
+    pauser.user = lambda: setattr(game, "pos", 7)
+    with rt.step_scope():
+        assert ops.fast_acquire((5, 5))
+    assert pauser.stops == [2] and len(game.acts) == 2
+
+
+def test_polling_taps_from_the_new_picture_go_on(world, monkeypatch):
+    """等结果的轮询里按刚截的图点（跳过提示条）：照点；出了轮询再点暂停前的旧坐标仍作废。"""
+    from hiro.devices import active
+    from hiro.produce import ops
+
+    game, rt, pauser = world
+    monkeypatch.setattr(active, "_RT", rt)
+    pauser.user = lambda: setattr(game, "pos", 7)
+    rt.screen.shot()
+    pauser.press()
+    r = ops.Run("a", None, rt.device.screenshot, rt.device.tap, rt.clock, active.sleep, ocr=lambda img: [])
+    with pytest.raises(TakeoverInterrupted), rt.step_scope():
+        ok, _ = r.until(lambda img: len(game.acts) >= 1, 5.0, tick=lambda img: r.tap((9, 9)))
+        assert ok and game.acts == [("tap", 9, 9)]
+        r.tap((5, 5))
+    assert len(game.acts) == 1
+
+
+@pytest.mark.parametrize("tapped", [True, False])
+def test_step_interrupted_after_a_tap_marks_the_deck_for_review(world, tapped):
+    game, rt, pauser = world
+    pauser.manual = True
+    events = []
+    rt.session = NS(
+        state=NS(produce={"deck": [1]}, pending_review=[]),
+        trace=NS(next_seq=lambda: 9),
+        emit=events.append,
+        observe=lambda **k: None,
+    )
+
+    def handler(rt, f, hit):
+        if tapped:
+            rt.device.tap(5, 5)
+        pauser.press()
+        rt.device.tap(6, 6)
+        return DONE
+
+    rt.classify, rt.handlers = (lambda img: PageHit("P", "t")), {"P": handler}
+    assert rt.step() == STAY and len(game.acts) == tapped
+    assert [(e.kind, e.args["field"]) for e in events] == [("UNMODELED_CHANGE", "produce.deck")] * tapped
+
+
+def test_prepare_leaves_an_open_list_with_cancel(idol_world, monkeypatch):
+    """停在租借 / 回忆列表里恢复：点キャンセル退回编成页，不停机、不点決定。"""
+    game, rt, _ = idol_world
+    game.page = OTHER
+    words = [
+        NS(text=t, rect=NS(center=NS(x=x, y=1160), contains=lambda *a: False))
+        for t, x in (("キャンセル", 200), ("決定", 500))
+    ]
+    monkeypatch.setattr(Frame, "texts", words)
+    monkeypatch.setattr(opening, "_finals_start", lambda f: False)
+    monkeypatch.setattr(opening, "_in_produce", lambda rt, f: False)
+    game.on_act = lambda: setattr(game, "page", STEP1)
+    assert opening._prepare_page_after_takeover(rt, "qualify") == 1
+    assert game.acts == [("tap", 200, 1160)]
+
+
+def test_tool_clock_does_not_count_paused_time(monkeypatch):
+    """写编成没有 Runtime：执行层的时钟一样不算暂停。"""
+    from hiro.devices import active
+
+    monkeypatch.setattr(active, "_RT", None)
+    now = [100.0]
+    monkeypatch.setattr(pause_flag.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(pause_flag, "_state", {"since": 100.0, "total": 0.0})
+    t0 = active.clock()
+    now[0] += 60
+    assert active.clock() == t0
+
+
+def test_slow_screenshots_do_not_hold_up_the_paused_notice(world, monkeypatch):
+    """截一张要 1 秒的设备：停稳那几眼最多花两秒左右就告诉界面「已暂停」。"""
+    from hiro.runtime import loop
+
+    game, _rt, _ = world
+    now, shots, still = [0.0], [], game.screenshot
+
+    def shot():
+        now[0] += 1.0
+        shots.append(1)
+        return still()
+
+    game.screenshot = shot
+    monkeypatch.setattr(loop.time, "monotonic", lambda: now[0])
+    look, _moving = loop._settled_look(game, lambda s: None)
+    assert look is not None and len(shots) <= 3

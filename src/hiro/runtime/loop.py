@@ -89,6 +89,7 @@ PAUSE_LOOK_S = 0.25
 PAUSE_QUIET = 3
 PAUSE_LOOKS = 9
 PAUSE_MOVING = 4
+PAUSE_LOOK_MAX_S = 2.0  # 这几眼一共最多花这么久（截图慢的设备截一张要 1 秒多）：看完才告诉界面「已暂停」
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -134,10 +135,13 @@ def _settled_look(device, sleep):
     """等画面停稳看一眼：(这一眼, 一直在动的地方)；截不到返回 (None, None)。"""
     import cv2
 
+    t0 = time.monotonic()
     last, moves, quiet = _glance(device), [], 0
     for _ in range(PAUSE_LOOKS - 1):
         if last is None:
             return None, None
+        if moves and time.monotonic() - t0 >= PAUSE_LOOK_MAX_S:
+            break
         sleep(PAUSE_LOOK_S)
         now = _glance(device)
         if now is None or now[0] != last[0]:
@@ -185,12 +189,14 @@ class _Flow:
     def request_resume(self) -> None:
         self._go.set()
 
-    def hold(self, device, sleep: Callable[[float], None]) -> bool:
-        """暂停关口：暂停中就等到恢复。返回暂停前看到的画面还算不算数——True = 作废（被接管过，或画面变了）。
+    def hold(self, device, sleep: Callable[[float], None]) -> str:
+        """暂停关口：暂停中就等到恢复。返回暂停前看到的画面还算不算数：""（算数）/ "manual"（被接管过）/ "changed"（画面变了）。
         没有接管标记也比图：界面上只点了「暂停」，也可能直接在游戏窗口里动过。"""
         before: list = []
         manual = self.wait(lambda: before.append(_settled_look(device, sleep)))
-        return manual or (bool(before) and _pause_changed(before[0], device, sleep))
+        if manual:
+            return "manual"
+        return "changed" if before and _pause_changed(before[0], device, sleep) else ""
 
     def wait(self, on_pause: Callable[[], None] | None = None) -> bool:
         """暂停中就等到恢复；返回这期间有没有人接管过。on_pause：真要停下时、告诉界面「已暂停」之前调一次。"""
@@ -307,6 +313,8 @@ class Runtime:
         self.voided = 0  # 有几次暂停作废了暂停前的画面
         self._void_frame: object = _NO_FRAME  # 作废的那一帧：screen.frame 还是它 = 还没重新截图，不能照着点
         self._taken_over = False  # 这一步里已经抛过 TakeoverInterrupted
+        self._stale = False  # 这一步里暂停过、画面变了：下一次点击 / 滑动时抛 TakeoverInterrupted
+        self._acted = False  # 主循环这一拍发过点击 / 滑动
         self.screen = Screen(self.raw_device, self.clock, before=self.before_look)
         # 执行层看门狗：处理器在跑时的 [页面, 上次有进展的时刻, 那时会话的 guard.progress_t, 上次过检查点的时刻]；不在处理器里时 None
         self._exec: list | None = None
@@ -340,7 +348,17 @@ class Runtime:
         finally:
             self._step_depth -= 1
             if not self._step_depth:
-                self._taken_over = False
+                self._taken_over = self._stale = False
+
+    @contextmanager
+    def fresh_look(self) -> Iterator[None]:
+        """拿刚截的一帧现算现点的一段（drive 的每一拍、produce.ops.Run.until 的回调）：之前暂停过也照常点；
+        出了这一段，外层拿着旧坐标的点击仍作废。段里又暂停、画面变了照样拦。"""
+        before, self._stale = self._stale, False
+        try:
+            yield
+        finally:
+            self._stale = self._stale or before
 
     def _page_now(self) -> str:
         """现在在哪一页：处理器里是那一页，否则是主循环最近判的页；开局等多步流程（drive）里没有页名，记 main。"""
@@ -354,16 +372,19 @@ class Runtime:
         self._check_exec()
 
     def _pause_point(self) -> None:
-        """暂停中就等到恢复。被接管过、或前后画面不一样：暂停前的画面作废。在步骤里就抛 TakeoverInterrupted 让外层重新看画面
-        （不管停在截图、等待还是点击前：步骤手里的坐标都是照旧画面算的）；不在步骤里由 before_act 拦下一下操作。"""
+        """暂停中就等到恢复。被接管过、或前后画面不一样：暂停前的画面作废。步骤里被接管过，马上抛 TakeoverInterrupted 让外层重新看画面；
+        只是画面变了（多半是游戏自己播完动画、换了页）先不抛，等步骤下一次要点 / 滑时再抛（before_act）：点完确认正等结果的步骤
+        不再点了，要让它等完、记上账。"""
         if self._taken_over:
             self._interrupt()  # 上次抛的被执行层的 except Exception 吞了：旧步骤不能接着做
-        if not self.flow.hold(self.raw_device, self.sleep):
+        if not (why := self.flow.hold(self.raw_device, self.sleep)):
             return
         self._void_frame = self.screen.frame
         self.voided += 1
         if self._step_depth > 0:
-            self._interrupt()
+            self._stale = True
+            if why == "manual":
+                self._interrupt()
 
     def _interrupt(self) -> None:
         self._taken_over = True
@@ -371,7 +392,7 @@ class Runtime:
 
     def takeover_handled(self) -> None:
         """步骤里自己接住 TakeoverInterrupted、要重新截图接着做的地方调（opening.pick_idol）；步骤结束时自动清。"""
-        self._taken_over = False
+        self._taken_over = self._stale = False
 
     def before_look(self) -> None:
         """截图前的暂停关口。只管暂停，不查执行层看门狗（_check_exec 仍只在 checkpoint）。"""
@@ -390,7 +411,8 @@ class Runtime:
         if threading.get_ident() != self._thread:
             return True
         self._pause_point()
-        if self.screen.frame is not self._void_frame and voided in (None, self.voided):
+        if self.screen.frame is not self._void_frame and voided in (None, self.voided) and not self._stale:
+            self._acted = True
             return True
         if self._step_depth > 0:
             self._interrupt()
@@ -522,7 +544,7 @@ class Runtime:
                 was_live = False
             if done is None:
                 try:
-                    with self.step_scope():
+                    with self.step_scope(), self.fresh_look():
                         r = self._guarded(step, f, what)
                 except TakeoverInterrupted:
                     if self._step_depth:
@@ -565,12 +587,28 @@ class Runtime:
         return True
 
     # ---------------------------------------------------------------- 主循环
+    def _doubt_deck(self) -> None:
+        """点过之后这一步被接管 / 暂停打断、没记上账：点的那下可能已经拿卡、换卡了。不猜，标成牌组待核对，下次到选行动页读一次。"""
+        from hiro.contracts import Event
+
+        session: Any = self.session
+        state = getattr(session, "state", None)
+        prod = getattr(state, "produce", None) or {}
+        if not prod.get("deck") or "produce.deck" in (getattr(state, "pending_review", None) or []):
+            return
+        why = "这一步点过以后被暂停 / 接管打断，没记上"
+        session.emit(Event(seq=session.trace.next_seq(), kind="UNMODELED_CHANGE", origin="inferred",
+                                args={"field": "produce.deck", "why": why}, basis="observe_only"))  # fmt: skip
+
     def step(self) -> Outcome:
         """主循环一拍。stop 时抛 ResumeBlocked。识别 / 处理器抛的普通异常接住（absorb），这一拍按认不出处理，下一拍重来；
         停机类（ResumeBlocked）、日切换 / 通信错误回标题（DateChanged）、设备没了（DeviceError）照常抛出。"""
+        self._acted = False
         try:
             out = self._step()
         except TakeoverInterrupted:
+            if self._acted:
+                self._doubt_deck()
             self._base = self._err = None
             self._acted_at = self.clock()
             return STAY

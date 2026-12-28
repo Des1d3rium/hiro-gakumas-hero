@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from typing import Any
 
 _RT = None  # 当前 hiro.runtime.loop.Runtime
@@ -109,8 +110,15 @@ def page_name(img) -> str | None:
 
 
 def clock() -> float:
-    """新主循环的活动时钟（录屏暂停期间不走，同 sleep 用的那个）；没接上 Runtime 时是 time.monotonic。"""
-    return time.monotonic() if _RT is None else _RT.clock()
+    """新主循环的活动时钟（录屏暂停期间不走，同 sleep 用的那个）；没接上 Runtime 时（写编成等工具）同样不计暂停。"""
+    from hiro.loop.pause_flag import active_clock
+
+    return active_clock() if _RT is None else _RT.clock()
+
+
+def fresh_look():
+    """拿刚截的一帧现算现点的一段（Runtime.fresh_look）；没接上 Runtime 时什么都不做。"""
+    return getattr(_RT, "fresh_look", nullcontext)()
 
 
 def sleep(seconds: float) -> None:

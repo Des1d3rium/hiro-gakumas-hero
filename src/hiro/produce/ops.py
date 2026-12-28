@@ -20,7 +20,7 @@ from pathlib import Path
 from hiro import imgio
 from hiro.contracts import Action, ExecutionResult
 from hiro.devices.active import clock as _clock
-from hiro.devices.active import device
+from hiro.devices.active import device, fresh_look
 from hiro.devices.active import sleep as _sleep
 
 import cv2
@@ -321,14 +321,17 @@ class Run:
         while True:
             img = self.shoot()
             checks += 1
-            if check(img):
+            with fresh_look():
+                ok = check(img)
+            if ok:
                 self.waited += self.clock() - t0
                 return True, img
             if self.clock() - t0 >= timeout and checks >= min_checks:
                 self.waited += self.clock() - t0
                 return False, img
             if tick is not None:
-                tick(img)
+                with fresh_look():
+                    tick(img)
             self.sleep(POLL_INTERVAL)
 
     def until_text(self, needles, timeout: float, *, region=None, exact: bool = False):

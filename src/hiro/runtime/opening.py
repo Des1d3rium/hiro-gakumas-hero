@@ -1051,13 +1051,13 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 
 
 # ---------------------------------------------------------------- 串起来
-RESUME_PAGE_WAIT_S = 4.0  # 暂停恢复后等步骤页认出来（页面切换动画）
+RESUME_PAGE_WAIT_S = 6.0  # 暂停恢复后等步骤页认出来（页面切换动画、关掉选择列表）
 
 
 def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
     """编成中途被接管 / 暂停期间画面变了：现在在第几步（1–4）、"finals_start"（本战开始确认页）、"produce"（已在培育里）；
-    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。"""
-    t0 = rt.clock()
+    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在第 2 / 3 步的选择列表（租借、回忆）里：点「キャンセル」退回那一步重做，不点「決定」。"""
+    t0, cancelled = rt.clock(), None
     while True:
         f = rt.screen.shot()
         if mode != "qualify" and _finals_start(f):
@@ -1067,6 +1067,15 @@ def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
                 return step
         if _in_produce(rt, f):
             return "produce"
+        if (
+            mode == "qualify"
+            and (cancelled is None or rt.clock() - cancelled >= 2.0)
+            and (b := _dialog_cancel(f)) is not None
+            and any(t.text.replace(" ", "") == "決定" and t.rect.center.y > 1080 for t in f.texts)
+        ):
+            logger.info("暂停 / 接管后停在选择列表里：点キャンセル %s 退回编成页重做", b)  # 不算降级
+            rt.device.tap(*b)
+            cancelled = rt.clock()
         if rt.clock() - t0 >= RESUME_PAGE_WAIT_S:
             return None
         rt.sleep(0.5)
