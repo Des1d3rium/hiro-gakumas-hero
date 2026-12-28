@@ -61,7 +61,7 @@ type state struct {
 	pendingQ  string   // 搜索中又提交的词：这次搜完接着搜它
 	sum       *summary // 概况：账号数值和三类库存（s.lists["_summary"] 是「读过了」的标记，任务结束删掉就重读）
 
-	// grid 是设置「卡片显示：网格」时三类卡的搜索、筛选、页码（grid.go）
+	// grid 是设置「卡片布局：网格」时三类卡的搜索、筛选、页码（grid.go）
 	grid gridState
 
 	greet        string
