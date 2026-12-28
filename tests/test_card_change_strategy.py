@@ -584,3 +584,60 @@ def test_change_that_finished_after_the_timeout_asks_for_a_deck_review(monkeypat
     st.on_skill_card_change(ctx)
     assert not st.s.records[-1][1]["execution"].ok
     assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == (["produce.deck"] if review else [])
+
+
+@pytest.mark.parametrize("rerolls, exclude_ok, failures", [(0, False, 0), (3, False, 0), (0, False, 2), (0, True, 0)])
+def test_failed_exclusion_records_what_was_actually_done(monkeypatch, tmp_path, rerolls, exclude_ok, failures):
+    """20261118-194831 seq 166 等：除去没成、改为拿卡，记录的决策还是 ExcludeCard，账上多一条假的除去、少记拿到的卡。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.card_exclude as ce
+    import hiro.produce.hif as hif
+    import hiro.vision.card_select as cs
+    import hiro.vision.extract as ex
+    from hiro.contracts import Candidate, Decision, TraceWriter
+    from hiro.loop.ledger import picked_cards, steps_of
+    from hiro.loop.session import Session
+
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: img, click=lambda *a: None))
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr(hif, "_acquire_overlay", lambda frame: None)
+    monkeypatch.setattr(hif, "screen_texts", lambda im: [])
+    cards = [{"slot": i, "card_id": c, "upgrade": 0} for i, c in enumerate((HIGH, BASIC, DAYDREAM))]
+    opts = [NS(card=NS(_id=c["card_id"], name="x", upgrade_count=0, effect_display_text=""), rect=NS(center=NS(x=222, y=937))) for c in cards]  # fmt: skip
+    monkeypatch.setattr(cs, "select_card_options", lambda im: opts)
+    monkeypatch.setattr(cs, "recommended_index", lambda im, options: None)
+    raw = {"options": cards, "rerolls_left": rerolls, "excludes_left": 1}
+    monkeypatch.setattr(ex, "extract", lambda page, im: (dict(raw), None))
+    monkeypatch.setattr(ce, "exclude_card", lambda k, candidates: ExecutionResult(action=Action.exclude_card(k), ok=exclude_ok, error=None if exclude_ok else "没成"))  # fmt: skip
+    monkeypatch.setattr(hif.HifCore, "exclude_failures", failures)
+    monkeypatch.setattr(hif.ops, "fast_acquire", lambda center: True)
+
+    st = hif.HifCore.__new__(hif.HifCore)
+    take = Candidate(Action.activate_effect(1), 0.5)
+    want = Decision(Action.exclude_card(2), "都不要", "rule", 0.9, candidates=[take])
+    st.deciders = NS(decide=lambda page, state, **kw: want, picked_musts=set(), farm_picked=None)
+    st.rec = NS(log=lambda *a, **k: None)
+    st.s = Session(TraceWriter(tmp_path), shoot=lambda: img, classify=lambda: ("SELECT_CARD", "produce"), extract=lambda *a: ({}, 0))  # fmt: skip
+    st.s.state.produce = {"deck": []}
+    monkeypatch.setattr(st, "_note_fallback", lambda *a: None, raising=False)
+    monkeypatch.setattr(st, "_reroll_confirm", lambda d: True, raising=False)
+    monkeypatch.setattr(st, "_act", lambda fn, action, **k: (fn(), ExecutionResult(action=action, ok=True))[1], raising=False)  # fmt: skip
+    st.on_select_card()
+
+    steps = list(steps_of([st.s.trace.dir]))
+    did = [(s["decision"]["action"]["kind"], s["execution"]["ok"]) for s in steps]
+    events = [e["kind"] for s in steps for e in s["events"]]
+    tried = [] if failures else [("ExcludeCard", exclude_ok)]
+    if exclude_ok:
+        assert did == tried and events == ["CARD_EXCLUDE"]
+    elif rerolls:
+        assert did == [*tried, ("Reroll", True)] and events == ["CARD_REROLL"]
+    else:
+        assert did == [*tried, ("ActivateEffect", True)] and events == ["CARD_ACQUIRE"]
+        assert steps[-1]["decision"]["action"]["args"]["pick_indexes"] == [1]
+        assert picked_cards(steps) == {BASIC: 1} and [c["card_id"] for c in st.s.state.produce["deck"]] == [BASIC]
+    assert want.action.kind is ActionKind.EXCLUDE_CARD  # 决策器给的那份没被改掉

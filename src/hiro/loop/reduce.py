@@ -60,6 +60,47 @@ LEFT_EXAM_PAGES = frozenset({"HIF_EXAM_RESULT", "TOWER_EXAM_RESULT", "TOWER_RESU
                              "TOWER_RETRY_CONFIRM", "EXAM_RETRY", "TRANSITION", "LOADING"})  # fmt: skip
 
 
+def carry_customize(ledger: list | None, read: list) -> list[dict]:
+    """牌组一览的读数 + 账本里的定制明细（customize：哪几项、几级）→ 新牌组。一览只读得到「有没有定制」，明细只有账本知道。
+    DECK_REVIEW 事件（loop.events）和 DECK_LIST 观测（_reduce_fields）都经这里：以前只有前者带明细，紧接着被后者整份盖掉
+    （20261223-152717-03f5-r1 seq 286 / 465，搜索起点 deck_entries 拿不到定制）。同一份读数过两遍结果不变。
+
+    按同卡同强化对。有没有定制以画面为准（本机记录里账本定制过的 97 张次，徽章全都读到了；账本会漏记删卡 / 换卡，
+    考试后游戏自动删的也可能是定制过的那张），所以：
+    - 明细只给画面上带徽章的；画面明确没有徽章的不给，不管账本怎么写。徽章没读到（None）时，张数没少才照账本；
+    - 带徽章的比账本里定制过的少：有定制过的走了，几张明细都一样才给，不一样就说不准，只留「定制过」；
+    - 剩下对不上的：同名张数没变、只有一张带明细的和一张多出来的带徽章的，强化没变低，当成漏记了强化，明细跟过去。"""
+    rows = [dict(c) for c in read]
+    old = [c for c in ledger or [] if isinstance(c, dict)]
+
+    def key(c: dict) -> tuple:
+        return c.get("card_id"), int(c.get("upgrade") or 0)
+
+    def give(row: dict, c: dict) -> None:
+        if c.get("customize"):
+            row["customize"], row["customized"] = dict(c["customize"]), True
+
+    lost, extra = [], []  # 账本里定制过、没对上的；画面上带徽章、账本里没有的
+    for k in dict.fromkeys([*map(key, old), *map(key, rows)]):
+        had, now = [c for c in old if key(c) == k], [c for c in rows if key(c) == k and "customize" not in c]
+        made = [c for c in had if c.get("customize") or c.get("customized")]
+        seen = [c for c in now if c.get("customized")]
+        if len(seen) < len(made) and len(now) >= len(had):
+            seen += [c for c in now if c.get("customized") is None]
+        if len(seen) >= len(made) or all(c.get("customize") == made[0].get("customize") for c in made):
+            for row, c in zip(seen, made, strict=False):
+                give(row, c)
+        lost += made if not now else []
+        extra += [c for c in seen[len(made) :] if c.get("customized")]
+    for c in lost:
+        cid = c.get("card_id")
+        fits = [r for r in extra if r.get("card_id") == cid and key(r)[1] > key(c)[1]]
+        count = [sum(x.get("card_id") == cid for x in deck) for deck in (old, rows)]
+        if len(fits) == 1 and sum(x.get("card_id") == cid for x in lost) == 1 and count[0] == count[1]:
+            give(fits[0], c)
+    return rows
+
+
 def reduce(state: GameState, obs: Observation) -> GameState:
     s = copy.deepcopy(state)
     s.seq = obs.seq
@@ -232,6 +273,8 @@ def _reduce_fields(s: GameState, obs: Observation) -> None:
         if old_src is not None and PRIORITY[old_src.origin] > PRIORITY[origin] and old_src.seq >= obs.seq:
             continue  # 高优先级的新值不被低优先级覆盖
         old = target.get(key)
+        if full == "produce.deck" and isinstance(value, list) and all(isinstance(c, dict) for c in value):
+            value = carry_customize(old, value)
         if old is not None and old != value and old_src is not None and old_src.origin != origin:
             _note(s, f"seq {obs.seq}: {full} {old_src.origin}={old!r} vs {origin}={value!r}，采用 {origin}")
         target[key] = copy.deepcopy(value)

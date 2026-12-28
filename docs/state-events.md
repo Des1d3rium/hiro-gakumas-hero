@@ -130,7 +130,7 @@
 | ワッペン演出 STAR_GAIN | `WAPPEN_TRIGGER` | star_gain | True | 7（连续两次触发分得开） |
 | 饮料溢出 PDRINK_MAX | `DRINK_ACQUIRE` | drink_id、overflow=True、held（列表看全时） | None（丢哪瓶 / 不要由动作定） | 5 |
 | 考试结算 HIF_EXAM_RESULT | `EXAM_RESULT` | exam score rank passed | True | 26（结算页停留很久、中间被打断时会再发一次，按 exam 去重） |
-| 牌组页看全 DECK_LIST | `DECK_REVIEW`（origin=review） | deck、deck_size | True | 只有 KAA 参考图；比较用 `deck.deck_diff(expected, observed)` |
+| 牌组页看全 DECK_LIST | `DECK_REVIEW`（origin=review） | deck、deck_size | True | 有没有定制照画面，哪几项几级从账本带过来（`loop.reduce.carry_customize`，`DECK_LIST` 观测同一规则）；只有 KAA 参考图；比较用 `deck.deck_diff(expected, observed)` |
 | 三选一 / 删卡 / 强化 / 换卡页的选中项 | 不成事件 | 动作事件用 `selection_args(obs)` 取 card_id upgrade deck_index | — | — |
 | 选饮料页饮料满（SELECT_DRINK `held` `full`） | 不成事件 | 执行器先丢后领用 | — | — |
 | 随机强化（支援卡事件） | 认不出（画面不说是哪张） | — | — | — |

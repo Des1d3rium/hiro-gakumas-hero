@@ -1028,6 +1028,14 @@ class HifCore:
             d.warnings.append(f"{d.action} 暂不支持执行，改拿决策候选里的第 {alt} 项")
         return alt if 0 <= alt < n else fallback
 
+    @staticmethod
+    def _as_taken(d: Decision, i: int) -> Decision:
+        """决策不是「拿第 i 张」、执行却改成了拿（除去 / 刷新没做成）：记录的决策改成实际做的。不改的话账上多一条假的
+        CARD_EXCLUDE，拿到的这张反而没记（20261118-194831 seq 166）。原来想做什么在 warnings 里。"""
+        if d.action.kind is ActionKind.ACTIVATE_EFFECT and (d.action.args.get("pick_indexes") or [None])[0] == i:
+            return d
+        return replace(d, action=Action.activate_effect(i))
+
     MAX_REROLLS_PER_PAGE = (
         5  # 只防死循环（决策层另有「刷新后候选没变就停」）；确定强化页决策会把整局的刷新用光（实机 4 次），不能比它小
     )
@@ -1332,6 +1340,7 @@ class HifCore:
             self._stop("SELECT_CARD", f"决策没给出可拿的候选（{d.action}，来源 {d.source}）", obs=obs, decision=d)
         self._short_reads = 0
         self._rerolls_this_page = 0
+        d = self._as_taken(d, i)
         choice = options[i]
         self.rec.log("select_card", image=img, options=[_card_summary(o.card) for o in options], recommended=_card_summary(recommend.card) if recommend else None,
                      choice=_card_summary(choice.card), source=d.source, reason=d.reason)  # fmt: skip
@@ -1407,6 +1416,7 @@ class HifCore:
                 obs=obs,
                 decision=d,
             )
+        d = self._as_taken(d, i)
         want = cards[i]
         x, y, w, h = want["rect"]
         logger.info("「SELECT 獲得」选 %s ← %s：%s（候选 %s）", want.get("name"), d.source, d.reason,
