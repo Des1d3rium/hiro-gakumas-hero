@@ -551,6 +551,10 @@ def test_prompt_after_story_ends_resumes_instead_of_closing_game(tmp_path):
         [_tabbed(STORY, STORY_TAB)] * 60,  # 剧情没完、人走开了
         [_tabbed(STORY, ["小恩魔になっちゃえ", "こすぶれ?"])] * 60,  # 标题错读一两个字
         [_tabbed(CARD_GET, [])] + [_tabbed(STORY, STORY_TAB)] * 60,  # 中间插了过场，回来还是同一段剧情
+        # 过场后回到同一段剧情，再连着漏读标题约 12 秒：按 30 秒那档算，不能按 9 秒
+        [_tabbed(CARD_GET, []), _tabbed(STORY, STORY_TAB)]
+        + [_tabbed(STORY, [])] * 5
+        + [_tabbed(STORY, STORY_TAB)] * 60,
         # 过场后漏读两次标题，读到又漏读：重新计时，不累加
         [_tabbed(CARD_GET, [])] + ([_tabbed(STORY, [])] * 3 + [_tabbed(STORY, STORY_TAB)]) * 20,
     ],
