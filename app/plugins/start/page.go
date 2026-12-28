@@ -23,8 +23,10 @@ var topsLimits = [...]int{1, 3, 5, 10}
 // boardHeight 是窄面板里偶像卡网格的高度（页面模式占满剩下的高度）。
 const boardHeight = 300
 
-// busy：有任务在跑，或者已经点了开始、正在准备 / 等确认。
-func busy(h plugin.Host) bool { return h.LiveJob() != "" || h.Pending() }
+// busy：有任务在跑，已经点了开始、正在准备 / 等确认，或者正在换设备。
+func busy(h plugin.Host) bool { return h.LiveJob() != "" || h.Pending() || switching() }
+
+func switching() bool { return common.DeviceSwitching != nil && common.DeviceSwitching() }
 
 // busyReason 是 busy 时写在「开始」旁边的原因；不忙时为空。
 func busyReason(h plugin.Host) string {
@@ -33,6 +35,8 @@ func busyReason(h plugin.Host) string {
 		return "任务运行中，结束后可开始"
 	case h.Pending():
 		return "正在准备任务，请稍候"
+	case switching():
+		return "正在切换设备，请稍候"
 	}
 	return ""
 }
@@ -239,10 +243,14 @@ func (s *state) simpleBody(c *ui.Context, h plugin.Host, m string) {
 	})
 }
 
-// optRow 是「本局设置」里的一行；改过的标「已修改」。
-func optRow(c *ui.Context, key, label string, modified bool, control func() ui.Element) {
+// optRow 是「本局设置」里的一行；改过的标「已修改」；dim：不归这里管，名字变浅。
+func optRow(c *ui.Context, key, label string, modified, dim bool, control func() ui.Element) {
 	ui.Row(c).Key(key).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S1, kit.S4).Children(func() {
-		name := ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.Ink).Shrink(1)
+		ink := kit.Ink
+		if dim {
+			ink = kit.Ink3
+		}
+		name := ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.InkOf(ink)).Shrink(1)
 		if modified {
 			kit.Tag(c, "已修改", kit.BrandInk, kit.BrandT).Shrink(0)
 		}
@@ -287,7 +295,7 @@ func (s *state) runPanel(c *ui.Context, h plugin.Host) {
 	if !s.resume {
 		group(c, "培育", nil)
 		sw := func(key, label string, cur **bool, def *bool) {
-			optRow(c, key, label, changed(*cur, def), func() ui.Element {
+			optRow(c, key, label, changed(*cur, def), false, func() ui.Element {
 				v := flag(*cur, def)
 				before := v
 				e := ui.Switch(c, &v).Shrink(0)
@@ -342,18 +350,18 @@ func (s *state) examRows(c *ui.Context, h plugin.Host, m string, groups []string
 			except = "（练习课除外）"
 		}
 		ui.Column(c).Padding(kit.S3).Children(func() {
-			kit.Callout(c, "engine-takes", kit.CalloutInfo, "已由独立考试引擎接管", "考试按"+how+"，以下选择不生效"+except+"。", false,
+			kit.Callout(c, "engine-takes", kit.CalloutBlue, "已由独立考试引擎接管", "考试按"+how+"，以下选择不生效"+except+"。", false,
 				kit.Act{Label: "引擎设置", Do: func() { h.OpenPanel("settings", "engine") }})
 		})
 	} else {
-		ui.Column(c).Padding(kit.S2, kit.S4, 0, kit.S4).Children(func() { kit.Note(c, cfg.Hint(m)) })
+		ui.Column(c).Padding(kit.S2, kit.S4, 0, kit.S4).Children(func() { kit.RichNote(c, cfg.Hint(m)) })
 	}
 	fast, search := cfg.Algos(m)
 	for _, g := range groups {
 		for _, r := range common.ExamRounds[g] {
 			on := ss.on(g, r)
 			taken := cfg.Takes(r.Key)
-			optRow(c, "exam-search-"+g+"-"+r.Key, r.Name, !taken && on != ss.prefs.Search(g, r), func() ui.Element {
+			optRow(c, "exam-search-"+g+"-"+r.Key, r.Name, !taken && on != ss.prefs.Search(g, r), taken, func() ui.Element {
 				i := 0
 				if on {
 					i = 1

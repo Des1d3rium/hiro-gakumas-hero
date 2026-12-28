@@ -252,3 +252,16 @@ func TestAlgoPurposeFollowsConfig(t *testing.T) {
 		}
 	}
 }
+
+// 算法对比表的着色标记要被解析掉，不能原样显示出来。
+func TestAlgoTableHidesMarkup(t *testing.T) {
+	_, _, tt := openTab(t, Settings{}, "engine")
+	if !tt.HasText("+22%") || !tt.HasText("−11% *") {
+		t.Errorf("%q", tt.Texts())
+	}
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "++") || strings.Contains(s, "--") || strings.Contains(s, "~~") || strings.Contains(s, "**") {
+			t.Errorf("标记没解析：%q", s)
+		}
+	}
+}

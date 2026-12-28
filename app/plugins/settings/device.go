@@ -37,6 +37,7 @@ type devicePicker struct {
 	draft  deviceTarget
 	query  string
 	busy   bool
+	saving bool // 正在保存新选的设备（busy 还包括搜索）
 	legacy bool
 	prompt virtualDisplayPrompt
 	err    string
@@ -68,14 +69,14 @@ func (s *S) searchDevices(h plugin.Host) {
 func (s *S) saveDevice(h plugin.Host) {
 	target := s.devices.draft
 	args := []string{"device", "select", "--backend", target.Backend, "--serial", target.Serial}
-	s.devices.busy, s.devices.err, s.devices.note = true, "", ""
+	s.devices.busy, s.devices.saving, s.devices.err, s.devices.note = true, true, "", ""
 	h.Go(func() func() {
 		var saved struct {
 			Current deviceTarget `json:"current"`
 		}
 		err := h.Call(context.Background(), args).Decode(&saved)
 		return func() {
-			s.devices.busy = false
+			s.devices.busy, s.devices.saving = false, false
 			if err != nil {
 				s.devices.err = err.Error()
 				return
@@ -141,7 +142,10 @@ func (s *S) deviceSelection(c *ui.Context, h plugin.Host) {
 				break
 			}
 		}
-		kit.Note(c, "当前："+current+" "+p.data.Current.Serial)
+		ui.Row(c).Key("device-current").Gap(kit.S3).AlignItems(ui.Center).Children(func() {
+			kit.Tag(c, "当前", kit.Blue, kit.BlueT).Shrink(0)
+			ui.Text(c, strings.TrimSpace(current+" "+p.data.Current.Serial)).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)
+		})
 		ui.SearchField(c, &p.query).Placeholder("筛选设备名称或序列号").FillWidth()
 		q := strings.ToLower(strings.TrimSpace(p.query))
 		for _, device := range p.data.Devices {

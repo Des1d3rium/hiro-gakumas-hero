@@ -363,7 +363,7 @@ func (s *state) dailyDialog(c *ui.Context, h plugin.Host) {
 	case n == 0:
 		foot = "请至少勾选一项"
 	case live:
-		foot = "任务运行中，结束后可开始。勾选会保存"
+		foot = busyReason(h) + "。勾选会保存"
 	}
 	if dialog(c, &s.dailyOpen, "daily-dialog", "领日常奖励", "勾选要执行的项目。选择会保存，下次沿用。",
 		func() { s.dailyChecklist(c, h) }, "开始", n == 0 || live, foot) {
@@ -469,7 +469,7 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 	case pick.unknown:
 		foot, disabled = pick.why, true
 	case live:
-		foot, disabled = "任务运行中，结束后可开始", true
+		foot, disabled = busyReason(h), true
 	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
 		foot = "请在开局页选择当前培育中的偶像卡。不消耗培育次数"
 	default:

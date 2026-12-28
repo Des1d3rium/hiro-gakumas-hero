@@ -208,7 +208,7 @@ const (
 	examUINetResidentLabel  = "模型常驻内存"
 	examProbeLabel          = "首回合读取审查日程"
 	examEngineLabel         = "使用独立考试引擎（种子反推）"
-	examEngineNote          = "通过开局手牌反推随机种子，预知后续抽牌后搜索出牌。H.I.F 得分较大薯ki 提升超 50% *。开启后接管 H.I.F、初、N.I.A 的全部考试，练习课和偶像之路不受影响。未能确定种子时，改用该引擎的普通搜索"
+	examEngineNote          = "通过开局手牌反推随机种子，预知后续抽牌后搜索出牌。H.I.F 得分较大薯ki ++提升超 50%++ *。开启后接管 H.I.F、初、N.I.A 的全部考试，练习课和偶像之路不受影响。未能确定种子时，改用该引擎的普通搜索"
 	examEngineNoSeedText    = "当前仅使用该引擎的普通搜索，未启用种子反推（沿用旧设置）。关闭后重新开启即可启用种子反推。"
 	examEngineWarnTitle     = "红玩算法"
 	examEngineWarnBody      = "会利用画面上不可见的信息。使用过的对局将单独标记，不计入正常战绩。"
@@ -375,7 +375,7 @@ func (s *S) startTab(c *ui.Context, h plugin.Host) {
 				})
 			})
 		}
-		ui.Column(c).Key("exam-tower").Padding(kit.S4).Children(func() { modeHead(c, "偶像之路", "固定使用 GNRPA") })
+		ui.Column(c).Key("exam-tower").Padding(kit.S4).Children(func() { modeHead(c, "偶像之路", "固定使用 **GNRPA**") })
 	})
 	if s.scrollTo == "exam" {
 		head.ScrollIntoView()
@@ -401,7 +401,7 @@ func (s *S) startTab(c *ui.Context, h plugin.Host) {
 func modeHead(c *ui.Context, name, hint string) {
 	ui.Row(c).GapX(kit.S4).GapY(kit.S0).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, name).FontSize(kit.FBody).FontWeight(600).TextColor(kit.Ink)
-		kit.Note(c, hint)
+		kit.RichNote(c, hint)
 	})
 }
 
@@ -412,19 +412,24 @@ func examChoice(c *ui.Context, key, name string, search, taken bool, fast, slow 
 		i = 1
 	}
 	ui.Row(c).Key(key).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, name).FontSize(kit.FSmall).TextColor(kit.Ink2).SingleLine()
+		ink := kit.Ink2
+		if taken {
+			ink = kit.Ink3
+		}
+		ui.Text(c, name).FontSize(kit.FSmall).TextColor(kit.InkOf(ink)).SingleLine()
 		ui.Segmented(c, &i, fast, slow).Label(name).Disabled(taken).Shrink(0)
 	})
 	return i == 1
 }
 
 // algoRows：用时 = 本机对局记录统计；得分 = 离线测试相对 UINet 2.2 的平均差（hiro-card-lab）。没测过的写「暂无数据」，不估。
+// 高于基准绿字、低于红字，没有明显差异的不着色。
 var algoRows = [][]string{
-	{"大薯ki", "多数 1 秒内，最长约 10 秒", "+22%", "不适用", "不适用", "H.I.F（推荐）"},
-	{"薯ki", "约 0.015 秒", "+10%", "−2%（无明显差异）", "−5%", "H.I.F"},
+	{"大薯ki", "多数 1 秒内，最长约 10 秒", "+++22%++", "~~不适用~~", "~~不适用~~", "H.I.F（推荐）"},
+	{"薯ki", "约 0.015 秒", "+++10%++", "−2%（无明显差异）", "--−5%--", "H.I.F"},
 	{"UINet 2.2", "约 0.015 秒", "基准", "基准", "基准", "初、N.I.A"},
-	{"UINet 2.1", "约 0.03 秒", "−4%", "−7%", "−10%", "备用"},
-	{"GNRPA", "约 5 秒；H.I.F 本战 15 秒", "−11% *", "暂无数据", "暂无数据", "初、N.I.A、偶像之路"},
+	{"UINet 2.1", "约 0.03 秒", "--−4%--", "--−7%--", "--−10%--", "备用"},
+	{"GNRPA", "约 5 秒；H.I.F 本战 15 秒", "--−11%-- *", "~~暂无数据~~", "~~暂无数据~~", "初、N.I.A、偶像之路"},
 }
 
 // algoPurpose 是一种算法现在用在哪：H.I.F 的搜索档跟着设置变，别的照表。
@@ -459,7 +464,7 @@ func (s *S) examAdvanced(c *ui.Context) {
 	s.edit(func(st *Settings) bool {
 		changed := false
 		kit.SettingFrame(c).Children(func() {
-			changed = offSwitch(c, "exam-uinet", examUINetLabel, "强烈建议开启。包括薯ki、大薯ki 和 UINet，在 CPU 上运行，用时取决于 CPU 性能。关闭后，H.I.F、初、N.I.A 均仅可使用社区规则或 GNRPA",
+			changed = offSwitch(c, "exam-uinet", examUINetLabel, "**强烈建议开启。**包括薯ki、大薯ki 和 UINet，在 CPU 上运行，用时取决于 CPU 性能。关闭后，H.I.F、初、N.I.A 均仅可使用社区规则或 GNRPA",
 				&st.ExamUINetOff, true) || changed
 			// 关了模型时灰掉，存着的值不动
 			changed = needSwitch(c, "exam-uinet-resident", examUINetResidentLabel, "加快开局。约占用 240 MB，H.I.F 与 N.I.A / 初的模型各另占约 150 MB",
@@ -484,7 +489,7 @@ func (s *S) examAdvanced(c *ui.Context) {
 					if st.ExamEngineGakumas && !st.ExamEngineSeedlock {
 						kit.Callout(c, "exam-engine-noseed", kit.CalloutInfo, "", examEngineNoSeedText, false)
 					}
-					kit.Callout(c, "exam-engine-warn", kit.CalloutBad, examEngineWarnTitle, examEngineWarnBody, false)
+					kit.Callout(c, "exam-engine-warn", kit.CalloutRed, examEngineWarnTitle, examEngineWarnBody, false)
 					kit.Note(c, examEngineUntestedNote)
 				})
 			})

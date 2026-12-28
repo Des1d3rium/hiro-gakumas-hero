@@ -53,20 +53,29 @@ const (
 	CalloutWarn = "warn" // 要注意的事（风险提示、待确认）
 	CalloutBad  = "bad"  // 出错
 	CalloutGood = "good" // 做完了
+	CalloutBlue = "blue" // 某项设置由别的功能接管（蓝底深蓝字）
+	CalloutRed  = "red"  // 有代价的功能（红底深红字）；出错用 CalloutBad
 )
 
 // Callout 是一块提示：标题 + 原因 + 下一步。出错时写原因和能点的下一步（重试、去设置），不要只放程序原话。
 // 第一个下一步是主按钮的条件是 primary（一屏只一个橙色主按钮：页面上已有主按钮时给 false）。
 func Callout(c *ui.Context, key, kind, title, body string, primary bool, next ...Act) {
 	bg, line, ic, icc := calloutStyle(kind)
+	ink := Ink
+	switch kind {
+	case CalloutBlue:
+		ink = BlueDeep
+	case CalloutRed:
+		ink = RedDeep
+	}
 	ui.Row(c).Key(key).Gap(S4).AlignItems(ui.Start).Padding(S4, S5).Radius(R12).Background(bg).Border(Hair, line).Children(func() {
 		ui.Icon(c, ic).FontSize(IconM).TextColor(icc).Shrink(0).Margin(S0, 0, 0, 0)
 		ui.Column(c).Gap(S2).Grow(1).Shrink(1).Children(func() {
 			if title != "" {
-				ui.Text(c, title).FontSize(FLead).FontWeight(650).TextColor(Ink).Wrap() // 标题 15 / 正文 12：差 1.25 倍（scale.go，#264 CodeRabbit）；提示块常在卡里，标题不比卡标题大
+				ui.Text(c, title).FontSize(FLead).FontWeight(650).TextColor(ink).Wrap() // 标题 15 / 正文 12：差 1.25 倍（scale.go，#264 CodeRabbit）；提示块常在卡里，标题不比卡标题大
 			}
 			if body != "" {
-				ui.Text(c, body).FontSize(FNote).TextColor(Ink).Wrap().Selectable() // 出错原因要能选中复制（#266 审查）
+				ui.Text(c, body).FontSize(FNote).TextColor(ink).Wrap().Selectable() // 出错原因要能选中复制（#266 审查）
 			}
 			acts(c, key, next, primary)
 		})
@@ -78,7 +87,9 @@ func calloutStyle(kind string) (bg, line ui.Color, ic *ui.SVG, icc ui.Color) {
 	switch kind {
 	case CalloutWarn:
 		return WarnT, LineStr, IcAlert, WarnInk
-	case CalloutBad:
+	case CalloutBlue:
+		return BlueT, BlueT, IcSparkles, BlueInk
+	case CalloutBad, CalloutRed:
 		return BadT, BadLine, IcAlert, BadInk
 	case CalloutGood:
 		return GoodT, Line, IcCheck, GoodInk

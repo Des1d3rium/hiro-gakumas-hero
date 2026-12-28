@@ -19,7 +19,7 @@ func SettingFrame(c *ui.Context) ui.Element {
 	return ui.Column(c).Radius(R12).Border(Hair, Line).Background(CardBg).Clip().Dividers(Hair, Line)
 }
 
-// SettingRow 是一行：标题、说明（可空）、右边的控件。control 返回控件时用标题给它命名（读屏；点标题也等于点它）。
+// SettingRow 是一行：标题、说明（可空，可带 rich.go 的强调）、右边的控件。control 返回控件时用标题给它命名（读屏；点标题也等于点它）。
 func SettingRow(c *ui.Context, key, title, note string, control func() ui.Element, tags ...string) {
 	ui.Row(c).Key(key).Gap(S4).AlignItems(ui.Center).Wrap().Padding(10, S4).Children(func() {
 		var name ui.Element
@@ -31,7 +31,7 @@ func SettingRow(c *ui.Context, key, title, note string, control func() ui.Elemen
 				}
 			})
 			if note != "" {
-				Note(c, note)
+				RichNote(c, note)
 			}
 		})
 		if control != nil {
@@ -61,11 +61,11 @@ func Choice(c *ui.Context, i *int, options []string) ui.Element {
 	return e
 }
 
-// TableRow 是表格的一行（算法对比）：按 widths 的比例分列；head 是表头。
+// TableRow 是表格的一行（算法对比）：按 widths 的比例分列；head 是表头。格子里可带 rich.go 的强调。
 func TableRow(c *ui.Context, key string, widths []float32, cells []string, head bool) {
 	ui.Row(c).Key(key).Gap(S4).AlignItems(ui.Start).Padding(S3, S4).Children(func() {
 		for i, t := range cells {
-			e := ui.Text(c, t).FontSize(FSmall).TextColor(Ink).Wrap().Grow(widths[i]).Shrink(1).Basis(0)
+			e := Rich(c, t).FontSize(FSmall).TextColor(Ink).Wrap().Grow(widths[i]).Shrink(1).Basis(0)
 			switch {
 			case head:
 				e.FontSize(FNote).FontWeight(600).TextColor(Ink3)

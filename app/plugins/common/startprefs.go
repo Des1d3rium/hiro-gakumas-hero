@@ -183,14 +183,14 @@ func (e ExamConfig) Algos(mode string) (fast, search string) {
 	return fast, search
 }
 
-// Hint 是选算法那里的一句说明（用时、得分都是实测，见设置页的算法对比）。
+// Hint 是选算法那里的一句说明（用时、得分都是实测，见设置页的算法对比；带 kit.Rich 的强调）。
 func (e ExamConfig) Hint(mode string) string {
 	fast, search := e.Algos(mode)
 	switch {
 	case e.NeuralOff:
 		return "神经网络出牌模型已关闭，仅可使用社区规则或 GNRPA"
 	case search == AlgoBigSoki:
-		return "推荐 大薯ki：得分较薯ki 高约 11%，每步多数在 1 秒内"
+		return "推荐 **大薯ki**：得分较薯ki 高约 11%，每步多数在 1 秒内"
 	}
 	if mode == "hif" {
 		return "每步用时：" + fast + " 约 0.015 秒，GNRPA 约 5 秒（本战 15 秒）"
@@ -202,4 +202,6 @@ func (e ExamConfig) Hint(mode string) string {
 var (
 	DeviceControl func(c *ui.Context, h plugin.Host)
 	DeviceName    func() string
+	// DeviceSwitching 是正在保存新选的设备：这时不能开局，不然会用旧设备。
+	DeviceSwitching func() bool
 )

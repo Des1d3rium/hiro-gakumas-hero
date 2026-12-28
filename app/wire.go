@@ -67,7 +67,7 @@ func buildApp(d appDeps) *shell.App {
 	}
 	sd.Quit = d.Quit
 	set := settings.New(sd)
-	common.DeviceControl, common.DeviceName = set.DeviceControl, set.DeviceName
+	common.DeviceControl, common.DeviceName, common.DeviceSwitching = set.DeviceControl, set.DeviceName, set.DeviceSwitching
 	reg.Add(start.New())
 	reg.Add(plan.New())
 	reg.Add(library.New())

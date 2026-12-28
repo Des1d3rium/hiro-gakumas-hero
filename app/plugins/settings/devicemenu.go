@@ -71,6 +71,9 @@ func (s *S) DeviceName() string {
 	return strings.TrimSpace(cur.Backend + " " + cur.Serial)
 }
 
+// DeviceSwitching 是正在保存新选的设备。
+func (s *S) DeviceSwitching() bool { return s.devices.saving }
+
 // DeviceControl 画设备下拉。
 func (s *S) DeviceControl(c *ui.Context, h plugin.Host) {
 	p := &s.devices
@@ -86,6 +89,8 @@ func (s *S) DeviceControl(c *ui.Context, h plugin.Host) {
 			note = ""
 		case running:
 			note = "任务运行期间无法切换设备"
+		case s.probing: // 开助手时会检测，要几秒到几十秒：写明为什么点不了
+			note = "正在检测游戏连接，完成后可切换设备"
 		}
 		if note != "" {
 			ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink3)
@@ -93,11 +98,14 @@ func (s *S) DeviceControl(c *ui.Context, h plugin.Host) {
 		ui.Text(c, "设备").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		name := s.DeviceName()
 		switch {
+		case p.saving:
+			name = "正在切换…"
 		case p.busy:
 			name = "正在读取…"
 		case name == "":
 			name = "未读取"
 		}
+		c.Key("device-menu") // 要在建按钮之前给：菜单按建时的身份记，之后再改 Key 点了就没有菜单
 		ui.PopoverMenuButton(c, name, func(m *ui.Menu) {
 			for _, o := range s.deviceOptions() {
 				on := o.target == s.currentDevice()
@@ -115,7 +123,7 @@ func (s *S) DeviceControl(c *ui.Context, h plugin.Host) {
 			if m.Item("设备设置…").Chosen() {
 				h.OpenPanel("settings", "game")
 			}
-		}).Key("device-menu").Label("设备："+name).Disabled(p.busy || running || s.probing || p.prompt.Busy).
+		}).Label("设备："+name).Disabled(p.busy || running || s.probing || p.prompt.Busy).
 			FontSize(kit.FSmall).TextColor(kit.Ink).Padding(kit.S2, kit.S4).Radius(kit.R8).Background(kit.CardBg).Border(kit.Hair, kit.LineStr)
 	})
 }

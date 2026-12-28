@@ -527,10 +527,14 @@ func (s *S) storageBar(c *ui.Context, d *storageData) {
 	}
 	text := cmp.Or(st.note, "未选择任务")
 	if len(jobs) > 0 {
-		text = fmt.Sprintf("已选 %d 个，共 %s，其中截图 %s", len(jobs), SizeText(total), SizeText(shots))
+		text = fmt.Sprintf("已选 **%d** 个，共 %s，其中截图 %s", len(jobs), SizeText(total), SizeText(shots))
 	}
 	ui.Row(c).Key("storage-bar").Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S3, kit.S4).Background(kit.Side).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(kit.FSmall).TextColor(kit.Ink).Grow(1).Shrink(1).Basis(220).Wrap()
+		draw := ui.Text // st.note 可能是报错原文，不解析强调
+		if len(jobs) > 0 {
+			draw = kit.Rich
+		}
+		draw(c, text).FontSize(kit.FSmall).TextColor(kit.Ink).Grow(1).Shrink(1).Basis(220).Wrap()
 		if len(jobs) > 0 && kit.Ghost(c.Key("storage-none-sel"), "取消选择").Clicked() {
 			st.sel = map[string]bool{}
 		}

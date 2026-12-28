@@ -303,3 +303,27 @@ func TestFarmOnlyThisRun(t *testing.T) {
 		t.Errorf("下一局不能还是刷回忆：%q", got)
 	}
 }
+
+// 正在切换设备时不能开局：不然会用旧设备。
+func TestStartLockedWhileDeviceSwitching(t *testing.T) {
+	h, _, tt := startPage(t, "")
+	if err := plugintest.ClickButton(tt, "篠澤広"); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	common.DeviceSwitching = func() bool { return on }
+	t.Cleanup(func() { common.DeviceSwitching = nil })
+	tt.Frame()
+	if !tt.HasText("正在切换设备，请稍候") {
+		t.Errorf("%q", tt.Texts())
+	}
+	_ = plugintest.ClickButton(tt, "开始")
+	if len(h.RunArgs_) != 0 {
+		t.Errorf("切换中不能开始：%v", h.RunArgs_)
+	}
+	on = false
+	tt.Frame()
+	if got := startWith(t, h, tt, ""); !strings.HasPrefix(got, "run start") {
+		t.Errorf("%q", got)
+	}
+}
