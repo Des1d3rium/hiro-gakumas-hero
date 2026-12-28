@@ -362,7 +362,7 @@ def _option_text(img, y: int, text: str) -> str:
     return again if len(again) >= 3 else text
 
 
-TOPIC_GAP = (98, 106)  # 相邻两个话题按钮的中心距（实机 84 帧都是 100–103）
+TOPIC_GAP = (98, 104)  # 相邻两个话题按钮的中心距（实机 84 帧都是 100–103）
 
 
 def read_sales_event(texts, img=None) -> dict | None:

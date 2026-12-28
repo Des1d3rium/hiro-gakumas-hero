@@ -196,7 +196,9 @@ def _line(text, y):
     return (text, (120, y - 12, 420, y + 12))
 
 
-@pytest.mark.parametrize("ys", [(606, 627, 663), (791, 871, 929), (641, 666, 741), (612, 740, 777, 870, 907)])
+@pytest.mark.parametrize(
+    "ys", [(606, 627, 663), (791, 871, 929), (641, 666, 741), (611, 716), (612, 740, 777, 870, 907)]
+)
 def test_sales_result_effects_are_not_topics(ys):
     """结算动画上的效果说明（实机行位置）：不是话题按钮。"""
     from hiro.vision.nia import read_sales_event
