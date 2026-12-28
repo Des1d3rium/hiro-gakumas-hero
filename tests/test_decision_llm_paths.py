@@ -307,7 +307,7 @@ def test_pitem_clear_rule_and_unknown_slot(monkeypatch):
     )  # 候选按 [规则的选择 インコ(2), 0, 1]：选 1 = うさぎ
 
 
-# ---- 特別指導：优先表做完、还有付得起的表外定制时问 LLM 做不做
+# ---- 特別指導：整份定制方案问 LLM，优先表只当默认建议
 def _guidance(p=200):
     opts = [
         {"id": "p_card_custom-040_070-g_effect-block_add-4-g_effect-block_add-13", "price": 40, "available": True},
