@@ -57,7 +57,10 @@ def dialog_card_upgraded(img: MatLike, letter: Rect) -> tuple[bool, int]:
 @lru_cache(maxsize=1)
 def _plus_template() -> tuple[np.ndarray, np.ndarray]:
     """(「+」小图, 要比的像素)，都是 float32 三通道。"""
-    img = cv2.imdecode(np.fromfile(str(PLUS_TEMPLATE), np.uint8), cv2.IMREAD_UNCHANGED)[:PLUS_ROWS].astype(np.float32)
+    img = cv2.imdecode(np.fromfile(str(PLUS_TEMPLATE), np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError(f"「+」模板读不出来：{PLUS_TEMPLATE}")
+    img = img[:PLUS_ROWS].astype(np.float32)
     return img[..., :3].copy(), np.repeat((img[..., 3:] > 0).astype(np.float32), 3, axis=2)
 
 
