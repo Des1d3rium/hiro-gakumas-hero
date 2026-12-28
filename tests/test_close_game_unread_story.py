@@ -542,7 +542,7 @@ def test_prompt_after_story_ends_resumes_instead_of_closing_game(tmp_path):
     w = Rig(
         tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, ["2次まで"])] + [_tabbed(SALES_INTRO, [])] * 60
     )
-    assert w.run() == "left" and w.calls == ["cancel"] and w.t < 60
+    assert w.run() == "left" and w.calls == ["cancel"] and w.t < 40
 
 
 @pytest.mark.parametrize(
@@ -551,6 +551,8 @@ def test_prompt_after_story_ends_resumes_instead_of_closing_game(tmp_path):
         [_tabbed(STORY, STORY_TAB)] * 60,  # 剧情没完、人走开了
         [_tabbed(STORY, ["小恩魔になっちゃえ", "こすぶれ?"])] * 60,  # 标题错读一两个字
         [_tabbed(CARD_GET, [])] + [_tabbed(STORY, STORY_TAB)] * 60,  # 中间插了过场，回来还是同一段剧情
+        # 过场后漏读两次标题，读到又漏读：重新计时，不累加
+        [_tabbed(CARD_GET, [])] + ([_tabbed(STORY, [])] * 3 + [_tabbed(STORY, STORY_TAB)]) * 20,
     ],
 )
 def test_story_not_over_still_times_out(tmp_path, after):
@@ -576,6 +578,22 @@ def test_next_story_with_other_title_is_not_rushed(tmp_path):
     screens = [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, ["親愛度第28話"])] * 90
     w = Rig(tmp_path, screens, timeout="180")
     assert w.run() == "left" and w.t >= 90
+
+
+def test_next_story_title_misread_once_is_not_rushed(tmp_path):
+    """下一段剧情停在一句上，其中一帧标题没读到：不能马上当成剧情完了（12-28 复审）。"""
+    other = _tabbed(SALES_INTRO, ["親愛度第28話"])
+    screens = (
+        [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + ([other] * 6 + [_tabbed(SALES_INTRO, [])] * 4) * 20
+    )
+    w = Rig(tmp_path, screens, timeout="180")
+    with pytest.raises(us.UnreadStoryTimeout):
+        w.run()
+
+
+def test_short_timeout_still_resumes_before_closing(tmp_path):
+    w = Rig(tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(SALES_INTRO, [])] * 60, timeout="15")
+    assert w.run() == "left"
 
 
 def test_untitled_unread_story_is_handed_back_only_once(tmp_path):

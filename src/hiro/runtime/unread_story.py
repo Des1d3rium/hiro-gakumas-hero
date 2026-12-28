@@ -69,8 +69,8 @@ PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照
 # 左上角的剧情标题（「おでかけ」「プロデュースコミュ」、支援卡名 + 话名）：12 月 197 段等人里留有截图的，剧情没完时一直都在
 TITLE_BOX = LESSON_TAB_BOX
 TITLE_SAME = 0.5  # 标题相似度达到这个算同一个（淡入淡出时会错读几个字：「小恩魔」「秘密の道味」）
-OVER_POLLS = 3  # 标题没了、中间离开过剧情页、台词没动：连续这么多次（约 9 秒）就算剧情已经完了
-OVER_POLLS_UNSURE = 10  # 标题没了，但没抓到离开剧情页的那一帧（拿卡页点得快），或一直没读到过标题：等久一点（约 30 秒）
+OVER_S = 9.0  # 标题没了、中间离开过剧情页、台词没动：这么多秒就算剧情已经完了
+OVER_UNSURE_S = 30.0  # 标题没了，但没抓到离开剧情页的那一帧（拿卡页点得快），或一直没读到过标题：等久一点
 AGAIN_S = 30.0  # 交回后这么久内又停在同一句上 = 确实是没标题的未读剧情：这次不再交回，照常计时关游戏
 
 
@@ -459,7 +459,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     )
     with hold():
         last_change, away, sure, last_text, playing_since = clock(), 0, 0, None, None
-        title, gap, over = (), False, 0  # 这段剧情的标题；读到标题后离开过剧情页；标题对不上、台词没动的次数
+        title, gap, over = (), False, None  # 这段剧情的标题；读到标题后离开过剧情页；(有没有别的标题, 从何时起台词没动)
         again = _over[1] if clock() - _over[0] < AGAIN_S else None
         while True:
             sleep(POLL_S)
@@ -485,7 +485,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
                     logger.warning("未读剧情：剧情页已经不在了（看完 / 手动跳过），继续")
                     return "left"
                 if not portrait or not is_commu(cur):
-                    gap, over = bool(title), 0
+                    gap, over = bool(title), None
                     # 过场动画 / 剧情里的 LIVE：剧情自己在播，不算没人推进（最多 PLAYING_MAX_S，之后照常计时）
                     playing_since = clock() if playing_since is None else playing_since
                     if clock() - playing_since < PLAYING_MAX_S:
@@ -497,13 +497,16 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
                     playing_since = None
                     text = dialog_text(cur)
                     tab = getattr(cur, "tab", None)
-                    if tab is not None and (not title or _same_title(title, tab)) and tab:
-                        title, gap, over = title or tab, False, 0  # 还是同一段剧情（中间只是过场）
+                    if tab and (not title or _same_title(title, tab)):
+                        title, gap, over = title or tab, False, None  # 还是同一段剧情（中间只是过场）
                     elif tab is not None:
-                        over = 0 if _changed(last_text, text) else over + 1
-                        # 换成了别的标题：多半是紧接着的下一段剧情，人可能正在看，等到时限的一半再交回（已读的话 SKIP 就过了）
-                        need = limit / 2 / POLL_S if tab else OVER_POLLS if gap else OVER_POLLS_UNSURE
-                        if over >= need and (again is None or _changed(again, text)):
+                        if tab:
+                            gap = False  # 换成了别的标题：接着的是下一段剧情，之后偶尔漏读一帧标题不能按短的算
+                        if over is None or over[0] != bool(tab) or _changed(last_text, text):
+                            over = (bool(tab), clock())
+                        # 别的标题：人可能正在看，等到时限的一半再交回（已读的话 SKIP 就过了）
+                        need = limit / 2 if tab else min(OVER_S if gap else OVER_UNSURE_S, limit / 2)
+                        if clock() - over[1] >= need and (again is None or _changed(again, text)):
                             _over[:] = [clock(), text]
                             path.unlink(missing_ok=True)
                             logger.warning("未读剧情：剧情已经完了，现在是另一页（%s…），继续", text[:20])
