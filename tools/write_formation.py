@@ -84,7 +84,8 @@ def main() -> int:
         calib_dir.mkdir(parents=True, exist_ok=True)
         n[0] += 1
         # 目录名带中文（「编成菜单」）：cv2.imwrite 在 Windows 上会静默不写（11-25 两次停下都没留下截图）
-        imwrite(calib_dir / f"{n[0]:02d}-{tag}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        ext = "png" if tag.endswith("-raw") else "jpg"  # -raw：查读数用，要无损
+        imwrite(calib_dir / f"{n[0]:02d}-{tag}.{ext}", img, [cv2.IMWRITE_JPEG_QUALITY, 90] if ext == "jpg" else [])
 
     dev = Device(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None, hold=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3, hold=hold or 0.0),
                  ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=time.sleep,

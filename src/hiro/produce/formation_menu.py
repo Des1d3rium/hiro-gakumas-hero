@@ -1029,6 +1029,21 @@ def support_diff(plan: dict, page: dict) -> list[tuple[int, str]]:
     return fix_plan([s.get("support_card_id") for s in page["slots"]], want)
 
 
+def _note_unread_support(dev: Device) -> None:
+    """支援卡页认不出时留证据：再截一帧，记下 read_support_formation 用的那路 OCR 读到的字，存无损帧。
+    12-28 DMM：画面就停在支援卡编成页，存下来的 JPEG 离线读又认得出，查不出当时读成了什么。"""
+    from hiro.vision import support_screens
+
+    try:
+        img = dev.shoot()
+        dev.snap(img, "support-page-unread-raw")
+        logger.warning("支援卡编成页认不出，读到：%s", support_screens._texts(img, None))
+    except TakeoverInterrupted:
+        raise
+    except Exception as e:  # noqa: BLE001  留证据失败不影响报错
+        logger.warning("支援卡编成页认不出，留证据时出错：%r", e)
+
+
 def write_support(
     dev: Device,
     plan: dict,
@@ -1045,6 +1060,7 @@ def write_support(
 
     page = _settled_step2(dev, read_formation, view="formation")
     if page is None:
+        _note_unread_support(dev)
         raise FormationWriteError("不在支援卡编成页")
     moves = support_diff(plan, page)
     logger.info("支援卡页现状 %s；要改 %s", [s.get("support_card_id") for s in page["slots"]], moves)
