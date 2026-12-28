@@ -12,7 +12,7 @@ import (
 )
 
 // GridView 是设置「卡片布局：网格」（设置 → 常规 → 界面，settings.json 的 library_grid）：main 里接上设置缓存，
-// 没接（测试）= 列表。资料库三类卡和偶像卡选择器每帧问一次，要快。
+// 没接（测试）= 列表。资料库三类卡每帧问一次，要快。
 var GridView func() bool
 
 // Grid 是现在按不按网格显示卡片（缺省列表）。

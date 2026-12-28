@@ -212,16 +212,19 @@ func writtenTag(p *Summary) (string, bool) {
 	return "还没写进游戏", false
 }
 
+// boardHeight 是选偶像卡网格的高度（外面整页能滚，网格自己也能滚）。
+const boardHeight = 320
+
 // genForm 是生成 / 重新生成的设置：偶像卡、主属性、SP 卡至少几张。has = 这个模式已有方案（按钮降成描边，主按钮留给写入）。
 func (s *state) genForm(c *ui.Context, h plugin.Host, sc string, has bool) {
 	ui.Column(c).Key("plan-gen").Gap(kit.S4).Children(func() {
-		s.pick.Draw(c, h, "plan")
-		idol := s.pick.Chosen.ID
+		s.pick.Board(c, h, boardHeight)
+		idol, line := s.pick.Chosen.ID, "已选："+s.pick.ChosenName(h)
 		if idol == "" && has {
-			idol = s.plan.Idol.ID
-			if idol != "" {
-				kit.Note(c, "未选择时沿用当前方案偶像。")
-			}
+			idol, line = s.plan.Idol.ID, "沿用当前方案的偶像："+common.Shared.Name(h, s.plan.Idol.ID, s.plan.Idol.Name)
+		}
+		if idol != "" { // 选中的卡可能被筛掉、滚出去了：在网格外面写明
+			ui.Text(c, line).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).Wrap()
 		}
 		ui.Row(c).Gap(kit.S4).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, "主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)

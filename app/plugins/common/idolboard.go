@@ -10,10 +10,10 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
-// 开局页的选偶像卡（12-27 用户：要像游戏里一样能按偶像筛选，保留搜索）：头像单选、搜索、稀有度 / 流派、可滚动的卡面网格。
-// 编成方案页照旧用 IdolPicker.Draw。
+// 开局页和编成方案页的选偶像卡（12-27 用户：要像游戏里一样能按偶像筛选，保留搜索；12-28 编成页也换成这个）：
+// 头像单选、搜索、稀有度 / 流派、可滚动的卡面网格。
 
-// boardFilter 是开局页网格的筛选（空 = 不限）。
+// boardFilter 是网格的筛选（空 = 不限）。
 type boardFilter struct {
 	who, rarity, plan string
 	grid              ui.GridState

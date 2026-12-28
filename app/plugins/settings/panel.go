@@ -136,7 +136,7 @@ func (s *S) generalTab(c *ui.Context) {
 			if st.LibraryGrid {
 				grid = 1
 			}
-			kit.SettingRow(c, "card-view", "卡片布局", "适用于资料库和编成方案页，开局页固定为网格", func() ui.Element {
+			kit.SettingRow(c, "card-view", "卡片布局", "适用于资料库，开局页和编成方案页固定为网格", func() ui.Element {
 				return ui.Segmented(c, &grid, "列表", "网格").Shrink(0)
 			})
 			if (grid == 1) != st.LibraryGrid {

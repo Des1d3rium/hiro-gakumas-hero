@@ -26,7 +26,7 @@ func CharacterKey(id, idol string, names map[string]string) string {
 	return n
 }
 
-// AvatarFilter 是按角色多选的一排头像（资料库偶像卡网格、偶像卡选择器网格共用）：选中的角色在搜索、翻页时保留，一个都不选 = 全部。
+// AvatarFilter 是按角色多选的一排头像（资料库偶像卡网格用；选偶像卡的网格是单选，见 idolboard.go）：选中的角色在搜索、翻页时保留，一个都不选 = 全部。
 // 角色从手上的偶像卡里来（不另读资料库）。头像先用素材包 ui/avatars/face_<角色>.png（透明头像，14 位），
 // 没有的角色退回这个角色编号最小那张卡的资料库缩略图（catalog sprite，多半是 R 卡）。
 type AvatarFilter struct {
