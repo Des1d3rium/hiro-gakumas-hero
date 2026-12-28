@@ -25,10 +25,10 @@ var PermName = map[string]string{PermAsk: "每次确认", PermRead: "低风险�
 
 // PermDesc 是每一档的一句说明（输入框的档位菜单里显示）。
 var PermDesc = map[string]string{
-	PermAsk:       "所有游戏操作均弹出确认",
-	PermRead:      "扫描、检查、日常与空编成位自动执行",
-	PermReadWrite: "仅培育开局与续打需确认，其余自动执行",
-	PermAll:       "开局也直接执行；绝不花钻石或放弃培育",
+	PermAsk:       "所有操作均需确认",
+	PermRead:      "扫描、日常自动执行；开局、覆盖编成需确认",
+	PermReadWrite: "仅开局、继续培育、初星课题需确认",
+	PermAll:       "开局无需确认。消耗ジュエル、放弃培育始终禁止",
 }
 
 // PermOrder 是档位从严到松的顺序。
@@ -46,7 +46,7 @@ func (a *App) permMenu(c *ui.Context) {
 	ui.PopoverMenuButton(c, PermName[cur], func(m *ui.Menu) {
 		for _, lv := range PermOrder {
 			if m.Item(PermName[lv]).Subtitle(PermDesc[lv]).Radio(lv == cur).Chosen() && lv != cur {
-				a.choosePermission(lv)
+				a.ChoosePermission(lv)
 			}
 		}
 	}).Label("操作权限："+PermName[cur]).Tooltip("操作权限：控制哪些操作跳过确认直接执行").
@@ -55,7 +55,7 @@ func (a *App) permMenu(c *ui.Context) {
 		ui.Modal(c, &a.confirmAll, func() {
 			ui.Column(c).Width(420).Gap(kit.S4).Padding(kit.S6).Radius(kit.R16).Background(kit.CardBg).Children(func() {
 				ui.Text(c, "确认切换为全自动？").FontSize(kit.FLead).FontWeight(700).TextColor(kit.Ink)
-				kit.Note(c, "开启后，培育开局、续打与初星课题将直接执行（消耗 AP 与培育次数）。花钻石与放弃培育始终禁止。可随时改回。")
+				kit.Note(c, "开启后，开局、继续培育与初星课题将直接执行（消耗 AP 与培育次数）。消耗ジュエル、放弃培育始终禁止。")
 				ui.Row(c).Gap(kit.S3).Children(func() {
 					ui.Spacer(c)
 					if kit.Secondary(c, "取消").Key("perm-all-cancel").Clicked() {
@@ -77,25 +77,26 @@ func (a *App) permMenu(c *ui.Context) {
 	}
 }
 
-// assistantToggle：输入框左下角、档位旁边的「通用助手」快速开关（设计 2026-12-04，和设置 → AI 模型里的是同一项）。
+// assistantToggle：输入框左下角、档位旁边的「AI 助手」快速开关（设计 2026-12-04，和设置 → AI 模型里的是同一项）。
 func (a *App) assistantToggle(c *ui.Context) {
 	if a.d.AssistantOn == nil || a.d.SetAssistant == nil {
 		return
 	}
 	on := a.d.AssistantOn()
-	label := "通用助手：开"
+	label := "AI 助手：开"
 	if !on {
-		label = "通用助手：关"
+		label = "AI 助手：关"
 	}
-	if ui.Button(c, label).Key("assistant-toggle").Tooltip("关掉后对话不调模型，任务出错也不自动分析；设置 → AI 模型里是同一个开关").
+	if ui.Button(c, label).Key("assistant-toggle").Tooltip("用于对话，并在任务出错时自动分析原因。与「设置 → AI 模型」中为同一开关").
 		FontSize(kit.FNote).TextColor(kit.Ink2).Padding(kit.S1, kit.S3).Radius(kit.R8).Background(ui.Transparent).Clicked() {
 		if err := a.d.SetAssistant(!on); err != nil {
-			a.permErr = "通用助手开关保存失败：" + err.Error() + "，请重试"
+			a.permErr = "AI 助手开关保存失败：" + err.Error() + "，请重试"
 		}
 	}
 }
 
-func (a *App) choosePermission(level string) {
+// ChoosePermission 换操作权限档（侧栏 / 输入框的菜单和设置页共用）：第一次切到「全自动」先弹确认。
+func (a *App) ChoosePermission(level string) {
 	a.permErr = ""
 	if level == PermAll && (a.d.AllowAllConfirmed == nil || !a.d.AllowAllConfirmed()) {
 		a.confirmAll = true

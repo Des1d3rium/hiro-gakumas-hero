@@ -51,7 +51,7 @@ func (f *AvatarFilter) face(h plugin.Host, key string) string {
 	return f.faces[key]
 }
 
-type character struct{ key, name, card string }
+type character struct{ key, name, ja, card string }
 
 // index 记下偶像名 → 角色，按在列表里第一次出现的顺序列出角色。
 func (f *AvatarFilter) index(h plugin.Host, items []IdolItem) []character {
@@ -80,10 +80,16 @@ func (f *AvatarFilter) index(h plugin.Host, items []IdolItem) []character {
 			ja[key] = it.BareIdol()
 		}
 	}
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	Shared.Lookup(h, ids...) // 先整批查：下面逐位取名时不再一位起一个进程
 	for i := range out {
 		// 名字用资料库的中文名（「【卡名】偶像名」里的偶像名），查不到用扫描读到的日文
 		_, name := SplitIdolName(Shared.Name(h, out[i].card, ""))
-		out[i].name = or(name, or(ja[out[i].key], "未识别"))
+		out[i].ja = ja[out[i].key]
+		out[i].name = or(name, or(out[i].ja, "未识别"))
 	}
 	return out
 }
@@ -98,6 +104,19 @@ func or(s, d string) string {
 // Match 是这张卡在不在选中的角色里（一个都没选 = 都在）。要在同一帧的 Draw 之后调。
 func (f *AvatarFilter) Match(it IdolItem) bool {
 	return len(f.chosen) == 0 || f.chosen[CharacterKey(it.ID, it.BareIdol(), f.names)]
+}
+
+// arts 是每位偶像的头像：资源包的脸图，没有就用编号最小那张卡的卡面。
+func (f *AvatarFilter) arts(h plugin.Host, chars []character) []string {
+	out := make([]string, len(chars))
+	for i, ch := range chars {
+		if out[i] = f.face(h, ch.key); out[i] == "" {
+			if e := Shared.Get(h, ch.card); e != nil {
+				out[i] = Shared.Sprite(h, e.Asset)
+			}
+		}
+	}
+	return out
 }
 
 // Draw 画「按角色筛选」按钮和展开后的头像；选中的角色变了返回 true（调用方回到第 1 页）。
@@ -120,17 +139,9 @@ func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []Id
 	if !f.open {
 		return changed
 	}
-	cards := make([]string, 0, len(chars))
-	for _, ch := range chars {
-		cards = append(cards, ch.card)
-	}
-	cat := Shared.Lookup(h, cards...)
+	arts := f.arts(h, chars)
 	ui.Row(c).Key(key + "-avatars").Gap(kit.S2).Wrap().Children(func() {
-		for _, ch := range chars {
-			art := f.face(h, ch.key)
-			if e := cat[ch.card]; art == "" && e != nil {
-				art = Shared.Sprite(h, e.Asset)
-			}
+		for i, ch := range chars {
 			on := f.chosen[ch.key]
 			b := ui.ButtonBase(c).Key(key+"-chara-"+ch.key).Label(ch.name).Width(72).Shrink(0).Padding(kit.S1).
 				Radius(kit.R8).Background(kit.CardBg).Border(kit.Hair, kit.Line)
@@ -142,7 +153,7 @@ func (f *AvatarFilter) Draw(c *ui.Context, h plugin.Host, key string, items []Id
 			}
 			if b.Children(func() {
 				ui.Column(c).AlignItems(ui.Center).Gap(kit.S1).Children(func() {
-					kit.Thumb(c, art, 48, 48, 24)
+					kit.Thumb(c, arts[i], 48, 48, 24)
 					ui.Text(c, ch.name).FontSize(kit.FTag).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
 				})
 			}).Clicked() {

@@ -108,6 +108,7 @@ type App struct {
 	mode   string  // ModePages / ModeChat
 	pages  *Thread // 页面模式里按「发起」的记录（不进对话列表、不存盘）：确认卡、对局卡、结果都挂在这里，复用对话里的确认 / 自动开始 / 通知
 	toasts []ui.Toast
+	preps  []*prep // 页面上发起、正在准备或准备没通过的（prepare.go）
 }
 
 // 界面模式。
@@ -150,7 +151,7 @@ func (a *App) Busy() bool { return a.busy }
 
 // Pending 是有确认卡在等（当前对话 / 页面记录），或有确认 / 取消正在发（#138 review）。
 func (a *App) Pending() bool {
-	if len(a.ui.resolving) > 0 || a.ui.starting > 0 {
+	if len(a.ui.resolving) > 0 || a.ui.starting > 0 || a.prepWaiting() {
 		return true
 	}
 	// 所有对话（不只当前这个）和页面记录里还在等的确认卡都算（CodeRabbit #138 / #197：切到别的对话后，原对话的卡被漏看）
@@ -330,7 +331,7 @@ func (a *App) hasModel() bool {
 }
 
 // AssistantOffText 是关掉「通用助手」时的回答（设计 2026-12-04）。
-const AssistantOffText = "通用助手已关闭，暂不能自由对话。可使用上方快捷按钮、/ 命令，或前往「设置 → AI 模型」打开「通用助手」。"
+const AssistantOffText = "AI 助手已关闭，暂不能自由对话。可使用上方快捷按钮、/ 命令，或前往「设置 → AI 模型」打开「AI 助手」。"
 
 // assistantOn：设置里「通用助手」开着（没接这项设置时当开着）。
 func (a *App) assistantOn() bool { return a.d.AssistantOn == nil || a.d.AssistantOn() }
@@ -415,47 +416,24 @@ func (a *App) runArgsIn(t *Thread, label string, args []string, done func(ok boo
 		}
 		a.save(t)
 	}
-	// 页面开局先展示确认卡，后台检查完成后放行确认。
+	// 页面上发起任务：准备期间不弹确认框（prepare.go）
 	if t == a.pages && a.d.PreviewStart != nil && len(args) >= 2 && args[0] == "run" && args[1] == "start" {
-		a.d.Run.Go(func() func() {
-			var card plugin.Card
-			var message *Message
-			r := a.d.PreviewStart(a.ctx, args, func(p hiroapi.Pending) {
-				a.d.Run.Post(func() {
-					card = ConfirmCard(p)
-					card["examCheck"] = examCheck{blocked: true, text: "正在检查考试出牌算法…"}
-					message = a.addTo(t, "agent", "", []plugin.Card{card})
-				})
-			})
-			a.d.Run.Post(func() {
-				if card == nil {
-					finish(r)
-					return
-				}
-				var data struct {
-					Warning *string `json:"exam_warning"`
-				}
-				ready := r.OK && r.Decode(&data) == nil && data.Warning != nil
-				if a.waiting(card) {
-					if ready {
-						card["examCheck"] = examCheck{text: *data.Warning, warn: true}
-						a.autoStart(message, card)
-					} else {
-						card["examCheck"] = examCheck{blocked: true, text: "考试出牌算法检查未完成，请取消后重试。", warn: true}
-					}
-				}
-				if done != nil {
-					done(ready)
-				}
-			})
-			return nil
-		})
+		a.prepare(t, label, args, done, finish)
 		return
+	}
+	start := len(args) >= 2 && args[0] == "run" && args[1] == "start"
+	if start { // 结果回来之前算「在准备」：开局页的「开始」灰掉，不会连着发起两次
+		a.ui.starting++
 	}
 	call := a.d.Call
 	a.d.Run.Go(func() func() {
 		r := call(a.ctx, args)
-		return func() { finish(r) }
+		return func() {
+			if start {
+				a.ui.starting--
+			}
+			finish(r)
+		}
 	})
 }
 
@@ -497,6 +475,13 @@ var _ plugin.Host = (*App)(nil)
 
 // OpenPanel 在侧边面板打开某插件的某页；页面模式里是切到那一页。
 func (a *App) OpenPanel(pluginID, route string) {
+	if p := a.reg.ByID(pluginID); p != nil && p.OnOpen != nil {
+		p.OnOpen(route)
+	}
+	a.showPanel(pluginID, route)
+}
+
+func (a *App) showPanel(pluginID, route string) {
 	if a.mode != ModeChat {
 		a.ui.pagePlugin, a.ui.pageRoute = pluginID, route
 		return

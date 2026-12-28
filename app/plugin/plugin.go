@@ -131,6 +131,10 @@ type Plugin struct {
 	FullHeight func(route string) bool
 	// Page 是页面模式（整页、更宽）下的画法，可选；没有就用 Panel。
 	Page func(c *ui.Context, h Host, route string)
+	// OnOpen 在别处用 Host.OpenPanel 打开这个插件的某一页时调，可选（设置页靠它在同一栏连着打开两次时也切过去）。
+	OnOpen func(route string)
+	// Header 画在页面标题右边（开局页的设备），可选；只有页面模式画，对话右侧面板没有标题行。
+	Header func(c *ui.Context, h Host, route string)
 	// ActionBar 是钉在这一页底部、不随内容滚动的一行（开局、日常的「开始」），可选：
 	// 页面模式和对话右侧面板都画在滚动区下面，内容再长主按钮也在眼前（11-30 改后 critique）。
 	ActionBar func(c *ui.Context, h Host, route string)

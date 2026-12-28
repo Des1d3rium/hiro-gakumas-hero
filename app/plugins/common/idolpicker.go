@@ -19,6 +19,7 @@ type IdolItem struct {
 	Rarity string `json:"rarity"`
 	// Idol 是扫描读到的偶像名（日文原文，不带【称号】）：偶像之路在列表页按这个名字找路线（CodeRabbit #122）
 	Idol string `json:"idol"`
+	Plan string `json:"plan"` // sense / logic / anomaly（感性 / 理性 / 非凡）
 }
 
 // BareIdol 是这张卡的偶像名（偶像之路用）：有扫描读到的就用它，没有从「【称号】偶像名」里去掉称号。
@@ -38,10 +39,12 @@ type IdolPicker struct {
 	Items   []IdolItem
 	Chosen  IdolItem // Name 是点选时显示的名字（资料库的中文名）
 	loaded  bool
+	loading bool
 	loadErr string // 读取偶像卡失败的原因（和「还没扫描过」分开，#121 review）
 	// 设置「卡片显示：网格」时：按角色筛选和页码（列表时不用）
 	avatars AvatarFilter
 	page    int
+	board   boardFilter // 开局页的网格（idolboard.go）
 }
 
 // pickerPageSize 是网格每页几张。
@@ -54,7 +57,7 @@ func (p *IdolPicker) load(h plugin.Host) {
 	if p.loaded {
 		return
 	}
-	p.loaded = true
+	p.loaded, p.loading = true, true
 	h.Go(func() func() {
 		var d struct {
 			Items []IdolItem `json:"items"`
@@ -69,7 +72,7 @@ func (p *IdolPicker) load(h plugin.Host) {
 		} else if err := r.Decode(&d); err != nil {
 			why = "解析失败：" + err.Error()
 		}
-		return func() { p.Items, p.loadErr = d.Items, why }
+		return func() { p.Items, p.loadErr, p.loading = d.Items, why, false }
 	})
 }
 
@@ -112,31 +115,9 @@ func (p *IdolPicker) Draw(c *ui.Context, h plugin.Host, key string) {
 	if grid && p.avatars.Draw(c, h, key+"-avatars", p.Items) {
 		p.page = 0
 	}
-	// 名字取资料库的中文名（info idols 的 name 是扫描读到的日文原文）；筛选时中日文都认
-	ids := make([]string, len(p.Items))
-	for i, it := range p.Items {
-		ids[i] = it.ID
-	}
-	cat := Shared.Lookup(h, ids...)
-	name := func(it IdolItem) string {
-		if e := cat[it.ID]; e != nil && e.Name != "" {
-			return e.Name
-		}
-		return it.Name
-	}
-	q := strings.TrimSpace(p.Query)
-	list := make([]IdolItem, 0, len(p.Items))
-	for _, it := range p.Items {
-		if grid && !p.avatars.Match(it) {
-			continue
-		}
-		if q == "" || strings.Contains(it.Name, q) || strings.Contains(name(it), q) || strings.Contains(it.ID, q) {
-			list = append(list, it)
-		}
-	}
-	sort.SliceStable(list, func(i, j int) bool { return rarityRank(list[i].Rarity) < rarityRank(list[j].Rarity) })
+	list, cat := p.search(h, func(it IdolItem) bool { return !grid || p.avatars.Match(it) })
 	if grid {
-		p.drawGrid(c, h, key, list, cat, name)
+		p.drawGrid(c, h, key, list, cat)
 		return
 	}
 	ui.Column(c).Gap(kit.S0).Children(func() {
@@ -149,7 +130,7 @@ func (p *IdolPicker) Draw(c *ui.Context, h plugin.Host, key string) {
 			if e := cat[it.ID]; e != nil {
 				art = Shared.Sprite(h, e.Asset)
 			}
-			label := name(it)
+			label := entryName(cat, it)
 			if kit.RowButton(c, key+"-idol-"+it.ID, label, it.ID == p.Chosen.ID).Children(func() {
 				kit.Thumb(c, art, 28, 28, 6)
 				ui.Text(c, label).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…")
@@ -162,6 +143,24 @@ func (p *IdolPicker) Draw(c *ui.Context, h plugin.Host, key string) {
 	})
 }
 
+// search 是搜索框筛过、按稀有度排好的卡（keep 是另外的筛选）和它们的资料库条目。
+// 名字取资料库的中文名（info idols 的 name 是扫描读到的日文原文）；筛选时中日文都认。
+func (p *IdolPicker) search(h plugin.Host, keep func(IdolItem) bool) ([]IdolItem, map[string]*Entry) {
+	ids := make([]string, len(p.Items))
+	for i, it := range p.Items {
+		ids[i] = it.ID
+	}
+	cat, q := Shared.Lookup(h, ids...), strings.TrimSpace(p.Query)
+	list := make([]IdolItem, 0, len(p.Items))
+	for _, it := range p.Items {
+		if keep(it) && (q == "" || strings.Contains(it.Name, q) || strings.Contains(entryName(cat, it), q) || strings.Contains(it.ID, q)) {
+			list = append(list, it)
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool { return rarityRank(list[i].Rarity) < rarityRank(list[j].Rarity) })
+	return list, cat
+}
+
 // choose 选中一张：label 是显示名（资料库的中文名）。
 func (p *IdolPicker) choose(it IdolItem, label string) {
 	p.Chosen = it
@@ -170,7 +169,7 @@ func (p *IdolPicker) choose(it IdolItem, label string) {
 }
 
 // drawGrid 是网格版的偶像卡列表：卡面、偶像名、【卡名】、稀有度，每页 pickerPageSize 张。
-func (p *IdolPicker) drawGrid(c *ui.Context, h plugin.Host, key string, list []IdolItem, cat map[string]*Entry, name func(IdolItem) string) {
+func (p *IdolPicker) drawGrid(c *ui.Context, h plugin.Host, key string, list []IdolItem, cat map[string]*Entry) {
 	if len(list) == 0 {
 		kit.Note(c, "没有符合搜索和角色筛选的偶像卡")
 		return
@@ -182,7 +181,7 @@ func (p *IdolPicker) drawGrid(c *ui.Context, h plugin.Host, key string, list []I
 			if e := cat[it.ID]; e != nil {
 				art = Shared.Sprite(h, e.Asset)
 			}
-			label := name(it)
+			label := entryName(cat, it)
 			title, chara := SplitIdolName(label)
 			if chara == "" {
 				chara = label

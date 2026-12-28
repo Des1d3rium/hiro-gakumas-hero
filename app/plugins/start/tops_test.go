@@ -19,12 +19,12 @@ func TestTopsStart(t *testing.T) {
 		actions []string
 		want    string
 	}{
-		{"single", 410, 490, nil, "run start tops --max-runs 1 --tops-route Sense"},
-		{"routes", 410, 490, []string{"Logic"}, "run start tops --max-runs 1 --tops-route Logic"},
-		{"compact", 410, 490, nil, "run start tops --max-runs 1"},
-		{"resume", 410, 490, []string{"继续上局"}, "run start tops --max-runs 1 --command resume"},
-		{"takeover", 410, 490, []string{"接管当前局", "Logic"}, "run start tops --max-runs 1 --tops-route Logic --tops-takeover"},
-		{"wide", 900, 640, []string{"3 局", "允许免费重试和使用再挑战券"}, "run start tops --max-runs 3 --tops-retry"},
+		{"single", 800, 640, nil, "run start tops --max-runs 1 --tops-route Sense"},
+		{"routes", 800, 640, []string{"Logic"}, "run start tops --max-runs 1 --tops-route Logic"},
+		{"compact", 800, 640, nil, "run start tops --max-runs 1"},
+		{"resume", 800, 640, []string{"继续上一局"}, "run start tops --max-runs 1 --command resume"},
+		{"takeover", 800, 640, []string{"接管当前对局", "Logic"}, "run start tops --max-runs 1 --tops-route Logic --tops-takeover"},
+		{"wide", 900, 640, []string{"3 局", "未达标时重试"}, "run start tops --max-runs 3 --tops-retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, p := host(), New()

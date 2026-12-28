@@ -349,20 +349,31 @@ func TestPendingSeesWaitingCards(t *testing.T) {
 	}
 }
 
-func TestPageStartPreviewShowsCardUntilExamCheckFinishes(t *testing.T) {
+// 12-27 用户：「全自动」档开局时确认框会闪一下再自己关掉。检查期间任何档位都不弹确认框，只在开始处写「正在准备开局…」、能取消；
+// 检查完：允许直接开始的档位直接开始，需要确认的再弹；没通过写明原因、能重试；取消后绝不能再开局。
+func TestPageStartPreviewNeverFlashesConfirm(t *testing.T) {
 	for _, tc := range []struct {
-		name, warning                     string
-		interrupt, cancel, expire, cached bool
-		automatic, revoke                 bool
+		name, warning, access      string
+		failed, noFrame            bool
+		cancel, cancelEarly        bool
+		expire, revoke, everywhere bool
+		perm                       string
+		wantConfirm, wantModal     bool
 	}{
-		{name: "ready"},
-		{name: "warning", warning: "考试出牌只能用规则打"},
-		{name: "interrupted", interrupt: true, automatic: true},
-		{name: "cancel", cancel: true, automatic: true},
-		{name: "expired", expire: true, automatic: true},
-		{name: "auto_after_check", automatic: true},
-		{name: "auto_cached", automatic: true, cached: true},
-		{name: "auto_permission_revoked", automatic: true, revoke: true},
+		{name: "全自动直接开始", perm: PermAll, wantConfirm: true},
+		{name: "全自动检查结果已缓存", perm: PermAll, noFrame: true, wantConfirm: true},
+		{name: "全自动算法降级也开始", perm: PermAll, warning: "考试出牌只能用规则打", wantConfirm: true},
+		{name: "全自动首页发起", perm: PermAll, everywhere: true, wantConfirm: true},
+		{name: "检查中降了权限", perm: PermAll, revoke: true, wantModal: true},
+		{name: "要确认的档位检查完再弹", perm: PermRead, wantModal: true},
+		{name: "要确认的档位带降级说明", perm: PermRead, warning: "考试出牌只能用规则打", wantModal: true},
+		{name: "检查没通过", perm: PermAll, failed: true},
+		{name: "要确认的档位检查没通过", perm: PermRead, failed: true},
+		{name: "检查中取消", perm: PermAll, cancel: true},
+		{name: "记录还没出来就取消", perm: PermAll, cancelEarly: true},
+		{name: "没有中间帧时取消", perm: PermAll, cancelEarly: true, noFrame: true},
+		{name: "要确认的档位取消", perm: PermRead, cancel: true},
+		{name: "检查完已经过期", perm: PermAll, expire: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			call := &fakeCall{resp: map[string]hiroapi.Result{
@@ -370,40 +381,50 @@ func TestPageStartPreviewShowsCardUntilExamCheckFinishes(t *testing.T) {
 				"confirm p1": ok(`{"job":{"id":"j1","kind":"hajime"}}`),
 			}}
 			a, run := newPagesApp(call, nil)
-			permission, now := PermRead, fixedNow
-			if tc.automatic {
-				permission = PermAll
-			}
+			permission, now := tc.perm, fixedNow
 			a.d.Permission = func() string { return permission }
 			a.d.Now = func() time.Time { return now }
 			tt := ui.NewTester(a.View, 1280, 800)
+			if !tc.everywhere {
+				a.OpenPanel("start", "")
+			}
+			noModal := func(when string) {
+				t.Helper()
+				tt.Frame()
+				if tt.HasText("确认开始") || tt.HasText("待确认") {
+					t.Fatalf("%s弹出了确认框：%q", when, tt.Texts())
+				}
+			}
+			cancelNow := func() {
+				t.Helper()
+				if err := plugintest.ClickButton(tt, "取消准备"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			previews := 0
 			a.d.PreviewStart = func(_ context.Context, _ []string, opened func(hiroapi.Pending)) hiroapi.Result {
+				previews++
 				p := hiroapi.Pending{ID: "p1", Command: "run start", Summary: "开局 · 初", Access: "all",
 					Args: map[string]any{"kind": "hajime"}, ExpiresAt: float64(fixedNow.Add(time.Minute).Unix())}
-				ready := hiroapi.Result{OK: true, Pending: &p, Data: []byte(fmt.Sprintf(`{"exam_warning":%q}`, tc.warning))}
-				if tc.cached {
-					return ready
+				noModal("还没读到记录就")
+				if !tt.HasText("正在准备开局…") || !a.Pending() {
+					t.Fatalf("开始处没写正在准备：%q", tt.Texts())
 				}
-				opened(p)
-				run.Drain()
-				tt.Frame()
-				if !tt.HasText("正在检查考试出牌算法…") || !tt.HasText("确认开始") {
-					t.Fatalf("检查完成前没有画出确认卡：%q", tt.Texts())
+				if tc.cancelEarly {
+					cancelNow()
 				}
-				m, card := a.pageWaiting()
-				a.resolve(m, card, "confirm")
-				run.Drain()
-				if call.called("confirm p1") {
-					t.Fatal("检查尚未完成就发出了 confirm")
+				if !tc.noFrame {
+					opened(p)
+					run.Drain()
+					noModal("检查期间")
+					if !tc.cancelEarly && !tt.HasText("正在准备开局…") {
+						t.Fatalf("检查期间没写正在准备：%q", tt.Texts())
+					}
 				}
 				if tc.cancel {
-					if err := tt.Click("取消"); err != nil {
-						t.Fatal(err)
-					}
+					cancelNow()
 					run.Drain()
-				}
-				if tc.interrupt {
-					return hiroapi.Result{}
+					noModal("取消后")
 				}
 				if tc.revoke {
 					permission = PermRead
@@ -411,65 +432,89 @@ func TestPageStartPreviewShowsCardUntilExamCheckFinishes(t *testing.T) {
 				if tc.expire {
 					now = now.Add(time.Minute)
 				}
-				return ready
+				if tc.failed {
+					return hiroapi.Result{Exit: 1, Error: &hiroapi.CliError{Code: "prepare_start_interrupted", Message: "后台开局检查中断"}}
+				}
+				return hiroapi.Result{OK: true, Pending: &p, Data: []byte(fmt.Sprintf(`{"exam_warning":%q}`, tc.warning))}
 			}
 			a.RunArgs("开局 · 初", []string{"run", "start", "hajime"})
 			run.Drain()
 			tt.Frame()
-			if tc.cancel {
-				if !call.called("cancel p1") || call.called("confirm p1") || a.Pending() {
-					t.Fatal("取消后检查结果不应重新打开卡片")
+			confirmed := 0
+			for _, args := range call.calls {
+				if strings.Join(args, " ") == "confirm p1" {
+					confirmed++
+				}
+			}
+			if want := map[bool]int{true: 1}[tc.wantConfirm]; confirmed != want {
+				t.Fatalf("发了 %d 次 confirm，应为 %d：%v", confirmed, want, call.calls)
+			}
+			if got := tt.HasText("确认开始"); got != tc.wantModal {
+				t.Fatalf("检查完确认框显示=%v，应为 %v：%q", got, tc.wantModal, tt.Texts())
+			}
+			if tt.HasText("正在准备开局…") {
+				t.Fatalf("检查完还写着正在准备：%q", tt.Texts())
+			}
+			if tc.warning != "" && !tt.HasText(tc.warning) {
+				t.Fatalf("没显示算法降级说明：%q", tt.Texts())
+			}
+			if tc.cancel || tc.cancelEarly {
+				if !call.called("cancel p1") || a.Pending() {
+					t.Fatalf("取消后应退掉待确认记录：%v", call.calls)
 				}
 				return
 			}
-			if tc.interrupt {
-				if !tt.HasText("考试出牌算法检查未完成，请取消后重试。") {
-					t.Fatal("检查中断没有提示")
-				}
-				m, card := a.pageWaiting()
-				a.resolve(m, card, "confirm")
-				run.Drain()
-				if call.called("confirm p1") {
-					t.Fatal("检查中断后不应放行")
-				}
-				return
-			}
-			if tc.expire {
-				if call.called("confirm p1") || a.Pending() {
-					t.Fatal("过期后不能自动开始或重新显示确认")
-				}
-				return
-			}
-			if tc.automatic && !tc.revoke {
-				confirmed := 0
-				for _, args := range call.calls {
-					if strings.Join(args, " ") == "confirm p1" {
-						confirmed++
-					}
-				}
-				if confirmed != 1 || a.Pending() {
-					t.Fatalf("全自动应只确认一次：%v", call.calls)
-				}
+			if tc.wantConfirm {
 				last := a.pages.Messages[len(a.pages.Messages)-1]
-				if len(last.Cards) != 2 || last.Cards[0]["auto"] != PermAll || last.Cards[1]["jobId"] != "j1" {
+				if a.Pending() || len(last.Cards) != 2 || last.Cards[0]["auto"] != PermAll || last.Cards[1]["jobId"] != "j1" {
 					t.Fatalf("任务应记在原确认卡的消息中：%v", last.Cards)
 				}
 				return
 			}
-			if call.called("confirm p1") {
-				t.Fatal("当前权限要求手动确认")
+			if tc.wantModal {
+				if err := tt.Click("确认开始"); err != nil {
+					t.Fatal(err)
+				}
+				run.Drain()
+				if !call.called("confirm p1") {
+					t.Fatal("检查完应能确认原任务")
+				}
+				return
 			}
-			if tc.warning != "" && !tt.HasText(tc.warning) {
-				t.Fatal("确认前未显示算法降级警告")
+			// 没通过 / 过期：写明原因，能重试，不占着「有确认在等」
+			why := map[bool]string{true: "后台开局检查中断", false: "已过期"}[tc.failed]
+			if !tt.HasText("开局准备未完成") || !strings.Contains(strings.Join(tt.Texts(), "\n"), why) || a.Pending() {
+				t.Fatalf("没写明原因：%v %q", a.Pending(), tt.Texts())
 			}
-			if err := tt.Click("确认开始"); err != nil {
+			if err := plugintest.ClickButton(tt, "重试"); err != nil {
 				t.Fatal(err)
 			}
+			now, tc.failed, tc.expire = fixedNow, false, false
 			run.Drain()
-			if !call.called("confirm p1") {
-				t.Fatal("检查返回后应能确认原任务")
+			tt.Frame()
+			if previews != 2 || tt.HasText("开局准备未完成") {
+				t.Fatalf("重试没有重新准备：%d %q", previews, tt.Texts())
 			}
 		})
+	}
+}
+
+// 正在准备的开局点了「取消」，后台随后才返回结果：不能再开（上面覆盖），也不影响另一局。
+func TestPrepareCancelDoesNotTouchOtherStart(t *testing.T) {
+	call := &fakeCall{resp: map[string]hiroapi.Result{"cancel": ok(`{}`), "confirm": ok(`{"job":{"id":"j2","kind":"nia"}}`)}}
+	a, run := newPagesApp(call, nil)
+	a.d.Permission = func() string { return PermAll }
+	a.d.PreviewStart = func(_ context.Context, args []string, opened func(hiroapi.Pending)) hiroapi.Result {
+		p := hiroapi.Pending{ID: args[2], Command: "run start", Summary: args[2], Access: "all", ExpiresAt: 4102444800}
+		opened(p)
+		return hiroapi.Result{OK: true, Pending: &p, Data: []byte(`{"exam_warning":""}`)}
+	}
+	a.RunArgs("初", []string{"run", "start", "hajime"})
+	a.cancelPrep(a.preps[0])
+	a.RunArgs("N.I.A", []string{"run", "start", "nia"})
+	run.Drain()
+	if call.called("confirm hajime") || !call.called("cancel hajime") || !call.called("confirm nia") {
+		t.Fatalf("%v", call.calls)
 	}
 }
 
@@ -819,4 +864,34 @@ func savedAsks(ts []*Thread) []plugin.Card {
 		}
 	}
 	return out
+}
+
+// 对话界面右侧面板发起开局：结果回来之前算在准备（「开始」灰掉），不会连着发起两次。
+func TestChatStartPendingWhileInFlight(t *testing.T) {
+	a, run := newPagesApp(&fakeCall{resp: map[string]hiroapiResult{"run start hajime": pendingResult("p1", "开局 初")}}, askReg())
+	a.SetMode(ModeChat)
+	a.RunArgs("开局", strings.Fields(askArgv))
+	if !a.Pending() {
+		t.Error("结果回来之前要算在准备")
+	}
+	run.Drain()
+	if a.ui.starting != 0 {
+		t.Errorf("回来以后要清掉：%d", a.ui.starting)
+	}
+}
+
+// OpenPanel 打开插件的页时通知插件（设置页靠它同一栏连着打开两次也切过去）。
+func TestOpenPanelNotifiesPlugin(t *testing.T) {
+	reg := viewReg()
+	var got []string
+	reg.Add(&plugin.Plugin{ID: "o", Name: "o", OnOpen: func(r string) { got = append(got, r) }})
+	a, _ := newPagesApp(&fakeCall{}, reg)
+	a.OpenPanel("o", "x")
+	a.SetMode(ModeChat)
+	a.OpenPanel("o", "x")
+	a.TogglePanel() // 收起再打开不算重新打开
+	a.TogglePanel()
+	if strings.Join(got, ",") != "x,x" {
+		t.Errorf("%v", got)
+	}
 }

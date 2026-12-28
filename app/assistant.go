@@ -112,7 +112,7 @@ type Settings struct {
 	LibraryGrid bool `json:"library_grid,omitempty"`
 	// 培育（11-27 设置页「培育」一节；hiro.cli.play_prefs 在任务启动时变成环境变量）：
 	// Live：play（缺省）/ play_pick / watch / pick / auto；UnreadStory：skip / stop；RetryMax："0"–"3"（空 = 3）。
-	// 每场考试快速 / 搜索在开局页按场次选（start-prefs.json），不在这里
+	// 每场考试用哪种算法在「开局默认」和开局页按场次选（start-prefs.json），不在这里
 	// 三个开关不带 omitempty：不勾也写 false，盖过启动环境里的同名变量（界面上看到的就是实际生效的）
 	Live              string `json:"live,omitempty"`
 	UnreadStory       string `json:"unread_story,omitempty"`
@@ -385,7 +385,7 @@ func (a *Assistant) Ask(ctx context.Context, history []Turn, text string) (Reply
 func (a *Assistant) imagesOff() bool { return a.Settings().ErrorShotsToModelOff }
 
 // ErrAssistantOff：玩家在设置里关掉了「通用助手」（设计 2026-12-04「两种模式」）。
-var ErrAssistantOff error = &plugin.UserError{Message: "通用助手已关闭", Hint: "要用 AI 对话和出错分析，请前往「设置 → AI 模型」打开「通用助手」。", Actions: []string{plugin.ActionSettings}}
+var ErrAssistantOff error = &plugin.UserError{Message: "AI 助手已关闭", Hint: "对话和错误分析需要使用 AI 助手，请前往「设置 → AI 模型」开启。", Actions: []string{plugin.ActionSettings}}
 
 // AskWith 同 Ask，另带这一轮的上下文 extra 和工具进度回调 onTool（原生界面用）。
 func (a *Assistant) AskWith(ctx context.Context, history []Turn, text, extra string, onTool func(name, summary string)) (Reply, error) {

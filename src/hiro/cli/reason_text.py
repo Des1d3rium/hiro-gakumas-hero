@@ -63,11 +63,11 @@ _PHRASES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
         ),
         (
             r"^DeviceGone: MaaTools 断开.*",
-            "和游戏的连接断了：游戏可能退出或卡住，重开游戏后点「开始培育」→「接着游戏里正在进行的培育」",
+            "和游戏的连接断了：游戏可能退出或卡住，重开游戏后点「开始培育」→「继续当前培育」",
         ),
         (
             r"^DeviceGone: MaaTools 连续 \d+s 返回空帧.*",
-            "游戏画面一直截不到（多为横屏 LIVE 未刷新）：点击游戏画面或重开游戏后点「开始培育」→「接着游戏里正在进行的培育」",
+            "游戏画面一直截不到（多为横屏 LIVE 未刷新）：点击游戏画面或重开游戏后点「开始培育」→「继续当前培育」",
         ),
         (
             # N297（12-09 MuMu 里开飞行模式）：adb 命令超时（hiro.devices.adb.AdbTimeout；截图等只读命令会先重连重试一次）
@@ -83,7 +83,7 @@ _PHRASES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
         ),
         (
             r"^\w*Error: \[Errno 28\].*",
-            "磁盘满了，任务已停止：请清理磁盘空间后点「开始培育」→「接着游戏里正在进行的培育」",
+            "磁盘满了，任务已停止：请清理磁盘空间后点「开始培育」→「继续当前培育」",
         ),
         (r"^\w*(?:Error|Exception): (.*)", r"程序出错停下了：\1"),  # 直接 raise Exception 也算（#130 review）
         (r"^[A-Za-z]\w*(?:Page|Blocked): (.*)", r"\1"),  # UnhandledPage / ResumeBlocked 的说明本来就是白话

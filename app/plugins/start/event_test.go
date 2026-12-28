@@ -10,11 +10,11 @@ import (
 )
 
 // 开局页「活动模式」（12-10，12-14 起初 / N.I.A 也有）：H.I.F / 初 / N.I.A 新开一局时出现，偶像之路 / 日常没有；
-// 缺省不勾 = --event off（普通模式），勾上 = --event on，记下来下次照旧。
-func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
+// 缺省不勾 = --event off（普通模式），勾上 = --event on，只管这一局。
+func TestEventSwitchForProduceNewOnlyThisRun(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	for _, mode := range []string{"初", "N.I.A"} {
 		if err := tt.Click(mode); err != nil {
 			t.Fatal(err)
@@ -23,7 +23,7 @@ func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
 			t.Fatalf("%s 新开一局要有「活动模式」：%q", mode, tt.Texts())
 		}
 	}
-	for _, mode := range []string{"偶像之路", "日常"} {
+	for _, mode := range []string{"偶像之路", "TOPS"} {
 		if err := tt.Click(mode); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
 	if !tt.HasText(eventLabel) {
 		t.Fatalf("H.I.F 新开一局要有「活动模式」：%q", tt.Texts())
 	}
-	if err := tt.Click("篠澤広"); err != nil {
+	if err := plugintest.ClickButton(tt, "篠澤広"); err != nil {
 		t.Fatalf("偶像列表：%v %q", err, tt.Texts())
 	}
 	if err := tt.Click("开始"); err != nil {
@@ -57,14 +57,14 @@ func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
 	}
 	ss := searchState{}
 	ss.load(h)
-	if !ss.useEvent() {
-		t.Errorf("「活动模式」要存下来：%+v", ss)
+	if ss.useEvent() {
+		t.Errorf("只改这一局，不能写回默认值：%+v", ss)
 	}
-	if err := tt.Click("接着游戏里正在进行的培育"); err != nil {
+	if err := tt.Click("继续培育"); err != nil {
 		t.Fatal(err)
 	}
 	if tt.HasText(eventLabel) {
-		t.Error("接着打不选活动模式")
+		t.Error("继续培育不选活动模式")
 	}
 }
 
@@ -72,7 +72,7 @@ func TestEventCheckboxForProduceNewAndPersists(t *testing.T) {
 func TestEventFinalsNoticeAndRow(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	if err := tt.Click("H.I.F"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,15 +132,11 @@ func TestReplayHifUsesCurrentEventChoice(t *testing.T) {
 	h.Resp["run status"] = okResult(`{"current":null,"recent":[
 		{"id":"h1","kind":"hif","state":"done","started_at":1764000000,"params":{"idol":"i_card-skin-ttmr-3-0012","command":"new","mode":"qualify","event":"off"}},
 		{"id":"j1","kind":"hajime","state":"done","started_at":1763900000,"params":{"idol":"i_card-skin-ttmr-3-0012","command":"new"}}]}`)
-	on := true
-	ss := searchState{}
-	ss.load(h)
-	ss.event = &on
-	ss.save()
+	savePrefs(t, h, `{"event":true}`)
 	tt := produceDialog(t, h, p)
 	found := false
 	for _, x := range tt.Texts() {
-		if strings.Contains(x, "按上次的设置新开一局") && strings.Contains(x, "活动模式") {
+		if strings.Contains(x, "以相同的偶像和难度开始新培育") && strings.Contains(x, "活动模式") {
 			found = true
 		}
 	}
@@ -172,7 +168,7 @@ func TestEventArgsForKinds(t *testing.T) {
 		}
 	}
 	on := true
-	ss.event = &on
+	ss.prefs.Event = &on
 	for _, k := range []string{"hif", "hajime", "nia"} {
 		if a := ss.eventArgsFor(k); strings.Join(a, " ") != "--event on" {
 			t.Errorf("%s 勾上 = on：%v", k, a)
@@ -184,7 +180,7 @@ func TestEventArgsForKinds(t *testing.T) {
 		}
 	}
 	off := false
-	ss.event = &off
+	ss.prefs.Event = &off
 	if p := ss.withEvent("hajime", map[string]any{"event": "on", "idol": "x"}); p["event"] != "off" || p["idol"] != "x" {
 		t.Errorf("再打一把初、现在不勾：off（不看上次的）：%v", p)
 	}

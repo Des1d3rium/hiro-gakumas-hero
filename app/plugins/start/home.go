@@ -24,9 +24,9 @@ var dailyTasks = []dailyTask{
 	{"activity_funds", "活动费", "领取活动费"},
 	{"presents", "礼物", "一键领取礼物箱"},
 	{"assignment", "工作派遣", "领回报酬并重新派遣"},
-	{"contest", "竞赛", "打完当天 5 场"},
+	{"contest", "竞赛", "完成当天 5 场"},
 	{"shop", "商店", "金币商店、体力商店（只用金币和 AP）"},
-	{"coin_gacha", "硬币扭蛋", "用各池的硬币抽"},
+	{"coin_gacha", "硬币扭蛋", "使用对应硬币"},
 	{"mission_reward", "任务奖励", "领取任务奖励"},
 	{"club_reward", "社团", "领取社团奖励"},
 }
@@ -155,9 +155,9 @@ func (s *state) dailySpend() string {
 		parts = append(parts, "硬币（"+map[bool]string{true: "自动 1 次", false: "自定义次数"}[s.gachaMode == 1]+"）")
 	}
 	if len(parts) == 0 {
-		return "不花钱"
+		return "不消耗货币"
 	}
-	return "会花" + strings.Join(parts, "、") + "，不花钻石"
+	return "将消耗" + strings.Join(parts, "、") + "，不消耗ジュエル"
 }
 
 // dailyBrief 是首页卡上那句「已选 6 项：活动费、礼物、竞赛…」。
@@ -165,7 +165,7 @@ func (s *state) dailyBrief(h plugin.Host) string {
 	s.dailyLoad(h)
 	ch := s.dailyChosen()
 	if len(ch) == 0 {
-		return "还没选要做的项目"
+		return "尚未选择项目"
 	}
 	names := make([]string, len(ch))
 	for i, t := range ch {
@@ -185,7 +185,7 @@ func (s *state) dailyChecklist(c *ui.Context, h plugin.Host) {
 	ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("已选 %d / %d 项", len(s.dailyChosen()), len(dailyTasks))).FontSize(kit.FNote).TextColor(kit.Ink3)
 		ui.Spacer(c)
-		if kit.Ghost(c.Key("daily-all"), "全选").Tooltip("要花金币 / 硬币的商店和扭蛋不动，按你设好的来").Clicked() {
+		if kit.Ghost(c.Key("daily-all"), "全选").Tooltip("不改变商店和硬币扭蛋的勾选").Clicked() {
 			for _, t := range dailyTasks {
 				if t.id != "shop" && t.id != "coin_gacha" {
 					s.setTask(t.id, true)
@@ -243,12 +243,12 @@ func (s *state) taskRow(c *ui.Context, t dailyTask) {
 			case "shop":
 				s.shopOptions(c)
 				if !s.shopBuys() {
-					ui.Text(c, "还没选要买什么，这一项不会做：选金币商店的买法或勾体力商店").FontSize(kit.FNote).TextColor(kit.WarnInk).Wrap()
+					ui.Text(c, "尚未选择要购买的商品，此项不会执行").FontSize(kit.FNote).TextColor(kit.WarnInk).Wrap()
 				}
 			case "coin_gacha":
 				s.gachaOptions(c)
 				if !s.gachaPulls() {
-					ui.Text(c, "还没填要抽几次，这一项不会做").FontSize(kit.FNote).TextColor(kit.WarnInk).Wrap()
+					ui.Text(c, "尚未填写次数，此项不会执行").FontSize(kit.FNote).TextColor(kit.WarnInk).Wrap()
 				}
 			}
 		})
@@ -261,7 +261,7 @@ func (s *state) shopOptions(c *ui.Context) {
 		ui.Text(c, "金币商店").FontSize(kit.FNote).TextColor(kit.Ink2).Width(56).Shrink(0)
 		ui.Row(c).Key("shop-mode").Children(func() {
 			ui.Segmented(c, &s.shopMode, "不买", "推荐", "全部")
-		}).Tooltip("仅消耗金币，绝不消耗钻石。若当日未购买且无推荐商品，则自动买最便宜的 1 件以完成日常任务。")
+		}).Tooltip("仅消耗金币，绝不消耗ジュエル。若当日未购买且无推荐商品，则自动买最便宜的 1 件以完成日常任务。")
 	})
 	if s.shopMode != 0 { // 「额外购买」是推荐 / 全部的补充，不买时不显示也不传（#122 review）
 		ui.Row(c).Key("shop-items").Children(func() {
@@ -269,7 +269,7 @@ func (s *state) shopOptions(c *ui.Context) {
 		})
 		ui.Row(c).Key("shop-refresh").Children(func() {
 			ui.Checkbox(c, &s.shopRefresh, "使用每日免费刷新")
-		}).Tooltip("仅在右上角显示「リスト更新:1回無料」时触发；若弹出付费确认框会自动取消，绝不消耗钻石。")
+		}).Tooltip("仅在右上角显示「リスト更新:1回無料」时触发；若弹出付费确认框会自动取消，绝不消耗ジュエル。")
 	}
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, "体力商店").FontSize(kit.FNote).TextColor(kit.Ink2).Width(56).Shrink(0).Padding(kit.S0, 0, 0, 0)
@@ -279,7 +279,7 @@ func (s *state) shopOptions(c *ui.Context) {
 			}
 		})
 	})
-	kit.Note(c, "体力商店每项每日限购 2 次（10 AP/次），勾选后买满。只用金币、AP 和免费刷新，绝不消耗钻石。")
+	kit.Note(c, "体力商店每项每日限购 2 次（10 AP/次），勾选后买满。只用金币、AP 和免费刷新，绝不消耗ジュエル。")
 }
 
 // gachaOptions 是「硬币扭蛋」勾上以后的选项（不勾就是不抽）。
@@ -311,7 +311,6 @@ func (s *state) openProduce(h plugin.Host) {
 	s.recentAt, s.recentFresh = time.Time{}, false // 每次打开都重读：「接着打」的模式要看最新那局（#248 复审，N88）
 	s.recentGen++
 	s.loadRecent(h)
-	s.search.load(h)
 	s.produceOpen, s.produceKey = true, "" // 不预选：开局、续打都用掉培育次数，要自己点一项
 }
 
@@ -358,15 +357,15 @@ func (s *state) overlay(c *ui.Context, h plugin.Host) {
 
 func (s *state) dailyDialog(c *ui.Context, h plugin.Host) {
 	n := len(s.dailyChosen())
-	live := h.LiveJob() != ""
-	foot := fmt.Sprintf("将按顺序做 %d 项；%s", n, s.dailySpend())
+	live := busy(h)
+	foot := fmt.Sprintf("将依次执行 %d 项，%s", n, s.dailySpend())
 	switch {
 	case n == 0:
-		foot = "至少勾选一项"
+		foot = "请至少勾选一项"
 	case live:
-		foot = "有任务在跑，跑完再开始（勾选会先记住）"
+		foot = "任务运行中，结束后可开始。勾选会保存"
 	}
-	if dialog(c, &s.dailyOpen, "daily-dialog", "领日常奖励", "勾选今天要做的项目，选择会记住，下次直接沿用。",
+	if dialog(c, &s.dailyOpen, "daily-dialog", "领日常奖励", "勾选要执行的项目。选择会保存，下次沿用。",
 		func() { s.dailyChecklist(c, h) }, "开始", n == 0 || live, foot) {
 		s.dailyOpen = false
 		h.RunArgs("领日常奖励", s.dailyArgv(h))
@@ -388,28 +387,28 @@ type produceOpt struct {
 func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 	var out []produceOpt
 	for _, r := range s.replays(h, cat) {
-		sub := "按上次的设置新开一局（" + r.when + "）"
+		sub := "以相同的偶像和难度开始新培育（" + r.when + "）"
 		if r.boost != "" {
 			sub += " · " + r.boost
 		}
 		out = append(out, produceOpt{key: "replay:" + r.job, title: "再打一把 " + r.label, sub: sub, art: r.art, attr: r.attr, icon: kit.IcPlay, run: r.run})
 	}
 	kind := recentProduceKind(s.recent)
-	sub := "按「" + modeName(kind) + "」接着打；游戏里要先停在培育中"
+	sub := "以「" + modeName(kind) + "」继续，游戏需停留在培育中"
 	why := ""
 	switch {
 	case s.recentFail && !s.recentOK:
-		sub = "读不到最近几局，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
-		why = "读不到最近几局，不知道接哪种培育；去开局页选模式"
+		sub = "无法读取最近的对局，不能确定当前培育的模式。请在开局页选择模式和「继续培育」"
+		why = "无法读取最近的对局，请在开局页选择模式"
 	case kind == "": // #360 CodeRabbit：没有培育记录就不知道游戏里是哪种，不按缺省模式猜
-		sub = "最近没有培育记录，不知道游戏里是哪种培育；请去开局页选好模式再勾「接着游戏里正在进行的培育」"
-		why = "最近没有培育记录，不知道接哪种培育；去开局页选模式"
+		sub = "最近没有培育记录，不能确定当前培育的模式。请在开局页选择模式和「继续培育」"
+		why = "最近没有培育记录，请在开局页选择模式"
 	case s.recentFail:
-		sub = "按「" + modeName(kind) + "」接着打（这次没读到最近几局，按上次读到的）；游戏里要停在培育中"
+		sub = "以「" + modeName(kind) + "」继续（未能读取最新对局，按上次读取的结果），游戏需停留在培育中"
 	}
 	out = append(out, produceOpt{
 		key:     "resume",
-		title:   "接着游戏里正在进行的培育",
+		title:   "继续当前培育",
 		sub:     sub,
 		unknown: why != "",
 		why:     why,
@@ -421,7 +420,7 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 		run: func(h plugin.Host) {
 			for i, m := range modes {
 				if m.id == kind {
-					s.mode, s.resume = i, true
+					s.mode, s.modePicked, s.resume = i, true, true
 				}
 			}
 			s.pick.Chosen, s.farm = idol{}, false
@@ -434,7 +433,7 @@ func (s *state) produceOpts(h plugin.Host, cat *common.Catalog) []produceOpt {
 			h.OpenPanel("start", "")
 		},
 	})
-	out = append(out, produceOpt{key: "other", title: "选别的偶像", sub: "去开局页选模式、偶像和难度", icon: kit.IcSearch, goStart: true})
+	out = append(out, produceOpt{key: "other", title: "选择其他偶像", sub: "在开局页选择模式、偶像和难度", icon: kit.IcSearch, goStart: true})
 	return out
 }
 
@@ -451,34 +450,34 @@ func (s *state) produceDialog(c *ui.Context, h plugin.Host) {
 		s.produceKey = "" // 选中的那项刷新后没了（比如再打一把的记录变了）：清掉，让人重选
 	}
 	loading := !s.recentFresh // 这次打开后还没读完最近几局：「接着打」的模式、「再打一把」的记录可能是旧的
-	live := h.LiveJob() != ""
+	live := busy(h)
 	primary, foot, disabled := "开始培育", "", false
 	switch {
 	case pick == nil:
-		foot, disabled = "先选一种开始方式", true
+		foot, disabled = "请选择开始方式", true
 	case pick.goStart:
-		primary, foot = "去开局页", "到开局页选好以后再开始"
+		primary, foot = "前往开局页", ""
 	case strings.HasPrefix(pick.key, "replay:"): // 主按钮写这一下做什么（11-30 critique：「开始培育」和标题重复）
 		primary = "再打一把"
 	case pick.key == "resume":
-		primary = "去选偶像卡"
+		primary = "选择偶像卡"
 	}
 	switch {
 	case pick == nil, pick.goStart:
 	case loading:
-		foot, disabled = "正在读最近几局…", true
+		foot, disabled = "正在读取最近的对局…", true
 	case pick.unknown:
 		foot, disabled = pick.why, true
 	case live:
-		foot, disabled = "有任务在跑，跑完再开始", true
+		foot, disabled = "任务运行中，结束后可开始", true
 	case pick.key == "resume": // 用户 11-30：接着打不会再用掉培育次数
-		foot = "到开局页选好游戏里正在打的偶像卡再开始；接着打不另用培育次数"
+		foot = "请在开局页选择当前培育中的偶像卡。不消耗培育次数"
 	default:
-		foot = "会用掉 1 次培育；非「全自动」档开始后还会再确认"
+		foot = "将消耗 1 次培育。权限不是「全自动」时，开始前需再次确认"
 	}
-	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选一种开始方式。",
+	if dialog(c, &s.produceOpen, "produce-dialog", "开始培育", "选择开始方式。",
 		func() {
-			if kit.Secondary(c, "选择育成设备").Key("home-device-picker").Clicked() {
+			if kit.Secondary(c, "设备设置").Key("home-device-picker").Clicked() {
 				s.produceOpen = false
 				h.OpenPanel("settings", "game")
 			}
@@ -541,7 +540,7 @@ func (s *state) produceRow(c *ui.Context, o produceOpt) {
 			if on { // 选中行底色也是浅橙：标签换白底，不然看不出是个标签
 				bg = kit.CardBg
 			}
-			kit.Tag(c, "用 1 次培育", kit.WarnInk, bg).Shrink(0)
+			kit.Tag(c, "消耗 1 次培育", kit.WarnInk, bg).Shrink(0)
 		}
 	}).Clicked() {
 		s.produceKey = o.key
@@ -588,6 +587,8 @@ type replayItem struct {
 
 func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 	s.loadRecent(h)
+	s.search.load(h)
+	ss := s.search.defaults()
 	var out []replayItem
 	seen := map[string]bool{}
 	for _, j := range s.recent {
@@ -613,12 +614,11 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		// 重放不了的记录（刷回忆的局等）不占名额、不写 seen：同一偶像 + 模式更早的普通局照样能出（CodeRabbit #198）
 		rj := j
 		if j.Kind != "tower" { // 新开的培育按现在的「使用双倍券」选择开（旧记录没有这一项）
-			s.search.load(h)
-			rj.Params = s.search.withBoost(j.Params)
-			if eventKind(j.Kind) { // H.I.F / 初 / N.I.A 也按现在的「活动模式」选择开；H.I.F 还按「打完选拔接着打本战」
-				rj.Params = s.search.withEvent(j.Kind, rj.Params)
+			rj.Params = ss.withBoost(j.Params)
+			if eventKind(j.Kind) { // H.I.F / 初 / N.I.A 也按「活动模式」的默认值开；H.I.F 还按「选拔通过后继续本战」
+				rj.Params = ss.withEvent(j.Kind, rj.Params)
 				if j.Kind == "hif" {
-					rj.Params = s.search.withThenMain(rj.Params)
+					rj.Params = ss.withThenMain(rj.Params)
 				}
 			}
 		}
@@ -633,12 +633,12 @@ func (s *state) replays(h plugin.Host, cat *common.Catalog) []replayItem {
 		}
 		it := replayItem{job: key, label: mode + " · " + name, full: mode + " · " + full, when: "上次 " + time.Unix(int64(j.StartedAt), 0).Format("01-02") + " · " + labels.State(j.State), run: run}
 		if j.Kind != "tower" {
-			it.boost = s.search.boostLabel()
-			if eventKind(j.Kind) && s.search.useEvent() {
+			it.boost = ss.boostLabel()
+			if eventKind(j.Kind) && ss.useEvent() {
 				it.boost += " · 活动模式"
 			}
 			if j.Kind == "hif" && rj.Params["then_main"] == true {
-				it.boost += " · 接着打本战"
+				it.boost += " · 继续本战"
 			}
 		}
 		if e != nil {

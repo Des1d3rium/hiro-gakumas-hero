@@ -19,18 +19,10 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/common"
 )
 
-type mode struct {
-	id, name, desc string
-	diffs          []string // 难度（空 = 没有难度）
-}
+type mode struct{ id, name string }
 
 var modes = []mode{
-	{"hif", "H.I.F", "选拔刷回忆，本战冲分（本战消耗 1 份选拔回忆）。", nil},
-	{"hajime", "初", "定期公演「初」：REGULAR / PRO / MASTER / LEGEND。", []string{"regular", "pro", "master", "legend"}},
-	{"nia", "N.I.A", "PRO / MASTER，遇到未知页面自动暂停接管。", []string{"pro", "master"}},
-	{"tower", "偶像之路", "按偶像路线逐层推进，优先三星。", nil},
-	{"daily", "日常", "自动清理日常任务、活动费、礼物、竞赛与商店，不消耗钻石。", nil},
-	{"tops", "TOPS", "等级考试（实验） · 新局从首页开始，达到 1 级后提前结束。", nil},
+	{"hif", "H.I.F"}, {"hajime", "初"}, {"nia", "N.I.A"}, {"tower", "偶像之路"}, {"daily", "日常"}, {"tops", "TOPS"},
 }
 
 func modeName(kind string) string {
@@ -43,22 +35,12 @@ func modeName(kind string) string {
 }
 
 // hasDiffs 是这种培育开新局要不要选难度（初 / N.I.A）。
-func hasDiffs(kind string) bool {
-	for _, m := range modes {
-		if m.id == kind {
-			return len(m.diffs) > 0
-		}
-	}
-	return false
-}
+func hasDiffs(kind string) bool { return len(common.Difficulties[kind]) > 0 }
 
-// 默认难度（和 agent 提示词的固定流程一致：初 regular，N.I.A pro）。
+// 默认难度是最低的那档（和 agent 提示词的固定流程一致：初 regular，N.I.A pro）。
 func defaultDiff(kind string) string {
-	switch kind {
-	case "hajime":
-		return "regular"
-	case "nia":
-		return "pro"
+	if hasDiffs(kind) {
+		return common.Difficulties[kind][0]
 	}
 	return ""
 }
@@ -73,16 +55,19 @@ type state struct {
 	topsRoute   int
 	topsLoading bool
 	topsLoaded  time.Time
-	moreOpen    bool // 开局页「更多设置」（刷回忆、考试出牌）展开了
+	farmOpen    bool // 「刷回忆」展开了
 	mode        int
+	modePicked  bool // 用户选过模式：不再跟着设置里的默认模式变
 	resume      bool
+	layers      int              // 偶像之路：towerLayers 的序号
+	who         common.Character // 偶像之路选的偶像
+	started     string           // 点了「开始」的任务种类：任务真的跑起来后，本局设置恢复默认
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
 	hifMain    int // 0 选拔 1 本战
-	diff       int
 	pick       common.IdolPicker // 偶像卡（和编成方案页共用的选择器）
-	search     searchState       // 考试出牌：按场次选快速 / 搜索（examsearch.go）
+	search     searchState       // 本局设置：默认值 + 这一局的改动（examsearch.go）
 
 	// 日常的选项（11-26）：竞赛挑哪个对手、商店买什么、硬币扭蛋抽哪个
 	contestPick int     // 0 综合力最低 1/2/3 第几个
@@ -102,8 +87,6 @@ type state struct {
 	dailyOpen   bool
 	produceOpen bool
 	produceKey  string // 开始培育弹窗选中的那一项（按稳定的键记，列表刷新不换人；空 = 还没选）
-	plan        *planBrief
-	planAt      time.Time
 
 	recent        []plugin.Job
 	recentAt      time.Time
@@ -282,6 +265,13 @@ func New() *plugin.Plugin {
 			}
 			s.panel(c, h)
 		},
+		Page:       s.page,
+		FullHeight: func(route string) bool { return route == "" },
+		Header: func(c *ui.Context, h plugin.Host, route string) {
+			if route == "" && common.DeviceControl != nil {
+				common.DeviceControl(c, h)
+			}
+		},
 		// 「开始」「开始日常」钉在页面底部：偶像列表、日常清单再长也不用滚到底才能点（11-30 改后 critique P1）
 		ActionBar: func(c *ui.Context, h plugin.Host, route string) {
 			if route == "daily" {
@@ -297,6 +287,9 @@ func New() *plugin.Plugin {
 				s.pick.Reload()
 			}
 			s.recentAt = time.Time{} // 「最近几局」也重读
+			if v != nil && v.Job != nil {
+				s.settle(v.Job.Kind)
+			}
 		},
 		Explain: func(h plugin.Host, p hiroapi.Pending) (plugin.Explained, bool) {
 			return s.explain(h, cat, p)
@@ -349,7 +342,7 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	produce := false
 	switch {
 	case r.Kind == "tops":
-		e.Title = "开始 TOPS 等级考试（实验）"
+		e.Title = "开始 TOPS 等级考试（实验功能）"
 		e.Subtitle = "沿用游戏中选好的偶像和回忆编成"
 		if r.Flags["command"] == "resume" {
 			e.Title = "继续 TOPS 等级考试"
@@ -363,9 +356,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 			e.Rows = append(e.Rows, [2]string{"考试路线", route})
 		}
 		e.Rows = append(e.Rows, [2]string{"局数上限", or(r.Flags["max-runs"], "1") + " 局，达到 1 级提前结束"})
-		e.Cost = "不再挑战，不使用钻石"
+		e.Cost = "不使用再挑战，不消耗ジュエル"
 		if r.Flags["tops-retry"] == "true" {
-			e.Cost = "允许免费重试和使用再挑战券，不使用钻石"
+			e.Cost = "未达标时使用免费次数和再挑战券重试，不消耗ジュエル"
 		}
 		return e, true
 	case r.Flags["command"] == "resume":
@@ -380,7 +373,7 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 			e.Title, e.Cost = "开局 · H.I.F 选拔", costProduce
 		}
 	case r.Kind == "daily":
-		e.Title, e.Cost = "领日常奖励", "不消耗钻石（商店用金币，扭蛋用对应硬币）"
+		e.Title, e.Cost = "领日常奖励", "不消耗ジュエル（商店用金币，扭蛋用对应硬币）"
 		// 带了 --items 只做这几项：先写「这次做」，下面只写做的项的选项（#248 复审）
 		does := func(string) bool { return true }
 		if v, ok := r.Flags["items"]; ok {
@@ -543,7 +536,10 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 		if target == "" {
 			target = "回忆编成里带的卡"
 		}
-		e.Rows = append(e.Rows, [2]string{"刷回忆", "BAD 育成，目标评价 B（实验）"}, [2]string{"转写目标", target})
+		e.Rows = append(e.Rows, [2]string{"刷回忆", "以 BAD、B 评价完成培育（实验功能）"}, [2]string{"转写目标", target})
+	}
+	if n := r.Flags["layers"]; r.Kind == "tower" && n != "" {
+		e.Rows = append(e.Rows, [2]string{"挑战层数", n + " 层"})
 	}
 	if row, ok := examSearchRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
@@ -554,7 +550,7 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := thenMainRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
-	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
+	if row, ok := boostRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
 	return e, true
@@ -666,186 +662,6 @@ func (s *state) loadTopsRoutes(h plugin.Host) {
 	})
 }
 
-func (s *state) panel(c *ui.Context, h plugin.Host) {
-	if kit.Secondary(c, "选择育成设备").Key("start-device-picker").Clicked() {
-		h.OpenPanel("settings", "game")
-	}
-	s.search.load(h) // 「更多设置」收起时也要按存着的考试出牌算摘要和命令（#270 审查：原来只在展开时读）
-	m := modes[s.mode]
-	kit.Section(c, "模式")
-	ui.Row(c).Gap(kit.S2).Wrap().Children(func() {
-		for i, x := range modes {
-			b := ui.Button(c, x.name).Key("mode-"+x.id).FontSize(kit.FSmall).Padding(kit.S2, kit.S4).Radius(99)
-			if i == s.mode {
-				b = b.Background(kit.BrandT).TextColor(kit.WarnInk).Border(kit.Hair, kit.Warn)
-			} else {
-				b = b.Background(kit.CardBg).TextColor(kit.Ink2).Border(kit.Hair, kit.Line)
-			}
-			if b.Clicked() && s.mode != i {
-				s.mode, s.diff = i, 0
-			}
-		}
-	})
-	kit.Note(c, m.desc)
-	if m.id == "tops" {
-		ui.Segmented(c, &s.topsEntry, "新开局", "继续上局", "接管当前局")
-		if s.topsEntry == 1 {
-			kit.Note(c, "请确认游戏仍在同一账号、同一局。当前局计入局数。")
-		} else {
-			s.loadTopsRoutes(h)
-			if len(s.topsRoutes) > 1 {
-				kit.Section(c, "考试路线")
-				ui.Segmented(c, &s.topsRoute, s.topsRoutes...)
-			} else if len(s.topsRoutes) == 1 {
-				kit.Note(c, "考试路线 · "+s.topsRoutes[0])
-			}
-			if s.topsEntry == 2 {
-				kit.Note(c, "请核对账号，停在奖励、选课、商店或突破页。助手按可见手牌出牌，跳过商店换卡和强化。")
-			} else {
-				kit.Note(c, "在游戏里选好偶像和回忆编成，再回到首页。助手只读取编成。")
-			}
-		}
-		kit.Section(c, "最多挑战")
-		ui.Segmented(c, &s.topsRuns, "1 局", "3 局", "5 局", "10 局")
-		ui.Checkbox(c, &s.topsRetry, "允许免费重试和使用再挑战券")
-		kit.Note(c, "重试不计入局数。助手不会使用钻石。")
-		return
-	}
-	produce := m.id == "hif" || m.id == "hajime" || m.id == "nia"
-	if produce {
-		ui.Checkbox(c, &s.resume, "接着游戏里正在进行的培育")
-		if s.resume {
-			kit.Note(c, "下面选游戏里正在打的那张偶像卡（不按上一局猜）。")
-		}
-	}
-	// 顺序：模式 → 偶像卡 → 阶段 / 难度 → 更多设置（11-30 critique：最关键的「选偶像卡」原来排在最后，一次摊开 7 个决定）
-	if s.needIdol() {
-		s.pick.Draw(c, h, "start")
-	}
-	if m.id == "hif" {
-		kit.Section(c, "阶段")
-		ui.Segmented(c, &s.hifMain, "选拔", "本战")
-	}
-	if len(m.diffs) > 0 && !s.resume {
-		kit.Section(c, "难度")
-		names := make([]string, len(m.diffs))
-		for i, d := range m.diffs {
-			names[i] = strings.ToUpper(d)
-		}
-		s.diff = min(s.diff, len(names)-1)
-		ui.Segmented(c, &s.diff, names...)
-	}
-	if eventKind(m.id) && !s.resume {
-		s.search.drawEvent(c, h, m.id == "hif" && s.hifMain == 1)
-		if m.id == "hif" && s.hifMain == 0 {
-			s.search.drawThenMain(c, h)
-		}
-	}
-	if produce && !s.resume {
-		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
-	}
-	if m.id == "daily" {
-		s.dailyChecklist(c, h)
-	}
-	// 不常改的收起来：刷回忆（只有初）、考试出牌；收起时标题后面写现在是什么
-	groups := examGroups(m.id, s.hifMain, s.bothHifGroups())
-	if m.id == "hajime" || len(groups) > 0 {
-		if s.farm {
-			s.moreOpen = true // 刷回忆开着时要填转写目标，展开
-		}
-		kit.Disclosure(c, "start-more", "更多设置", s.moreSummary(m.id, groups), &s.moreOpen, func() {
-			ui.Column(c).Gap(kit.S3).Padding(kit.S2, 0, 0, 0).Children(func() {
-				if m.id == "hajime" {
-					kit.Section(c, "刷回忆（实验）")
-					ui.Row(c).Key("farm-bad").Children(func() {
-						ui.Checkbox(c, &s.farm, "BAD 育成刷回忆（目标评价 B）")
-					}).Tooltip("仅拿取转写目标、初始卡与偶像固有卡，练习课卡线不通过，以 B 评价通关。租借回忆需在游戏内手动选择。")
-					if s.farm {
-						ui.Row(c).Key("farm-target").Children(func() {
-							ui.TextInput(c, &s.farmTarget).Grow(1).Placeholder("转写目标（必填）：技能卡名或编号，逗号分隔，如 輝くキミへ").FontSize(kit.FSmall)
-						})
-						kit.Note(c, "需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」并选择偶像卡。")
-					}
-				}
-				s.search.draw(c, h, groups)
-			})
-		})
-	}
-}
-
-// bothHifGroups：H.I.F 考试出牌要不要选拔、本战两组都列（接着打；或选拔新开一局勾了「打完接着打本战」）。
-func (s *state) bothHifGroups() bool {
-	if s.resume {
-		return true
-	}
-	return modes[s.mode].id == "hif" && s.hifMain == 0 && s.search.useThenMain()
-}
-
-// needIdol：这一模式要不要选偶像卡（培育、偶像之路都要）。
-// 接着打也要选（12-10 用户）：原来接着打藏起偶像卡、不发 --idol，后端沿用最近一局 trace 的偶像，
-// 游戏里手动开的是别的偶像时整局按错的偶像打（12-09 千奈的局被当成广打）。
-func (s *state) needIdol() bool {
-	id := modes[s.mode].id
-	return id == "hif" || id == "hajime" || id == "nia" || id == "tower"
-}
-
-// startBar 是开局页底部钉住的那一行：这一局是什么（或为什么开始不了）+「开始」。
-func (s *state) startBar(c *ui.Context, h plugin.Host) {
-	s.search.load(h) // 同上：收起「更多设置」直接点开始，也按存着的考试出牌发命令
-	needIdol := s.needIdol()
-	args, label := s.args()
-	live := h.LiveJob() != ""
-	ready := args != nil && !live
-	reason := ""
-	switch {
-	case live:
-		reason = "有任务在跑，跑完再开始"
-	case args == nil:
-		reason = label
-		if reason == "" && needIdol && s.pick.Chosen.ID == "" {
-			reason = "先选一张偶像卡"
-		}
-		if reason == "" {
-			reason = "先选好上面的设置"
-		}
-	}
-	// 原因 / 这一局是什么紧挨着按钮写（11-30 critique：原来在对面，没选偶像时还什么都不写）；点不了时灰按钮不靠半透明
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Padding(kit.S3, 0, 0, 0).Children(func() {
-		ui.Spacer(c)
-		note := label
-		if !ready {
-			note = reason
-		}
-		if note != "" {
-			ui.Text(c, note).FontSize(kit.FNote).TextColor(kit.Ink2).Shrink(1).MaxLines(2).Ellipsis("…")
-		}
-		if kit.PrimaryOff(c, "开始", !ready).Clicked() && ready {
-			h.RunArgs(label, args)
-		}
-	})
-}
-
-// moreSummary 是「更多设置」收起时写在标题后面的那句：刷回忆开没开、考试怎么出牌。
-func (s *state) moreSummary(mode string, groups []string) string {
-	var parts []string
-	if mode == "hajime" && s.farm {
-		parts = append(parts, "刷回忆开着")
-	}
-	if a := s.search.args(groups); len(a) == 2 {
-		flags := map[string]string{"exam-search": a[1], "mode": []string{"qualify", "main"}[s.hifMain]}
-		if s.resume {
-			flags["command"] = "resume" // 接着打 H.I.F：选拔、本战两组都写（#270 审查）
-		}
-		if s.bothHifGroups() && !s.resume {
-			flags["then-main"] = "true" // 打完选拔接着打本战：同上两组都写
-		}
-		if row, ok := examSearchRow(mode, flags); ok {
-			parts = append(parts, "考试出牌："+row[1])
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
 // dailyArgv 是按日常页现在的选项领日常的整条命令。
 func (s *state) dailyArgv(h plugin.Host) []string {
 	s.dailyLoad(h) // 没打开过日常页也按上次存的选项
@@ -854,27 +670,22 @@ func (s *state) dailyArgv(h plugin.Host) []string {
 
 // dailyPanel 是单独的「日常」页：说明、几项选项、开始日常。
 func (s *state) dailyPanel(c *ui.Context, h plugin.Host) {
-	for _, m := range modes {
-		if m.id == "daily" {
-			kit.Note(c, m.desc)
-		}
-	}
+	kit.Note(c, "自动完成日常任务，领取活动费和礼物，进行竞赛和商店购买。不消耗ジュエル。")
 	s.dailyChecklist(c, h)
 }
 
 // dailyBar 是日常页底部钉住的那一行：点不了时写原因 +「开始日常」。
 func (s *state) dailyBar(c *ui.Context, h plugin.Host) {
-	n, live := len(s.dailyChosen()), h.LiveJob() != ""
-	off := n == 0 || live
+	why := busyReason(h)
+	if why == "" && len(s.dailyChosen()) == 0 {
+		why = "请至少勾选一项"
+	}
 	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
 		ui.Spacer(c)
-		switch {
-		case live:
-			ui.Text(c, "有任务在跑，跑完再开始").FontSize(kit.FNote).TextColor(kit.Ink2)
-		case n == 0:
-			ui.Text(c, "至少勾选一项").FontSize(kit.FNote).TextColor(kit.Ink2)
+		if why != "" {
+			ui.Text(c, why).FontSize(kit.FNote).TextColor(kit.Ink2)
 		}
-		if kit.PrimaryOff(c, "开始日常", off).Key("daily-go").Clicked() && !off {
+		if kit.PrimaryOff(c, "开始日常", why != "").Key("daily-go").Clicked() && why == "" {
 			h.RunArgs("领日常奖励", s.dailyArgv(h))
 		}
 	})
@@ -972,25 +783,13 @@ func (s *state) dailyArgs() []string {
 	return a
 }
 
-func rank(r string) int {
-	switch r {
-	case "SSR":
-		return 0
-	case "SR":
-		return 1
-	case "R":
-		return 2
-	}
-	return 3
-}
-
 // args 是面板现在选的东西对应的 run start 参数和给人看的一句话；缺东西时 args 为 nil。
 func (s *state) args() ([]string, string) {
 	m := modes[s.mode]
 	a := []string{"run", "start", m.id}
 	switch m.id {
 	case "tops":
-		n := strconv.Itoa([...]int{1, 3, 5, 10}[s.topsRuns])
+		n := strconv.Itoa(topsLimits[s.topsRuns])
 		a = append(a, "--max-runs", n)
 		if s.topsEntry == 1 {
 			a = append(a, "--command", "resume")
@@ -1004,17 +803,12 @@ func (s *state) args() ([]string, string) {
 			a = append(a, "--tops-retry")
 		}
 		return a, "TOPS · 最多 " + n + " 局"
-	case "daily":
-		if len(s.dailyChosen()) == 0 { // 一项没选：不发起（#248 复审：原来发 --items ""，后端当成全做）
-			return nil, "日常至少勾选一项"
-		}
-		return append(a, s.dailyArgs()...), "领日常奖励"
 	case "tower":
-		if s.pick.Chosen.ID == "" {
-			return nil, "先选一张偶像卡"
+		if s.who.Key == "" {
+			return nil, "请选择偶像"
 		}
 		// 偶像之路按偶像名找路线，传卡编号会在列表页停下（CodeRabbit #122）
-		return append(a, "--idol", s.pick.Chosen.BareIdol()), "开局 · 偶像之路（" + s.pick.Chosen.Name + "）"
+		return append(a, "--idol", or(s.who.Idol, s.who.Name), "--layers", strconv.Itoa(towerLayers[s.layers])), "开局 · 偶像之路（" + s.who.Name + "）"
 	}
 	if s.resume {
 		a = append(a, "--command", "resume")
@@ -1024,25 +818,28 @@ func (s *state) args() ([]string, string) {
 	if m.id == "hif" {
 		a = append(a, "--mode", []string{"qualify", "main"}[s.hifMain])
 	}
-	a = append(a, s.search.args(examGroups(m.id, s.hifMain, s.bothHifGroups()))...)
+	a = append(a, s.search.args(s.groups())...)
 	farm := m.id == "hajime" && s.farm
 	if farm && !s.resume {
 		// 程序不会选租借回忆：新开一局会按游戏当前的回忆开，花了 AP 却几乎不是目标回忆（审查 #198 第 8 条）
-		return nil, "刷回忆需先在游戏内选好租借回忆并点击「開始する」，再勾选「接着游戏里正在进行的培育」"
+		return nil, "刷回忆仅支持「继续培育」"
 	}
 	if farm {
 		// 转写目标必填：不填时没有可靠的来源（租借回忆不在编成方案里），相谈删卡会连目标一起删
 		t := strings.TrimSpace(strings.ReplaceAll(s.farmTarget, "，", ","))
 		if t == "" {
-			return nil, "刷回忆要填转写目标（在「更多设置」里）"
+			return nil, "请填写刷回忆的转写目标"
 		}
 		a = append(a, "--farm", "bad", "--farm-target", t)
 	}
 	if s.pick.Chosen.ID == "" {
-		return nil, ""
+		if s.resume {
+			return nil, "请选择当前培育中的偶像卡"
+		}
+		return nil, "请选择偶像卡"
 	}
 	a = append(a, "--idol", s.pick.Chosen.ID)
-	if s.resume { // 接着打也带偶像卡（见 needIdol）：考试出牌、必拿卡、编成方案都按它
+	if s.resume { // 继续培育也带偶像卡：考试出牌、必拿卡、编成方案都按它
 		if farm {
 			return a, "继续 " + m.name + "（刷回忆 · " + s.pick.Chosen.Name + "）"
 		}
@@ -1053,8 +850,8 @@ func (s *state) args() ([]string, string) {
 	if m.id == "hif" && s.hifMain == 0 {
 		a = append(a, s.search.thenMainArgs()...)
 	}
-	if len(m.diffs) > 0 {
-		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
+	if hasDiffs(m.id) {
+		a = append(a, "--difficulty", s.search.difficulty(m.id))
 	}
 	return a, "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
 }
@@ -1178,14 +975,14 @@ func (s *state) loadRecent(h plugin.Host) {
 // starters 是首页（和对话欢迎页）的两张大卡：「开始培育」「领日常奖励」，点了都先弹窗（11-30，home.go）。
 func (s *state) starters(h plugin.Host, cat *common.Catalog) []plugin.Starter {
 	st := plugin.Starter{Label: "开始培育", Icon: kit.IcPlay, Action: "选择并开始", Run: s.openProduce,
-		Sub: "再打一把上次的偶像、接着游戏里的培育，或选别的偶像"}
+		Sub: "再打一把、继续当前培育，或选择其他偶像"}
 	if rs := s.replays(h, cat); len(rs) > 0 {
 		st.Sub = "上次：" + rs[0].label + " · " + strings.TrimPrefix(rs[0].when, "上次 ")
 		st.Art, st.Attr = rs[0].art, rs[0].attr
 	}
 	daily := plugin.Starter{Label: "领日常奖励", Sub: s.dailyBrief(h), Icon: kit.IcSparkles, Action: "勾选并开始", Run: s.openDaily}
 	if h.LiveJob() != "" { // 有任务在跑：弹窗能打开、改选项，但开始不了（#248 复审）
-		st.Action, daily.Action = "任务进行中，跑完再开始", "任务进行中，可先勾选"
+		st.Action, daily.Action = "任务运行中，结束后可开始", "任务运行中，可先勾选"
 	}
 	return []plugin.Starter{st, daily}
 }

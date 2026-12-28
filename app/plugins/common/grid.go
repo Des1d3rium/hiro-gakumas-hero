@@ -11,7 +11,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/kit"
 )
 
-// GridView 是设置「卡片显示：网格」（设置 → 常规与培育 → 界面，settings.json 的 library_grid）：main 里接上设置缓存，
+// GridView 是设置「卡片布局：网格」（设置 → 常规 → 界面，settings.json 的 library_grid）：main 里接上设置缓存，
 // 没接（测试）= 列表。资料库三类卡和偶像卡选择器每帧问一次，要快。
 var GridView func() bool
 

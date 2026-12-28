@@ -84,7 +84,7 @@ func (s *S) saveDevice(h plugin.Host) {
 			if saved.Current.Automatic {
 				s.devices.draft = deviceTarget{Backend: "auto"}
 			}
-			s.devices.note = "育成设备已保存。"
+			s.devices.note = "设备已保存。"
 			s.devMu.Lock()
 			s.device, s.deviceOK, s.lastProbeOK = "设备已切换，等待检测连接", nil, nil
 			s.doctor = nil
@@ -106,11 +106,14 @@ func (s *S) deviceSelection(c *ui.Context, h plugin.Host) {
 	}
 	kit.Card(c).Key("device-selection").Gap(kit.S3).Padding(kit.S4).Children(func() {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "育成设备").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Grow(1)
+			ui.Text(c, "设备").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
+			kit.Tag(c, "全局设置", kit.Blue, kit.BlueT)
+			ui.Spacer(c)
 			if kit.Secondary(c, "搜索设备").Disabled(p.busy || p.prompt.Busy).Clicked() {
 				s.searchDevices(h)
 			}
 		})
+		kit.Note(c, "对所有任务生效。任务运行期间无法切换。")
 		p.prompt.View(c, h, func() { s.Probe(h) }, func() {
 			s.devMu.Lock()
 			s.device = "已取消连接"
@@ -165,7 +168,7 @@ func (s *S) deviceSelection(c *ui.Context, h plugin.Host) {
 			}
 		}
 		if len(p.data.Devices) == 0 {
-			kit.Note(c, "未发现 Android 设备；可连接并授权 USB 调试后重搜，或使用下面的其他后端。")
+			kit.Note(c, "未发现 Android 设备。请连接手机、开启 USB 调试并授权后重新搜索，或选择下方的其他连接方式。")
 		}
 		if p.data.SearchError != "" {
 			kit.Note(c, p.data.SearchError)
@@ -196,7 +199,7 @@ func (s *S) deviceSelection(c *ui.Context, h plugin.Host) {
 			ui.TextInput(c, &p.draft.Serial).Placeholder("ADB 序列号或已配对的无线地址，例如 192.168.1.10:5555").FillWidth()
 		}
 		if p.draft.Backend == "scrcpy" {
-			kit.Note(c, "已有游戏时建议重建；未运行时直接在虚拟屏启动。")
+			kit.Note(c, "游戏已在运行时建议重建；未运行时直接在虚拟屏启动。")
 		}
 		if p.data.Current.Backend == "scrcpy" && !p.prompt.Required {
 			if kit.Primary(c, "连接游戏").Disabled(p.busy || p.prompt.Busy || s.probing || h.LiveJob() != "").Clicked() {

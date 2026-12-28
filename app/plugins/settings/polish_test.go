@@ -186,11 +186,11 @@ func TestDataMissingCallout(t *testing.T) {
 // 版本与更新：开发构建（没有更新器）、不能自己更新的包，都写清楚为什么不能在这里更新。
 func TestUpdateSectionExplainsNoAutoUpdate(t *testing.T) {
 	tt, _, _ := dataPanel(t, dataLatest, nil)
-	if !tt.HasText("这是本机开发构建：没有发布版本号，也不能在这里自动更新。") {
+	if !tt.HasText("本机开发版，不支持自动更新。") {
 		t.Errorf("没有更新器：%q", tt.Texts())
 	}
 	tt, _, _ = dataPanel(t, dataLatest, func(d *Deps) { d.AppUpdate = &fakeUpdater{enabled: false} })
-	if !tt.HasText("这个包不能自己更新") {
+	if !tt.HasText("此安装包不支持自动更新") {
 		t.Errorf("不能自己更新的包：%q", tt.Texts())
 	}
 }

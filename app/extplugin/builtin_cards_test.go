@@ -36,7 +36,7 @@ func TestEngineCardStatus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"exam_engine_gakumas":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if e := m.engineEntry(); e.status != "已开启" || !strings.Contains(e.Description, "缺省只用画面上看得到的信息") {
+	if e := m.engineEntry(); e.status != "已开启 · 普通搜索" || !strings.Contains(e.Description, "使用过的对局单独标记") {
 		t.Fatalf("开了引擎：%+v", e)
 	}
 }

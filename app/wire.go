@@ -51,9 +51,14 @@ func buildApp(d appDeps) *shell.App {
 	// 插件的 requires.hiro 按这个版本比（开发构建为空，一律算满足）；官方插件清单查 main 上的最新版
 	mgr := &extplugin.Manager{Home: d.Home, Reg: reg, AppVersion: mygo.App.Version(), OfficialURL: extplugin.OfficialURL}
 	cache := &settingsCache{a: d.Assistant}
-	common.GridView = func() bool { return cache.Get().LibraryGrid } // 设置「卡片显示：网格」（资料库、偶像卡选择器每帧问）
+	common.GridView = func() bool { return cache.Get().LibraryGrid } // 设置「卡片布局：网格」（资料库、偶像卡选择器每帧问）
+	common.ExamSettings = func() common.ExamConfig {
+		s := cache.Get()
+		return common.ExamConfig{NeuralOff: s.ExamUINetOff, Engine: s.ExamEngineGakumas, Seedlock: s.ExamEngineSeedlock && s.ExamScheduleProbe}
+	}
 	var app *shell.App
 	sd := settingsDeps(d, cache)
+	sd.ChoosePermission = func(level string) { app.ChoosePermission(level) }
 	station := setupStation(d, mgr, cache, &sd)
 	sd.OnWizardDone = func() { // R11：第一次用，自己扫一遍从没扫过的库存
 		if app != nil {
@@ -62,6 +67,7 @@ func buildApp(d appDeps) *shell.App {
 	}
 	sd.Quit = d.Quit
 	set := settings.New(sd)
+	common.DeviceControl, common.DeviceName = set.DeviceControl, set.DeviceName
 	reg.Add(start.New())
 	reg.Add(plan.New())
 	reg.Add(library.New())
