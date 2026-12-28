@@ -159,3 +159,23 @@ def test_unread_badge_keeps_the_ledger(tmp_path):
     two = [_row(made={"a": 1}), _row()]
     s = _reviewed(tmp_path / "2", two, [{"card_id": "X", "upgrade": 1}])
     assert _made(s) in ([(1, False, None)], [(1, None, None)])  # 走了一张，说不准是哪张
+
+
+@pytest.mark.parametrize("bad", [{"card_id": "X", "upgrade": "+"}, {"card_id": ["X"], "upgrade": 1}])
+def test_malformed_deck_from_a_plugin_does_not_break_observe(bad):
+    """数据来源插件给的牌组格式不对：照原值写入、记一条说明，不能让每帧都走的 reduce 抛异常。"""
+    from hiro.contracts import Observation
+    from hiro.contracts.observation import PageObs
+    from hiro.loop.reduce import reduce
+
+    st = _state([_row(made={"a": 1})])
+    st.page.name = "DECK_LIST"
+    page = PageObs("DECK_LIST", "produce", 1.0, 2)
+    s = reduce(st, Observation(seq=2, t=0.0, page=page, fields={"deck": [bad], "deck_size": 1}, source="screen"))
+    assert s.produce["deck"] == [bad] and s.produce["deck_size"] == 1
+    assert any("定制明细" in c for c in s.conflicts)
+    # 坏的那张留在账本里也不影响下一次重读
+    s.produce["deck"].append(_row("Y", made={"b": 2}))
+    read = [_row("X", seen=False), _row("Y", seen=True)]
+    _apply_deck(s, Event(seq=3, kind="DECK_REVIEW", origin="review", args={"deck": read}))
+    assert s.produce["deck"] == [_row("X", seen=False), _row("Y", made={"b": 2})]

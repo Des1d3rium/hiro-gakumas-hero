@@ -69,12 +69,20 @@ def carry_customize(ledger: list | None, read: list) -> list[dict]:
     考试后游戏自动删的也可能是定制过的那张），所以：
     - 明细只给画面上带徽章的；画面明确没有徽章的不给，不管账本怎么写。徽章没读到（None）时，张数没少才照账本；
     - 带徽章的比账本里定制过的少：有定制过的走了，几张明细都一样才给，不一样就说不准，只留「定制过」；
-    - 剩下对不上的：同名张数没变、只有一张带明细的和一张多出来的带徽章的，强化没变低，当成漏记了强化，明细跟过去。"""
+    - 原来的强化档一张都不剩、更高的强化档多出一张带徽章的，同名张数没变、各只有一张：当成漏记了强化，明细跟过去。
+      原来的档还有同名的就不跟（说不准），只留「定制过」。"""
     rows = [dict(c) for c in read]
-    old = [c for c in ledger or [] if isinstance(c, dict)]
 
     def key(c: dict) -> tuple:
         return c.get("card_id"), int(c.get("upgrade") or 0)
+
+    def readable(c: Any) -> bool:  # 账本里格式不对的行（以前插件写进来的）跳过
+        try:
+            return isinstance(c, dict) and hash(key(c)) is not None
+        except (TypeError, ValueError):
+            return False
+
+    old = [c for c in ledger or [] if readable(c)]
 
     def give(row: dict, c: dict) -> None:
         if c.get("customize"):
@@ -274,7 +282,10 @@ def _reduce_fields(s: GameState, obs: Observation) -> None:
             continue  # 高优先级的新值不被低优先级覆盖
         old = target.get(key)
         if full == "produce.deck" and isinstance(value, list) and all(isinstance(c, dict) for c in value):
-            value = carry_customize(old, value)
+            try:
+                value = carry_customize(old, value)
+            except (TypeError, ValueError) as e:  # 插件给的格式不对（强化不是数字等）：照原值写，不拖垮每帧的观测
+                _note(s, f"seq {obs.seq}: 牌组读数格式不对，定制明细没带过来（{type(e).__name__}: {e}）")
         if old is not None and old != value and old_src is not None and old_src.origin != origin:
             _note(s, f"seq {obs.seq}: {full} {old_src.origin}={old!r} vs {origin}={value!r}，采用 {origin}")
         target[key] = copy.deepcopy(value)
