@@ -86,3 +86,21 @@ def test_banner_fragment_outside_popup_panel_ignored(monkeypatch):
     )
     item = deck.read_acquire_popup(np.zeros((1280, 720, 3), np.uint8), art=False)
     assert item is not None and item["drink_id"] == "pdrink_02-1-008"
+
+
+@pytest.mark.master
+def test_background_sign_left_of_popup_panel_ignored(monkeypatch):
+    """12-28 N.I.A 営業（商店街背景，job 2697）：弹窗左缘外露出背景的立牌，读成「佳铁音味」（x 40–67），偏离中心，
+    整页没认成获得页，没人点，16 秒停机。整个框在弹窗面板左缘外的字不参与判断。"""
+    import hiro.vision.ocr as ocr
+
+    import numpy as np
+
+    x1 = deck.ACQUIRE_BAR[0]
+    boxes = [("佳铁音味", (0, 0, 27, 70)), ("ひと呼吸+", (284, 19, 394, 44))]
+    monkeypatch.setattr(ocr, "ocr_boxes", lambda img, **k: [(t, 0.9, b) for t, b in boxes])
+    item = deck.read_acquire_popup(np.zeros((1280, 720, 3), np.uint8), art=False)
+    assert item is not None and item["name"] == "ひと呼吸" and item["upgrade"] == 1
+    # 伸进面板里的偏左文字（选饮料页的瓶身标签）照旧排除
+    boxes[0] = ("初星水", (60 - x1, 10, 150 - x1, 40))
+    assert deck.read_acquire_popup(np.zeros((1280, 720, 3), np.uint8), art=False) is None

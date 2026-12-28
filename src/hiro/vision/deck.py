@@ -977,13 +977,19 @@ ACQUIRE_RETRY_SCALE = 1.5
 # 获得演出弹窗面板的右缘（720x1280；实测 645–650）。整个框在它右边的字是弹窗后面的东西：DMM qualifyz1 SIMD 把面板右侧露出的
 # 支援横幅读成「限R」（x 645–671，带汉字，不算短碎片），偏离中心，整页没认成获得页
 ACQUIRE_PANEL_X2 = 640
+# 面板左缘（实测 73–75）。整个框在它左边的字同样是背景：12-28 N.I.A 営業（商店街）左边的立牌读成「佳铁音味」（x 40–67），
+# 偏离中心，整页没认成获得页，没人点，16 秒停机
+ACQUIRE_PANEL_X1 = 75
 
 
 def _acquire_bar_boxes(ocr_boxes, crop, x1: int, **kw) -> list[tuple[str, float]]:
     return [
         (t, (b[0] + b[2]) / 2 + x1)
         for t, _, b in ocr_boxes(crop, **kw)
-        if len(t.strip()) >= 2 and not _stray_fragment(t) and b[0] + x1 < ACQUIRE_PANEL_X2
+        if len(t.strip()) >= 2
+        and not _stray_fragment(t)
+        and b[0] + x1 < ACQUIRE_PANEL_X2
+        and b[2] + x1 > ACQUIRE_PANEL_X1
     ]
 
 
