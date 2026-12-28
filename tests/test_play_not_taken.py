@@ -185,3 +185,16 @@ def test_exam_loop_does_not_book_untaken_play(monkeypatch, screen):
 def test_exam_loop_books_real_play(monkeypatch, screen):
     commits, calls, logs, _ = _exam(monkeypatch, screen, _frame(B, hp=30))
     assert commits == ["play:0", "source"] and calls == ["executed"] and "battle_play_not_taken" not in logs
+
+
+def test_no_master_data_counts_as_unknown_card(monkeypatch):
+    """没装主数据时按「查不到这张牌」处理，不能让考试循环抛错停下。"""
+    from hiro import master
+    from hiro.state.catalog import CatalogUnavailable
+
+    def missing(*a):
+        raise CatalogUnavailable("没有主数据")
+
+    monkeypatch.setattr(master, "card", missing)
+    assert ex._master_card("p_a", 1) is None
+    assert ex._play_observable("p_a", 1) is True

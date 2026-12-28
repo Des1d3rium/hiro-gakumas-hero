@@ -1485,10 +1485,14 @@ def _turn_ending(frame) -> bool:
 
 
 def _master_card(card_id: str | None, upgrade: int | None):
-    """主数据里的这张牌；没认出 / 查不到返回 None。"""
+    """主数据里的这张牌；没认出 / 查不到 / 没有主数据返回 None。"""
     from hiro import master
+    from hiro.state.catalog import CatalogUnavailable
 
-    return master.card(card_id, upgrade or 0) if card_id else None
+    try:
+        return master.card(card_id, upgrade or 0) if card_id else None
+    except CatalogUnavailable:
+        return None
 
 
 def _play_observable(card_id: str | None, upgrade: int | None) -> bool:
