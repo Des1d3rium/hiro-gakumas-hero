@@ -1080,6 +1080,8 @@ def write_support(
             )
             raise
     page = _settled_step2(dev, read_formation, view="formation")
+    if page is None:
+        _note_unread_support(dev)
     left = support_diff(plan, page) if page is not None else ["读不到"]
     if left:
         raise FormationWriteError(f"支援卡写完回读还差 {left}")
@@ -1239,7 +1241,8 @@ def _calib_writer():
         n[0] += 1
         folder.mkdir(parents=True, exist_ok=True)
         # 用 imgio.imwrite：目录名带中文，cv2.imwrite 在 Windows 上会静默不写（同 tools/write_formation.py）
-        imwrite(folder / f"{n[0]:02d}-{tag}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        ext = "png" if tag.endswith("-raw") else "jpg"  # -raw：查读数用，要无损
+        imwrite(folder / f"{n[0]:02d}-{tag}.{ext}", img, [cv2.IMWRITE_JPEG_QUALITY, 90] if ext == "jpg" else [])
 
     return calib
 

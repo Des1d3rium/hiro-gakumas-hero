@@ -1217,3 +1217,48 @@ def test_write_support_unread_page_logs_what_was_read(monkeypatch, caplog):
         fm.write_support(dev, PLAN, read_formation=lambda im: None, read_list=None)
     assert saved == [(True, "support-page-unread-raw")]
     assert "20/2O" in caplog.text
+
+
+def _support_page(number="20/20", tab="サポート編成", auto="おまかせ", title="支援卡編成20"):
+    boxes = [
+        (title, (230, 107, 440, 140)),
+        ("コピー", (245, 945, 310, 972)),
+        (number, (45, 947, 142, 975)),
+        (auto, (590, 948, 655, 973)),
+    ]
+    return [
+        *boxes,
+        (tab, (68, 1078, 188, 1104)),
+        ("メモリー編成", (275, 1080, 387, 1104)),
+        ("編成詳細", (568, 1077, 663, 1105)),
+    ]
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        _support_page(),
+        _support_page(number="三20/20"),  # 左边的列表图标并进编号（12-28 DMM，写编成三次都停在这一页）
+        _support_page(tab="サポー卜編成"),  # 「ト」读成汉字「卜」
+    ],
+)
+def test_support_page_with_renamed_title_tolerates_one_misread(monkeypatch, boxes):
+    """标题不是「サポートカード編成」时按页签 + 编号 + おまかせ认页：和 read_menu 一样容错，不然菜单认得出、这里认不出。"""
+    from hiro.vision import support_screens
+
+    monkeypatch.setattr(support_screens, "read_tile", lambda *a, **k: {})  # 只查认页，不读卡面（卡面要 OCR）
+    import numpy as np
+
+    page = support_screens.read_support_formation(np.zeros((1280, 720, 3), np.uint8), boxes)
+    assert page is not None and page["view"] == "formation" and page["number"] == 20
+
+
+@pytest.mark.parametrize(
+    "boxes", [_support_page(number="コピー"), _support_page(tab="サポート選択中"), _support_page(auto="決定")]
+)
+def test_other_page_is_not_support_formation(boxes):
+    from hiro.vision.support_screens import read_support_formation
+
+    import numpy as np
+
+    assert read_support_formation(np.zeros((1280, 720, 3), np.uint8), boxes) is None
