@@ -73,7 +73,7 @@ type Settings struct {
 	// GkmsOff：关掉随包的 GKMS 育成插件（12-07 用户定：装了 GKMS 就默认启用、插件市场里是「内置」卡；
 	// hiro.cli.play_prefs 变成 HIRO_GKMS=0）。没装 GKMS 时开不开都一样。
 	GkmsOff bool `json:"gkms_off,omitempty"`
-	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
+	// FormationAnySlot：关掉了「固定写入 18–20 号编成位」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
 	// CardSearchFilterIdol / CardSearchFilterSupport：编成找卡前先用游戏内筛选（选偶像按头像、找自有支援卡按类型；缺省都关，还没实机验证；

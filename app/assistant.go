@@ -128,7 +128,7 @@ type Settings struct {
 	ExamEngineSeedlock bool `json:"exam_engine_seedlock,omitempty"`
 	// GkmsOff：关掉随包的 GKMS 育成插件（缺省开；同 app/plugins/settings.Settings）
 	GkmsOff bool `json:"gkms_off,omitempty"`
-	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定缺省开；hiro.brain.formation_plan.reserved_on 读）
+	// FormationAnySlot：关掉了「固定写入 18–20 号编成位」（11-29 用户定缺省开；hiro.brain.formation_plan.reserved_on 读）
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
 	// CardSearchFilterIdol / CardSearchFilterSupport：编成找卡前先用游戏内筛选（缺省都关；同 app/plugins/settings.Settings，两处结构要一致）
 	CardSearchFilterIdol    bool `json:"card_search_filter_idol,omitempty"`

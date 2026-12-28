@@ -180,7 +180,7 @@ var askConfirm = regexp.MustCompile(`(?:要开始「[^」]*」吗？点下面的
 // 一键全收集的 5 步（顺序同 hiro.collect_all.STEPS）；首次进入只做信息库里从没扫过的（设计 5.7）
 var collectKinds = []string{"account", "idols", "supports", "formations", "memories"}
 
-// firstScanKinds：「回忆分组增量扫描」关着（缺省）时首次进入逐项扫的三种（原来的做法）
+// firstScanKinds：「增量扫描回忆」关着（缺省）时首次进入逐项扫的三种（原来的做法）
 var firstScanKinds = [][2]string{{"supports", "scan-supports"}, {"memories", "scan-memories"}, {"idols", "scan-idols"}}
 
 // FirstScan（R11，11-25 review「首次进入的话，自动执行就好了」）：向导走完时，信息库里从没扫过的种类
