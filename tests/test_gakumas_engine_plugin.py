@@ -569,3 +569,21 @@ def test_loadout_from_ledger_deck_keeps_customize(monkeypatch: pytest.MonkeyPatc
     adv._session = _fake_session()
     adv._session.state.produce["deck"] = [{"card_id": maki, "upgrade": 1, "customize": {grow: 3}}]
     assert adv._build_engine_loadout({})["deck_cards"] == [f"{maki}+1/{grow}*3", "p_card-03-act-3_055"]
+
+
+def test_support_cards_in_engine_rows_reach_the_loadout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """按编成方案现拼时支援卡是引擎写法（_supportCardId）：以前不认，开局日志一直是 supports=0（12-28 五场都是）。"""
+    import hiro.search.loadout as lo
+
+    rows = (
+        {"_supportCardId": "s_card-3-0010", "_filterParameterType": 1, "_cardSearchId": "x", "_produceCardUpgradePermil": 64},
+        {"_supportCardId": "s_card-1-0002", "_filterParameterType": 2, "_cardSearchId": "", "_produceCardUpgradePermil": 0},
+    )  # fmt: skip
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setattr(lo, "run_loadout", lambda *a, **k: ({"items": ("pitem_k",), "supports": rows}, []))
+    adv = _make_advisor(monkeypatch, tmp_path)
+    adv.label, adv.deck, adv.exam_loadout, adv._session = "qualify-1", [], None, _fake_session()
+    got = adv._build_engine_loadout({})
+    assert got["support_cards"] == ["s_card-3-0010:64", "s_card-1-0002:0"] and got["produce_item_ids"] == ["pitem_k"]
+    adv.exam_loadout = {"supports": list(rows)}  # 整份编成里带的也是同一种写法
+    assert adv._build_engine_loadout({})["support_cards"] == ["s_card-3-0010:64", "s_card-1-0002:0"]

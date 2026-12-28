@@ -464,9 +464,11 @@ def _normalize_support_cards(raw_supports: Any) -> list[str]:
         if isinstance(item, str) and item:
             out.append(item)
         elif isinstance(item, dict):
-            sid = str(item.get("support_card_id") or item.get("id") or "")
+            # _supportCardId / _produceCardUpgradePermil：run_loadout 给的引擎写法（gakumas_exam.loadout.support_entry）
+            sid = str(item.get("support_card_id") or item.get("_supportCardId") or item.get("id") or "")
             if sid:
-                permil = int(item.get("permil") or item.get("produceCardUpgradePermil") or 0)
+                raw = (item.get(k) for k in ("permil", "produceCardUpgradePermil", "_produceCardUpgradePermil"))
+                permil = int(next((v for v in raw if v), 0))
                 out.append(f"{sid}:{permil}")
         elif isinstance(item, (list, tuple)) and item:
             sid = str(item[0] or "")
