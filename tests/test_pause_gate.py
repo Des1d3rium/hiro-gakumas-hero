@@ -615,7 +615,8 @@ def test_step_interrupted_after_a_tap_marks_the_deck_for_review(world, tapped):
     assert [(e.kind, e.args["field"]) for e in events] == [("UNMODELED_CHANGE", "produce.deck")] * tapped
 
 
-def test_prepare_leaves_an_open_list_with_cancel(idol_world, monkeypatch):
+@pytest.mark.parametrize("mode", ["qualify", "finals"])
+def test_prepare_leaves_an_open_list_with_cancel(idol_world, monkeypatch, mode):
     """停在租借 / 回忆列表里恢复：点キャンセル退回编成页，不停机、不点決定。"""
     game, rt, _ = idol_world
     game.page = OTHER
@@ -627,7 +628,7 @@ def test_prepare_leaves_an_open_list_with_cancel(idol_world, monkeypatch):
     monkeypatch.setattr(opening, "_finals_start", lambda f: False)
     monkeypatch.setattr(opening, "_in_produce", lambda rt, f: False)
     game.on_act = lambda: setattr(game, "page", STEP1)
-    assert opening._prepare_page_after_takeover(rt, "qualify") == 1
+    assert opening._prepare_page_after_takeover(rt, mode) == 1
     assert game.acts == [("tap", 200, 1160)]
 
 
@@ -660,3 +661,48 @@ def test_slow_screenshots_do_not_hold_up_the_paused_notice(world, monkeypatch):
     monkeypatch.setattr(loop.time, "monotonic", lambda: now[0])
     look, _moving = loop._settled_look(game, lambda s: None)
     assert look is not None and len(shots) <= 3
+
+
+def test_idol_found_before_the_pause_is_not_tapped_at_the_old_place(idol_world, monkeypatch):
+    """一览里刚找到卡就暂停、用户滚了列表：不能点旧位置再点決定，要重新找到再点。"""
+    game, rt, pauser = idol_world
+    locate = idol_select.locate
+
+    def found(*a, **k):
+        pos = locate(*a, **k)
+        if not pauser.stops:
+            pauser.press()
+        return pos
+
+    monkeypatch.setattr(idol_select, "locate", found)
+    pauser.user = lambda: setattr(game, "pos", 9)
+    taps = []
+    game.on_act = lambda: taps.append((game.acts[-1], game.pos)) if game.acts[-1][0] == "tap" else None
+    with rt.step_scope():
+        opening.pick_idol(rt, rt.screen.shot(), "i_card-x")
+    assert game.chosen and all(pos == TARGET for (_, x, y), pos in taps if (x, y) != OPEN_BTN)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_reading_formation_slots_starts_over_after_a_changed_picture(monkeypatch, manual):
+    from hiro import tool_device
+    from hiro.produce import formation_menu, formation_survey
+    from hiro.runtime import prepare_start
+
+    calls = []
+    raw = NS(manual=manual, resume=lambda: calls.append("resume"))
+    monkeypatch.setattr(tool_device, "open_tool_device", lambda **k: raw)
+    monkeypatch.setattr(formation_menu, "tool_device", lambda d: d)
+
+    def survey(*a, **k):
+        calls.append("survey")
+        if len(calls) == 1:
+            raise TakeoverInterrupted
+        return {"ok": 1}
+
+    monkeypatch.setattr(formation_survey, "survey", survey)
+    if manual:
+        with pytest.raises(TakeoverInterrupted):
+            prepare_start._survey("hajime")
+    else:
+        assert prepare_start._survey("hajime") == {"ok": 1} and calls == ["survey", "resume", "survey"]

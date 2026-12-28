@@ -54,11 +54,14 @@ WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
 FORCED_TITLE_MAX = 2  # N311：一次 open() 最多为日付変更 / データ更新 回标题几次
 TO_TITLE_WORD, TO_TITLE_Y_MIN = "タイトルへ", 900  # 强制回标题框的按钮在下半屏
+RESUME_TRIES = 3  # 读 / 写到一半点暂停、画面变了：最多重新进编成菜单几次
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
 SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
 
 # ---------------------------------------------------------------- 读页面
+
+
 def _texts(img, ocr) -> list[tuple[str, tuple]]:
     return [(t.replace(" ", ""), tuple(b)) for t, _c, b in ocr(img)]
 

@@ -26,8 +26,6 @@ from pathlib import Path
 
 from hiro import outcome
 
-RESUME_TRIES = 3  # 写到一半点暂停、画面变了：最多重新进编成菜单几次
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="编成菜单里按方案写支援卡 / 回忆")
@@ -126,7 +124,7 @@ def main() -> int:
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
 
     try:
-        for left in range(RESUME_TRIES, -1, -1):
+        for left in range(formation_menu.RESUME_TRIES, -1, -1):
             try:
                 out = write()
                 break

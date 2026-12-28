@@ -68,13 +68,22 @@ def _survey(mode: str, kinds=("support", "memory")) -> dict:
     """进编成菜单读编成位现状（hiro.produce.formation_survey，只读）：只读要挑号的那几样，每样读到第一个空位就停（N33）。"""
     from hiro.produce import formation_menu
     from hiro.produce.formation_survey import survey
+    from hiro.runtime.loop import TakeoverInterrupted
     from hiro.tool_device import open_tool_device
     from hiro.vision.support_screens import read_support_formation
 
     raw = open_tool_device(pausable=True)
     try:
         dev = formation_menu.tool_device(raw)
-        return survey(dev, mode, kinds=tuple(kinds), read_formation=read_support_formation, stop_at_blank=True)
+        for left in range(formation_menu.RESUME_TRIES, -1, -1):
+            try:
+                return survey(dev, mode, kinds=tuple(kinds), read_formation=read_support_formation, stop_at_blank=True)
+            except TakeoverInterrupted:
+                if raw.manual or not left:
+                    raise
+                logger.info("读编成位：暂停期间画面变了，重新进编成菜单读")  # 只读，从头再读一遍没有影响
+                raw.resume()
+        raise AssertionError("读编成位的重试没有返回")
     finally:
         if hasattr(raw, "close"):
             raw.close()

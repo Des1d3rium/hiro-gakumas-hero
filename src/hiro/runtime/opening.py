@@ -438,6 +438,7 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
         return None
 
     rt.drive(open_list, STEP_TIMEOUT, "打开偶像一览")
+    looked = getattr(rt, "voided", 0)
     pos = idol_select.locate(skin_id, shoot=lambda: rt.screen.shot().img, sleep=rt.sleep,
                              swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
                              tap=rt.device.tap,
@@ -457,6 +458,8 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
         if (m := nav.find(f, "Common.ButtonConfirmNoIcon")) is None:
             return None
         if not state["picked"]:
+            if getattr(rt, "voided", 0) != looked:
+                raise TakeoverInterrupted()  # 找到以后暂停过、画面变了：pos 是照旧画面算的，重新找（pick_idol 接着）
             rt.device.tap(*pos.center)
             rt.sleep(0.3)
             nav.tap_match(rt, m)
@@ -1056,7 +1059,7 @@ RESUME_PAGE_WAIT_S = 6.0  # 暂停恢复后等步骤页认出来（页面切换�
 
 def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
     """编成中途被接管 / 暂停期间画面变了：现在在第几步（1–4）、"finals_start"（本战开始确认页）、"produce"（已在培育里）；
-    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在第 2 / 3 步的选择列表（租借、回忆）里：点「キャンセル」退回那一步重做，不点「決定」。"""
+    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在选择列表（租借、回忆、本战的选拔回忆）里：点「キャンセル」退回那一步重做，不点「決定」。"""
     t0, cancelled = rt.clock(), None
     while True:
         f = rt.screen.shot()
@@ -1068,8 +1071,7 @@ def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
         if _in_produce(rt, f):
             return "produce"
         if (
-            mode == "qualify"
-            and (cancelled is None or rt.clock() - cancelled >= 2.0)
+            (cancelled is None or rt.clock() - cancelled >= 2.0)
             and (b := _dialog_cancel(f)) is not None
             and any(t.text.replace(" ", "") == "決定" and t.rect.center.y > 1080 for t in f.texts)
         ):
