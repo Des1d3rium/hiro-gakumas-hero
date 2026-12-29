@@ -113,7 +113,7 @@ class GuardedDevice:
         }
     )
 
-    ACTS = frozenset({"swipe", "type_text", "backspace"})
+    ACTS = frozenset({"swipe", "type_text", "backspace", "finish_text_input"})
 
     def __init__(self, device, screen: Screen, dialog_words: tuple[str, ...] = (), pause: PauseGate | None = None):
         self._device, self._screen, self._dialog_words = device, screen, dialog_words
