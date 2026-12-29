@@ -281,6 +281,57 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
     return out
 
 
+def _gap_rows(cards: list[dict]) -> list[tuple[dict[int, dict], int | None]]:
+    """卡格按行分好：[({列: 卡}, 这一行的 y)]；相邻两行的 y 隔了不止一行时，中间补上空行（整行都没读到）。"""
+    rows: dict[int, dict[int, dict]] = {}
+    for c in cards:
+        rows.setdefault(c["row"], {})[c["col"]] = c
+    out: list[tuple[dict[int, dict], int | None]] = []
+    for r in sorted(rows):
+        rect = next(iter(rows[r].values())).get("rect")
+        y = rect[1] if rect else None
+        prev = out[-1][1] if out else None
+        if rect and y is not None and prev is not None:
+            pitch = next((float(g["row_pitch"]) for g in GEOMETRY.values() if g["cell"] == rect[2]), 0.0)
+            for k in range(1, round((y - prev) / pitch) if pitch else 0):
+                out.append(({}, round(prev + k * pitch)))
+        out.append((rows[r], y))
+    return out
+
+
+def grid_gaps(cards: list[dict]) -> list[tuple[int, int]]:
+    """一屏卡格里漏读的格子 [(行, 列)]。牌组从左往右排满、只有末行会缺右边，所以别的缺口都是没读到：类别字母被点击光圈 /
+    提示盖住时整格不出现在 read_card_grid 里，而且不报错（12-24 相談删卡：两屏行里的张数对不上，19 张拼成 37 张）。
+    看不出来的两种：末行最右边的格、最上 / 最下整行 —— 靠两屏拼接对不上时整副重扫。"""
+    rows = _gap_rows(cards)
+    return [
+        (i, col)
+        for i, (row, _) in enumerate(rows)
+        for col in range(max(row) if i == len(rows) - 1 else 4)
+        if col not in row
+    ]
+
+
+def fill_grid_gaps(cards: list[dict]) -> list[dict]:
+    """漏读的格子补一个「认不出」的占位（card_id=None），行列、序号重排：两屏拼接按格子对得上，决策也不会选它。"""
+    if not grid_gaps(cards):
+        return cards
+    rows, out = _gap_rows(cards), []
+    for i, (row, y) in enumerate(rows):
+        for col in range(max(row) + 1 if i == len(rows) - 1 else 4):
+            c = row.get(col)
+            if c is None:
+                ref = next((x for x in cards if x.get("rect")), None)
+                rect = None
+                if ref is not None and y is not None:
+                    g = next(g for g in GEOMETRY.values() if g["cell"] == ref["rect"][2])
+                    rect = (int(g["x0"] + col * g["pitch"]), y, g["cell"], g["cell"])
+                c = {"col": col, "card_id": None, "name": None, "upgrade": None, "customized": None, "dimmed": None, "rect": rect,
+                     "center": (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2) if rect else None}  # fmt: skip
+            out.append({**c, "index": len(out), "row": i})
+    return out
+
+
 def _left_filled_rows(cards: list[dict]) -> list[dict]:
     """一览每行从左往右排满（末行只缺右边）：一行认出的列不是从第 1 列连续排起（如只有第 4 列），是被标签栏挡住、露了一半的行，
     整行丢掉，滑屏后再读。z5（11-19 01:45 DMM 1080x1920）：首屏最下一行只认出最右的 眠気，当成不满 4 张的末行，第 2 屏判「没有重叠」、拼出 25 张。"""
@@ -612,13 +663,15 @@ def merge_dialog_screens(screens: list[list[dict]], expected: int | None = None)
 
     相邻两屏按行对齐：取「前一屏末尾 k 行 ≈ 这一屏开头 k 行」的最大 k（没认出的格当通配，但每行至少一格两边都认出且相同），
     后面的行是新的（整块里认出且相同的格 ≥ 行数）；对齐的行里，前一屏没认出的格用这一屏认出的补上。
-    返回 {cards: [{deck_index, row, col, card_id, name, upgrade, customized, dimmed, screen}], new_rows, problems, complete}：
+    返回 {cards: [{deck_index, row, col, card_id, name, upgrade, customized, dimmed, screen}], new_rows, problems, complete, overlap}：
+    overlap = 最后一屏和前一屏有没有重叠的行（没有：滑过了头，或有格子漏读）；
     deck_index = 牌组里的全局序号（对话框按牌组顺序排）、row 为全局行号；dimmed = 压暗（强化对话框里 = 满级不能强化）；
     screen = 这张卡（最终采用的那格）来自第几屏（往回滑找卡时参考）；某屏 new_rows == 0 说明已经滑到底（滑了但画面没变也是 0）。
     complete=False：两屏对不上（滑过了头）、末行之后还有行、或与 expected（记账张数）差超过 DECK_SIZE_TOL —— 这时不要交给决策。
     没认全的卡另列 unknown（也写进 problems），不影响 complete。
     第十四局相談删除：18 张一屏放得下，滑了一次画面没变，两屏没认出的格不同 → 旧版对不上、整屏接在后面，拼成 36 张。"""
     rows: list[list[dict]] = []
+    overlap = True
     new_rows, problems, problems_soft = [], [], []  # problems_soft：只提示，不影响 complete
     for n, cards in enumerate(screens):
         by_row: dict[int, list] = {}
@@ -644,7 +697,8 @@ def merge_dialog_screens(screens: list[list[dict]], expected: int | None = None)
                     and y.get("upgrade") is not None
                 ):
                     old[j] = y
-        if rows and k == 0 and screen_rows:
+        overlap = not (rows and k == 0 and screen_rows)
+        if not overlap:
             problems.append(f"第 {n + 1} 屏和上一屏没有重叠的行（滑过了头？），按接在后面处理")
         if any(len(r) < 4 for r in rows) and screen_rows[k:]:
             problems.append(f"第 {n + 1} 屏：前面已出现不满 4 张的末行，后面却还有新行")
@@ -662,7 +716,8 @@ def merge_dialog_screens(screens: list[list[dict]], expected: int | None = None)
     problems.extend(problems_soft)
     if unknown:
         problems.append(f"第 {unknown} 张没认全")
-    return {"cards": out, "new_rows": new_rows, "problems": problems, "unknown": unknown, "complete": complete}
+    return {"cards": out, "new_rows": new_rows, "problems": problems, "unknown": unknown, "complete": complete,
+            "overlap": overlap}  # fmt: skip
 
 
 def merge_deck_list(screens: list) -> dict:
@@ -922,13 +977,19 @@ ACQUIRE_RETRY_SCALE = 1.5
 # 获得演出弹窗面板的右缘（720x1280；实测 645–650）。整个框在它右边的字是弹窗后面的东西：DMM qualifyz1 SIMD 把面板右侧露出的
 # 支援横幅读成「限R」（x 645–671，带汉字，不算短碎片），偏离中心，整页没认成获得页
 ACQUIRE_PANEL_X2 = 640
+# 面板左缘（实测 73–75）。整个框在它左边的字同样是背景：12-28 N.I.A 営業（商店街）左边的立牌读成「佳铁音味」（x 40–67），
+# 偏离中心，整页没认成获得页，没人点，16 秒停机
+ACQUIRE_PANEL_X1 = 75
 
 
 def _acquire_bar_boxes(ocr_boxes, crop, x1: int, **kw) -> list[tuple[str, float]]:
     return [
         (t, (b[0] + b[2]) / 2 + x1)
         for t, _, b in ocr_boxes(crop, **kw)
-        if len(t.strip()) >= 2 and not _stray_fragment(t) and b[0] + x1 < ACQUIRE_PANEL_X2
+        if len(t.strip()) >= 2
+        and not _stray_fragment(t)
+        and b[0] + x1 < ACQUIRE_PANEL_X2
+        and b[2] + x1 > ACQUIRE_PANEL_X1
     ]
 
 

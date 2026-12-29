@@ -351,12 +351,13 @@ func Tool(name string) string {
 var (
 	reTag      = regexp.MustCompile(`\s*\[[^\[\]]*\]`)
 	reGuideKey = regexp.MustCompile(`攻略 [A-Za-z0-9_.\-]+、?`)
-	reAlgoHead = regexp.MustCompile(`^[A-Za-z]+（[^）]*）：`)
+	// 名字后面可以带模型（uinet 2.2、uinet 薯ki v1.0）；兜底原因里可能还有括号，以「画面读数）：」/「引擎局面）：」收尾
+	reAlgoHead = regexp.MustCompile(`^(?:[A-Za-z]+（[^）]*）|[A-Za-z]+(?: [^（：]+)?（.*?(?:画面读数|引擎局面)）)：`)
 	rePredict  = regexp.MustCompile(`；?\s*终局分预测中位\s*([\d,]+)`)
 )
 
 // Reason 把每一步的理由改成玩家看得懂的话（11-25 review）：去掉规则标签 [g8-PRO]、攻略键名、
-// 算法内部名「ExamGnrpa（画面读数）：」，「终局分预测中位 N」写成「预计终局 N 分」。
+// 算法内部名「ExamGnrpa（画面读数）：」「uinet 2.2（画面读数）：」，「终局分预测中位 N」写成「预计终局 N 分」。
 func Reason(s string) string {
 	s = reTag.ReplaceAllString(s, "")
 	s = reGuideKey.ReplaceAllString(s, "")

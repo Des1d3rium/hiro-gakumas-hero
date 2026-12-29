@@ -47,7 +47,7 @@ func TestDailyDialogListsAllTasks(t *testing.T) {
 			t.Errorf("清单里没有 %q：%q", task.name, tt.Texts())
 		}
 	}
-	if !tt.HasText("已选 6 / 8 项") || !tt.HasText("将按顺序做 6 项；不花钱") { // 缺省：商店没东西买、扭蛋不抽，都不勾（设计稿）
+	if !tt.HasText("已选 6 / 8 项") || !tt.HasText("将依次执行 6 项，不消耗货币") { // 缺省：商店没东西买、扭蛋不抽，都不勾（设计稿）
 		t.Errorf("缺省勾选：%q", tt.Texts())
 	}
 }
@@ -103,7 +103,7 @@ func TestDailyDialogNothingCheckedCannotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("至少勾选一项") {
+	if !tt.HasText("请至少勾选一项") {
 		t.Errorf("一项没勾要说：%q", tt.Texts())
 	}
 	_ = plugintest.ClickButton(tt, "开始")
@@ -141,7 +141,7 @@ func TestDailyCheckShopDefaultsToRecommended(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("将按顺序做 7 项；会花金币（推荐商品），不花钻石") {
+	if !tt.HasText("将依次执行 7 项，将消耗金币（推荐商品），不消耗ジュエル") {
 		t.Errorf("勾上商店：%q", tt.Texts())
 	}
 }
@@ -167,7 +167,7 @@ func TestDailyDialogBlockedWhileLive(t *testing.T) {
 	h, tt, _ := dailyDialogOf(t, t.TempDir())
 	h.Live = "j9"
 	tt.Frame()
-	if !tt.HasText("有任务在跑，跑完再开始（勾选会先记住）") {
+	if !tt.HasText("任务运行中，结束后可开始。勾选会保存") {
 		t.Errorf("要说为什么开不了：%q", tt.Texts())
 	}
 	_ = plugintest.ClickButton(tt, "开始")
@@ -181,7 +181,7 @@ func TestDailyDialogBlockedWhileLive(t *testing.T) {
 func TestProduceDialogNoPreselectAndLive(t *testing.T) {
 	h, p := host(), New()
 	tt := produceDialog(t, h, p)
-	if !tt.HasText("先选一种开始方式") {
+	if !tt.HasText("请选择开始方式") {
 		t.Errorf("不预选：%q", tt.Texts())
 	}
 	_ = plugintest.ClickButton(tt, "开始培育")
@@ -190,14 +190,14 @@ func TestProduceDialogNoPreselectAndLive(t *testing.T) {
 		t.Fatalf("没选不能开始：%v", h.RunArgs_)
 	}
 	h.Live = "j9"
-	if err := plugintest.ClickButton(tt, "接着游戏里正在进行的培育"); err != nil {
+	if err := plugintest.ClickButton(tt, "继续当前培育"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("有任务在跑，跑完再开始") || !tt.HasText("接着打") { // 选了接着打：主按钮写「接着打」
+	if !tt.HasText("任务运行中，结束后可开始") || !tt.HasText("选择偶像卡") { // 选了继续：主按钮写「选择偶像卡」
 		t.Errorf("有任务在跑：%q", tt.Texts())
 	}
-	_ = plugintest.ClickButton(tt, "接着打")
+	_ = plugintest.ClickButton(tt, "选择偶像卡")
 	tt.Frame()
 	if len(h.RunArgs_) != 0 {
 		t.Errorf("有任务在跑不能开始：%v", h.RunArgs_)
@@ -237,8 +237,8 @@ func TestProduceDialogSameIdolTwoCards(t *testing.T) {
 			t.Errorf("没有 %q：%q", s, tt.Texts())
 		}
 	}
-	if n := countTexts(tt, "用 1 次培育"); n != 2 { // 同一偶像两张卡：两行再打一把各标一个（#265 审查）
-		t.Errorf("用 1 次培育要标 2 个：%d", n)
+	if n := countTexts(tt, "消耗 1 次培育"); n != 2 { // 同一偶像两张卡：两行再打一把各标一个（#265 审查）
+		t.Errorf("消耗 1 次培育要标 2 个：%d", n)
 	}
 	pickAndStart(t, tt, "再打一把 初 · 【Luna say maybe】月村手毬", "再打一把")
 	if len(h.RunArgs_) != 1 || !strings.Contains(strings.Join(h.RunArgs_[0], " "), "--idol i_card-skin-ttmr-3-0012") {
@@ -287,20 +287,20 @@ func TestProduceDialogRereadsOnOpen(t *testing.T) {
 	s2.openProduce(g)
 	tt := ui.NewTester(func(c *ui.Context) { s2.produceDialog(c, g) }, 900, 900)
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "接着游戏里正在进行的培育"); err != nil {
+	if err := plugintest.ClickButton(tt, "继续当前培育"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("正在读最近几局…") {
+	if !tt.HasText("正在读取最近的对局…") {
 		t.Errorf("重读完之前要等：%q", tt.Texts())
 	}
-	_ = plugintest.ClickButton(tt, "去选偶像卡")
+	_ = plugintest.ClickButton(tt, "选择偶像卡")
 	if h2.Panel[0] != "" || s2.resume {
 		t.Fatalf("重读完之前不能按旧列表去开局页：%v", h2.Panel)
 	}
 	flush()
 	tt.Frame()
-	_ = plugintest.ClickButton(tt, "去选偶像卡")
+	_ = plugintest.ClickButton(tt, "选择偶像卡")
 	tt.Frame()
 	if h2.Panel[0] != "start" || modes[s2.mode].id != "hajime" || !s2.resume || len(h2.RunArgs_) != 0 {
 		t.Errorf("读完后按最新一局（初）去开局页接着打：%v %s %v", h2.Panel, modes[s2.mode].id, h2.RunArgs_)
@@ -354,7 +354,7 @@ func TestProduceDialogPickGoneAfterRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("先选一种开始方式") {
+	if tt.HasText("请选择开始方式") {
 		t.Fatal("选上了")
 	}
 	// 弹窗开着时最近几局刷新了（首页卡一分钟读一次），那一局不在了
@@ -363,7 +363,7 @@ func TestProduceDialogPickGoneAfterRefresh(t *testing.T) {
 	h.At = h.At.Add(2 * time.Minute)
 	p.Starters(h)
 	tt.Frame()
-	if !tt.HasText("先选一种开始方式") {
+	if !tt.HasText("请选择开始方式") {
 		t.Errorf("选中的没了要清掉：%q", tt.Texts())
 	}
 	// 又读回来了：不能悄悄又选上（要人重选）
@@ -371,7 +371,7 @@ func TestProduceDialogPickGoneAfterRefresh(t *testing.T) {
 	h.At = h.At.Add(2 * time.Minute)
 	p.Starters(h)
 	tt.Frame()
-	if !tt.HasText("再打一把 初 · 月村手毬") || !tt.HasText("先选一种开始方式") {
+	if !tt.HasText("再打一把 初 · 月村手毬") || !tt.HasText("请选择开始方式") {
 		t.Errorf("回来的那项不能自己又选上：%q", tt.Texts())
 	}
 }
@@ -432,7 +432,7 @@ func TestLiveJobStartersAndDailyPanel(t *testing.T) {
 	h.HomeDir = t.TempDir()
 	h.Live = "j9"
 	st := p.Starters(h)
-	if st[0].Action != "任务进行中，跑完再开始" || st[1].Action != "任务进行中，可先勾选" {
+	if st[0].Action != "任务运行中，结束后可开始" || st[1].Action != "任务运行中，可先勾选" {
 		t.Errorf("卡上要写任务进行中：%q %q", st[0].Action, st[1].Action)
 	}
 	tt := ui.NewTester(plugintest.PageView(p, h, "daily"), 900, 1400)
@@ -447,7 +447,7 @@ func TestLiveJobStartersAndDailyPanel(t *testing.T) {
 	}
 }
 
-// 11-30 界面美化：日常清单整行能点（点说明文字也能切换）；开始培育弹窗每项标「用 1 次培育」，主按钮写这一下做什么。
+// 11-30 界面美化：日常清单整行能点（点说明文字也能切换）；开始培育弹窗每项标「消耗 1 次培育」，主按钮写这一下做什么。
 func TestDialogsPolish(t *testing.T) {
 	_, tt, _ := dailyDialogOf(t, t.TempDir())
 	if !tt.HasText("已选 6 / 8 项") {
@@ -465,7 +465,7 @@ func TestDialogsPolish(t *testing.T) {
 	pt := produceDialog(t, h, p)
 	n := 0
 	for _, x := range pt.Texts() {
-		if x == "用 1 次培育" {
+		if x == "消耗 1 次培育" {
 			n++
 		}
 	}
@@ -477,12 +477,12 @@ func TestDialogsPolish(t *testing.T) {
 	}
 	replays := len(rows)
 	if replays == 0 || n != replays { // 只有再打一把标（接着打不另用培育次数，用户 11-30 定）
-		t.Errorf("用 1 次培育只标在再打一把上：%d 个标签、%d 个再打一把 %q", n, replays, pt.Texts())
+		t.Errorf("消耗 1 次培育只标在再打一把上：%d 个标签、%d 个再打一把 %q", n, replays, pt.Texts())
 	}
 	for _, c := range []struct{ pick, primary, has, not string }{
-		{"再打一把 初 · 月村手毬", "再打一把", "会用掉 1 次培育", "不另用"},
-		{"接着游戏里正在进行的培育", "接着打", "不另用培育次数", "会用掉"},
-		{"选别的偶像", "去开局页", "", "培育次数"}, // 去开局页：两种说法都不写
+		{"再打一把 初 · 月村手毬", "再打一把", "将消耗 1 次培育", "不消耗培育次数"},
+		{"继续当前培育", "选择偶像卡", "不消耗培育次数", "将消耗"},
+		{"选择其他偶像", "前往开局页", "", "培育次数"}, // 去开局页：两种说法都不写
 	} {
 		if err := plugintest.ClickButton(pt, c.pick); err != nil {
 			t.Fatal(err)
@@ -491,7 +491,7 @@ func TestDialogsPolish(t *testing.T) {
 		if !pt.HasText(c.primary) {
 			t.Errorf("选 %s 后主按钮写 %q：%q", c.pick, c.primary, pt.Texts())
 		}
-		if (c.has != "" && !pt.HasText(c.has)) || pt.HasText(c.not) || (c.has == "" && pt.HasText("会用掉")) {
+		if (c.has != "" && !pt.HasText(c.has)) || pt.HasText(c.not) || (c.has == "" && pt.HasText("将消耗")) {
 			t.Errorf("选 %s 后底部要有 %q、不要 %q：%q", c.pick, c.has, c.not, pt.Texts())
 		}
 	}

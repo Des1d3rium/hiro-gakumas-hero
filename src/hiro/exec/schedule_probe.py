@@ -19,9 +19,9 @@ import copy
 import logging
 import os
 import re
-import time
 from collections.abc import Callable
 
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import sleep as _sleep
 
 import numpy as np
@@ -90,7 +90,7 @@ def probe(
     is_exam: Callable[[np.ndarray], bool],
     log: Callable[..., object] | None = None,
     note: Callable[[str], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
     read_panel: Callable[[np.ndarray], dict | None] | None = None,
     swipe: Callable[..., None] | None = None,
@@ -234,7 +234,7 @@ def _merge_permil(panels: list[dict]) -> dict | None:
     return out or None
 
 
-def _read_panels(img, read_panel, swipe, total_turns, shoot, sleep, log, exam, clock=time.monotonic) -> list[dict]:
+def _read_panels(img, read_panel, swipe, total_turns, shoot, sleep, log, exam, clock=_clock) -> list[dict]:
     """读一屏；行没覆盖到最后一回合时往下滑再读（12 回合的 H.I.F R2 一屏放不下）。"""
     panels = []
     p = read_panel(img)

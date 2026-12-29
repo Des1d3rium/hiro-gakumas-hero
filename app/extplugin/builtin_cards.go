@@ -26,6 +26,7 @@ var gkmsPages = []string{"ACTION_SELECT", "SELECT_CARD", "SKILL_CARD_CHANGE_1", 
 type builtinSettings struct {
 	Engine  bool `json:"exam_engine_gakumas"`
 	Seed    bool `json:"exam_engine_seedlock"`
+	Probe   bool `json:"exam_schedule_probe"` // 种子反推要它开着，否则引擎退回普通搜索
 	GkmsOff bool `json:"gkms_off"`
 }
 
@@ -37,23 +38,23 @@ func (m *Manager) builtinSettings() builtinSettings {
 	return st
 }
 
-// engineSeedlock 是设置页里独立考试引擎和它的「种子还原」是不是都开着。
+// engineSeedlock 是设置页里独立考试引擎、种子反推和审查日程是不是都开着。
 func (m *Manager) engineSeedlock() bool {
 	st := m.builtinSettings()
-	return st.Engine && st.Seed
+	return st.Engine && st.Seed && st.Probe
 }
 
 // engineEntry 是内置考试出牌引擎那张卡；说明和状态跟着设置走。
 func (m *Manager) engineEntry() tabEntry {
 	st := m.builtinSettings()
-	desc := "可选的考试出牌搜索（实验）。缺省只用画面上看得到的信息；「种子还原」另开，开了的对局单独标记"
+	desc := "可选的考试出牌搜索（实验）。在「设置」中开启时使用种子反推，使用过的对局单独标记"
 	status := "未开启"
 	switch {
-	case st.Engine && st.Seed:
-		desc = "可选的考试出牌搜索（实验）。现在开着「种子还原」：会反推随机种子、提前知道抽牌，这类对局单独标记、不算进正常战绩"
-		status = "已开启 · 种子还原开着"
+	case m.engineSeedlock():
+		desc = "可选的考试出牌搜索（实验）。已启用种子反推：反推随机种子、预知后续抽牌，使用过的对局单独标记，不计入正常战绩"
+		status = "已开启 · 种子反推"
 	case st.Engine:
-		status = "已开启"
+		status = "已开启 · 普通搜索"
 	}
 	e := MarketEntry{ID: EngineID, Name: "考试出牌引擎", Author: "初星助手", Category: "exam", Tier: "official", Description: desc}
 	e.Manifest.Contributes.Advisors = []AdvisorDecl{{Kind: "exam_advisor"}}
@@ -146,20 +147,24 @@ func (m *Manager) builtinPerms(c *ui.Context, h plugin.Host, e tabEntry) {
 	switch e.ID {
 	case GkmsID:
 		ui.Text(c, "接管育成：选行动（初）、选技能卡、换卡、删卡、强化、相談和轮间里的买卡。").FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
-		kit.Note(c, "开关在「设置 → 常规与培育 → 育成（GKMS）」。它不参与插件的接管开关；某一页不想让它管，在 strategy.json 里写 builtin。")
+		kit.Note(c, "开关在「设置 → 培育 → 选卡与路线」。它不参与插件的接管开关；某一页不想让它管，在 strategy.json 里写 builtin。")
 		for _, o := range m.gkmsOverrides() {
 			ui.Text(c, o).FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		}
 	default:
 		ui.Text(c, "接管常规考试的出牌：H.I.F 选拔和本战、初的中間和最終、N.I.A 试镜。课程和偶像之路仍用内置出牌。").
 			FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
-		kit.Note(c, "开关在「设置 → 常规与培育 → 考试出牌」。它不参与插件的接管开关。")
+		kit.Note(c, "开关在「设置 → 开局默认 → 考试出牌高级设置」。它不参与插件的接管开关。")
 		for _, o := range m.engineOverrides() {
 			ui.Text(c, o+"，这个模式不用内置引擎。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap()
 		}
 	}
 	if kit.Secondary(c, "去设置").Key("builtin-settings-" + e.ID).Clicked() {
-		h.OpenPanel("settings", "general")
+		route := "engine"
+		if e.ID == GkmsID {
+			route = "produce"
+		}
+		h.OpenPanel("settings", route)
 	}
 }
 

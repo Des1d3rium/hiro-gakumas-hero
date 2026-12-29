@@ -11,7 +11,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
-// 设了 HIRO_PREVIEW_OUT 才画：设置 → AI 模型里「出错分析附截图」开关，开着 / 关了两张（界面验收用，PNG 不进仓库）
+// 设了 HIRO_PREVIEW_OUT 才画：设置 → AI 模型里「错误分析附带游戏画面」开关，开着 / 关了两张（界面验收用，PNG 不进仓库）
 func TestPreviewErrorShots(t *testing.T) {
 	out := os.Getenv("HIRO_PREVIEW_OUT")
 	if out == "" {

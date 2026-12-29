@@ -921,3 +921,44 @@ func TestCarriedSlotIsNotShownAsEmpty(t *testing.T) {
 		t.Errorf("写入说明：%q", note)
 	}
 }
+
+// 12-28 用户：编成页选偶像用开局页的卡面网格（按偶像筛选、搜索），不受「卡片布局：列表」影响；选了再生成就按这张卡出方案。
+func TestPlanPicksIdolFromBoard(t *testing.T) {
+	old := common.GridView
+	common.GridView = nil // 列表
+	common.Shared.Reset()
+	t.Cleanup(common.Shared.Reset)
+	t.Cleanup(func() { common.GridView = old })
+	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog sprite": `{"path":""}`, "plan formation": `{"ok":true}`, "info formations": `{"items":[]}`,
+		"info idols": `{"items":[{"id":"i_card-skin-ttmr-3-0012","name":"【Luna say maybe】月村手毬","rarity":"SSR","idol":"月村手毬","plan":"logic"},
+			{"id":"i_card-skin-kcna-3-0099","name":"【ガラクタロード】倉本千奈","rarity":"SSR","idol":"倉本千奈","plan":"sense"}]}`,
+		"catalog lookup": `{"items":{"i_card-skin-ttmr-3-0012":{"name":"【Luna say maybe】月村手毬"},"i_card-skin-kcna-3-0099":{"name":"【荆棘之路】仓本千奈"}}}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	click := func(name string) {
+		t.Helper()
+		tt.Frame()
+		if err := plugintest.ClickButton(tt, name); err != nil {
+			t.Fatalf("%v %q", err, tt.Texts())
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	tt.Frame()
+	click("重新生成…")
+	if !tt.HasText("沿用当前方案的偶像：【Luna say maybe】月村手毬") {
+		t.Errorf("没选时要写明沿用谁：%q", tt.Texts())
+	}
+	click("筛选：仓本千奈")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "【Luna say maybe】月村手毬"); ok {
+		t.Error("按偶像筛选没生效")
+	}
+	click("【荆棘之路】仓本千奈")
+	if !tt.HasText("已选：【荆棘之路】仓本千奈") {
+		t.Errorf("没写明已选：%q", tt.Texts())
+	}
+	click("重新生成")
+	if got := strings.Join(calls(h, "plan formation"), ""); !strings.Contains(got, "--idol i_card-skin-kcna-3-0099") {
+		t.Errorf("没按选的卡生成：%q", got)
+	}
+}

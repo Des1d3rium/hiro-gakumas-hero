@@ -5,7 +5,6 @@ package settings
 import (
 	"context"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,12 +50,12 @@ type Settings struct {
 	CloseSelfAfter bool `json:"close_self_after,omitempty"`
 	// OpenIn：打开时进哪种界面："chat" = 问 AI，其余 = 页面（首页，缺省；11-26 用户定）
 	OpenIn string `json:"open_in,omitempty"`
-	// LibraryGrid：资料库的偶像卡 / 支援卡 / 回忆和开局、编成方案页的偶像卡选择器按网格显示（带搜索、筛选、翻页；缺省列表）。
-	// 对话右侧窄面板里的资料库仍是列表（common.GridView 读它）
-	LibraryGrid bool `json:"library_grid,omitempty"`
+	// LibraryList：资料库的偶像卡 / 支援卡 / 回忆改回列表显示。缺省网格（带搜索、筛选、翻页；12-28 用户定）：没写就是网格，
+	// 玩家选了列表才记 true；原来的 library_grid（缺省列表时选网格才写）不再读。对话右侧窄面板里的资料库始终是列表（common.GridView 读它）
+	LibraryList bool `json:"library_list,omitempty"`
 	// 培育（11-27 设置页「培育」一节；hiro.cli.play_prefs 在任务启动时变成环境变量）：
 	// Live：play（缺省）/ play_pick / watch / pick / auto；UnreadStory：skip / stop；RetryMax："0"–"3"（空 = 3）。
-	// 每场考试快速 / 搜索在开局页按场次选（start-prefs.json），不在这里
+	// 每场考试用哪种算法在「开局默认」和开局页按场次选（start-prefs.json），不在这里
 	// 三个开关不带 omitempty：不勾也写 false，盖过启动环境里的同名变量（界面上看到的就是实际生效的）
 	Live              string `json:"live,omitempty"`
 	UnreadStory       string `json:"unread_story,omitempty"`
@@ -74,7 +73,7 @@ type Settings struct {
 	// GkmsOff：关掉随包的 GKMS 育成插件（12-07 用户定：装了 GKMS 就默认启用、插件市场里是「内置」卡；
 	// hiro.cli.play_prefs 变成 HIRO_GKMS=0）。没装 GKMS 时开不开都一样。
 	GkmsOff bool `json:"gkms_off,omitempty"`
-	// FormationAnySlot：关掉了「开局用固定编成位 18–20」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
+	// FormationAnySlot：关掉了「固定写入 18–20 号编成位」（11-29 用户定：缺省开，开局要写编成时写进 18–20 号、允许覆盖、不再确认；
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
 	// CardSearchFilterIdol / CardSearchFilterSupport：编成找卡前先用游戏内筛选（选偶像按头像、找自有支援卡按类型；缺省都关，还没实机验证；
@@ -94,10 +93,10 @@ type Settings struct {
 
 // permLevels 是「操作权限」的四档（11-25 review，参考 dsh）。
 var permLevels = []struct{ id, name, desc string }{
-	{"ask", "每次确认", "所有游戏操作均弹出确认。"},
-	{"read", "低风险自动", "扫描、检查、日常与空编成位自动执行；开局与覆盖已有编成需确认。"},
-	{"readwrite", "仅开局确认", "仅培育开局、续打与初星课题需确认，其余自动执行。"},
-	{"all", "全自动", "开局也直接执行；花钻石与放弃培育始终禁止。"},
+	{"ask", "每次确认", "所有操作均需确认"},
+	{"read", "低风险自动", "扫描、日常自动执行；开局、覆盖编成需确认"},
+	{"readwrite", "仅开局确认", "仅开局、继续培育、初星课题需确认"},
+	{"all", "全自动", "开局无需确认。消耗ジュエル、放弃培育始终禁止"},
 }
 
 // Preset 是一家 API 服务商。
@@ -120,6 +119,8 @@ type BootStatus struct {
 // Deps 是设置插件要的宿主能力（main 里接 Assistant / Bootstrap / Hiro.SetSecret）。
 type Deps struct {
 	StationPanel func(c *ui.Context, h plugin.Host)
+	// ChoosePermission 换操作权限档（shell：第一次切到「全自动」先弹确认，再存）；nil 时设置页只写现在是哪一档。
+	ChoosePermission func(level string)
 
 	Settings   func() Settings
 	Save       func(s Settings, key string) error
@@ -225,9 +226,13 @@ type S struct {
 	probing     bool
 	doctor      map[string]doctorItem
 
-	// 设置页标签（0 常规与培育 / 1 AI 模型 / 2 游戏与账号 / 3 运行环境）
+	// 设置页标签（panel.go 的 tab* 常量）
 	tab       int
 	lastRoute string
+	scrollTo  string // 打开后滚到哪一节（"exam" / "engine"），滚一次就清
+	examMore  bool   // 「考试出牌高级设置」展开了
+	scanMore  bool   // 培育页「高级」展开了
+	prefsErr  string // 默认开局设置没存上的原因
 	storage   storageState // 「存储空间」页
 
 	// 程序更新（update.go）
@@ -265,6 +270,9 @@ func (s *S) Plugin() *plugin.Plugin {
 		},
 		Tools:  []string{"doctor"},
 		Panel:  func(c *ui.Context, h plugin.Host, route string) { s.panel(c, h, route) },
+		// 存储空间：只有任务列表滚动，筛选和操作栏始终看得到
+		FullHeight: func(route string) bool { return route == "storage" },
+		OnOpen:     func(string) { s.lastRoute = "" }, // 同一栏连着打开两次也要切过去
 		Footer: func(c *ui.Context, h plugin.Host) { s.footer(c, h) },
 		Checks: func(h plugin.Host) []plugin.Check { return s.checks(h) },
 		OnJobEnd: func(h plugin.Host, id string, v *plugin.JobView) {
@@ -500,7 +508,6 @@ func (s *S) checks(h plugin.Host) []plugin.Check {
 		// PlayCover 里要打开 maaTools 开关」，首页、对话顶上、确认卡都看不出真正原因，只有「设置 → 游戏与账号」里写了。
 		game.Value = plat.Detail
 		game.Fix, game.Run = "去设置", func(h plugin.Host) {
-			s.lastRoute = "" // 上次也从 game 进、之后切了别的标签时，设置页只在 route 变了才切标签：清掉让它重新选（CodeRabbit #426）
 			h.OpenPanel("settings", "game")
 		}
 	default:
@@ -564,11 +571,23 @@ var closeRetries = 24
 // 出错、暂停、手动停止或进程中断均保留现场，不关游戏也不关助手。
 // 等 5 秒再看：「全部开始」排着的下一项这时已经开始了，就不关（不然下一项连不上游戏）。
 // 「跑完关助手」也在这里：游戏要关的先关游戏，关成了再关助手（没关成留着窗口，让你看到原因）。
-// chainsToMain：H.I.F 选拔任务勾了「打完选拔接着打本战」：服务接着开本战任务，这时不关游戏（等本战任务结束再关；
+// chainsToMain：H.I.F 选拔任务开了「选拔通过后继续本战」：服务接着开本战任务，这时不关游戏（等本战任务结束再关；
 // 选拔没过时本战任务也会正常结束）。Go 端要等轮询才看到新任务，靠 LiveJob 判断会在本战开局时把游戏关掉（审查 12-17）。
 func chainsToMain(j *plugin.Job) bool {
 	mode, _ := j.Params["mode"].(string)
 	return j.Kind == "hif" && j.Params["then_main"] == true && (mode == "" || mode == "qualify")
+}
+
+// repeatsNext：连跑（--times）还没到第 N 局：服务接着开下一局，这时也不关（同 chainsToMain，审查 #668）。
+// 选拔接着开的本战带着选拔的参数（again），局数按它算（同 jobs.repeat_params）。
+func repeatsNext(j *plugin.Job) bool {
+	p := j.Params
+	if again, ok := p["again"].(map[string]any); ok {
+		p = again
+	}
+	times, _ := p["times"].(float64)
+	round, _ := p["round"].(float64)
+	return times > max(round, 1)
 }
 
 func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
@@ -579,7 +598,7 @@ func (s *S) closeGameAfter(h plugin.Host, v *plugin.JobView) {
 	if g, me := want(); v == nil || v.State != "done" || (!g && !me) {
 		return
 	}
-	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job)) {
+	if v.Job != nil && (v.Job.Kind == "fit-window" || chainsToMain(v.Job) || repeatsNext(v.Job)) {
 		return
 	}
 	previewManual := func() bool {
@@ -850,148 +869,6 @@ func (s *S) wizard(c *ui.Context, h plugin.Host) {
 	})
 }
 
-// permNote：操作权限在对话框左下角切换（11-25 review「这个设置，我们放进对话框里吧，ui 同 codex」），这里只写现在是哪一档。
-func (s *S) permNote(c *ui.Context) {
-	cur := s.d.Settings().Permission
-	if cur == "" {
-		cur = "read"
-	}
-	name := cur
-	for _, lv := range permLevels {
-		if lv.id == cur {
-			name = lv.name
-		}
-	}
-	kit.Note(c, "当前档位：「"+name+"」。可在侧栏底部或 AI 助手输入框左下角随时切换。")
-}
-
-const (
-	examEngineLabel         = "使用独立考试引擎（实验功能）"
-	examEngineSeedlockLabel = "种子还原（会提前知道抽牌）"
-	examUINetLabel          = "使用 UINet 出牌"
-	examUINetResidentLabel  = "在后台常驻 UINet"
-)
-
-func (s *S) examUINetSection(c *ui.Context, st *Settings, changed *bool) {
-	on := !st.ExamUINetOff
-	ui.Row(c).Key("exam-uinet").Children(func() { ui.Checkbox(c, &on, examUINetLabel) })
-	resident := on && st.ExamUINetResident
-	shown := resident
-	ui.Row(c).Key("exam-uinet-resident").Children(func() {
-		ui.Checkbox(c, &resident, examUINetResidentLabel).Disabled(!on)
-	})
-	kit.Note(c, "开启后在后台预载 UINet 模型供后续培育复用，约占 240 MB 内存。")
-	if !on != st.ExamUINetOff {
-		st.ExamUINetOff, *changed = !on, true
-	}
-	if on && resident != shown {
-		st.ExamUINetResident, *changed = resident, true
-	}
-}
-
-// examEngineSection：独立考试出牌引擎（gakumas-engine）的两个开关。12-03 用户定：默认关、作为可选项；
-// 打开后缺省不看种子（public-tree），种子还原是下面另一个开关，会反推随机种子、用了的对局单独标记、不算进正常战绩。
-func (s *S) examEngineSection(c *ui.Context, st *Settings, changed *bool) {
-	kit.Section(c, "考试出牌")
-	s.examUINetSection(c, st, changed)
-	on := st.ExamEngineGakumas
-	// 子开关只在引擎开着时生效（Python 端也忽略）：引擎关着时置灰、显示成未勾，存着的值保持不动。
-	// 只有玩家真点了子开关（显示值变了）才改存着的值；开关引擎都不隐式改它。
-	shown := st.ExamEngineSeedlock && on
-	seed := shown
-	ui.Row(c).Key("exam-engine").Children(func() { ui.Checkbox(c, &on, examEngineLabel) })
-	kit.Note(c, "可选的实验功能，默认关闭，关闭时用内置搜索出牌。开启后只用画面上看得到的信息；引擎随运行环境一起装好，勾选就能用；没装好时自动用内置出牌（可在「运行环境」里重装一次补上）。")
-	ui.Row(c).Key("exam-engine-seedlock").Children(func() {
-		ui.Checkbox(c, &seed, examEngineSeedlockLabel).Disabled(!on)
-	})
-	if on {
-		kit.Note(c, "默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
-	} else {
-		kit.Note(c, "先打开上一项才能用（现在是灰的）。默认关闭。会反推随机种子、提前知道抽牌，用了的对局会单独标记、不算进正常战绩。")
-	}
-	if seed == shown {
-		seed = st.ExamEngineSeedlock // 没点子开关：存着的值不动
-	}
-	if on != st.ExamEngineGakumas || seed != st.ExamEngineSeedlock {
-		st.ExamEngineGakumas, st.ExamEngineSeedlock, *changed = on, seed, true
-	}
-}
-
-const gkmsLabel = "装了 GKMS 时，育成用 GKMS 的路线和选卡"
-
-// gkmsSection：随包 GKMS 育成插件的开关（缺省开；本机没装 GKMS 时不起作用）。
-func (s *S) gkmsSection(c *ui.Context, st *Settings, changed *bool) {
-	kit.Section(c, "育成（GKMS）")
-	on := !st.GkmsOff
-	ui.Row(c).Key("gkms-produce").Children(func() { ui.Checkbox(c, &on, gkmsLabel) })
-	kit.Note(c, "默认开。初的选行动按 GKMS 路线规划；选卡、换卡、删卡、强化，以及相談和轮间里买卡，按 GKMS 选卡包。"+
-		"要先在本机装 GKMS（作者 yuzeis），没装时这一项不起作用；算不了的步交回内置。")
-	if on == st.GkmsOff {
-		st.GkmsOff, *changed = !on, true
-	}
-}
-
-const formationReservedLabel = "开局用固定编成位 18–20"
-
-const (
-	memorySlicesLabel     = "回忆分组增量扫描"
-	memoryScanResumeLabel = "回忆扫描从断点接着扫"
-	scanBeforeStartLabel  = "开局前自动补扫回忆"
-)
-
-// scanSection：回忆分组增量扫描（D10 缺省开）、从断点接着扫（#454 缺省开）、开局前自动补扫（缺省关）三个开关（设计 5.6 / D4，#116 审查重要 5）。
-func (s *S) scanSection(c *ui.Context) {
-	st := s.d.Settings()
-	slices := !st.MemorySlicesOff // D10：缺省开
-	ui.Row(c).Key("memory-slices").Children(func() {
-		ui.Checkbox(c, &slices, memorySlicesLabel)
-	}).Tooltip("按流派 × 模式分 12 组增量扫描；首次进入走一键全收集。扫描期间会临时调整排序与筛选，完成后恢复。")
-	kit.Note(c, "仅补扫新增回忆，扫描后恢复默认排序。")
-	resume := !st.MemoryScanResumeOff // #454：缺省开
-	ui.Row(c).Key("memory-scan-resume").Children(func() {
-		ui.Checkbox(c, &resume, memoryScanResumeLabel)
-	}).Tooltip("需开启上方分组增量扫描。某组没读完就停了（停止、超时、出错）时，下次核对列表没变后从停下的地方接着读；一键全收集全读（--full）中途停了再点时，12 小时内读完的组不再重读。按入手时间排序，排序核对不上时从头读。")
-	kit.Note(c, "中途停下的分组下次接着读，不从头再来。")
-	before := st.ScanBeforeStart
-	ui.Row(c).Key("scan-before-start").Children(func() {
-		ui.Checkbox(c, &before, scanBeforeStartLabel)
-	}).Tooltip("需开启上方分组增量扫描。开新局前若相关回忆超过 1 天未扫则自动补扫；超时 3 分钟先开局，局后再补。")
-	kit.Note(c, "需开启上方增量扫描；超过 1 天未扫时自动补扫（限时 3 分钟）。")
-	if slices == st.MemorySlicesOff || resume == st.MemoryScanResumeOff || before != st.ScanBeforeStart {
-		st.MemorySlicesOff, st.MemoryScanResumeOff, st.ScanBeforeStart = !slices, !resume, before
-		_ = s.d.Save(st, "")
-	}
-}
-
-const (
-	produceAILabel = "育成兜底"
-	assistantLabel = "通用助手"
-	aiShotsLabel   = "出错分析附截图"
-)
-
-// aiModeSection：AI 两种模式（设计 2026-12-04），缺省都开，取消勾选才记 produce_ai_off / assistant_off。
-func (s *S) aiModeSection(c *ui.Context) {
-	st := s.d.Settings()
-	produce, assistant := !st.ProduceAIOff, !st.AssistantOff
-	ui.Row(c).Key("ai-produce").Children(func() {
-		ui.Checkbox(c, &produce, produceAILabel)
-	}).Tooltip("一局育成里规则和模拟拿不准的时候问模型（选行动、抓卡、认不出的画面、考试出牌）。关掉后育成只按规则和算法打，不花模型钱。")
-	kit.Note(c, "育成里拿不准时问模型；关掉则只按规则和算法打。")
-	ui.Row(c).Key("ai-assistant").Children(func() {
-		ui.Checkbox(c, &assistant, assistantLabel)
-	}).Tooltip("AI 助手对话；任务出错时自动查看原因、给出修复步骤。关掉后对话不调模型，出错也不自动分析。")
-	kit.Note(c, "AI 助手对话，任务出错时自动分析原因并给出修复步骤。")
-	shots := !st.ErrorShotsToModelOff
-	ui.Row(c).Key("ai-shots").Children(func() {
-		ui.Checkbox(c, &shots, aiShotsLabel)
-	}).Tooltip("分析出错时把出错时的游戏画面作为图片发给模型。截图里可能有你的昵称和 ID；模型不支持看图时会自动只发文字。")
-	kit.Note(c, "把出错时的游戏画面发给模型一起看（画面里可能有昵称和 ID）。")
-	if produce == st.ProduceAIOff || assistant == st.AssistantOff || shots == st.ErrorShotsToModelOff {
-		st.ProduceAIOff, st.AssistantOff, st.ErrorShotsToModelOff = !produce, !assistant, !shots
-		_ = s.d.Save(st, "")
-	}
-}
-
 func (s *S) deviceLine(c *ui.Context, h plugin.Host) {
 	text := s.device
 	if text == "" {
@@ -1254,7 +1131,7 @@ func (s *S) modelSection(c *ui.Context, h plugin.Host) {
 	case s.provider == "codex" || s.provider == "claude":
 		kit.Note(c, "使用本机已登录的 "+ProviderLabel(s.provider)+"，敏感操作仍受权限档位控制。")
 	case s.provider == "none":
-		kit.Note(c, "不使用模型时可正常使用全部页面功能与 / 命令。")
+		kit.Note(c, "不使用模型时，全部页面功能与 / 命令仍可使用。")
 	case api:
 		if s.provider == "custom" {
 			kit.Section(c, "接口地址")
@@ -1418,7 +1295,7 @@ func (s *S) noteLine(c *ui.Context) {
 var secrets = [][2]string{{"game-account", "游戏账号"}, {"game-password", "游戏密码"}}
 
 func (s *S) secretsSection(c *ui.Context, h plugin.Host) {
-	kit.Note(c, "仅在游戏掉线重登时自动填充（复制到剪贴板，45 秒后自动清空），界面与日志均不显示明文。")
+	kit.Note(c, "仅在重新登录时填入，45 秒后清除剪贴板。界面与日志均不显示明文。")
 	for _, sc := range secrets {
 		name, label := sc[0], sc[1]
 		v := s.secretVals[name]
@@ -1452,100 +1329,6 @@ func (s *S) secretsSection(c *ui.Context, h plugin.Host) {
 	}
 }
 
-// ---- 设置面板 ----
-
-func (s *S) panel(c *ui.Context, h plugin.Host, route string) {
-	if route == "storage" {
-		s.storagePanel(c, h)
-		return
-	}
-	if route != s.lastRoute {
-		s.lastRoute = route
-		switch route {
-		case "model":
-			s.tab = 1
-		case "game":
-			s.tab = 2
-		case "env":
-			s.tab = 3
-		case "general":
-			s.tab = 0
-		}
-	}
-	kit.Tabs(c, "settings-tab", &s.tab, "常规与培育", "AI 模型", "游戏与账号", "运行环境")
-	if s.tab != 3 {
-		s.data.seen = false // 下次打开运行环境页再查一次游戏数据
-	}
-	if s.tab != 3 {
-		s.reinstallAsk = false // 切走「运行环境」分页：等确认的重装提示收起（#272 复审）
-	}
-	switch s.tab {
-	case 0:
-		ui.Text(c, "界面").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
-		s.openInSection(c)
-		s.cardViewSection(c)
-		ui.Text(c, "操作权限").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		s.permNote(c)
-		ui.Text(c, "培育").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		s.produceSection(c)
-		ui.Text(c, "扫描").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		s.scanSection(c)
-		ui.Text(c, "存储空间").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		kit.Note(c, "对局截图默认不保存。占用统计、按任务删除见「存储空间」页。")
-		if kit.Secondary(c, "打开存储空间").Key("open-storage").Clicked() {
-			h.OpenPanel("settings", "storage")
-		}
-	case 1:
-		ui.Text(c, "AI 模型").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
-		kit.Note(c, "用于 AI 助手对话及培育疑难决策；不配置亦可正常使用全部页面功能。")
-		s.modelSection(c, h)
-		ui.Text(c, "AI 用在哪").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		s.aiModeSection(c)
-	case 2:
-		s.deviceSelection(c, h)
-		ui.Text(c, "游戏连接").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
-		s.deviceLine(c, h)
-		if kit.Secondary(c, "检测连接").Key("probe").Disabled(s.probing || h.LiveJob() != "").Clicked() {
-			s.Probe(h)
-		}
-		ui.Text(c, "游戏账号密码（可选）").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		s.secretsSection(c, h)
-		if s.d.StationPanel != nil {
-			s.d.StationPanel(c, h)
-		}
-	case 3:
-		ui.Text(c, "版本与更新").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink)
-		s.updateSection(c, h)
-		ui.Text(c, "运行环境").FontSize(kit.FLead).FontWeight(650).TextColor(kit.Ink).Padding(kit.S3, 0, 0, 0)
-		if s.boot == nil {
-			s.boot = &BootStatus{}
-			s.Recheck(h)
-		}
-		s.envSection(c, h)
-		// 游戏数据正在更新时也不能重装：重装会换掉 .venv，还会撞上 hiro data update 的锁（#230 复审）
-		reBusy := s.booting || s.data.updating
-		if !s.boot.Ready || reBusy {
-			s.reinstallAsk = false
-		}
-		// 重装要先确认（用户 11-30 定：原来一点就开始重跑安装脚本，和旁边的普通按钮长得一样）
-		if s.boot.Ready && !s.reinstallAsk && kit.Secondary(c, "重装运行环境…").Key("reinstall").Label("重装运行环境").AlignSelf(ui.Start).Disabled(reBusy).Clicked() && !reBusy {
-			s.reinstallAsk = true
-		}
-		if s.reinstallAsk {
-			kit.Callout(c, "reinstall-confirm", kit.CalloutWarn, "确认重装运行环境？",
-				"会重跑安装脚本（装好的步骤跳过），要联网，几分钟内不能开局。\n游戏数据顺带检查更新，设置和对局记录不动；中途失败要联网重试。", false,
-				kit.Act{Label: "确认重装", Do: func() {
-					s.reinstallAsk = false
-					if err := s.d.BootReset(); err == nil {
-						s.boot.Ready = false
-						s.installEnv(h)
-					}
-				}},
-				kit.Act{Label: "取消", Do: func() { s.reinstallAsk = false }})
-		}
-	}
-}
-
 // needsKey：这个服务商要不要 Key（命令行类的 codex / claude 和「不使用模型」不要）。
 // wizardTests：向导模型这一步点「下一步」要不要先测。向导里没有「测试连接」（N92），Codex / Claude CLI 不要 Key 也得在这里测
 // 命令行能不能用（#649 审查）；只有不使用模型没什么可测。
@@ -1559,172 +1342,4 @@ func needsKey(provider string) bool {
 		return false
 	}
 	return true
-}
-
-// openInSection 是「启动默认页」：首页（页面，缺省）/ AI 助手（对话）。
-func (s *S) openInSection(c *ui.Context) {
-	st := s.d.Settings()
-	i := 0
-	if st.OpenIn == "chat" {
-		i = 1
-	}
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "启动默认页").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		c.Key("open-in")
-		ui.Segmented(c, &i, "首页", "AI 助手")
-	})
-	want := ""
-	if i == 1 {
-		want = "chat"
-	}
-	if want != st.OpenIn {
-		st.OpenIn = want
-		_ = s.d.Save(st, "")
-	}
-}
-
-// cardViewSection 是「卡片显示」：列表（缺省）/ 网格。
-func (s *S) cardViewSection(c *ui.Context) {
-	st := s.d.Settings()
-	i := 0
-	if st.LibraryGrid {
-		i = 1
-	}
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "卡片显示").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		c.Key("card-view")
-		ui.Segmented(c, &i, "列表", "网格")
-	})
-	kit.Note(c, "用于资料库的偶像卡、支援卡、回忆，以及开局、编成方案页选偶像卡；网格可搜索、筛选、翻页。对话右侧面板里的资料库仍按列表显示。")
-	if want := i == 1; want != st.LibraryGrid {
-		st.LibraryGrid = want
-		_ = s.d.Save(st, "")
-	}
-}
-
-// userWaits 是「等你的时间」几档（值存 settings.json 的 user_wait，秒）。
-var userWaits = [][2]string{{"30", "30 秒"}, {"60", "1 分钟"}, {"120", "2 分钟"}, {"180", "3 分钟"}, {"300", "5 分钟"}}
-
-// liveChoices 是「培育结束后的 LIVE」几种（值存 settings.json 的 live，hiro.cli.play_prefs 变成 HIRO_LIVE / HIRO_PHOTO_PICK）。
-var liveChoices = [][2]string{
-	{"play", "播放 LIVE · 默认照片"},
-	{"play_pick", "播放 LIVE · 手选照片"},
-	{"watch", "手动观看（开始前暂停）"},
-	{"pick", "跳过 LIVE · 手选照片"},
-	{"auto", "跳过 LIVE · 默认照片"},
-}
-
-// produceSection 是「培育」：LIVE 和回忆照片、未读剧情、没过线重打、H.I.F 的攻略包和选拔搜索（11-27：原来只写在启动脚本的环境变量里，界面上找不到）。
-// 改了只影响之后开的局。
-func (s *S) produceSection(c *ui.Context) {
-	st := s.d.Settings()
-	changed := false
-
-	// 等待时间（11-28 用户）：未读剧情、选回忆照片、亲自看 LIVE、再挑战前交给你，统一一个时间
-	kit.Section(c, "等待时间")
-	wi := 1
-	for i, w := range userWaits {
-		if w[0] == st.UserWait {
-			wi = i
-		}
-	}
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Key("user-wait").Children(func() {
-		ui.Text(c, "最长等待").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &wi, userWaits[0][1], userWaits[1][1], userWaits[2][1], userWaits[3][1], userWaits[4][1])
-	})
-	kit.Note(c, "未读剧情、选照片、手动观看 LIVE、再挑战前接管共用此时长；超时按默认处理（剧情 / LIVE 关闭游戏，照片用默认）。时间过长游戏可能报通信错误。")
-	if want := userWaits[wi][0]; want != st.UserWait && !(st.UserWait == "" && want == "60") {
-		st.UserWait, changed = want, true
-	}
-	wait := userWaits[wi][1]
-
-	kit.Section(c, "培育结束后的 LIVE")
-	live := st.Live
-	if live == "" {
-		live = "play"
-	}
-	ui.Column(c).Key("live-group").Children(func() {
-		ui.RadioGroup(c, func() {
-			for _, ch := range liveChoices {
-				ui.Row(c).Key("live-" + ch[0]).Children(func() { ui.Radio(c, &live, ch[0], ch[1]) })
-			}
-		}).Label("培育结束后的 LIVE")
-	}).Tooltip("需要等待时会发送通知并将 DMM 窗口居中；手动观看 " + wait + "无操作自动关闭游戏，选照片 " + wait + "无操作则采用默认。")
-	kit.Note(c, "需要手动操作时会发出通知；超时无操作将按默认处理或关闭游戏。")
-	if live != st.Live && !(st.Live == "" && live == "play") {
-		st.Live, changed = live, true
-	}
-
-	kit.Section(c, "未读剧情")
-	unread := 0
-	if st.UnreadStory == "stop" {
-		unread = 1
-	}
-	ui.Row(c).Key("unread-story").Children(func() { ui.Segmented(c, &unread, "自动跳过", "暂停等待") })
-	kit.Note(c, "暂停时会发出通知，看完后自动继续（"+wait+"无操作自动退出）。")
-	if want := []string{"skip", "stop"}[unread]; want != st.UnreadStory && !(st.UnreadStory == "" && want == "skip") {
-		st.UnreadStory, changed = want, true
-	}
-
-	kit.Section(c, "考试未达标")
-	retry := 3
-	if n, err := strconv.Atoi(st.RetryMax); err == nil && n >= 0 && n <= 3 {
-		retry = n
-	}
-	ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Key("retry-max").Children(func() {
-		ui.Text(c, "最多再挑战").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Segmented(c, &retry, "0 次", "1 次", "2 次", "3 次")
-	})
-	if want := strconv.Itoa(retry); want != st.RetryMax && !(st.RetryMax == "" && retry == 3) {
-		st.RetryMax, changed = want, true
-	}
-	handoff := st.RetryHandoff
-	ui.Row(c).Key("retry-handoff").Children(func() {
-		ui.Checkbox(c, &handoff, "再挑战前等待 "+wait+"供手动接管")
-	})
-	if handoff != st.RetryHandoff {
-		st.RetryHandoff, changed = handoff, true
-	}
-	kit.Note(c, "仅使用免费次数与再挑战券，绝不消耗钻石。")
-
-	kit.Section(c, "H.I.F")
-	guides := st.HifGuides
-	ui.Row(c).Key("hif-guides").Children(func() {
-		ui.Checkbox(c, &guides, "启用全偶像攻略包（按对应流派策略选卡）")
-	})
-	probe := st.ExamScheduleProbe
-	ui.Row(c).Key("exam-probe").Children(func() { ui.Checkbox(c, &probe, "考试首回合读取审查日程（获取三项倍率）") })
-	kit.Note(c, "各场次快速 / 搜索出牌请在「开局」页配置；使用搜索模式建议开启审查日程。")
-	if guides != st.HifGuides || probe != st.ExamScheduleProbe {
-		st.HifGuides, st.ExamScheduleProbe, changed = guides, probe, true
-	}
-
-	s.examEngineSection(c, &st, &changed)
-	s.gkmsSection(c, &st, &changed)
-
-	kit.Section(c, "编成位")
-	reserved := !st.FormationAnySlot
-	ui.Row(c).Key("formation-reserved").Children(func() {
-		ui.Checkbox(c, &reserved, formationReservedLabel)
-	}).Tooltip("开局要写编成时，支援卡与回忆都写进 18–20 号编成，直接替换其中原有的卡，不再另行确认。")
-	kit.Note(c, "18–20 号留给初星助手。关闭后改为挑选空位，编成都满时暂停并询问。")
-	if reserved == st.FormationAnySlot {
-		st.FormationAnySlot, changed = !reserved, true
-	}
-
-	kit.Section(c, "编成时找卡")
-	filterIdol, filterSupport := st.CardSearchFilterIdol, st.CardSearchFilterSupport
-	ui.Row(c).Key("card-search-filter-idol").Children(func() {
-		ui.Checkbox(c, &filterIdol, "选偶像前先按头像筛选")
-	})
-	ui.Row(c).Key("card-search-filter-support").Children(func() {
-		ui.Checkbox(c, &filterSupport, "找支援卡前先按类型筛选（仅自有卡）")
-	})
-	kit.Note(c, "实验功能，尚未实机验证。认不出筛选界面时照常逐页查找；游戏可能会记住筛选，关闭后如找不到卡请在游戏里清除筛选。")
-	if filterIdol != st.CardSearchFilterIdol || filterSupport != st.CardSearchFilterSupport {
-		st.CardSearchFilterIdol, st.CardSearchFilterSupport, changed = filterIdol, filterSupport, true
-	}
-	if changed {
-		_ = s.d.Save(st, "")
-	}
 }

@@ -276,7 +276,7 @@ func (s *S) dataFooter(c *ui.Context, h plugin.Host) {
 		ui.Box(c).Size(7, 7).Radius(4).Background(kit.Brand)
 		ui.Text(c, text).FontSize(kit.FNote).TextColor(kit.Ink2).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
-		s.tab = 3
+		s.tab = tabEnv
 		h.OpenPanel("settings", "env")
 	}
 }

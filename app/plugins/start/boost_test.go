@@ -1,7 +1,6 @@
 package start
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,18 +9,18 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
-// 开局页「使用双倍券」（12-04，12-06 用户改缺省）：缺省不勾（不消耗券）；勾上后发 --boost on，并且下次打开照旧；接着打不出这一项。
-func TestBoostCheckboxDefaultsOffAndPersists(t *testing.T) {
+// 开局页「使用双倍券」（12-04，12-06 用户改缺省）：缺省不勾（不消耗券）；勾上后发 --boost on，只管这一局（12-27：默认值在设置页改，这里不写回）；继续培育不出这一项。
+func TestBoostSwitchDefaultsOffOnlyThisRun(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("使用双倍券") {
 		t.Fatalf("新开一局要有「使用双倍券」：%q", tt.Texts())
 	}
-	if err := tt.Click("篠澤広"); err != nil {
+	if err := plugintest.ClickButton(tt, "篠澤広"); err != nil {
 		t.Fatalf("偶像列表：%v %q", err, tt.Texts())
 	}
 	if err := tt.Click("使用双倍券"); err != nil {
@@ -35,14 +34,14 @@ func TestBoostCheckboxDefaultsOffAndPersists(t *testing.T) {
 	}
 	ss := searchState{}
 	ss.load(h)
-	if !ss.useBoost() || filepath.Base(ss.path) != "start-prefs.json" {
-		t.Errorf("「用」要存下来：%+v", ss)
+	if ss.useBoost() {
+		t.Errorf("只改这一局，不能写回默认值：%+v", ss)
 	}
-	if err := tt.Click("接着游戏里正在进行的培育"); err != nil {
+	if err := tt.Click("继续培育"); err != nil {
 		t.Fatal(err)
 	}
 	if tt.HasText("使用双倍券") {
-		t.Error("接着打不选双倍券")
+		t.Error("继续培育不选双倍券")
 	}
 }
 
@@ -50,11 +49,11 @@ func TestBoostCheckboxDefaultsOffAndPersists(t *testing.T) {
 func TestBoostNeverChosenStartsWithBoostOff(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	if err := tt.Click("初"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("篠澤広"); err != nil {
+	if err := plugintest.ClickButton(tt, "篠澤広"); err != nil {
 		t.Fatalf("偶像列表：%v %q", err, tt.Texts())
 	}
 	if err := tt.Click("开始"); err != nil {
@@ -74,10 +73,10 @@ func TestBoostDefaultArgsAndRow(t *testing.T) {
 	if got := strings.Join(ss.boostArgs(), " "); got != "--boost off" {
 		t.Errorf("缺省 %q", got)
 	}
-	if row, ok := boostRow(map[string]string{"boost": "off"}); !ok || row != [2]string{"双倍券", "不用"} {
+	if row, ok := boostRow("", map[string]string{"boost": "off"}); !ok || row != [2]string{"双倍券", "不使用"} {
 		t.Errorf("确认卡 %v %v", row, ok)
 	}
-	if _, ok := boostRow(map[string]string{}); ok {
+	if _, ok := boostRow("", map[string]string{}); ok {
 		t.Error("没带 --boost 不出这一行")
 	}
 	p := ss.withBoost(map[string]any{"idol": "x"})
@@ -86,11 +85,11 @@ func TestBoostDefaultArgsAndRow(t *testing.T) {
 	}
 }
 
-// 12-06 审查：选拔后直接进本战的开始页（「H.I.F本戦へ」）不应用 --boost，开局页勾上时要提示，确认卡上也写明。
+// 12-06 审查：单独开始本战时（「H.I.F本戦へ」开始页）不应用 --boost，开局页勾上时要提示，确认卡上也写明。
 func TestBoostFinalsNotice(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 760)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	if err := tt.Click("H.I.F"); err != nil {
 		t.Fatal(err)
 	}
@@ -112,10 +111,10 @@ func TestBoostFinalsNotice(t *testing.T) {
 	if tt.HasText(boostFinalsNote) {
 		t.Errorf("没勾不提示：%q", tt.Texts())
 	}
-	if row, ok := boostRowFor("hif", map[string]string{"boost": "on", "mode": "main"}); !ok || row[0] != "双倍券" || !strings.Contains(row[1], boostFinalsNote) {
+	if row, ok := boostRow("hif", map[string]string{"boost": "on", "mode": "main"}); !ok || row[0] != "双倍券" || !strings.Contains(row[1], boostFinalsNote) {
 		t.Errorf("本战确认卡 %v %v", row, ok)
 	}
-	if row, ok := boostRowFor("hif", map[string]string{"boost": "on", "mode": "qualify"}); !ok || row != [2]string{"双倍券", "使用"} {
+	if row, ok := boostRow("hif", map[string]string{"boost": "on", "mode": "qualify"}); !ok || row != [2]string{"双倍券", "使用"} {
 		t.Errorf("选拔确认卡 %v %v", row, ok)
 	}
 }
@@ -124,7 +123,7 @@ func TestBoostFinalsNotice(t *testing.T) {
 func TestReplayOptionShowsBoost(t *testing.T) {
 	has := func(tt *ui.Tester, sub string) bool {
 		for _, x := range tt.Texts() {
-			if strings.Contains(x, "按上次的设置新开一局") && strings.Contains(x, sub) {
+			if strings.Contains(x, "以相同的偶像和难度开始新培育") && strings.Contains(x, sub) {
 				return true
 			}
 		}
@@ -133,16 +132,12 @@ func TestReplayOptionShowsBoost(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
 	tt := produceDialog(t, h, p)
-	if !has(tt, "不用双倍券") {
+	if !has(tt, "不使用双倍券") {
 		t.Errorf("缺省不用：%q", tt.Texts())
 	}
-	on := true
-	ss := searchState{boost: &on}
-	ss.load(h)
-	ss.boost = &on
-	ss.save()
+	savePrefs(t, h, `{"boost":true}`)
 	tt = produceDialog(t, h, New())
-	if !has(tt, "使用双倍券") || has(tt, "不用双倍券") {
+	if !has(tt, "使用双倍券") || has(tt, "不使用双倍券") {
 		t.Errorf("存了「用」：%q", tt.Texts())
 	}
 }

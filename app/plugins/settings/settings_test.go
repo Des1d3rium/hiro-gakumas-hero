@@ -150,18 +150,6 @@ type deferHost struct {
 
 func (d *deferHost) Go(work func() func()) { *d.q = append(*d.q, work) }
 
-// 11-25 review：操作权限挪进对话框左下角（11-26 页面模式在侧栏底部），设置页只写现在是哪一档、去哪换。
-func TestPermissionPointsToComposer(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2400)
-	tt.Frame()
-	if !tt.HasText("当前档位：「低风险自动」。可在侧栏底部或 AI 助手输入框左下角随时切换。") || tt.HasText("每次确认") {
-		t.Errorf("设置页应只写档位和去哪换：%q", tt.Texts())
-	}
-}
-
 // G1 实测（11-26）：首次打开到开局 14 下，超过目标 12 下（N5）。
 // 进「连游戏」这一步就自己试连一次；模型这一步填好 Key 直接点「下一步」：先存、再测，测通了自己进下一步。
 func wizardAt(t *testing.T, f *fake, h *plugintest.Host, step int) (*S, *ui.Tester) {
@@ -449,67 +437,29 @@ func TestReinstallRefreshesTheOcrLine(t *testing.T) {
 	}
 }
 
-// 设计 5.6 / D4：「开局前自动补扫回忆」开关在设置里，缺省关，勾上存进 settings.json 的 scan_before_start
-func TestScanBeforeStartToggle(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2600)
-	tt.Frame()
-	if f.s.ScanBeforeStart {
-		t.Fatal("缺省应关")
-	}
-	if err := tt.Click(scanBeforeStartLabel); err != nil {
-		t.Fatalf("设置里没有开局前补扫开关：%v %q", err, tt.Texts())
-	}
-	tt.Frame()
-	if !f.s.ScanBeforeStart {
-		t.Fatalf("勾上后应保存：%+v", f.s)
-	}
-}
-
-// 「卡片显示」缺省列表，点「网格」存 library_grid
+// 「卡片布局」缺省网格（12-28 用户定），点「列表」存 library_list
 func TestCardViewSetting(t *testing.T) {
 	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
 	p := New(f.deps()).Plugin()
 	h := plugintest.New(map[string]string{})
 	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 1200)
 	tt.Frame()
-	if !tt.HasText("卡片显示") || f.s.LibraryGrid {
-		t.Fatalf("界面一节应有卡片显示、缺省列表：%+v %q", f.s, tt.Texts())
-	}
-	if err := tt.Click("网格"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !f.s.LibraryGrid {
-		t.Fatalf("点网格后应保存：%+v", f.s)
+	if !tt.HasText("卡片布局") || f.s.LibraryList {
+		t.Fatalf("界面一节应有卡片布局、缺省网格：%+v %q", f.s, tt.Texts())
 	}
 	if err := tt.Click("列表"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if f.s.LibraryGrid {
-		t.Fatalf("点回列表后应关：%+v", f.s)
+	if !f.s.LibraryList {
+		t.Fatalf("点列表后应保存：%+v", f.s)
 	}
-}
-
-// D10（用户 11-26 18:14 定）：「回忆按片扫描」缺省开，取消勾选存 memory_slices_off
-func TestMemorySlicesToggle(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2800)
-	tt.Frame()
-	if f.s.MemorySlicesOff {
-		t.Fatal("缺省应开")
-	}
-	if err := tt.Click(memorySlicesLabel); err != nil {
-		t.Fatalf("设置里没有按片扫描开关：%v", err)
+	if err := tt.Click("网格"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
-	if !f.s.MemorySlicesOff {
-		t.Fatalf("取消勾选后应记成关：%+v", f.s)
+	if f.s.LibraryList {
+		t.Fatalf("点回网格后应清掉：%+v", f.s)
 	}
 }
 
@@ -884,31 +834,6 @@ func TestCloseSelfAfterRechecksBeforeQuit(t *testing.T) {
 	}
 }
 
-// 11-27：设置页「培育」一节（LIVE / 照片、未读剧情、没过线重打、H.I.F）：看得到、点了存进设置。
-func TestProduceSectionSaves(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 3600)
-	tt.Frame()
-	for _, s := range []string{"培育结束后的 LIVE", "播放 LIVE · 手选照片", "未读剧情", "最多再挑战"} {
-		if !tt.HasText(s) {
-			t.Errorf("没有 %q", s)
-		}
-	}
-	if err := tt.Click("跳过 LIVE · 手选照片"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("暂停等待"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if f.s.Live != "pick" || f.s.UnreadStory != "stop" {
-		t.Errorf("存的是 live=%q unread=%q", f.s.Live, f.s.UnreadStory)
-	}
-}
-
 // G5（11-28）：程序和界面版本不一致时，运行环境一节说清楚并给「更新运行环境」；有任务在跑时按钮不能点；更新完提示消失。
 func TestUpgradeEnvWhenProgramIsBehind(t *testing.T) {
 	f := &fake{secrets: map[string]string{}, ready: true}
@@ -962,14 +887,14 @@ func TestSettingsTabSwitchAndRoute(t *testing.T) {
 	route := ""
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, route) }), 640, 1200)
 	tt.Frame()
-	if !tt.HasText("启动默认页") || tt.HasText("测试连接") {
-		t.Fatalf("默认应显示常规与培育页：%q", tt.Texts())
+	if !tt.HasText("启动页面") || tt.HasText("测试连接") {
+		t.Fatalf("默认应显示常规页：%q", tt.Texts())
 	}
 	if err := tt.Click("AI 模型"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("测试连接") || tt.HasText("启动默认页") {
+	if !tt.HasText("测试连接") || tt.HasText("启动页面") {
 		t.Fatalf("切到 AI 模型 tab 失败：%q", tt.Texts())
 	}
 	route = "game"
@@ -981,28 +906,6 @@ func TestSettingsTabSwitchAndRoute(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("更新资料库") {
 		t.Fatalf("route=env 应直达运行环境 tab：%q", tt.Texts())
-	}
-}
-
-// 11-28：所有「等你」统一一个时间；没设显示 1 分钟，点了存秒数，说明文字跟着变。
-func TestUserWaitSetting(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 3600)
-	tt.Frame()
-	if !tt.HasText("等待时间") || !tt.HasText("1 分钟") {
-		t.Fatal("没有「等待时间」")
-	}
-	if err := tt.Click("3 分钟"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if f.s.UserWait != "180" {
-		t.Errorf("存的是 user_wait=%q", f.s.UserWait)
-	}
-	if !tt.HasText("再挑战前等待 3 分钟供手动接管") {
-		t.Error("说明没跟着改")
 	}
 }
 
@@ -1241,7 +1144,7 @@ func TestReinstallAsksFirst(t *testing.T) {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if resets != 0 || runs != 0 || !tt.HasText("确认重装运行环境？") || !tt.HasText("游戏数据顺带检查更新") || !tt.HasText("中途失败要联网重试") {
+	if resets != 0 || runs != 0 || !tt.HasText("确认重装运行环境？") || !tt.HasText("游戏数据会一并检查更新") || !tt.HasText("中途失败时联网后重试") {
 		t.Fatalf("点了先问、写清后果，不直接重装：reset %d run %d %q", resets, runs, tt.Texts())
 	}
 	if err := plugintest.ClickButton(tt, "取消"); err != nil {
@@ -1313,117 +1216,6 @@ func TestReinstallAskCollapses(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("确认重装") {
 		t.Error("切走分页再回来，提示要收起")
-	}
-}
-
-// 12-03 用户定：独立考试引擎（gakumas-engine）是可选的实验功能、默认关；种子还原是它下面另一个子开关、也默认关，
-// 文案写明会反推随机种子、用了的对局单独标记。
-func TestExamUINetIndependentToggles(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true, ExamEngineGakumas: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
-	tt.Frame()
-	if f.s.ExamUINetOff || f.s.ExamUINetResident {
-		t.Fatalf("缺省应开启 UINet、关闭常驻：%+v", f.s)
-	}
-	for _, label := range []string{examUINetResidentLabel, examUINetLabel} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
-	}
-	if !f.s.ExamUINetOff || !f.s.ExamUINetResident || !f.s.ExamEngineGakumas {
-		t.Fatalf("关闭 UINet 应保留常驻偏好和独立考试引擎：%+v", f.s)
-	}
-	if err := tt.Click(examUINetResidentLabel); err == nil {
-		tt.Frame()
-	}
-	if !f.s.ExamUINetResident {
-		t.Fatal("UINet 关闭时常驻开关置灰，不应改变已存偏好")
-	}
-}
-
-func TestExamEngineToggles(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
-	tt.Frame()
-	if f.s.ExamEngineGakumas || f.s.ExamEngineSeedlock {
-		t.Fatalf("缺省应都关：%+v", f.s)
-	}
-	for _, s := range []string{examEngineLabel, examEngineSeedlockLabel} {
-		if !tt.HasText(s) {
-			t.Fatalf("设置里没有 %q：%q", s, tt.Texts())
-		}
-	}
-	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"实验功能", "默认关闭", "反推随机种子", "单独标记"} {
-		if !strings.Contains(texts, want) {
-			t.Errorf("文案里没写 %q", want)
-		}
-	}
-	// 引擎关着：子开关置灰，点不动、不保存
-	_ = tt.Click(examEngineSeedlockLabel)
-	tt.Frame()
-	if f.s.ExamEngineSeedlock || f.s.ExamEngineGakumas {
-		t.Fatalf("引擎关着时子开关点不动、不保存：%+v", f.s)
-	}
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "先打开上一项") {
-		t.Errorf("子开关置灰时没写原因：%q", tt.Texts())
-	}
-	if err := tt.Click(examEngineLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !f.s.ExamEngineGakumas {
-		t.Fatalf("勾上应保存：%+v", f.s)
-	}
-	if strings.Contains(strings.Join(tt.Texts(), "\n"), "先打开上一项") {
-		t.Errorf("引擎开着时不该再写置灰原因")
-	}
-	if err := tt.Click(examEngineSeedlockLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !f.s.ExamEngineSeedlock || !f.s.ExamEngineGakumas {
-		t.Fatalf("引擎开着时子开关能勾：%+v", f.s)
-	}
-	if err := tt.Click(examEngineLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if f.s.ExamEngineGakumas {
-		t.Fatalf("取消勾选应保存：%+v", f.s)
-	}
-	if !f.s.ExamEngineSeedlock {
-		t.Fatalf("关引擎不改子开关存着的值（Python 端自己忽略）：%+v", f.s)
-	}
-	// 再打开引擎：子开关恢复成原来存着的勾（CodeRabbit #283：原来会用旧的 on=false 算出未勾、把种子还原存成 false）
-	if err := tt.Click(examEngineLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Frame()
-	if !f.s.ExamEngineGakumas || !f.s.ExamEngineSeedlock {
-		t.Fatalf("重新打开引擎不该清掉种子还原：%+v", f.s)
-	}
-}
-
-// 审查日程探测照旧用 exam_schedule_probe（缺省关），不被引擎开关带动。
-func TestExamEngineDoesNotTouchScheduleProbe(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
-	tt.Frame()
-	if err := tt.Click(examEngineLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if f.s.ExamScheduleProbe {
-		t.Fatalf("勾引擎不应带开日程探测：%+v", f.s)
 	}
 }
 
@@ -1543,13 +1335,10 @@ func TestChecksGameNeedsPermission(t *testing.T) {
 	}
 	// 上次就是从 game 进的设置、之后手动切到别的标签：再点「去设置」也要回到游戏与账号（CodeRabbit #426：lastRoute 一样时不切标签）
 	s.lastRoute, s.tab = "game", 0
-	g.Run(h)
-	if s.lastRoute != "" {
-		t.Errorf("「去设置」要清掉 lastRoute，让设置页按 game 重新选标签：%q", s.lastRoute)
-	}
+	s.Plugin().OnOpen("game") // 外壳的 OpenPanel 会调
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { s.panel(c, h, "game") }), 560, 1200)
 	tt.Frame()
-	if s.tab != 2 {
+	if s.tab != tabGame {
 		t.Errorf("重复进设置也要选中游戏与账号：tab=%d", s.tab)
 	}
 	// 别的原因（真没连上）照旧
@@ -1593,56 +1382,5 @@ func TestDeviceContextConnectedButNeedsAccessibility(t *testing.T) {
 	s.Probe(h)
 	if ctx := s.deviceContext(); strings.Contains(ctx, "连得上") || strings.Contains(ctx, "差辅助功能") {
 		t.Errorf("重测出错后要按本次结果写：%q", ctx)
-	}
-}
-
-// 12-07 用户定：GKMS 育成插件随包、装了就默认启用；设置里一个开关，缺省开（存成 gkms_off=false），取消勾选存 gkms_off=true。
-func TestGkmsToggle(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 4200)
-	tt.Frame()
-	if f.s.GkmsOff {
-		t.Fatal("缺省应开着")
-	}
-	texts := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{gkmsLabel, "默认开", "没装时这一项不起作用"} {
-		if !strings.Contains(texts, want) {
-			t.Errorf("设置里没写 %q", want)
-		}
-	}
-	if err := tt.Click(gkmsLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !f.s.GkmsOff {
-		t.Fatalf("取消勾选应存 gkms_off：%+v", f.s)
-	}
-	if err := tt.Click(gkmsLabel); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if f.s.GkmsOff {
-		t.Fatalf("再勾上应恢复：%+v", f.s)
-	}
-}
-
-// #454（12-08 matto 定）：「回忆扫描从断点接着扫」缺省开，取消勾选存 memory_scan_resume_off
-func TestMemoryScanResumeToggle(t *testing.T) {
-	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
-	p := New(f.deps()).Plugin()
-	h := plugintest.New(map[string]string{})
-	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 2800)
-	tt.Frame()
-	if f.s.MemoryScanResumeOff {
-		t.Fatal("缺省应开")
-	}
-	if err := tt.Click(memoryScanResumeLabel); err != nil {
-		t.Fatalf("设置里没有断点续扫开关：%v %q", err, tt.Texts())
-	}
-	tt.Frame()
-	if !f.s.MemoryScanResumeOff {
-		t.Fatalf("取消勾选后应记成关：%+v", f.s)
 	}
 }

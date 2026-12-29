@@ -14,7 +14,18 @@ import copy
 import dataclasses
 from typing import Any
 
-from hiro.contracts import Check, Event, Expect, GameState, Observation, Prediction, Source
+from hiro.contracts import (
+    Action,
+    ActionKind,
+    Check,
+    Event,
+    ExecutionResult,
+    Expect,
+    GameState,
+    Observation,
+    Prediction,
+    Source,
+)
 
 LEDGER_KEEP = 200  # GameState.ledger 只留最近 N 条，完整的在 trace
 
@@ -131,20 +142,47 @@ def _apply_deck(s: GameState, e: Event) -> None:
         if card_id:
             deck.append({"card_id": card_id, "upgrade": int(upgrade or 0)})
 
-    def remove(card_id):
-        i = next((i for i, c in enumerate(deck) if c.get("card_id") == card_id), None)
-        if i is not None:
+    def review():
+        if "produce.deck" not in s.pending_review:
+            s.pending_review.append("produce.deck")
+
+    def remove(card_id, upgrade):
+        """同名卡有几张时：先找强化一致的，再找没定制过的（选卡和执行都不换 / 不删定制过的）。
+        以前只去掉第一张：换走 +0 那张、账本却少了一张 +，特別指導认不出两张同名卡，定制记录也可能跟着丢。
+        账本里没有这个强化、或对得上的只剩定制过的：账本和牌组已经对不上，照样去掉一张，同时标成待核对。"""
+
+        try:
+            want = None if upgrade is None else int(upgrade)
+        except (TypeError, ValueError):  # 插件给的不是数字：当成没给
+            want = None
+
+        def customized(i: int) -> bool:
+            return bool(deck[i].get("customize") or deck[i].get("customized"))
+
+        def rank(i: int) -> tuple:
+            up = int(deck[i].get("upgrade") or 0)
+            # 事件没给强化：取强化最低的（同执行侧 card_ops.copy_rank）
+            off = up if want is None else up != want
+            return off, customized(i), i
+
+        same = [i for i, c in enumerate(deck) if c.get("card_id") == card_id]
+        if same:
+            i = min(same, key=rank)
+            if customized(i) or (want is not None and int(deck[i].get("upgrade") or 0) != want):
+                review()
             deck.pop(i)
         elif card_id:
-            s.pending_review.append("produce.deck") if "produce.deck" not in s.pending_review else None
+            review()
 
     if e.kind in ("CARD_ACQUIRE", "SHOP_BUY") and a.get("card_id"):
         add(a["card_id"], a.get("upgrade"))
     elif e.kind == "CARD_DELETE":
-        remove(a.get("card_id"))
+        remove(a.get("card_id"), a.get("upgrade"))
     elif e.kind == "CARD_CHANGE":
-        remove(a.get("remove_card_id"))
+        remove(a.get("remove_card_id"), a.get("remove_upgrade"))
         add(a.get("card_id"), a.get("upgrade"))
+        if not a.get("card_id"):  # 换入的没认出：账本少一张，下次到选行动页读一次牌组补上
+            review()
     elif e.kind == "CARD_CUSTOMIZE" and a.get("customize_id"):
         i = a.get("deck_index")
         c = deck[i] if isinstance(i, int) and 0 <= i < len(deck) and deck[i].get("card_id") == a.get("card_id") else \
@@ -154,33 +192,29 @@ def _apply_deck(s: GameState, e: Event) -> None:
             cz[a["customize_id"]] = int(cz.get(a["customize_id"]) or 0) + int(a.get("levels") or 1)
             c["customized"] = True
     elif e.kind == "CARD_UPGRADE":
-        c = next((c for c in deck if c.get("card_id") == a.get("card_id") and not c.get("upgrade")), None)
-        if c is not None:
-            c["upgrade"] = 1
+        plain = [c for c in deck if c.get("card_id") == a.get("card_id") and not c.get("upgrade")]
+        if a.get("source") in ("consult", "interval"):
+            untouched = [c for c in plain if not (c.get("customize") or c.get("customized"))]
+            # 不知道是哪张 / 账本里没有能强化的 / 同名的有定制过的也有没定制的：说不准，重读牌组
+            if not plain or 0 < len(untouched) < len(plain):
+                review()
+            plain = untouched or plain
+        if plain:
+            plain[0]["upgrade"] = 1
     elif e.kind == "DECK_REVIEW" and a.get("deck") is not None:
-        # 牌组页只读得到「有没有定制」：特別指導记下的定制按同卡同强化带过去，不被牌组确认冲掉（任务 ②）
-        old = [c for c in deck if c.get("customize")]
-        # 「有没有定制」照一览页的读数记（12-04 千奈：回忆带来的定制 積み重ね+ 记成没定制，相談选它删、删卡框不删，重复 3 次停机）
-        new = [
-            {
-                "card_id": c.get("card_id"),
-                "upgrade": int(c.get("upgrade") or 0),
-                "customized": bool(c.get("customized")),
-            }
+        # 牌组页只读得到「有没有定制」：照读数记（12-04 千奈：回忆带来的定制 積み重ね+ 记成没定制，相談选它删、删卡框不删，
+        # 重复 3 次停机）；特別指導记下的明细（哪几项、几级）从账本带过去（任务 ②，规则见 carry_customize）
+        from hiro.loop.reduce import carry_customize
+
+        read = [
+            {"card_id": c.get("card_id"), "upgrade": int(c.get("upgrade") or 0), "customized": c.get("customized")}
             for c in a["deck"]
         ]
-        for c in new:
-            hit = next((o for o in old if o.get("card_id") == c["card_id"] and int(o.get("upgrade") or 0) == c["upgrade"]), None) \
-                or next((o for o in old if o.get("card_id") == c["card_id"]), None)  # fmt: skip
-            if hit is not None:
-                old.remove(hit)
-                c["customize"], c["customized"] = dict(hit["customize"]), True
-        prod["deck"] = new
+        prod["deck"] = [{**c, "customized": bool(c["customized"])} for c in carry_customize(deck, read)]
         s.pending_review = [f for f in s.pending_review if f != "produce.deck"]
         s.field_status["produce.deck"] = "verified"
     elif e.kind in ("CARD_AUTO_PROCESS", "UNMODELED_CHANGE") and "deck" in str(a.get("field", "deck")):
-        if "produce.deck" not in s.pending_review:
-            s.pending_review.append("produce.deck")
+        review()
         s.field_status["produce.deck"] = "pending"
 
 
@@ -188,6 +222,25 @@ def _apply_deck(s: GameState, e: Event) -> None:
 # 以前 CARD_CHANGE 没有 card_id，记账只减不加，每换一次牌组少记一张（Windows 第六局换 4 次后记账 17、实际 20，
 # 选卡对话框拼接核对因此判「差太多」、只用第一屏）
 _CHANGE_IN: dict = {}
+
+
+def executed_action(action: Action, execution: ExecutionResult) -> tuple[dict, bool]:
+    """记账用的（动作, 是否生效）。特別指導只做成一部分级数时执行结果是失败，但做成的那几级已经生效：按实际级数记。"""
+    d, ok = action.to_dict(), bool(execution.ok)
+    cz = execution.action.args.get("customize") or {}
+    done = cz.get("done")
+    if (
+        action.kind is ActionKind.CUSTOMIZE_CARD
+        and done
+        and d["args"].get("items")
+        and cz.get("done_items") is not None
+    ):
+        got = {int(i): int(n) for i, n in cz["done_items"]}  # 一张卡做几项：每一项按实际级数记
+        items = [{**it, "levels": got[it["item_index"]]} for it in d["args"]["items"] if got.get(it["item_index"])]
+        return ({**d, "args": {**d["args"], **items[0], "items": items}}, True) if items else (d, ok)
+    if action.kind is ActionKind.CUSTOMIZE_CARD and not ok and done:
+        return {**d, "args": {**d["args"], "levels": done}}, True
+    return d, ok
 
 
 def events_from_step(
@@ -222,6 +275,15 @@ def events_from_step(
         cands = page_fields.get("candidates") or []
         i = args.get("pick_index")
         E("CARD_EXCLUDE", card_id=cands[i].get("card_id") if isinstance(i, int) and 0 <= i < len(cands) else None)
+    elif (
+        page == "CONSULT" and (kind == "ShopUpgradeCard" or (kind == "ShopBuy" and args.get("service") == "upgrade"))
+    ) or (page == "HIF_ROUND_INTERVAL" and kind == "IntervalUpgradeCard"):
+        # 相談 / 轮间強化（12-28 选拔 18a1：相談强化 軌道修正 没记，选拔 2 整场用旧牌组）。card_id 是对话框里实际选的那张（主循环写回）；
+        # 只有 card_index 时说不准是哪张（选卡页的排列和账本不一定一样）：不带 card_id，牌组标成待核对
+        interval = page == "HIF_ROUND_INTERVAL"
+        info = ((page_fields.get("interval") if interval else page_fields.get("services")) or {}).get("upgrade") or {}
+        E("CARD_UPGRADE", card_id=args.get("card_id"), upgrade=args.get("upgrade"), price=info.get("price"),
+          source="interval" if interval else "consult")  # fmt: skip
     elif page == "CONSULT" and kind == "ShopBuy":
         if args.get("service") == "delete":
             deck = (produce or {}).get("deck") or []
@@ -287,8 +349,10 @@ def events_from_step(
             E("PITEM_CUSTOMIZE", item_id=new, replaces=old)
     elif page == "SPECIAL_GUIDANCE" and kind == "CustomizeCard" and args.get("customize_id"):
         # 记下定制了哪一项、几级（任务 ②：搜索起点要知道卡的定制，原来只记「定制过」）
-        E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=args.get("card_index"), customize_id=args["customize_id"],
-          levels=int(args.get("levels") or 1))  # fmt: skip
+        at = args.get("deck_index", args.get("card_index"))  # deck_index：有同名卡时决策认好的牌组下标
+        for it in args.get("items") or [args]:  # 同一张卡可能做了几项
+            E("CARD_CUSTOMIZE", card_id=args.get("card_id"), deck_index=at, customize_id=it["customize_id"],
+              levels=int(it.get("levels") or 1))  # fmt: skip
     elif page == "PDRINK_MAX" and kind == "DiscardDrink" and args.get("receive") and args.get("discard"):
         E("DRINK_DISCARD", index=args["discard"][0])
     return ev
@@ -471,6 +535,7 @@ def settle(predictions: list[Prediction], checks: list[Check]) -> list[Predictio
 
 
 PAIR_WINDOW = 8  # 动作事件与识别认出的同一件事（获得弹窗、交換確認）相隔不超过这么多个 seq 就算同一件
+EXCLUDE_WINDOW = 3  # 三选一「カード除去」的气泡紧跟着动作（本机记录里都是下一个 seq），隔远了的是真删卡
 
 
 def _pair_key(e: Event) -> tuple | None:
@@ -485,6 +550,19 @@ def _pair_key(e: Event) -> tuple | None:
     return (effect, ident) if effect else None
 
 
+def _is_exclusion(other: Event, event: Event) -> bool:
+    """event（识别认出的删卡）其实是 other（三选一「カード除去」）的气泡：除去的是候选，不是牌组里的卡。
+    气泡「〜を除去しました」和 N.I.A 営業奖励真删卡的一样，只能靠前面有没有除去动作分。"""
+    return (
+        other.kind == "CARD_EXCLUDE"
+        and event.kind == "CARD_DELETE"
+        and event.origin == "observed"
+        and 0 <= event.seq - other.seq <= EXCLUDE_WINDOW
+        and bool((event.args or {}).get("card_id"))
+        and (other.args or {}).get("card_id") == event.args["card_id"]
+    )
+
+
 def find_pair(event: Event, recent: list[Event]) -> Event | None:
     """recent 里与 event 是同一件事的另一来源事件（动作 ↔ 识别），按 seq 最近的配。没有返回 None。"""
     key = _pair_key(event)
@@ -493,7 +571,7 @@ def find_pair(event: Event, recent: list[Event]) -> Event | None:
     for other in reversed(recent):
         if other.origin == event.origin or other.ref.get("paired"):
             continue
-        if abs(other.seq - event.seq) <= PAIR_WINDOW and _pair_key(other) == key:
+        if (abs(other.seq - event.seq) <= PAIR_WINDOW and _pair_key(other) == key) or _is_exclusion(other, event):
             return other
     return None
 

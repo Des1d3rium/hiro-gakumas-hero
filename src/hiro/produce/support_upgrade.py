@@ -28,10 +28,10 @@ import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from time import monotonic
 from typing import NoReturn
 
 from hiro.brain import support_upgrade as cost_of
+from hiro.loop.pause_flag import active_clock
 from hiro.produce.formation_writer import Device, FormationWriteError, find_support_tile, locate_support
 from hiro.vision import support_upgrade_screens as su
 
@@ -447,7 +447,7 @@ def upgrade(
     read_detail=su.read_detail,
     read_panel=su.read_panel,
     read_title=su.detail_title,
-    clock: Callable[[], float] = monotonic,
+    clock: Callable[[], float] = active_clock,
 ) -> list[dict]:
     """按顺序把 items 升到目标等级。返回每张卡的结果 [{support_card_id, from, to, pt, skipped?}]。
     open_list()：进支援卡「選択」列表（不改编成）。停下抛 UpgradeStop（.done 是已经升好的卡，说明里也写出来）。"""

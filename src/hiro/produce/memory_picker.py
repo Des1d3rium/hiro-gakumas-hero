@@ -23,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hiro import imgio
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import sleep as _sleep
 from hiro.produce.ops import find_text, ocr_boxes, roi_diff
 
@@ -314,7 +315,7 @@ class Picker:
     """回忆选择页上的操作。shoot / click / swipe / ocr / clock / sleep 可注入（离线测试）。"""
 
     def __init__(
-        self, shoot, click, swipe, *, ocr=ocr_boxes, clock=time.monotonic, sleep=_sleep, calib_dir: Path | None = None
+        self, shoot, click, swipe, *, ocr=ocr_boxes, clock=_clock, sleep=_sleep, calib_dir: Path | None = None
     ):
         self.shoot, self.click, self.swipe, self.ocr, self.clock, self.sleep = shoot, click, swipe, ocr, clock, sleep
         self.calib_dir, self._n = calib_dir, 0

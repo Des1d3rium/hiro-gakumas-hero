@@ -258,3 +258,33 @@ def test_stop_without_any_frame_does_not_claim_a_path(setup, monkeypatch, tmp_pa
     assert _run(["--mode", "hajime"], monkeypatch) == 3
     err = capsys.readouterr().out
     assert "截图在" not in err and "支援卡选择列表中途消失" in err
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_pause_that_changed_the_page_reenters_the_menu(setup, monkeypatch, manual):
+    """只点了暂停、画面变了：重新进编成菜单接着写（自己写了一半的不算玩家的编成）；被接管过还是停下。"""
+    import hiro.produce.formation_menu as fm
+    import hiro.tool_device as td
+    from hiro.runtime.loop import TakeoverInterrupted
+
+    _cur, _per, _result = setup
+    calls = []
+    dev = type(
+        "D", (), {"screenshot": None, "tap": None, "swipe": None, "resume": lambda self: calls.append("resume")}
+    )()
+    dev.manual = manual
+    monkeypatch.setattr(td, "open_tool_device", lambda **_kw: dev)
+
+    def run(*a, on_write=None, blank_only=(), **k):
+        calls.append(blank_only)
+        if len(calls) == 1:
+            on_write("support", 16)
+            raise TakeoverInterrupted
+        return {"support": [], "memory": ["第 1 格"]}
+
+    monkeypatch.setattr(fm, "run", run)
+    code = _run(["--mode", "hajime", "--blank-only", "support,memory"], monkeypatch)
+    if manual:
+        assert code == 3 and calls == [("support", "memory")]
+    else:
+        assert code == 0 and calls == [("support", "memory"), "resume", ("memory",)]

@@ -285,15 +285,19 @@ def _center(b) -> list[int]:
 def read_support_formation(img: MatLike, boxes=None) -> dict | None:
     """支援卡编成 → {view: formation|step2, name, number, total, slots[read_tile + slot], rental, arrows, buttons}；不是这两种页面时 None。
     name：编成名（「サポートカード編成1」）；number / total：「1/20」；rental（只有 step2）：{empty, tile|None, center}。"""
+    from hiro.vision.textnorm import contains
+
     texts = _texts(img, boxes)
     if any("サポート選択" in t for t, b in texts if b[1] < 90):
         view, tiles = "step2", STEP2_TILES
     elif any(t.startswith("サポートカード編成") for t, b in texts if b[1] < 160) or (
         # 用户改过名的编成（第十六局后实机：编成 4 叫「No vocal」）：标题不是「サポートカード編成 N」，
         # 改认底部「サポート編成」页签 + 左下「N/20」编号 + 「おまかせ」按钮
-        any("サポート編成" in t for t, b in texts if b[1] > 1040)
-        and any(re.fullmatch(r"\d+/20", t) for t, _ in texts)
-        and any("おまかせ" in t for t, _ in texts)
+        # 容错同编成菜单的 formation_menu.read_menu：12-28 DMM 写编成翻到 20 号，菜单认得出、这里认不出，三次都停下。
+        # 离线复现：左边的列表图标并进编号（「三20/20」）、「ト」读成汉字（「サポー卜編成」）
+        any(contains(t, "サポート編成") for t, b in texts if b[1] > 1040)
+        and any(re.fullmatch(r"\D{0,3}\d+/20", t) for t, b in texts if b[0] < 250)
+        and any(contains(t, "おまかせ") for t, _ in texts)
     ):
         view, tiles = "formation", FORMATION_TILES
     else:

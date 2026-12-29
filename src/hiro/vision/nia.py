@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -193,9 +194,14 @@ def read_sales_place(texts, img=None) -> dict | None:
     starts = [(i, st) for i, (_, a, b) in enumerate(segs) if (st := _start_button(hsv, a, b)) is not None]
     if not (prompt or starts):
         return None
+    pills = [_pill_rows(hsv, a, b) for _, a, b in segs]
+    if not starts and not any(pills) and not any("営業先" in s for s, _, _ in tx):
+        # 营业做完的结算动画（ファン投票数）：左上也有「営業」，背景的黄 / 青色块像两张场所卡，但没有「消費」药丸
+        # （12-27 N.I.A 一局里认错 10 次，每次多一条假的选场所决策）
+        return None
     places = []
-    for i, (kind, a, b) in enumerate(segs):
-        pill = _pill_rows(hsv, a, b)
+    for i, (kind, a, _b) in enumerate(segs):
+        pill = pills[i]
         cost = cost_type = cost_num = p_cost = None
         if pill is not None:
             heart = _has_heart(hsv, *pill)
@@ -356,6 +362,9 @@ def _option_text(img, y: int, text: str) -> str:
     return again if len(again) >= 3 else text
 
 
+TOPIC_GAP = (98, 104)  # 相邻两个话题按钮的中心距（实机 84 帧都是 100–103）
+
+
 def read_sales_event(texts, img=None) -> dict | None:
     tx = _t(texts)
     if not any(s == "営業" and x < 180 and y < 140 for s, x, y in tx):
@@ -365,6 +374,15 @@ def read_sales_event(texts, img=None) -> dict | None:
         for s, x, y in tx
         if 600 <= y <= 960 and 90 <= x <= 470 and len(s) >= 3 and not re.fullmatch(r"[\d/,.%+-]+", s)
     )
+    # 只留间距连得上的那一串：结算动画上的获得物、效果说明（左上同样有「営業」，12 月实机 116 帧里混进 32 帧）没有这样的串；
+    # 选中话题后按钮上方浮出的效果说明也不是按钮，它离第一个按钮有时恰好 98，所以最多取下面 3 行
+    runs = [[opts[0]]] if opts else []
+    for a, b in pairwise(opts):
+        if TOPIC_GAP[0] <= b[0] - a[0] <= TOPIC_GAP[1]:
+            runs[-1].append(b)
+        else:
+            runs.append([b])
+    opts = max(runs, key=len, default=[])[-3:]
     if len(opts) < 2:
         return None
     choices = [

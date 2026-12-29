@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from hiro.cli import paths
 from hiro.cli.home import ensure_home
@@ -16,10 +17,107 @@ ATTRS = ("Vo", "Da", "Vi")
 _DECISION_LABEL = {"formation.support": "支援卡", "formation.memory": "回忆"}
 
 
-def _plain_note(note: str) -> str:
-    """方案备注给人看：内部决策键换成「支援卡 / 回忆」，卡号换成卡名（旧方案文件里存的备注也一样换）。"""
+# 流派表（state.memory_priority）的作用 / 定制说明里夹的日文术语 → 游戏中文（按资料库的译法）；长的在前
+_TERMS = (
+    ("開始時手札に入る", "开始时加入手牌"),
+    ("消費体力", "消耗体力"),
+    ("パラメータ", "数值"),
+    ("やる気", "干劲"),
+    ("コスト", "费用"),
+    ("Wkwk 的", "「兴奋不止」的"),
+    ("全力値", "全力值"),
+    ("減少", "减少"),
+    ("元気", "元气"),
+    ("熱意", "热意"),
+    ("眠気", "睡意"),
+    ("好調", "好调"),
+    ("強気", "强气"),
+    ("依存", "依赖"),
+    ("消費", "消费"),
+)
+# 出处标记（攻略作者 / 网站）：给维护的人看的，界面上不显示；带说明的只留说明
+_SOURCE = r"(?:いおん|もりし|もなみ|game8|wiki)[^\]：]*"
+
+
+_KANA = re.compile(r"[\u3041-\u309f\u30a1-\u30fa]")
+_ABILITY = "能力："  # formation.memory_quality 的理由，后面是回忆能力的日文原文
+
+
+def _ability_zh(text: str) -> str:
+    """扫描到的回忆能力（日文）→ 资料库的中文。只比第一行（资料库后面还有「H.I.F専用…」，扫描没有），允许 OCR 漏一两个字，
+    但数字要全一样（同一种能力只差数字的很多）；对不上、资料库没下载时原样返回。"""
+    import difflib
+
+    from hiro.cli import catalog
+
+    def line(t: str | None) -> str:
+        return re.sub(r"\s", "", (t or "").strip().split("\n")[0])
+
+    want = line(text)
+    try:
+        ja, zh = (catalog.load(lang).get("memories") or {} for lang in ("ja", "zh"))
+    except (CliError, OSError, ValueError):
+        return text
+    known = {
+        line(e.get("text")): ((zh.get(mid) or {}).get("text") or "").strip().split("\n")[0] for mid, e in ja.items()
+    }
+    same = [k for k in known if known[k] and re.findall(r"\d+", k) == re.findall(r"\d+", want)]
+    hit = difflib.get_close_matches(want, same, n=1, cutoff=0.95)
+    return known[hit[0]] if hit else text
+
+
+def _plain_whys(whys: list[str]) -> list[str]:
+    """选这份回忆的理由给人看：回忆能力整句按资料库换成中文，其余同 _plain_role。"""
+    return [
+        _ABILITY + _ability_zh(w[len(_ABILITY) :]) if w.startswith(_ABILITY) else _plain_role(w) or "" for w in whys
+    ]
+
+
+def _plain_role(text: str | None) -> str | None:
+    """回忆的作用 / 选它的理由给人看：去掉出处标记，日文术语换成中文。"""
+    if not text:
+        return text
+    text = re.sub(rf"\s*\[{_SOURCE}：([^\]]*)\]", r"（\1）", text)
+    text = re.sub(rf"\s*\[{_SOURCE}\]", "", text)
+    text = re.sub(r"（\s+", "（", text)
+    for ja, zh in _TERMS:
+        text = text.replace(ja, zh)
+    return text
+
+
+_NOT_CHOSEN = "攻略推荐、库存里有但方案没选的："  # formation_plan.guide_check 的提醒，后面是「、」连着的卡名
+
+
+def _note_names(plan: dict) -> dict[str, str]:
+    """攻略推荐的卡：日文名 → 给人看的「中文名」（12-28 用户：助手界面只用中文名）。备注存盘时写死了日文名，
+    按 guide_check 里的编号查资料库换，旧方案不用重新生成。资料库还没有中文的新卡留日文并写明；资料库没下载时不换。"""
+    from hiro.cli import catalog
+
+    if not any(_NOT_CHOSEN in n for n in plan.get("notes") or []):
+        return {}
+    check = plan.get("guide_check") or {}
+    ids = [r["id"] for k in _DECISION_LABEL for r in check.get(k) or [] if r.get("id")]
+    try:
+        ja, zh = (catalog.lookup(ids, [], lang)["items"] for lang in ("ja", "zh"))
+    except (CliError, OSError, ValueError):
+        return {}
+    out = {}
+    for cid, row in ja.items():
+        if name := row.get("name"):
+            shown = (zh.get(cid) or {}).get("name") or name
+            # 支援卡没有中文时 lookup 自己退回日文；中日写法一样的（「脚光」）不算没有
+            out[name] = f"「{shown}」" + ("（暂无中文名）" if shown == name and _KANA.search(name) else "")
+    return out
+
+
+def _plain_note(note: str, names: dict[str, str]) -> str:
+    """方案备注给人看：内部决策键换成「支援卡 / 回忆」，卡号和日文卡名换成中文卡名（旧方案文件里存的备注也一样换）。"""
     from hiro.cli import reason_text
 
+    head, mark, cards = note.partition(_NOT_CHOSEN)
+    if mark and names:  # 只换这一段：短卡名可能和说明文字撞上。长的先认（卡名里自己会带「、」）
+        pat = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+        note = head + mark + re.sub(rf"(?:(?<=、)|^)(?:{pat})(?=[、（])", lambda m: names[m.group(0)], cards)
     for key, label in _DECISION_LABEL.items():
         if note.startswith(key + "："):
             note = label + note[len(key) :]
@@ -65,6 +163,7 @@ def summarize(plan: dict) -> dict:
 
     info, sup, mem = plan.get("idol") or {}, plan.get("support") or {}, plan.get("memory") or {}
     rental = sup.get("rental")
+    names = _note_names(plan)
     upgrade = support_upgrade.upgrade_items(sup)  # 要先升级的自有卡和 Pt（N278；只给信息，选卡、开局不变）
 
     return {
@@ -134,12 +233,12 @@ def summarize(plan: dict) -> dict:
                     "upgrade": c.get("upgrade") or 0,
                     "timing": c.get("timing"),
                     "slot": c.get("slot"),
-                    "role": c.get("role"),
+                    "role": _plain_role(c.get("role")),
                     "share": c.get("share"),
                     "share_eff": c.get("share_eff"),  # 没强化打折后按多少算（选卡用的）
                     # 使用率够不够格（< RANKED_MIN_SHARE 的按流派表补位，界面要写明，不然像「排行里有、没人用」）
                     "ranked": c.get("share") is not None and c["share"] >= RANKED_MIN_SHARE,
-                    "why": (c.get("why") or [])[:4],
+                    "why": _plain_whys((c.get("why") or [])[:4]),
                 }
                 for c in mem.get("chosen") or []
             ],
@@ -150,7 +249,7 @@ def summarize(plan: dict) -> dict:
             "unsure": mem.get("unsure") or 0,
             "scan_incomplete": bool(mem.get("scan_incomplete")),
         },
-        "notes": [_plain_note(n) for n in plan.get("notes") or []],
+        "notes": [_plain_note(n, names) for n in plan.get("notes") or []],
         # 写没写进游戏（编成页的状态标签）：方案自己这个模式的 written；旧格式的方案（没有 version）不记，给 None
         "written": _written(plan),
     }

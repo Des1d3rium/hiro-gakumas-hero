@@ -1,8 +1,6 @@
 package start
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,7 +19,7 @@ func modeIndex(id string) int {
 	return -1
 }
 
-// 11-27：开局页按场次选快速 / 搜索；缺省照工具层原来的缺省，发起时总带 --exam-search。
+// 11-27：开局页按场次选算法；缺省照工具层原来的缺省，发起时总带 --exam-search。
 func TestExamSearchDefaultsAndArgs(t *testing.T) {
 	s := &state{mode: modeIndex("hajime")}
 	s.pick.Chosen = common.IdolItem{ID: "i_card-x", Name: "某某"}
@@ -50,55 +48,41 @@ func TestExamSearchDefaultsAndArgs(t *testing.T) {
 	if a, _ := s.args(); !strings.Contains(strings.Join(a, " "), "--command resume --exam-search") {
 		t.Errorf("接着打也带：%q", a)
 	}
-	s.mode = modeIndex("daily")
+	s.mode = modeIndex("tops")
 	if a, _ := s.args(); strings.Contains(strings.Join(a, " "), "exam-search") {
-		t.Errorf("日常不带：%q", a)
+		t.Errorf("TOPS 不带：%q", a)
 	}
 }
 
 func TestExamSearchRow(t *testing.T) {
-	row, ok := examSearchRow("hajime", map[string]string{"exam-search": "final"})
-	if !ok || row[1] != "搜索：最终考试；快速：中间考试、练习课" {
-		t.Errorf("%v %q", ok, row)
-	}
-	row, _ = examSearchRow("hif", map[string]string{"exam-search": "none", "mode": "main"})
-	if row[1] != "快速：本战 R1、本战 R2" {
-		t.Errorf("%q", row)
-	}
-	row, _ = examSearchRow("hif", map[string]string{"exam-search": "q3,r2", "command": "resume", "mode": "qualify"})
-	if row[1] != "搜索：选拔第 3 场、本战 R2；快速：选拔第 1 场、选拔第 2 场、本战 R1" {
-		t.Errorf("接着打两组都写：%q", row)
+	t.Setenv("HIRO_HIF_SEARCH", "net")
+	for _, c := range []struct {
+		kind  string
+		flags map[string]string
+		want  string
+	}{
+		{"hajime", map[string]string{"exam-search": "final"}, "UINet 2.2，最终考试使用 GNRPA"},
+		{"hajime", map[string]string{"exam-search": "mid1,final,lesson"}, "GNRPA"},
+		{"hif", map[string]string{"exam-search": "none", "mode": "main"}, "薯ki"},
+		{"hif", map[string]string{"exam-search": "q3,r2", "command": "resume", "mode": "qualify"}, "薯ki，选拔第 3 场、本战 R2使用 大薯ki"},
+	} {
+		if row, ok := examSearchRow(c.kind, c.flags); !ok || row[1] != c.want {
+			t.Errorf("%s %v：%v %q", c.kind, c.flags, ok, row)
+		}
 	}
 	if _, ok := examSearchRow("hajime", map[string]string{}); ok {
 		t.Error("没带参数不写")
 	}
-}
-
-// 点「搜索 / 快速」存进 HIRO_HOME/start-prefs.json，下次打开照旧。
-func TestExamSearchRemembered(t *testing.T) {
-	home := t.TempDir()
-	h := plugintest.New(map[string]string{})
-	h.HomeDir = home
-	s := &state{mode: modeIndex("nia")}
-	tt := ui.NewTester(func(c *ui.Context) { s.search.draw(c, h, []string{"nia"}) }, 600, 400)
-	tt.Frame()
-	if !tt.HasText("第 2 场试镜") {
-		t.Fatalf("%q", tt.Texts())
+	withExam(t, common.ExamConfig{Engine: true, Seedlock: true})
+	if row, _ := examSearchRow("hajime", map[string]string{"exam-search": "none"}); row[1] != "独立考试引擎；练习课：UINet 2.2" {
+		t.Errorf("引擎接管：%q", row)
 	}
-	s.search.set("nia", "final", true)
-	s.search.save()
-	b, err := os.ReadFile(filepath.Join(home, "start-prefs.json"))
-	if err != nil || !strings.Contains(string(b), `"final": true`) {
-		t.Fatalf("没存上：%v %s", err, b)
-	}
-	s2 := &state{}
-	s2.search.load(h)
-	if a := s2.search.args([]string{"nia"}); strings.Join(a, " ") != "--exam-search final" {
-		t.Errorf("读回来 %q", a)
+	if row, _ := examSearchRow("nia", map[string]string{"exam-search": "none"}); row[1] != "独立考试引擎" {
+		t.Errorf("引擎接管：%q", row)
 	}
 }
 
-// resumeViaChip：输入框上面的「开始培育」打开弹窗（11-30），选「接着游戏里正在进行的培育」再点「去选偶像卡」（12-10 起去开局页选偶像卡，不直接开）。
+// resumeViaChip：输入框上面的「开始培育」打开弹窗（11-30），选「继续当前培育」再点「选择偶像卡」（12-10 起去开局页选偶像卡，不直接开）。
 func resumeViaChip(t *testing.T, h *plugintest.Host) (*state, *ui.Tester) {
 	t.Helper()
 	s := &state{mode: 1} // 同 New()
@@ -108,7 +92,7 @@ func resumeViaChip(t *testing.T, h *plugintest.Host) (*state, *ui.Tester) {
 	}
 	tt := ui.NewTester(func(c *ui.Context) { s.produceDialog(c, h) }, 900, 900)
 	tt.Frame()
-	pickAndStart(t, tt, "接着游戏里正在进行的培育", "去选偶像卡")
+	pickAndStart(t, tt, "继续当前培育", "选择偶像卡")
 	if len(h.RunArgs_) != 0 {
 		t.Fatalf("接着打要先去开局页选偶像卡，不能直接开：%v", h.RunArgs_)
 	}
@@ -138,8 +122,8 @@ func TestResumeChipFollowsLastProduceKind(t *testing.T) {
 		{"最近一局初", `{"current":null,"recent":[{"id":"a","kind":"hajime","started_at":100},{"id":"b","kind":"scan-memories","started_at":200}]}`,
 			"hajime", ""},
 		// #360 CodeRabbit：没有培育记录也不知道游戏里是哪种培育，不按缺省模式猜（原来猜 H.I.F，改「初」后照样会猜错）
-		{"没有培育任务", `{"current":null,"recent":[{"id":"b","kind":"daily","started_at":200}]}`, "", "最近没有培育记录，不知道接哪种培育；去开局页选模式"},
-		{"读不到状态", ``, "", "读不到最近几局，不知道接哪种培育；去开局页选模式"}, // #248 复审：读不到就不知道是哪种培育，不能接着打（原来按 H.I.F 续，N.I.A / 初进行中会用错模式）
+		{"没有培育任务", `{"current":null,"recent":[{"id":"b","kind":"daily","started_at":200}]}`, "", "最近没有培育记录，请在开局页选择模式"},
+		{"读不到状态", ``, "", "无法读取最近的对局，请在开局页选择模式"}, // #248 复审：读不到就不知道是哪种培育，不能接着打（原来按 H.I.F 续，N.I.A / 初进行中会用错模式）
 	}
 	for _, c := range cases {
 		resp := map[string]string{}

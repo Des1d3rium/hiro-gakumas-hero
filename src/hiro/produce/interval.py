@@ -20,11 +20,11 @@
 
 import logging
 import re
-import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from hiro.contracts import Action, ActionKind, ExecutionResult
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device
 from hiro.devices.active import sleep as _sleep
 from hiro.produce import shop
@@ -334,13 +334,13 @@ def execute_interval(
     *,
     shoot: Callable[[], np.ndarray] | None = None,
     click: Callable[[int, int], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
     purchased: Callable[[np.ndarray, list], bool] = shop.ocr_purchased,
     confirm_reader=shop._read_dialog,
     ocr=None,
     calib: bool = True,
-    choose_card: Callable[[str, list], str | None] | None = None,
+    choose_card: Callable[[str, list], dict | str | None] | None = None,
     deck_size: int | None = None,
 ) -> ExecutionResult:
     """执行一个轮间动作。page_fields 是识别给的字段（page_fields["interval"]）。ok=True 表示观察到生效。

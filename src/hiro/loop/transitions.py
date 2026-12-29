@@ -128,6 +128,15 @@ for _p in DRINK_FULL:
         | SELECTS
         | DRINK_FULL
     )
+# 差し入れ触发定制 P 道具（インコ（黄）等）的换卡（20261129-232554-1cbb-r3 seq 130–146）：礼物箱 → 选卡 → 饮料已满 → 获得演出 →
+# 换卡两步 → 回礼物箱。以前「饮料已满 → 获得演出 → 换卡」都要防抖，候选读出来了状态还停在饮料已满。
+# 本机 trace：饮料已满 → 获得演出 58 次、获得演出 → 礼物箱 9 次、强化 → 礼物箱 1 次；礼物箱 / 饮料已满直接到换卡 = 中间的演出没拍到
+for _p in DRINK_FULL:
+    _NEXT[_p] |= {"ACQUIRE", "SKILL_CARD_CHANGE_1"}
+for _p in ("ACQUIRE", "GIFT"):
+    _NEXT[_p].add("SKILL_CARD_CHANGE_1")
+for _p in ("ACQUIRE", "SKILL_CARD_CHANGE_2", "SKILL_CARD_ENHANCE"):
+    _NEXT[_p].add("GIFT")
 
 ALL_PAGES = PRODUCE_PAGES | {"home", "commu", "unknown"}
 

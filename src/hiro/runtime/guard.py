@@ -11,6 +11,9 @@
    H.I.F 不开（本战再挑戦按用户规则可以用券，由执行层读确认框判断）。
 拦下就抛 DangerBlocked（ResumeBlocked：停机交给人，不重试），画面留给人看。
 
+暂停：Runtime 给的 pause 让截图、点击、滑动、打字之前都停得住；暂停期间画面变了 / 被人接管过，旧画面算出的这一下不发
+（Runtime.before_act）。只在动作开始前看，按下到抬起中间不停。
+
 代价：判弹窗先看像素（约 20 ms），有弹窗才读标题和正文；「点在什么字上」只 OCR 点击点周围 TAP_ROI 那一小块，不做整帧 OCR。
 判断用的帧比 FRESH_S 旧（或还没截过图）时先重截一张：处理器截完图等了一会儿才点，期间弹出的危险框也看得见。
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import os
 from pathlib import Path
+from typing import Protocol
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime.frame import Frame, Screen
@@ -76,16 +80,44 @@ def check_tap(screen: Screen, x: int, y: int, dialog_words: tuple[str, ...] = ()
         raise DangerBlocked(f"要点的「{word}」含「{hit}」：拦下 ({x}, {y})")
 
 
+class PauseGate(Protocol):
+    """暂停关口（hiro.runtime.loop.Runtime）。"""
+
+    @property
+    def voided(self) -> int: ...
+
+    def before_look(self) -> None: ...
+
+    def before_act(self, voided: int | None = None) -> bool: ...
+
+    def looked(self) -> None: ...
+
+
 class GuardedDevice:
     """hiro.devices 的设备 + 点击前检查。点击类方法（tap，以及底层有的 real_tap）都过 check_tap；
     其余只转发白名单里的（截图、滑动、连接、状态）；别的方法一律不给，免得新加的点击方法绕过检查。
     AdbDevice.shell 不转发（能 input tap）：拉起游戏这类窄用途直接用 Runtime.raw_device。"""
 
-    # type_text / backspace：往已经点开的输入框打字（编成改名），不是点击，不经危险词拦截（11-28 原来不转发，改名一直被跳过）
-    PASS = frozenset({"screenshot", "swipe", "alive", "orientation", "close", "connect", "type_text", "backspace"})
+    # type_text / backspace / finish_text_input：往已经点开的输入框打字与收起输入法（编成改名），不是点击，不经危险词拦截
+    PASS = frozenset(
+        {
+            "screenshot",
+            "swipe",
+            "alive",
+            "orientation",
+            "close",
+            "connect",
+            "type_text",
+            "backspace",
+            "finish_text_input",
+        }
+    )
 
-    def __init__(self, device, screen: Screen, dialog_words: tuple[str, ...] = ()):
+    ACTS = frozenset({"swipe", "type_text", "backspace", "finish_text_input"})
+
+    def __init__(self, device, screen: Screen, dialog_words: tuple[str, ...] = (), pause: PauseGate | None = None):
         self._device, self._screen, self._dialog_words = device, screen, dialog_words
+        self._pause = pause
         self.name = device.name
         self.on_tap = None  # on_tap(x, y)：过了拦截、真点之前调（开局阶段存帧用，hiro.runtime.opening.new_produce）；出错不影响点击
         if hasattr(
@@ -94,14 +126,23 @@ class GuardedDevice:
             self.real_tap = self._real_tap
 
     def tap(self, x: int, y: int) -> None:
-        check_tap(self._screen, x, y, self._dialog_words)
-        self._notify(x, y)
-        self._device.tap(x, y)
+        self._press(self._device.tap, x, y)
 
     def _real_tap(self, x: int, y: int) -> None:
+        self._press(self._device.real_tap, x, y)
+
+    def _press(self, press, x: int, y: int) -> None:
+        voided = 0
+        if self._pause is not None:
+            if not self._pause.before_act():
+                return
+            voided = self._pause.voided
         check_tap(self._screen, x, y, self._dialog_words)
+        # 检查里会补截图、认字：这中间暂停过的，补截的新图不能让旧坐标过关
+        if self._pause is not None and not self._pause.before_act(voided):
+            return
         self._notify(x, y)
-        self._device.real_tap(x, y)
+        press(x, y)
 
     def _notify(self, x: int, y: int) -> None:
         if self.on_tap is not None:
@@ -112,5 +153,21 @@ class GuardedDevice:
 
     def __getattr__(self, name):
         if name in self.PASS:
-            return getattr(self._device, name)
+            method = getattr(self._device, name)
+            if self._pause is None or not (name in self.ACTS or name == "screenshot"):
+                return method
+            return self._gated(name, method, self._pause)
         raise AttributeError(f"GuardedDevice 不转发 {name!r}（点击类方法要先过危险词拦截）")
+
+    @staticmethod
+    def _gated(name: str, method, pause: PauseGate):
+        def look(*args, **kwargs):
+            pause.before_look()
+            out = method(*args, **kwargs)
+            pause.looked()
+            return out
+
+        def act(*args, **kwargs):
+            return method(*args, **kwargs) if pause.before_act() else None
+
+        return look if name == "screenshot" else act

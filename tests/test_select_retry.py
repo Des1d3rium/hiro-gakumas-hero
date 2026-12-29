@@ -60,14 +60,15 @@ def _run(monkeypatch, frames):
 
     monkeypatch.setattr(card_ops, "drink_select_can_skip", lambda img: False)
     monkeypatch.setattr(card_ops, "drink_select_commit", lambda drink: committed.append("abc"[drink]))
-    monkeypatch.setattr(ops, "fast_acquire", lambda c: False)  # 走慢提交，记下选了哪瓶
+    monkeypatch.setattr(ops, "fast_acquire", lambda c, **kw: False)  # 走慢提交，记下选了哪瓶
+    monkeypatch.setattr("hiro.vision.items.drink_full_badge", lambda img: False)  # 饮料栏没满
     return st, None, seen, committed
 
 
 def test_empty_first_frame_then_candidates(monkeypatch):
     st, ctx, seen, committed = _run(monkeypatch, [{"candidates": []}, {"candidates": CANDS}])
     st.on_select_drink(ctx)
-    assert seen == [3] and committed == ["a"] and st.s.n == 2
+    assert seen == [3] and committed == ["a"] and st.s.n == 3  # 读到以后再看一帧，两帧一样
 
 
 def test_still_empty_after_retries_stops(monkeypatch):
@@ -96,7 +97,7 @@ def test_obs_has_candidates_but_state_debouncing_retries(monkeypatch):
     st, ctx, seen, committed = _run(monkeypatch, [{"candidates": CANDS}])
     st.s = DebounceSession([{"candidates": CANDS}], lag=2)
     st.on_select_drink(ctx)
-    assert seen == [3] and committed == ["a"] and st.s.n == 3
+    assert seen == [3] and committed == ["a"] and st.s.n == 4
 
 
 # ---------------------------------------------------------------- 饮料溢出页：决策异常不交给 KAA 默认（第十八局 20:23:29）

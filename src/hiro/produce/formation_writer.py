@@ -86,6 +86,7 @@ class Device:
     calib: Callable | None = None  # calib(img, tag)：存帧（实机排查用）
     type_text: Callable | None = None  # 打字（编成改名用；设备不支持时 None，改名跳过）
     backspace: Callable | None = None  # backspace(n)：删 n 个字
+    finish_text_input: Callable | None = None  # 提交并收起系统输入法条（安卓 IME 挡住「キャンセル / 決定」时用）
 
     def snap(self, img, tag: str) -> None:
         if self.calib is not None and img is not None:

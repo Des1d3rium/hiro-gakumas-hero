@@ -1,12 +1,12 @@
 """独立考试出牌插件：通过常驻子进程接入 `huochai67/gakumas-engine`（MIT）原生 Rust 引擎 + 算法。
 
 **默认关闭，是可选的实验功能**（用户 12-03 定）：缺省的考试出牌仍是内置 `SearchAdvisor`。打开方式二选一：
-设置页「考试出牌」里勾选「使用独立考试引擎」（settings.json 的 `exam_engine_gakumas`，任务启动时由 `hiro.cli.play_prefs`
+设置页「考试出牌高级设置」里打开「使用独立考试引擎（种子反推）」（settings.json 的 `exam_engine_gakumas`，任务启动时由 `hiro.cli.play_prefs`
 变成 `HIRO_GAKUMAS_ENGINE=1`），或直接设环境变量 `HIRO_GAKUMAS_ENGINE=1`。
 
 打开后缺省**不看种子**：
 - 常规考试（H.I.F 选拔/本战、初 中間/最終、N.I.A 试镜）一律 `public-tree`（只用画面上看得到的信息的盲打高效搜索）。
-- 种子还原（`seedlock-fast` / `hybrid`：反推随机种子、提前知道抽牌顺序）是另一个显式开关：设置页「使用种子还原」
+- 种子还原（`seedlock-fast` / `hybrid`：反推随机种子、提前知道抽牌顺序）和引擎在设置页是同一个开关，打开时一并启用
   （`exam_engine_seedlock`，变成 `HIRO_GAKUMAS_ENGINE_MODE=auto`）或直接设 `HIRO_GAKUMAS_ENGINE_MODE=auto|seedlock-fast|hybrid`。
   `auto` = 第 1 回合拿到完整审查日程（`exam.turn_types`，要同时开「考试首回合读取审查日程」）且有培育牌组时用 `seedlock-fast`
   （实机 `online_hosted=True`，T1–T2 锁种后走明牌级 GNRPA；任何错锁/矛盾/耗尽时引擎内部自动退守 `public-tree`），否则 `public-tree`。
@@ -49,6 +49,7 @@ from typing import Any
 from hiro import outcome
 from hiro.bench_bridge.advisor import (
     HIF_QUALIFY_ROUNDS,
+    deck_entries,
     items_from_enchants,
     round_key,
     uiobs_log,
@@ -463,9 +464,11 @@ def _normalize_support_cards(raw_supports: Any) -> list[str]:
         if isinstance(item, str) and item:
             out.append(item)
         elif isinstance(item, dict):
-            sid = str(item.get("support_card_id") or item.get("id") or "")
+            # _supportCardId / _produceCardUpgradePermil：run_loadout 给的引擎写法（gakumas_exam.loadout.support_entry）
+            sid = str(item.get("support_card_id") or item.get("_supportCardId") or item.get("id") or "")
             if sid:
-                permil = int(item.get("permil") or item.get("produceCardUpgradePermil") or 0)
+                raw = (item.get(k) for k in ("permil", "produceCardUpgradePermil", "_produceCardUpgradePermil"))
+                permil = int(next((v for v in raw if v), 0))
                 out.append(f"{sid}:{permil}")
         elif isinstance(item, (list, tuple)) and item:
             sid = str(item[0] or "")
@@ -513,6 +516,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
+        self._ge_seed = ""  # 种子还原走到哪了：""（还没锁到）/ locked / lost（锁过又断了）/ retired（放弃）
         self._ge_stats = {"engine": 0, "fallback": 0}
         self._ge_options: dict[str, Any] = {}
 
@@ -539,6 +543,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         self._ge_mode = SAFE_MODE
         self._ge_last_used = False
         self._ge_locked_logged = False
+        self._ge_seed = ""
         self._ge_stats = {"engine": 0, "fallback": 0}
         ctx = context or {}
         if isinstance(ctx.get("options"), dict):
@@ -583,7 +588,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         if self._ge_stats["engine"] or self._ge_stats["fallback"]:
             logger.info(
-                "[%s] gakumas-engine 出牌统计：引擎 %d 步，退回 %d 步（模式 %s）",  # 不算降级：每步退回在 _fallback_super 记
+                "[%s] gakumas-engine 决策统计：引擎 %d 次，退回 %d 次（含没生效重做的；模式 %s）",  # 不算降级：每步退回在 _fallback_super 记
                 self.label,
                 self._ge_stats["engine"],
                 self._ge_stats["fallback"],
@@ -599,6 +604,25 @@ class GakumasEngineAdvisor(SearchAdvisor):
                 "[%s] 上一个决策 %s 未生效（%s）：gakumas-engine 状态回退=%s", self.label, action, why, restored
             )
         super().not_executed(action, why)
+
+    def _note_seed(self, locked: bool, retired: bool, turn: Any) -> None:
+        """种子还原的变化各写一行：锁过又断了、重新锁上、放弃改走 public-tree（第一次锁上由「已锁种」那行写）。"""
+        was = self._ge_seed
+        now = "locked" if locked else "retired" if retired else "lost" if was in ("locked", "lost") else was
+        if now == was:
+            return
+        self._ge_seed = now
+        if now == "lost":
+            what = "这一步没锁住种子，先按公开信息出牌、接着找"
+        elif now == "retired":
+            what = f"放弃（{'锁到过又断了' if was else '从没锁到'}），改走 public-tree，不再看种子"
+        elif was:
+            what = "重新锁上"
+        else:
+            return
+        logger.info(  # 不算降级：还是同一个引擎在出牌，只是不看种子
+            "[%s] gakumas-engine 种子还原：第 %s 回合%s", self.label, turn, what
+        )
 
     def _ensure_client(self) -> GakumasEngineClient:
         if self._ge_client is not None and self._ge_client.alive:
@@ -651,8 +675,11 @@ class GakumasEngineAdvisor(SearchAdvisor):
             idol_id = self.profile.idol_id
 
         existing_lo = self.exam_loadout or {}
+        deck: list = self.deck
+        if all(isinstance(c, (list, tuple)) and len(c) >= 2 for c in deck):
+            deck = deck_entries([(c[0], c[1]) for c in deck], self._session)  # 带上特別指導做过的定制
         deck_cards = _normalize_deck_cards(
-            self.deck,
+            deck,
             existing_lo.get("deck_cards") or existing_lo.get("produce_cards"),
         )
         if not deck_cards:
@@ -879,6 +906,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
 
         self._ge_last_used = True
         self._ge_stats["engine"] += 1
+        self._last_by = "gakumas-engine"
         locked = bool(rep.get("locked"))
         retired = bool(rep.get("public_retired"))
         if locked:
@@ -894,6 +922,8 @@ class GakumasEngineAdvisor(SearchAdvisor):
                 rep.get("seed"),
                 rep.get("burn"),
             )
+        if self._ge_mode != SAFE_MODE:
+            self._note_seed(locked, retired, getattr(memory, "turn", None))
         elapsed_ms = float(rep.get("elapsed_ms") or (time.monotonic() - t0) * 1000.0)
         rollouts = int(rep.get("rollouts") or 0)
         tag = self._ge_mode

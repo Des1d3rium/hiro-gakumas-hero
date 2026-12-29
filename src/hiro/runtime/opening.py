@@ -438,6 +438,7 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
         return None
 
     rt.drive(open_list, STEP_TIMEOUT, "打开偶像一览")
+    looked = getattr(rt, "voided", 0)
     pos = idol_select.locate(skin_id, shoot=lambda: rt.screen.shot().img, sleep=rt.sleep,
                              swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
                              tap=rt.device.tap,
@@ -457,6 +458,8 @@ def select_idol(rt, skin_id: str, *, by_name: bool = False) -> None:
         if (m := nav.find(f, "Common.ButtonConfirmNoIcon")) is None:
             return None
         if not state["picked"]:
+            if getattr(rt, "voided", 0) != looked:
+                raise TakeoverInterrupted()  # 找到以后暂停过、画面变了：pos 是照旧画面算的，重新找（pick_idol 接着）
             rt.device.tap(*pos.center)
             rt.sleep(0.3)
             nav.tap_match(rt, m)
@@ -606,16 +609,49 @@ def pick_finals_idol(rt, f, skin_id: str) -> None:
     )
 
 
+IDOL_PAGE_WAIT_S = 3.0  # 暂停恢复后等第 1 步 / 偶像一览认出来（页面切换动画）
+
+
+def _idol_page_after_takeover(rt):
+    """选偶像中途被接管 / 暂停期间画面变了：看现在在哪。返回 ("step1", 帧)（先核对是不是已经选好）、("list", 帧)
+    （还在偶像一览：直接从现在的位置接着翻）；都不是返回 (None, 帧)。"""
+    t0 = rt.clock()
+    while True:
+        f = rt.screen.shot()
+        if nav.find(f, "Produce.IdolOverview.ButtonConfirm") is not None:
+            logger.info("第 1 步：暂停期间画面变了，从偶像一览现在的位置接着找")
+            return "list", f
+        if _on_step1(f):
+            logger.info("第 1 步：暂停期间画面变了，重新核对选中的偶像")
+            return "step1", f
+        if rt.clock() - t0 >= IDOL_PAGE_WAIT_S:
+            return None, f
+        rt.sleep(0.5)
+
+
 def pick_idol(rt, f, skin_id: str) -> None:
     """第 1 步（f 是第 1 步的帧）：选中的不是 skin_id 就去偶像一览选，最多 IDOL_TRIES 次，还不对抛 ResumeBlocked。
     本战用 pick_finals_idol。"""
-    for n in range(IDOL_TRIES):
-        if _selected_settled(rt, f, skin_id):
-            return
-        logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
-        # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
-        select_idol(rt, skin_id, by_name=n >= 1)
-        f = rt.screen.shot()
+    n, page = 0, "step1"
+    while n < IDOL_TRIES:
+        try:
+            if page == "takeover":
+                page, f = _idol_page_after_takeover(rt)
+            if page is None:
+                break
+            if page == "step1" and _selected_settled(rt, f, skin_id):
+                return
+            logger.info("第 1 步：选中的不是 %s，去偶像一览选", skin_id)
+            # 第 2 次起按名字找：按图选过一次还不对，多半是一览里认错了卡（N141：把佑芽当成清夏，连选 5 次都错）
+            select_idol(rt, skin_id, by_name=n >= 1)
+            page, f = "step1", rt.screen.shot()
+        except TakeoverInterrupted:
+            getattr(rt, "takeover_handled", lambda: None)()
+            page = "takeover"
+            continue
+        n += 1
+    if page is None:
+        raise TakeoverInterrupted()  # 不在第 1 步也不在一览：交给 prepare 按现在的页面接
     raise ResumeBlocked(f"选了 {IDOL_TRIES} 次，第 1 步选中的仍不是 {skin_id}")
 
 
@@ -1018,6 +1054,35 @@ def check_main_memory(rt, expect: tuple[str, ...]) -> None:
 
 
 # ---------------------------------------------------------------- 串起来
+RESUME_PAGE_WAIT_S = 6.0  # 暂停恢复后等步骤页认出来（页面切换动画、关掉选择列表）
+
+
+def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
+    """编成中途被接管 / 暂停期间画面变了：现在在第几步（1–4）、"finals_start"（本战开始确认页）、"produce"（已在培育里）；
+    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在选择列表（租借、回忆、本战的选拔回忆）里：点「キャンセル」退回那一步重做，不点「決定」。"""
+    t0, cancelled = rt.clock(), None
+    while True:
+        f = rt.screen.shot()
+        if mode != "qualify" and _finals_start(f):
+            return "finals_start"
+        for step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
+            if (mode == "qualify" or step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
+                return step
+        if _in_produce(rt, f):
+            return "produce"
+        if (
+            (cancelled is None or rt.clock() - cancelled >= 2.0)
+            and (b := _dialog_cancel(f)) is not None
+            and any(t.text.replace(" ", "") == "決定" and t.rect.center.y > 1080 for t in f.texts)
+        ):
+            logger.info("暂停 / 接管后停在选择列表里：点キャンセル %s 退回编成页重做", b)  # 不算降级
+            rt.device.tap(*b)
+            cancelled = rt.clock()
+        if rt.clock() - t0 >= RESUME_PAGE_WAIT_S:
+            return None
+        rt.sleep(0.5)
+
+
 def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_set: int | None = None, plan: dict | None = None,
             rental_attr: str | None = None, main_attr: str | None = None, expect_memory: tuple[str, ...] = (),
             note_boost: bool | None = None, pt_boost: bool | None = None, scope: str | None = None) -> bool:  # fmt: skip
@@ -1076,18 +1141,15 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                 step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
                 return False
         except TakeoverInterrupted:
-            f = rt.screen.shot()
-            if mode != "qualify" and _finals_start(f):
-                continue
-            for first_step, suffix in enumerate(("1", "2", "3", "4Or2"), 1):
-                if (mode == "qualify" or first_step in (1, 4)) and nav.find(f, f"Produce.TextStepIndicator{suffix}"):
-                    break
-            else:
-                if _in_produce(rt, f):
-                    if mode != "qualify":
-                        return True
-                    raise ResumeBlocked("接管后培育已开始，请改用 resume 继续") from None
-                raise ResumeBlocked("接管后不在开局编成或开始确认页，无法继续开局") from None
+            step = _prepare_page_after_takeover(rt, mode)
+            if step == "produce":
+                if mode != "qualify":
+                    return True
+                raise ResumeBlocked("暂停或接管后培育已开始，请改用 resume 继续") from None
+            if step is None:
+                raise ResumeBlocked("暂停或接管后不在开局编成或开始确认页，无法继续开局") from None
+            if isinstance(step, int):  # "finals_start"：起步不变，再走一遍会认出开始确认页
+                first_step = step
 
 
 def _press_finals_start(rt) -> bool:
@@ -1127,7 +1189,8 @@ def _assist_start_dialog(f) -> tuple[int, int] | None:
 
 def _confirm_assist_start(rt) -> None:
     """点「H.I.F本戦へ」后弹アシストモード开局确认框就点「決定」（玩家在游戏设置里开着アシストモード，每次开局都弹；
-    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。"""
+    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。
+    框出现得晚也要核对它真的关掉：每点一下重新计时，不和「等它出现」共用 10 秒（#656 审查：第 3 秒才弹时点满三次还在，也走不到停下）。"""
     t0, taps = rt.clock(), 0
     while rt.clock() - t0 < ASSIST_WAIT_S:
         f, done = rt.tick()
@@ -1139,6 +1202,7 @@ def _confirm_assist_start(rt) -> None:
                 rt.device.tap(*pos)
                 taps += 1
                 rt.sleep(ASSIST_RETAP_S)
+                t0 = rt.clock()
                 continue
             if _in_produce(rt, f):
                 return

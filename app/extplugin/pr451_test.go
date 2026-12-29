@@ -179,17 +179,17 @@ func TestTabRefreshKeepsDetailsAndDropsStaleOnes(t *testing.T) {
 	}
 }
 
-// PR #451 CodeRabbit：内置引擎卡的说明跟着「种子还原」走（开着时写明会提前知道抽牌）。
+// PR #451 CodeRabbit：内置引擎卡的说明跟着种子反推走（开着时写明会预知抽牌）。
 func TestEngineCardFollowsSeedlockSetting(t *testing.T) {
 	home := t.TempDir()
 	m := &Manager{Home: home}
-	if d := m.engineEntry().Description; !strings.Contains(d, "只用画面上看得到") {
-		t.Fatalf("没开种子还原：%q", d)
+	if d := m.engineEntry().Description; !strings.Contains(d, "开启时使用种子反推") {
+		t.Fatalf("没开种子反推：%q", d)
 	}
-	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"exam_engine_gakumas":true,"exam_engine_seedlock":true}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"exam_engine_gakumas":true,"exam_engine_seedlock":true,"exam_schedule_probe":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d := m.engineEntry().Description; !strings.Contains(d, "提前知道抽牌") || strings.Contains(d, "只用画面上看得到") {
-		t.Fatalf("开了种子还原要写明：%q", d)
+	if d := m.engineEntry().Description; !strings.Contains(d, "预知后续抽牌") || strings.Contains(d, "开启时使用种子反推") {
+		t.Fatalf("开了种子反推要写明：%q", d)
 	}
 }

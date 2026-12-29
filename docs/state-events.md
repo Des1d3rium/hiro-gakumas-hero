@@ -96,7 +96,7 @@
 | `REST` | A | stamina | + 回复量 | master |
 | `CARD_ACQUIRE` | A：三选一拿第 i 张；O：获得弹窗 | deck | +1（card_id、upgrade 来自候选识别） | observe（候选）+ A |
 | `CARD_REROLL` | A：再抽選 | rerolls_left、page_fields.candidates | -1；候选整体替换 | master（次数）+ observe |
-| `CARD_EXCLUDE` | A：カード除去 | excludes_left、excluded | -1；+card_id | master + A |
+| `CARD_EXCLUDE` | A：カード除去；O：紧跟着的「〜を除去しました」（识别成删卡，和动作配上后改记成 `CARD_EXCLUDE`，牌组不变；数次数时跳过带 `ref.paired` 的识别事件） | excludes_left、excluded | -1；+card_id | master + A |
 | `CARD_UPGRADE` | A：相談强化 / 强化页选卡；O：「…を強化しました」 | deck[i].upgrade、produce_point、upgrades_done | +1；P −`service_price` | community + O |
 | `CARD_DELETE` | A：相談删卡 / 删除页；O：删除确认 | deck、produce_point、deletes_done | −1；P −`service_price` | community + O |
 | `CARD_CHANGE` | A：授業换卡 stage1/2 | deck | 换出一张、换入一张 | A + O |
@@ -130,7 +130,7 @@
 | ワッペン演出 STAR_GAIN | `WAPPEN_TRIGGER` | star_gain | True | 7（连续两次触发分得开） |
 | 饮料溢出 PDRINK_MAX | `DRINK_ACQUIRE` | drink_id、overflow=True、held（列表看全时） | None（丢哪瓶 / 不要由动作定） | 5 |
 | 考试结算 HIF_EXAM_RESULT | `EXAM_RESULT` | exam score rank passed | True | 26（结算页停留很久、中间被打断时会再发一次，按 exam 去重） |
-| 牌组页看全 DECK_LIST | `DECK_REVIEW`（origin=review） | deck、deck_size | True | 只有 KAA 参考图；比较用 `deck.deck_diff(expected, observed)` |
+| 牌组页看全 DECK_LIST | `DECK_REVIEW`（origin=review） | deck、deck_size | True | 有没有定制照画面，哪几项几级从账本带过来（`loop.reduce.carry_customize`，`DECK_LIST` 观测同一规则）；只有 KAA 参考图；比较用 `deck.deck_diff(expected, observed)` |
 | 三选一 / 删卡 / 强化 / 换卡页的选中项 | 不成事件 | 动作事件用 `selection_args(obs)` 取 card_id upgrade deck_index | — | — |
 | 选饮料页饮料满（SELECT_DRINK `held` `full`） | 不成事件 | 执行器先丢后领用 | — | — |
 | 随机强化（支援卡事件） | 认不出（画面不说是哪张） | — | — | — |

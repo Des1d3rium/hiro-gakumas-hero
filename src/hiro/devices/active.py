@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from typing import Any
 
 _RT = None  # 当前 hiro.runtime.loop.Runtime
@@ -89,7 +90,16 @@ def fallback_click():
     """控件点了没反应时的兜底点击（produce.ops.Run.real_click）：当前设备的 real_tap（MaaToolsDevice：PlayCover 用真实鼠标，
     MaaTools 偶尔点不进饮料详情等弹窗）；其他设备、或没接上 Runtime 返回 None（adb / DMM 的点击没有这个问题）。"""
     fn = getattr(getattr(_RT, "raw_device", None), "real_tap", None)
-    return None if fn is None else (lambda x, y: fn(int(x), int(y)))
+    if fn is None:
+        return None
+    before_act = getattr(_RT, "before_act", None)
+
+    def click(x, y) -> Any:
+        if before_act is None or before_act():  # 不经 GuardedDevice，暂停关口自己过
+            return fn(int(x), int(y))
+        return None
+
+    return click
 
 
 def page_name(img) -> str | None:
@@ -100,8 +110,15 @@ def page_name(img) -> str | None:
 
 
 def clock() -> float:
-    """新主循环的活动时钟（录屏暂停期间不走，同 sleep 用的那个）；没接上 Runtime 时是 time.monotonic。"""
-    return time.monotonic() if _RT is None else _RT.clock()
+    """新主循环的活动时钟（录屏暂停期间不走，同 sleep 用的那个）；没接上 Runtime 时（写编成等工具）同样不计暂停。"""
+    from hiro.loop.pause_flag import active_clock
+
+    return active_clock() if _RT is None else _RT.clock()
+
+
+def fresh_look():
+    """拿刚截的一帧现算现点的一段（Runtime.fresh_look）；没接上 Runtime 时什么都不做。"""
+    return getattr(_RT, "fresh_look", nullcontext)()
 
 
 def sleep(seconds: float) -> None:

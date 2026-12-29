@@ -404,6 +404,24 @@ QUIET_TAP_MAX = 6  # 一段认不出最多点这么多下；还没变就照旧 s
 QUIET_BUTTON_Y = (1050, 1180)  # 底部按钮区：这里有字就不点
 
 
+SALES_BANNER_Y = (430, 930)  # 营业结算的效果横幅（最多 4 条）所在的高度
+SALES_BANNER_WORDS = ("終了", "削除", "強化", "交換", "チェンジ")  # 横幅的效果说明里会出现；写在按钮上时整行就是这个词
+
+
+def _not_banner(texts) -> list[str]:
+    """交给禁点词检查的文字。营业结算页（左上「営業」、横幅写着「営業終了時…」）的效果说明会带「終了」「削除」，不是按钮：
+    去掉横幅高度内、比禁点词长的那几行里的这些词，其余照查（12-28 审查：这类画面判 unknown 后兜底永远不点，16 秒停机）。"""
+    rows = [(t.text, t.rect.center.x, t.rect.center.y) for t in texts]
+    sales = any(s == "営業" and x < 180 and y < 140 for s, x, y in rows) and any("営業終了時" in s for s, _, _ in rows)
+    out = []
+    for s, _, y in rows:
+        if sales and SALES_BANNER_Y[0] <= y <= SALES_BANNER_Y[1] and len(s) > 6:
+            for w in SALES_BANNER_WORDS:
+                s = s.replace(w, "")
+        out.append(s)
+    return out
+
+
 def _quiet_tap(rt, frame, state) -> bool:
     """没有任何界面元素的过场 / 剧情（あさり先生白板讲解、休む后偶像站着、「最終オーディションまで」过场…，协调 11-18：N.I.A 第二局
     这类判 unknown 停了 4 次，点空白就过去）：同一段认不出持续 QUIET_WAIT_S 秒、画面上没有按钮危险词（同主循环 advance.BLOCK_WORDS）、
@@ -418,7 +436,7 @@ def _quiet_tap(rt, frame, state) -> bool:
     if now - state["unknown_since"] < QUIET_WAIT_S or state["quiet"] >= QUIET_TAP_MAX or frame.img is None:
         return False
     texts = frame.texts
-    if adv.blocked([t.text for t in texts]) is not None or dialog_header(frame.img) is not None:
+    if adv.blocked(_not_banner(texts)) is not None or dialog_header(frame.img) is not None:
         return False
     if any(QUIET_BUTTON_Y[0] <= t.rect.center.y <= QUIET_BUTTON_Y[1] for t in texts):
         return False
@@ -511,6 +529,7 @@ def _save_stop_frame(rt, sampler: Sampler, frame, hit) -> str:
 
 def nia_core(scenario_mode: str):
     """HifCore 的 N.I.A 版：考试标签按进了几场给 nia-mid1 / nia-mid2 / nia-final；produce.mode 写成 N.I.A。"""
+    from hiro.bench_bridge.mode_model import NIA_HAJIME
     from hiro.produce.hif import HifCore
 
     class NiaSampleCore(HifCore):
@@ -526,6 +545,11 @@ def nia_core(scenario_mode: str):
         _result_tries = None  # (结果页 key, 次数)：主循环在同一张不合格页上没点上再挑戦的次数
         RESULT_RETRY_TRIES = 2  # 还能再挑戦、却连着这么多次没点上：停下交人（绝不点「次へ」→「プロデュース終了」）
         RESULT_NEXT = (382, 1134)  # 名次页「次へ」（读不到按钮位置时）
+
+        def __init__(self, **kw) -> None:
+            super().__init__(**kw)
+            if self.advisor is not None:
+                self.advisor.prepare_model(NIA_HAJIME)  # 专用出牌模型开局就备好，免得考试中途才下载
 
         def _battle_label(self, ctx) -> str:
             n = self.exam_count
@@ -671,16 +695,17 @@ def nia_core(scenario_mode: str):
             不合格就再挑戦：先免费，免费用完用再挑戦チケット（用户 12-03 定，同 H.I.F）；HIRO_NIA_RETRY=0 关，关了就记一句。绝不花ジュエル。"""
             import hiro.produce.hif as hifmod
             import hiro.vision.hajime as hv
+            from hiro.devices.active import clock as active_clock
             from hiro.vision.hif import is_hif_result
 
-            deadline = time.monotonic() + timeout
+            deadline = active_clock() + timeout
             while True:
                 img = hifmod.device.screenshot()
                 if is_hif_result(img):
                     # H.I.F 版式：父类等入场动画过去、稳定读到结果后调 _on_exam_result 记档位
                     return super()._retry_if_failed(label, timeout=timeout)
                 res = hv.exam_rank(img)
-                if res is not None or time.monotonic() >= deadline:
+                if res is not None or active_clock() >= deadline:
                     break
                 hifmod.sleep(0.5)
             if res is None:

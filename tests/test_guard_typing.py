@@ -30,12 +30,16 @@ def test_tool_device_forwards_typing_to_formation_writer():
         def backspace(self, n=1):
             self.typed.append(f"<bs{n}>")
 
+        def finish_text_input(self):
+            self.typed.append("<enter>")
+
     raw = Dev()
     w = tool_device(GuardedDevice(raw, screen=None))
-    assert w.type_text is not None and w.backspace is not None
+    assert w.type_text is not None and w.backspace is not None and w.finish_text_input is not None
     w.backspace(3)
     w.type_text("Mao Hajime Vo")
-    assert raw.typed == ["<bs3>", "Mao Hajime Vo"]
+    w.finish_text_input()
+    assert raw.typed == ["<bs3>", "Mao Hajime Vo", "<enter>"]
 
     class Bare:
         name = "x"

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import re
 import time
 from collections.abc import Callable
@@ -54,11 +55,14 @@ WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
 FORCED_TITLE_MAX = 2  # N311：一次 open() 最多为日付変更 / データ更新 回标题几次
 TO_TITLE_WORD, TO_TITLE_Y_MIN = "タイトルへ", 900  # 强制回标题框的按钮在下半屏
+RESUME_TRIES = 3  # 读 / 写到一半点暂停、画面变了：最多重新进编成菜单几次
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
 SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
 
 # ---------------------------------------------------------------- 读页面
+
+
 def _texts(img, ocr) -> list[tuple[str, tuple]]:
     return [(t.replace(" ", ""), tuple(b)) for t, _c, b in ocr(img)]
 
@@ -316,10 +320,44 @@ def rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
         return f"改名出错（{e}），编成名没改"
 
 
+IME_DONE_WORDS = ("確定", "确定")  # 安卓输入法底部条右侧提交键（不同于游戏改名框的「決定」）
+
+
+def _ime_done_button(texts):
+    """安卓 IME 底部条盖住改名框「キャンセル / 決定」时，找右下角的「確定 / 确定」键。"""
+    for t, b in texts:
+        if t in IME_DONE_WORDS and _center(b)[0] >= 480 and _center(b)[1] >= 1140:
+            return b
+    return None
+
+
+def _dismiss_ime(dev: Device, img, texts):
+    """改名框开着但底部「キャンセル」被安卓输入法条挡住时：先发 finish_text_input（回车），还挡着就点输入法条右侧「確定 / 确定」。"""
+    if _find(texts, "名変更") is None or _find(texts, "キャンセル", y_min=1000) is not None:
+        return img, texts
+    if dev.finish_text_input is not None:
+        with contextlib.suppress(Exception):
+            dev.finish_text_input()
+        dev.sleep(0.5)
+        img = dev.shoot()
+        texts = _texts(img, dev.ocr)
+        if _find(texts, "キャンセル", y_min=1000) is not None:
+            return img, texts
+    if (ime_btn := _ime_done_button(texts)) is not None:
+        dev.click(*_center(ime_btn))
+        dev.sleep(0.6)
+        img = dev.shoot()
+        texts = _texts(img, dev.ocr)
+    return img, texts
+
+
 def _close_rename_dialog(dev: Device) -> None:
     """改名框还开着就点キャンセル（只点キャンセル，不点決定），等回到编成页。
-    认改名框只要标题「名変更」和「キャンセル」：「決定」没读到也要能关（CodeRabbit #213）。"""
-    texts = _texts(dev.shoot(), dev.ocr)
+    认改名框只要标题「名変更」和「キャンセル」：「決定」没读到也要能关（CodeRabbit #213）；
+    安卓输入法条盖住底部时先收起输入法条再点キャンセル。"""
+    img = dev.shoot()
+    texts = _texts(img, dev.ocr)
+    img, texts = _dismiss_ime(dev, img, texts)
     if _find(texts, "名変更") is not None and (cancel := _find(texts, "キャンセル", y_min=1000)) is not None:
         dev.click(*_center(cancel))
         with contextlib.suppress(FormationWriteError):
@@ -362,9 +400,14 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     dev.backspace(NAME_MAX + 4)  # 原名点了会全选，保险起见删干净
     dev.sleep(0.3)
     dev.type_text(name)
+    if dev.finish_text_input is not None:
+        dev.sleep(0.2)
+        with contextlib.suppress(Exception):
+            dev.finish_text_input()
     dev.sleep(0.8)
     img = dev.shoot()
     texts = _texts(img, dev.ocr)
+    img, texts = _dismiss_ime(dev, img, texts)
     c = _counter(texts)
     fy = int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER if c else NAME_FIELD[1]
     typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
@@ -529,6 +572,12 @@ class Menu:
                 "游戏弹了「日付変更 / データ更新」要回标题，回标题后没能回到首页（可能要下载数据或データ連携）：请在游戏里回到首页再试"
             )
         return True
+
+    def recover_forced_title(self) -> bool:
+        """写编成中途（菜单已经打开，点格子、选卡、決定时）游戏弹了日付変更 / データ更新：恢复同 _forced_title
+        （回标题再进首页），认出这个框并回到首页返回 True，不是这个框返回 False。"""
+        _img, texts, _m = self.look()
+        return self._forced_title(texts)
 
     def open(self) -> dict:
         """停在 プロデュース編成 页就直接用；在主页就点 アイドル →「プロデュース編成・スキルカード」→ 子菜单「プロデュース編成」；
@@ -1026,6 +1075,21 @@ def support_diff(plan: dict, page: dict) -> list[tuple[int, str]]:
     return fix_plan([s.get("support_card_id") for s in page["slots"]], want)
 
 
+def _note_unread_support(dev: Device) -> None:
+    """支援卡页认不出时留证据：再截一帧，记下 read_support_formation 用的那路 OCR 读到的字，存无损帧。
+    12-28 DMM：画面就停在支援卡编成页，存下来的 JPEG 离线读又认得出，查不出当时读成了什么。"""
+    from hiro.vision import support_screens
+
+    try:
+        img = dev.shoot()
+        dev.snap(img, "support-page-unread-raw")
+        logger.warning("支援卡编成页认不出，读到：%s", support_screens._texts(img, None))
+    except TakeoverInterrupted:
+        raise
+    except Exception as e:  # noqa: BLE001  留证据失败不影响报错
+        logger.warning("支援卡编成页认不出，留证据时出错：%r", e)
+
+
 def write_support(
     dev: Device,
     plan: dict,
@@ -1042,6 +1106,7 @@ def write_support(
 
     page = _settled_step2(dev, read_formation, view="formation")
     if page is None:
+        _note_unread_support(dev)
         raise FormationWriteError("不在支援卡编成页")
     moves = support_diff(plan, page)
     logger.info("支援卡页现状 %s；要改 %s", [s.get("support_card_id") for s in page["slots"]], moves)
@@ -1061,6 +1126,8 @@ def write_support(
             )
             raise
     page = _settled_step2(dev, read_formation, view="formation")
+    if page is None:
+        _note_unread_support(dev)
     left = support_diff(plan, page) if page is not None else ["读不到"]
     if left:
         raise FormationWriteError(f"支援卡写完回读还差 {left}")
@@ -1072,18 +1139,51 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
         on_write=None, name: str | None = None, ours=None) -> dict:  # fmt: skip
     """进菜单、切模式，按 what 写支援卡 / 回忆（编成号用方案的 support.set / memory.set）。返回 {support: [...], memory: [...]}。
     blank_only：这几样只在编成位全空时才写（开局前自动准备：编成号是从之前的读数里挑的空位，写之前再看一眼，玩家后来填了就不覆盖）。
-    on_write(kind, 编成号)：真要改某一样之前调（N63）。ours(kind, 编成号) → 登记里程序给这个号起过的名字（改名时认得是自己起的）。"""
+    on_write(kind, 编成号)：真要改某一样之前调（N63）。ours(kind, 编成号) → 登记里程序给这个号起过的名字（改名时认得是自己起的）。
+    HIRO_FORMATION_WRITE_RECOVER=1 时，写到一半游戏弹日付変更 / データ更新（日本时间 5 点）：回标题再进首页，重新进菜单，从没写完的那一样接着写，
+    最多 FORCED_TITLE_MAX 次；已经动过的那一样不再按 blank_only 拦（格子里是自己刚写的卡）。"""
+    from hiro.produce.memory_filter import MemoryFilterError
+
     menu = Menu(dev)
+    out: dict = {}
+    started: set[str] = set()
+
+    def hook(kind: str, number: int):
+        started.add(kind)
+        return on_write(kind, number) if on_write is not None else None
+
+    attempt = 0
+    while True:
+        try:
+            _run_once(menu, dev, plan, mode, what, out, make_picker=make_picker, read_formation=read_formation,
+                      read_list=read_list, dry_run=dry_run, blank_only=tuple(k for k in blank_only if k not in started),
+                      on_write=hook, name=name, ours=ours)  # fmt: skip
+            return out
+        except (FormationWriteError, MemoryFilterError):
+            if os.environ.get("HIRO_FORMATION_WRITE_RECOVER") != "1":
+                raise
+            if attempt >= FORCED_TITLE_MAX or not menu.recover_forced_title():
+                raise
+            attempt += 1
+            logger.warning(
+                "编成菜单：写到一半游戏弹了日付変更 / データ更新，已回首页，重新进菜单接着写（已写完 %s）", list(out)
+            )
+
+
+def _run_once(menu: Menu, dev: Device, plan: dict, mode: str, what, out: dict, *, make_picker, read_formation,
+              read_list, dry_run: bool, blank_only: tuple[str, ...], on_write, name, ours) -> None:  # fmt: skip
+    """run 的一遍：进菜单、切模式，what 里还没写完（不在 out 里）的逐样写，写完的结果放进 out。"""
     menu.open()
     menu.ensure_mode(mode)
-    out = {}
     for kind in what:
+        if kind in out:
+            continue
         number = (plan.get(kind) or {}).get("set")
         if not number:
             raise FormationWriteError(f"方案里没有 {kind}.set（编成号）")
         menu.ensure_tab(kind)
         menu.ensure_set(int(number))
-        hook = (lambda k=kind, n=int(number): on_write(k, n)) if on_write is not None else None
+        hook = lambda k=kind, n=int(number): on_write(k, n)  # noqa: E731
         if kind == "memory":
             out[kind] = write_memory(
                 dev, plan, make_picker, dry_run=dry_run, blank_only=kind in blank_only, on_write=hook
@@ -1102,7 +1202,6 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
             except Exception as e:  # noqa: BLE001
                 logger.warning("写完读编成名出错：%r", e)
                 out[f"{kind}_game_name"] = None
-    return out
 
 
 __all__ = [
@@ -1220,7 +1319,8 @@ def _calib_writer():
         n[0] += 1
         folder.mkdir(parents=True, exist_ok=True)
         # 用 imgio.imwrite：目录名带中文，cv2.imwrite 在 Windows 上会静默不写（同 tools/write_formation.py）
-        imwrite(folder / f"{n[0]:02d}-{tag}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        ext = "png" if tag.endswith("-raw") else "jpg"  # -raw：查读数用，要无损
+        imwrite(folder / f"{n[0]:02d}-{tag}.{ext}", img, [cv2.IMWRITE_JPEG_QUALITY, 90] if ext == "jpg" else [])
 
     return calib
 
@@ -1233,4 +1333,5 @@ def tool_device(d) -> Device:
 
     return WriterDevice(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None, hold=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3, hold=hold or 0.0),
                         ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=sleep,
-                        calib=_calib_writer(), type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None))  # fmt: skip
+                        calib=_calib_writer(), type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None),
+                        finish_text_input=getattr(d, "finish_text_input", None))  # fmt: skip

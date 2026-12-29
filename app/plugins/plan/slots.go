@@ -70,8 +70,7 @@ func (s *state) loadReg(h plugin.Host, mode string) {
 	s.regLoading[mode] = true
 	gen := s.regGen
 	h.Go(func() func() {
-		var d regSlots
-		err := h.Call(context.Background(), []string{"plan", "slots", "--mode", mode}).Decode(&d)
+		d, err := readReg(context.Background(), h, mode)
 		return func() {
 			if gen != s.regGen { // 读的途中登记清空过（写了编成）：这份是旧的，丢掉，下次画的时候重读
 				return
@@ -82,9 +81,39 @@ func (s *state) loadReg(h plugin.Host, mode string) {
 				return
 			}
 			delete(s.regErr, mode)
-			s.reg[mode] = &d
+			s.reg[mode] = d
 		}
 	})
+}
+
+// readReg 读这个模式的编成登记（hiro plan slots，formation-registry.json）。
+func readReg(ctx context.Context, h plugin.Host, mode string) (*regSlots, error) {
+	var d regSlots
+	if err := h.Call(ctx, []string{"plan", "slots", "--mode", mode}).Decode(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// SlotTitles 是这个模式编成登记里每个号叫什么（slotTitle：游戏里读到的名字优先；登记为空的号写「空」，同 slotLabel），
+// 按 "support" / "memory" → 号；没名字的号不在里面。开局页「用游戏里现成的编成」的下拉框用（12-23 用户）。
+func SlotTitles(ctx context.Context, h plugin.Host, mode string) (map[string]map[int]string, error) {
+	d, err := readReg(ctx, h, mode)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[int]string{"support": {}, "memory": {}}
+	for kind, rows := range map[string][]regSlot{"support": d.Support, "memory": d.Memory} {
+		for i := range rows {
+			switch t := slotTitle(&rows[i]); {
+			case rows[i].State == "empty":
+				out[kind][rows[i].Set] = "空"
+			case t != "":
+				out[kind][rows[i].Set] = t
+			}
+		}
+	}
+	return out, nil
 }
 
 // mySlots 画「我的编成」。

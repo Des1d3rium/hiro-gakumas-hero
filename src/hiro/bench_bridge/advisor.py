@@ -8,7 +8,7 @@
   （hiro.sim.screen_source 挂在 state.sim_game 上），画面能看到的再用画面覆盖（_overlay_screen）。
 - 依赖（可选，setup 默认装）：gkbench、gkms-uinet、onnxruntime；UINet 模型按固定提交下载并校验 sha256，
   主数据从引擎的 catalog（我们下载的 gakumasu-diff 快照）导出 9 张表。缺任何一样：开局日志写明原因，整场用规则。
-- H.I.F 选拔 / 本战用专用权重（hiro.bench_bridge.hif_model），拿不到时用 UINet 2.1。
+- H.I.F 用薯ki，N.I.A / 初 用 UINet 2.2（hiro.bench_bridge.mode_model），拿不到时用 UINet 2.1；其余场次用 UINet 2.1。
 - 退回规则时不调 LLM（RuleLLMAdvisor 去掉 LLM）。
 """
 
@@ -24,6 +24,7 @@ import random
 import re
 import time
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -35,8 +36,8 @@ from hiro.bench_bridge import (
     algo_spec,
     cache_dir,
     enabled,
-    hif_model,
     hif_permil,
+    mode_model,
     permits_uinet,
 )
 from hiro.contracts import Action, Candidate, Decision, Preview
@@ -48,6 +49,7 @@ uiobs_log = logging.getLogger("hiro.bench_bridge.uiobs")  # 每步一行 JSON，
 UINET_MODEL_URL = f"https://raw.githubusercontent.com/yuzeis/GKMSUINet/{UINET_COMMIT}/model/gkms_uinet.onnx"
 UINET_MODEL_SHA256 = "5895807a112ca6eec82bbe2dd252a27b140add528e1f33db841eef7c92057824"
 DECIDE_BUDGET_S = float(os.environ.get("HIRO_BENCH_BUDGET_S", "5"))
+RULES_NAME = "规则"
 # 给算法的局面从哪来：screen（缺省，画面读数 + 本场跟踪）/ engine（模拟器跟踪的引擎局面，画面能看到的再用画面覆盖）。
 # 2026-11-12 dmmt1 R1 21.6 万后离线重放 dmmw1：跟踪大多步按画面重建，重建丢了打出的卡挂上的附魔；合成开局还带着
 # 模板那局的回忆 / P 道具附魔、山札里有模拟器自己随机的强化。引擎局面反而不如画面跟踪，先默认用画面。
@@ -181,7 +183,8 @@ def _download_model(download: bool) -> Path:
 
 def _engine_on_path() -> None:
     """把考试引擎（vendor/gakumas-player 里的 gakumas_exam）放进 sys.path：hiro.sim 导入时做这件事。
-    实机开局时它早就导入了；`python -m hiro.bench_bridge setup / check` 单独跑时没有，gkbench 导入 gakumas_exam 就失败
+    实机新开局时它早就导入了；续跑停在考试画面、又用常驻 UINet（不走 load_algo）时还没有；
+    `python -m hiro.bench_bridge setup / check` 单独跑时也没有，gkbench 导入 gakumas_exam 就失败
     （Windows 上 setup 报 No module named 'gakumas_exam'，模型和主数据都没准备）。"""
     import hiro.sim  # noqa: F401
 
@@ -219,8 +222,8 @@ def ensure_master() -> Path:
 
 # 偶像之路（tower-* 场次）的出牌算法：用户 2026-11-14 定「偶像之塔这里我们用 gnrpa 去搜索吧，这一块就不要强制性使用 uinet」。
 # HIRO_TOWER_ALGO 写法同 HIRO_BENCH_ALGO（包.模块:类名[:参数]，bench Algorithm 接口：begin(ctx) / decide(ctx) → Decision）；
-# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用 H.I.F
-# 那个算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
+# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用
+# 这一场的画面算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
 TOWER_DEFAULT_ALGO = "hiro.search.tower_algo:TowerGnrpa"
 
 
@@ -369,6 +372,7 @@ def _plan_number(idol: str | None) -> int | None:
     if not idol:
         return None
     try:
+        _engine_on_path()
         from hiro.search.exam_env import PLAN_TYPES
 
         from gakumas_exam.catalog import Catalog
@@ -379,12 +383,33 @@ def _plan_number(idol: str | None) -> int | None:
         finally:
             cat.db.close()
         return PLAN_TYPES.get((row or {}).get("planType") or "")
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001  没有主数据 / 主数据里没有这张偶像卡
+        logger.warning("偶像 %s 的计划查不到：%s: %s", idol, type(e).__name__, e)
         return None
+
+
+def deck_entries(deck, session) -> list[str]:
+    """这一场的牌组 [(卡, 强化)] → 编成的写法「卡ID+强化/定制ID*次数」。定制取培育记账（produce.deck 里特別指導记下的 customize），
+    按 (卡, 强化) 对；同名的几张只有定制过的那几张带。回忆带来的定制只知道「做过」、不知道哪一项，不写。
+    12-25 选拔 3：漏了「巻き返し」3 级定制（全卡 +5），引擎每次加分低算 3–16%。"""
+    produce = getattr(getattr(session, "state", None), "produce", None)
+    rows = (produce.get("deck") if isinstance(produce, dict) else None) or []
+    made: dict[tuple[str, int], list[dict]] = {}
+    for c in rows:
+        if isinstance(c, dict) and c.get("card_id") and c.get("customize"):
+            made.setdefault((c["card_id"], int(c.get("upgrade") or 0)), []).append(c["customize"])
+    out = []
+    for cid, up in deck:
+        left = made.get((cid, int(up or 0)))
+        custom = left.pop(0) if left else {}
+        tail = "".join(f"/{k}*{int(n)}" for k, n in custom.items() if n)
+        out.append((f"{cid}+{up}" if up else cid) + tail)
+    return out
 
 
 def _customize_ids():
     """(card_id, 强化次数) → 主数据的可定制列表（超过最高等级取最高）。"""
+    _engine_on_path()
     from gakumas_exam.catalog import Catalog
 
     cat = Catalog()
@@ -515,7 +540,7 @@ def announce_start_failure(label: str, algo: str, why: str) -> None:
 
 
 class _Waiting(Exception):
-    """实机拼编成还在等（倍率没读到）：这一步用 H.I.F 的算法，不算搜索开局失败。"""
+    """实机拼编成还在等（倍率没读到）：这一步用画面算法，不算搜索开局失败。"""
 
 
 def _tag_number(label: str | None, key: str) -> int | None:
@@ -625,12 +650,11 @@ class BenchAdvisor:
         else:
             self.rules = RuleLLMAdvisor(profile, llm)  # 关掉 bench：就是原来的默认出招（规则 + LLM）
         self.profile = profile
-        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F 场次换成专用模型（_use_model）：
+        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F、N.I.A / 初 换成专用模型（_use_model）：
         # 换的是 self.algo 本身，round_algo 照样等于它，本战才会照旧先搜索（SearchAdvisor 看 round_algo is algo）
         self.algo = None
-        self._base_algo = None  # H.I.F 以外的场次用的（UINet 2.1）
-        self._hif_algo = None  # H.I.F 专用模型（hif_model.HifAlgo），第一次用到时加载
-        self._hif_tried = False
+        self._base_algo = None  # 没有专用模型的场次用的，也是专用模型的退路（UINet 2.1）
+        self._mode_algos: dict[str, Any] = {}  # ModeModel.key → mode_model.ModeAlgo，第一次用到时加载
         self.round_algo = None  # 这一场用的算法（偶像之路场次可能是 HIRO_TOWER_ALGO）
         self.round_name = ""  # 这一场算法的名字（写进决策理由）
         self.round_note = ""  # 兜底说明：偶像之路没用上指定算法时写原因
@@ -656,6 +680,8 @@ class BenchAdvisor:
         self._hif_began = False
         self.rng = random.Random(0)
         self.stats = {"bench": 0, "rules": 0}
+        self.played_by: Counter[str] = Counter()  # 这一场实际由谁出了几步（执行层说生效了才算，executed）
+        self._last_by: str | None = None  # 最近一个决策是谁给的，还没确认生效
         self.deck: list = []
         self._cz = None
         if not enabled():
@@ -673,26 +699,24 @@ class BenchAdvisor:
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
                 outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
 
-    def prepare_hif(self) -> None:
-        """准备 H.I.F 专用模型（没有就下载）：H.I.F 开局时调，免得考试中途才下载。一局只试一次。"""
-        if self._hif_tried or not hif_model.wanted():
-            return
-        self._hif_tried = True
-        self._hif_algo = hif_model.build(self._base_algo)
+    def prepare_model(self, model: mode_model.ModeModel) -> None:
+        """准备某个模式的专用模型（没有就下载）：这个模式开局时调，免得考试中途才下载。一局只试一次。"""
+        if model.key not in self._mode_algos and model.wanted():
+            self._mode_algos[model.key] = model.build(self._base_algo)
 
     def _use_model(self) -> None:
-        """按场次选画面算法：H.I.F 用专用模型，其余用原来的。"""
+        """按场次选画面算法：H.I.F、N.I.A / 初 各用自己的专用模型，其余用原来的。"""
         algo = self._base_algo
-        if hif_model.is_hif(self.label):
-            self.prepare_hif()
-            if self._hif_algo is not None:
-                algo = self._hif_algo
+        if (model := mode_model.for_label(self.label)) is not None:
+            self.prepare_model(model)
+            if (got := self._mode_algos.get(model.key)) is not None:
+                algo = got
                 algo.label = str(self.label)
         self.algo = algo
 
     def _algo_name(self) -> str:
-        """画面算法的名字（写进决策理由）；H.I.F 写明用的是哪个模型。"""
-        return self.algo.title if isinstance(self.algo, hif_model.HifAlgo) else algo_spec().split(":")[0]
+        """画面算法的名字（写进决策理由）；有专用模型的场次写明用的是哪个模型。"""
+        return self.algo.title if isinstance(self.algo, mode_model.ModeAlgo) else algo_spec().split(":")[0]
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -819,16 +843,17 @@ class BenchAdvisor:
                 logger.info("持续效果记账不可用：%s: %s", type(e).__name__, e)
         self.tracker = ScreenTracker(self.deck, trend, enchants=ench, items=items)
         self.began = False
-        self._hif_began = False  # 搜索算法某步搜不了时临时用 H.I.F 的算法：它这一场 begin 过没有
+        self._hif_began = False  # 搜索算法某步搜不了时临时用画面算法（self.algo）：它这一场 begin 过没有
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
+        self.played_by, self._last_by = Counter(), None
         if self.round_algo is None:
             logger.info(  # 不算降级：加载失败在 __init__、这场没开成在 _pick_algo 已记过；其余是设置里关了
                 "[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error
             )
 
     def _pick_algo(self) -> None:
-        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
+        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用画面算法兜底，写明原因），初 / N.I.A / H.I.F 选拔开了搜索的用搜索，其余用画面算法。"""
         self.round_algo, self.round_name, self.round_note = self.algo, self._algo_name(), ""
         label = str(self.label or "").lower()
         if not enabled():
@@ -886,7 +911,7 @@ class BenchAdvisor:
             return None
         num = obs.get("num") or {}
         lo = {"produce_id": produce, "round": rnd, "idol_card_id": idol,
-              "produce_cards": [f"{c}+{u}" if u else c for c, u in self.deck],
+              "produce_cards": deck_entries(self.deck, self._session),
               "starting_stamina": int(num.get("stamina") or 0) or None, "max_stamina": int(num.get("max_stamina") or 0) or None,
               "drink_ids": list(obs.get("drinks") or [])}  # fmt: skip
         if rnd.startswith("lesson"):
@@ -1022,6 +1047,8 @@ class BenchAdvisor:
             return
         old = self.label
         self.label = f"{fam}-{got}" + (f"#{rest}" if rest else "")
+        if isinstance(self.algo, mode_model.ModeAlgo):
+            self.algo.label = self.label  # 降级记录的出处跟着改
         keep = {k: self.exam.get(k) for k in ("idol", "produce", "plan")}
         self.exam = {
             **self.exam,
@@ -1287,8 +1314,28 @@ class BenchAdvisor:
             lo["lesson"] = {**lo["lesson"], "perfect_score": int(perfect)}
             logger.info("[%s] 课程满分线画面读到：%s", self.label, perfect)
 
+    def executed(self, action) -> None:
+        """执行层说上一个决策生效了：记到给出它的算法头上（on_round_end 写「这场由谁出牌」用）。"""
+        if self._last_by is not None:
+            self.played_by[self._last_by] += 1
+            self._last_by = None
+
+    def _who_played(self, result: dict[str, Any] | None) -> str | None:
+        """「这场由 X 出牌（n 步）」，混用时写各几步；一步都没出（整场由外面的插件打）返回 None。"""
+        n = self.played_by
+        if not n:
+            return None
+        if len(n) == 1:
+            ((name, steps),) = n.items()
+            who = f"这场由 {name} 出牌（{steps} 步）"
+        else:
+            who = f"这场由 {'、'.join(f'{k} {v} 步' for k, v in n.items())} 出牌"
+        turn = (result or {}).get("resumed_turn")  # 考试中途续跑：之前的步数不在这份计数里
+        return who + (f"（从第 {turn} 回合续跑起算）" if turn else "")
+
     def not_executed(self, action, why: str) -> None:
         """执行层说上一个决策没生效（hiro.exec.exam._not_executed）：这一步的历史记录作废，搜索类算法把引擎退回出牌前（undo_last）。"""
+        self._last_by = None
         if getattr(self, "_appended", False) and getattr(self, "_history", None):
             self._history.pop()
             self._appended = False
@@ -1359,6 +1406,7 @@ class BenchAdvisor:
     def _fallback(self, state, memory, previews, legal, why: str) -> Decision:
         self.stats["rules"] += 1
         out = self.rules.decide(state, memory, previews, legal)
+        self._last_by = RULES_NAME
         out.warnings.append(f"bench 算法这一步没用上，改用规则：{why}")
         outcome.degraded("bench 出牌算法", why, fallback="规则", where=self.label)
         return out
@@ -1368,6 +1416,7 @@ class BenchAdvisor:
         algo = self.round_algo if self.round_algo is not None else self.algo
         if algo is None:
             self.stats["rules"] += 1
+            self._last_by = RULES_NAME
             return self.rules.decide(state, memory, previews, legal)
         t0 = time.monotonic()
         try:
@@ -1424,7 +1473,7 @@ class BenchAdvisor:
             except Exception as e:
                 if algo is self.algo or self.algo is None:
                     raise
-                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
+                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用画面算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
                 hif_name = self._algo_name()
@@ -1499,7 +1548,7 @@ class BenchAdvisor:
             except Exception:  # noqa: BLE001
                 continue
         q = meta.get("score_quantiles")
-        # 用的是画面算法时按这一步实际用上的模型写（H.I.F 专用模型出错的那步是 2.1）
+        # 用的是画面算法时按这一步实际用上的模型写（专用模型出错的那步是 2.1）
         name = self._algo_name() if self.round_algo is self.algo else self.round_name or self._algo_name()
         reason = f"{name}（{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if self.round_note or step_note:
@@ -1507,6 +1556,7 @@ class BenchAdvisor:
             if step_note:
                 name = self._algo_name()
             reason = f"{name}（兜底：{note}；{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
+        self._last_by = name
         if meta.get("note") and not (self.round_note or step_note):
             reason += f"；{meta['note']}"
         if q:

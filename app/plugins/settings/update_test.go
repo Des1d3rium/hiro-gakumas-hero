@@ -329,10 +329,10 @@ func TestFooterClickReturnsToEnvTab(t *testing.T) {
 	p := s.Plugin()
 	panel := ui.NewTester(func(c *ui.Context) { s.panel(c, h, "env") }, 900, 700)
 	panel.Frame()
-	if s.tab != 3 {
+	if s.tab != tabEnv {
 		t.Fatalf("env 路由该在运行环境标签：%d", s.tab)
 	}
-	s.tab = 1 // 玩家在页内切到「AI 模型」
+	s.tab = tabModel // 玩家在页内切到「AI 模型」
 	foot := ui.NewTester(func(c *ui.Context) { p.Footer(c, h) }, 300, 400)
 	for i := 0; i < 3; i++ {
 		foot.Frame()
@@ -341,8 +341,12 @@ func TestFooterClickReturnsToEnvTab(t *testing.T) {
 	if err := foot.Click("有新版本 0.1.2（点击更新）"); err != nil {
 		t.Fatal(err)
 	}
+	if h.Panel != [2]string{"settings", "env"} {
+		t.Fatalf("要打开运行环境：%v", h.Panel)
+	}
+	p.OnOpen("env") // 外壳的 OpenPanel 会调
 	panel.Frame()
-	if s.tab != 3 {
+	if s.tab != tabEnv {
 		t.Errorf("点了更新提示没切回运行环境：%d", s.tab)
 	}
 }

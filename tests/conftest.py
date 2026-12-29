@@ -520,7 +520,8 @@ def _bench_advisor_off(monkeypatch, request):
     测试里默认关掉（不联网、行为和以前的规则出招一致）；bench 中转层自己的测试（标 bench_on）再打开。"""
     if request.node.get_closest_marker("bench_on") is None:
         monkeypatch.setenv("HIRO_BENCH_ADVISOR", "0")
-    monkeypatch.setenv("HIRO_HIF_MODEL", "0")  # H.I.F 专用模型也会下载；test_hif_model 自己打开
+    for k in ("HIRO_HIF_MODEL", "HIRO_NIA_HAJIME_MODEL"):  # 各模式的专用模型也会下载；test_mode_model 自己打开
+        monkeypatch.setenv(k, "0")
 
 
 _PLAY_MISSING = re.compile(rf"No module named '(?:{'|'.join(OPTIONAL_DEPS)})\b")

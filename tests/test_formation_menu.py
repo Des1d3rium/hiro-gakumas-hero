@@ -1195,3 +1195,160 @@ def test_dot_fast_step_rejects_other_page_with_matching_dots(monkeypatch):
     menu = fm.Menu(Dev())
     assert menu._dots_reached(15, menu_img) is None
     assert menu._dots_reached(15, other.copy()) is not None  # 同一页（带一样）才认：确认上面是同页检查挡下的
+
+
+def test_write_support_unread_page_logs_what_was_read(monkeypatch, caplog):
+    """12-28 DMM：停在支援卡编成页却报「不在支援卡编成页」，离线读同一帧又认得出。报错时要留下无损截图和读到的字。"""
+    from hiro.produce import formation_writer as fw
+    from hiro.vision import support_screens
+
+    import numpy as np
+
+    monkeypatch.setattr(support_screens, "_texts", lambda img, boxes: [("20/2O", (60, 950, 140, 970))])
+    img, saved = np.zeros((1280, 720, 3), np.uint8), []
+    dev = fw.Device(
+        shoot=lambda: img,
+        click=None,
+        swipe=None,
+        sleep=lambda s: None,
+        calib=lambda im, tag: saved.append((im is img, tag)),
+    )
+    with pytest.raises(fw.FormationWriteError, match="不在支援卡编成页"):
+        fm.write_support(dev, PLAN, read_formation=lambda im: None, read_list=None)
+    assert saved == [(True, "support-page-unread-raw")]
+    assert "20/2O" in caplog.text
+
+
+def _support_page(number="20/20", tab="サポート編成", auto="おまかせ", title="支援卡編成20"):
+    boxes = [
+        (title, (230, 107, 440, 140)),
+        ("コピー", (245, 945, 310, 972)),
+        (number, (45, 947, 142, 975)),
+        (auto, (590, 948, 655, 973)),
+    ]
+    return [
+        *boxes,
+        (tab, (68, 1078, 188, 1104)),
+        ("メモリー編成", (275, 1080, 387, 1104)),
+        ("編成詳細", (568, 1077, 663, 1105)),
+    ]
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        _support_page(),
+        _support_page(number="三20/20"),  # 左边的列表图标并进编号（12-28 DMM，写编成三次都停在这一页）
+        _support_page(tab="サポー卜編成"),  # 「ト」读成汉字「卜」
+    ],
+)
+def test_support_page_with_renamed_title_tolerates_one_misread(monkeypatch, boxes):
+    """标题不是「サポートカード編成」时按页签 + 编号 + おまかせ认页：和 read_menu 一样容错，不然菜单认得出、这里认不出。"""
+    from hiro.vision import support_screens
+
+    monkeypatch.setattr(support_screens, "read_tile", lambda *a, **k: {})  # 只查认页，不读卡面（卡面要 OCR）
+    import numpy as np
+
+    page = support_screens.read_support_formation(np.zeros((1280, 720, 3), np.uint8), boxes)
+    assert page is not None and page["view"] == "formation" and page["number"] == 20
+
+
+@pytest.mark.parametrize(
+    "boxes", [_support_page(number="コピー"), _support_page(tab="サポート選択中"), _support_page(auto="決定")]
+)
+def test_other_page_is_not_support_formation(boxes):
+    from hiro.vision.support_screens import read_support_formation
+
+    import numpy as np
+
+    assert read_support_formation(np.zeros((1280, 720, 3), np.uint8), boxes) is None
+
+
+class _RetryMenu:
+    """run() 回标题重写用的假菜单：记 open 次数，recover_forced_title 按给定的结果依次返回。"""
+
+    def __init__(self, recovers):
+        self.opens, self.recovers = 0, list(recovers)
+
+    def open(self):
+        self.opens += 1
+
+    def ensure_mode(self, mode):
+        pass
+
+    def ensure_tab(self, kind):
+        pass
+
+    def ensure_set(self, n):
+        pass
+
+    def recover_forced_title(self):
+        return self.recovers.pop(0)
+
+
+def test_run_recovers_forced_title_mid_write(monkeypatch):
+    """12-23 Mac：写回忆时点回忆格，游戏弹日付変更，原来报「点回忆格没打开回忆选择页」没开局。
+    现在认出框就回标题、重新进菜单，支援卡写完的不再写，回忆接着写；动过的回忆不再按 blank_only 拦。"""
+    monkeypatch.setenv("HIRO_FORMATION_WRITE_RECOVER", "1")
+    menu = _RetryMenu([True])
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+    calls = []
+    monkeypatch.setattr(fm, "write_support", lambda dev, plan, *, on_write=None, **kw: calls.append("support") or [])
+
+    def write_memory(dev, plan, mp, *, on_write=None, blank_only=False, **kw):
+        calls.append(("memory", blank_only))
+        on_write()
+        if len(calls) == 2:
+            raise FormationWriteError("点回忆格没打开回忆选择页")
+        return [{"slot": 0}]
+
+    monkeypatch.setattr(fm, "write_memory", write_memory)
+    plan = {"support": {"set": 19}, "memory": {"set": 19}}
+    out = fm.run(None, plan, "hajime", blank_only=("support", "memory"), on_write=lambda kind, n: None)
+    assert menu.opens == 2
+    assert calls == ["support", ("memory", True), ("memory", False)]
+    assert out == {"support": [], "memory": [{"slot": 0}]}
+
+
+def test_run_reraises_when_not_forced_title(monkeypatch):
+    """不是日付変更框：照原样停下，不回标题。"""
+    monkeypatch.setenv("HIRO_FORMATION_WRITE_RECOVER", "1")
+    menu = _RetryMenu([False])
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+
+    def boom(dev, plan, mp, **kw):
+        raise FormationWriteError("点回忆格没打开回忆选择页")
+
+    monkeypatch.setattr(fm, "write_memory", boom)
+    with pytest.raises(FormationWriteError, match="回忆选择页"):
+        fm.run(None, {"memory": {"set": 19}}, "hajime", what=("memory",))
+    assert menu.opens == 1
+
+
+def test_run_forced_title_retry_is_bounded(monkeypatch):
+    """一直弹框：最多回标题 FORCED_TITLE_MAX 次，之后照原样停下。"""
+    monkeypatch.setenv("HIRO_FORMATION_WRITE_RECOVER", "1")
+    menu = _RetryMenu([True] * 10)
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+
+    def boom(dev, plan, mp, **kw):
+        raise FormationWriteError("点回忆格没打开回忆选择页")
+
+    monkeypatch.setattr(fm, "write_memory", boom)
+    with pytest.raises(FormationWriteError):
+        fm.run(None, {"memory": {"set": 19}}, "hajime", what=("memory",))
+    assert menu.opens == fm.FORCED_TITLE_MAX + 1
+
+
+def test_write_title_recovery_default_off(monkeypatch):
+    monkeypatch.delenv("HIRO_FORMATION_WRITE_RECOVER", raising=False)
+    menu = _RetryMenu([])
+    monkeypatch.setattr(fm, "Menu", lambda dev: menu)
+
+    def boom(*args, **kwargs):
+        raise FormationWriteError("interrupted")
+
+    monkeypatch.setattr(fm, "write_memory", boom)
+    with pytest.raises(FormationWriteError, match="interrupted"):
+        fm.run(None, {"memory": {"set": 19}}, "hajime", what=("memory",))
+    assert menu.opens == 1

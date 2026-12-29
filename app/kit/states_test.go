@@ -37,7 +37,7 @@ func contrast(a, b ui.Color) float64 {
 
 // 11-30 界面美化：写字用的颜色在每种浅底上都要过 WCAG AA（4.5:1）。改色板时这里会红。
 func TestTextColorsMeetAA(t *testing.T) {
-	inks := map[string]ui.Color{"Ink": Ink, "Ink2": Ink2, "Ink3": Ink3, "BrandInk": BrandInk, "WarnInk": WarnInk, "GoodInk": GoodInk, "BadInk": BadInk, "BlueInk": BlueInk}
+	inks := map[string]ui.Color{"Ink": Ink, "Ink2": Ink2, "Ink3": Ink3, "BrandInk": BrandInk, "WarnInk": WarnInk, "GoodInk": GoodInk, "BadInk": BadInk, "BlueInk": BlueInk, "BlueDeep": BlueDeep, "RedDeep": RedDeep}
 	bgs := map[string]ui.Color{"Bg": Bg, "CardBg": CardBg, "Side": Side, "Surface2": Surface2, "BrandT": BrandT, "WarnT": WarnT, "BadT": BadT}
 	for _, under := range []struct {
 		name string

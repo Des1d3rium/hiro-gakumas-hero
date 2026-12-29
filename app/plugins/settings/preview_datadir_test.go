@@ -26,11 +26,11 @@ func TestPreviewDataDir(t *testing.T) {
 		}
 		tt.Frame()
 		tt.Frame()
-		a, ok := tt.AccessByRole(ui.RoleButton, "更改数据目录…")
+		a, ok := tt.AccessByRole(ui.RoleButton, "更改数据位置")
 		if !ok {
 			t.Fatal("没有更改按钮")
 		}
-		top := a.Bounds.Y - 200
+		top := max(a.Bounds.Y-200, 0)
 		img := tt.Image()
 		b := img.Bounds()
 		r := image.Rect(0, int(top*2), b.Dx(), int((top+620)*2)).Intersect(b)
@@ -46,7 +46,7 @@ func TestPreviewDataDir(t *testing.T) {
 	shot("datadir-idle", "", &moveFake{}, nil)
 	shot("datadir-job-running", "20261207-1", &moveFake{}, nil)
 	shot("datadir-confirm", "", &moveFake{picked: `D:\Games\初星助手数据`}, func(_ *plugintest.Host, tt *ui.Tester) {
-		_ = plugintest.ClickButton(tt, "更改数据目录…")
+		_ = plugintest.ClickButton(tt, "更改数据位置")
 		tt.Frame()
 		tt.Frame()
 	})

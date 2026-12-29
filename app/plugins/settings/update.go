@@ -108,27 +108,30 @@ func trimTag(ref string) string {
 	return ref
 }
 
+const betaLabel = "接收测试版"
+
 // updateSection 是设置页的「版本与更新」。
 func (s *S) updateSection(c *ui.Context, h plugin.Host) {
 	s.versionLine(c)
 	u := s.d.AppUpdate
 	if u == nil { // 原来这里什么都不画，标题下面一片空，像页面坏了（11-30 critique）
-		kit.Note(c, "这是本机开发构建：没有发布版本号，也不能在这里自动更新。")
+		kit.Note(c, "本机开发版，不支持自动更新。")
 		return
 	}
 	if !u.Enabled() {
-		kit.Note(c, "这个包不能自己更新（本机构建的开发包，或者装的位置写不进去）。新版到 GitHub 的 Release 页下载，装好后在下面点「更新运行环境」。")
+		kit.Note(c, "此安装包不支持自动更新（本机构建，或安装位置不可写）。请前往 GitHub 的 Release 页下载新版，安装后点击下方「更新运行环境」。")
 		return
 	}
 	st := s.d.Settings()
 	beta := st.BetaUpdates
-	ui.Checkbox(c, &beta, "接收测试版（rc）")
+	kit.SettingBox(c, "box-beta", "更新", func() {
+		kit.SettingSwitch(c, "beta-updates", betaLabel, "更新更频繁，可能不稳定", &beta, false)
+	})
 	if beta != st.BetaUpdates {
 		st.BetaUpdates = beta
 		_ = s.d.Save(st, "")
 		s.upd.found, s.upd.upToDate, s.upd.err = nil, false, "" // 换了通道：上次的结果不算
 	}
-	kit.Note(c, "测试版更新更快，可能不够稳定；不勾选则只接收正式版。")
 	switch {
 	case s.upd.installing:
 		ui.Text(c, installProgress(s.upd.done, s.upd.total)).FontSize(kit.FSmall).TextColor(kit.Ink2)
@@ -284,7 +287,6 @@ func (s *S) updateFooter(c *ui.Context, h plugin.Host) {
 		ui.Icon(c, kit.IcArrowUp).FontSize(kit.IconS).TextColor(kit.BrandInk)
 		ui.Text(c, text).FontSize(kit.FNote).FontWeight(600).TextColor(kit.WarnInk).MaxLines(1).Ellipsis("…")
 	}).Clicked() {
-		s.lastRoute = ""               // 设置页已开着、路由还是 env 但被切到别的标签时，也要切回「运行环境」（#224 评审）
 		h.OpenPanel("settings", "env") // 「版本与更新」在「运行环境」标签页
 	}
 }

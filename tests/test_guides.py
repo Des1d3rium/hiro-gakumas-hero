@@ -7,6 +7,7 @@ from hiro.brain import guides as g
 import pytest
 
 FKTN, HIRO = "i_card-fktn-3-000", "i_card-shro-3-007"
+REAL_TRAITS = g.idol_traits  # 下面的夹具会换掉它
 
 
 @pytest.fixture(autouse=True)
@@ -164,3 +165,25 @@ def test_refresh_if_stale(monkeypatch, tmp_path):
     monkeypatch.setenv("HIRO_GUIDES", "0")
     monkeypatch.delenv("HIRO_GUIDES_FETCH")
     assert g.refresh_if_stale(fetcher=ok) == "off"
+
+
+def test_idol_traits_failure_is_logged_and_not_cached(monkeypatch, caplog):
+    """两份主数据都查不到时写一条日志（同一张卡只写一次），不缓存：之后查得到了就用新结果。"""
+    import sys
+    from types import SimpleNamespace as NS
+
+    from hiro.state import context
+
+    def boom():
+        raise RuntimeError("主数据还没准备好")
+
+    monkeypatch.setattr(context, "catalog", boom)
+    monkeypatch.setitem(sys.modules, "gakumas_exam.catalog", NS(Catalog=boom))
+    card = "i_card-test-3-999"
+    with caplog.at_level("WARNING", logger=g.logger.name):
+        assert REAL_TRAITS(card) == (None, None)
+        assert REAL_TRAITS(card) == (None, None)
+    assert caplog.text.count(card) == 1 and "主数据还没准备好" in caplog.text
+    row = {"planType": "ProducePlanType_Plan2", "examEffectType": "ProduceExamEffectType_ExamReview"}
+    monkeypatch.setattr(context, "catalog", lambda: NS(one=lambda table, key: row))
+    assert REAL_TRAITS(card) == ("logic", "review")

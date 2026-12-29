@@ -72,8 +72,15 @@ func TestSourcePlugin(t *testing.T) {
 func TestReasonDropsInternalTerms(t *testing.T) {
 	cases := map[string]string{
 		"选卡 オトメゴコロ（攻略 hajime.style-review.card_pick.stack、还缺的循环卡、加好印象）（牌组精简，用不上的卡不拿 [g8-PRO]；优先拿 [g8-試験]）": "选卡 オトメゴコロ（还缺的循环卡、加好印象）（牌组精简，用不上的卡不拿；优先拿）",
-		"ExamGnrpa（画面读数）：目線の基本；终局分预测中位 92": "出 目線の基本 · 预计终局 92 分",
-		"上课程 Vi（课程、授業优先 [g8-PRO]）":         "上课程 Vi（课程、授業优先）",
+		"ExamGnrpa（画面读数）：目線の基本；终局分预测中位 92":                      "出 目線の基本 · 预计终局 92 分",
+		"上课程 Vi（课程、授業优先 [g8-PRO]）":                              "上课程 Vi（课程、授業优先）",
+		"uinet（画面读数）：目線の基本；终局分预测中位 92":                          "出 目線の基本 · 预计终局 92 分",
+		"uinet 2.2（画面读数）：目線の基本；终局分预测中位 92":                      "出 目線の基本 · 预计终局 92 分",
+		"uinet 薯ki v1.0（画面读数）：目線の基本":                            "出 目線の基本",
+		"uinet 2.1（UINet 2.2 没用上：RuntimeError: 坏了）（画面读数）：目線の基本": "出 目線の基本",
+		"uinet 2.2（兜底：ExamGnrpa 这一步搜不了（X: y）；画面读数）：目線の基本":       "出 目線の基本",
+		"uinet 2.2（兜底：ExamGnrpa 等画面读到倍率（Vo）；画面读数）：シュプレヒコール（強化）": "出 シュプレヒコール（強化）",
+		"SP 课程（冲刺）：先上 Vo（缺属性）":                                  "SP 课程（冲刺）：先上 Vo（缺属性）",
 		"": "",
 	}
 	for in, want := range cases {
