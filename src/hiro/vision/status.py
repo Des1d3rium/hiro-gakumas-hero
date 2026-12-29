@@ -71,11 +71,34 @@ def _slot(img: MatLike, k: int, half: int = SLOT_HALF, dy: int = 0) -> MatLike:
 
 AMBIGUOUS_MARGIN = 0.02  # 合成自测：不同图标在游戏尺寸下最近的一对（buffconsumption add/down）分差 < 0.01
 
+# 只会当场结算或作牌面提示、绝不会常驻左侧状态栏的效果类型：
+# 素材包 icons/status 里有对应图标，但不能放进状态栏匹配模板池，否则发光 / 过渡帧会把真实状态槽误配成「体力回復」或「うわの空」。
+NON_BAR_EFFECT_TYPES = frozenset(
+    {
+        "ProduceExamEffectType_ExamAddGrowEffect",
+        "ProduceExamEffectType_ExamBlock",
+        "ProduceExamEffectType_ExamCardCreateId",
+        "ProduceExamEffectType_ExamCardDuplicate",
+        "ProduceExamEffectType_ExamDebuffRecover",
+        "ProduceExamEffectType_ExamExtraTurn",
+        "ProduceExamEffectType_ExamFullPowerPointReduce",
+        "ProduceExamEffectType_ExamGetCardUpgrade",
+        "ProduceExamEffectType_ExamGrowEffectLessonAddAdditive",
+        "ProduceExamEffectType_ExamHandHold",
+        "ProduceExamEffectType_ExamLesson",
+        "ProduceExamEffectType_ExamLessonChangeSpecifyLessThan",
+        "ProduceExamEffectType_ExamLessonChangeSpecifyMoreThan",
+        "ProduceExamEffectType_ExamPlayableValueAdd",
+        "ProduceExamEffectType_ExamStaminaRecoverFix",
+    }
+)
+
 
 @lru_cache(maxsize=1)
 def _icon_index() -> tuple[dict, dict[str, list[np.ndarray]]]:
     """图标键 → 多尺度字形模板。资源里有完全相同的图标（如 examfullpowerpoint / examfullpowerpointreduce），
-    只保留一份模板，其余记入 meta[键]["aliases"]，识别时一并给出。"""
+    只保留一份模板，其余记入 meta[键]["aliases"]，识别时一并给出。
+    当场结算和纯牌面提示图标（NON_BAR_EFFECT_TYPES）不进匹配池，避免发光帧抢走真实状态槽。"""
     icons = assets.icon_dir("status")
     if icons is None:
         return {}, {}  # 没有考试效果图标：状态名给 None，只读数值
@@ -83,8 +106,12 @@ def _icon_index() -> tuple[dict, dict[str, list[np.ndarray]]]:
     meta = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
     templates, seen = {}, {}
     for png in sorted(icons.glob("*.png")):
-        alpha = cv2.imread(str(png), cv2.IMREAD_UNCHANGED)[:, :, 3]
         key = png.stem.removeprefix(ICON_PREFIX)
+        entry = meta.get(key)
+        eff_type = entry.get("type") if isinstance(entry, dict) else None
+        if eff_type in NON_BAR_EFFECT_TYPES:
+            continue
+        alpha = cv2.imread(str(png), cv2.IMREAD_UNCHANGED)[:, :, 3]
         digest = alpha.tobytes()
         if digest in seen:
             meta.setdefault(seen[digest], {}).setdefault("aliases", []).append(key)
