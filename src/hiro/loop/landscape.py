@@ -161,7 +161,7 @@ def _set_frame(pid: int, frame: tuple[int, int, int, int], *, size_first: bool) 
 
 def _visible_area() -> tuple[int, int, int, int]:
     """主显示器可用区域（去掉菜单栏 / 程序坞），辅助功能坐标 (x, y, w, h)。"""
-    from AppKit import NSScreen
+    from AppKit import NSScreen  # type: ignore[import-not-found]  # macOS play extra
 
     screen = NSScreen.screens()[0]
     full, vis = screen.frame(), screen.visibleFrame()
@@ -253,7 +253,7 @@ class LandscapeGuard:
             if self.rotated:
                 return False
         if not self.fullscreen:
-            if black and self.can_rotate() and now - self.black_since >= self.ROTATE_BLACK_S:
+            if self.black_since is not None and self.can_rotate() and now - self.black_since >= self.ROTATE_BLACK_S:
                 return self._rotate_enter() or self._enter()
             if black and now - self.black_since >= self.BLACK_S:
                 return self._enter()
@@ -305,14 +305,14 @@ class LandscapeGuard:
         elif self.portrait_since is None:
             self.portrait_since = now
         if self.seen_live:
-            if black and now - self.black_since >= self.EXIT_BLACK_S:
+            if self.black_since is not None and now - self.black_since >= self.EXIT_BLACK_S:
                 return self._rotate_exit("LIVE 结束")
-            if portrait and now - self.portrait_since >= self.EXIT_PORTRAIT_S:
+            if self.portrait_since is not None and now - self.portrait_since >= self.EXIT_PORTRAIT_S:
                 return self._rotate_exit("横向窗口里一直是竖屏画面")
             return False
         # 还没出过横屏画面：转得不对（只是加载黑屏），还原重试
-        if (black and now - self.black_since >= self.EXIT_BLACK_S) or (
-            portrait and now - self.portrait_since >= self.EXIT_PORTRAIT_S
+        if (self.black_since is not None and now - self.black_since >= self.EXIT_BLACK_S) or (
+            self.portrait_since is not None and now - self.portrait_since >= self.EXIT_PORTRAIT_S
         ):
             self.rotate_fails += 1
             return self._rotate_exit(f"转了 {now - self.entered_at:.0f}s 没出横屏画面（第 {self.rotate_fails} 次）")
@@ -322,14 +322,20 @@ class LandscapeGuard:
         """转成横向窗口；成功 True。窗口在全屏里、读不到或改不了返回 False（调用方改走切全屏）。"""
         pid = _game_pid()
         state = window_state(pid) if pid is not None else None
-        if state is None or state[1]:
+        if pid is None or state is None or state[1]:
             return False
         frame = state[0]
         target = rotated_frame(frame, _visible_area())
         if frame[2] > frame[3] - TITLE_BAR:
             # 上一段进程留下的横向窗口，LIVE 已经结束（黑的）：转回竖向，不进旋转状态，免得把横向尺寸当原窗口记下
             ok = _set_frame(pid, target, size_first=True)
-            logger.warning("横向窗口黑屏 %.0fs：转回竖向 %s → %s（%s）", self.ROTATE_BLACK_S, frame, target, "成功" if ok else "失败")
+            logger.warning(
+                "横向窗口黑屏 %.0fs：转回竖向 %s → %s（%s）",
+                self.ROTATE_BLACK_S,
+                frame,
+                target,
+                "成功" if ok else "失败",
+            )
             if ok:
                 self._wait_size(pid, target)
                 self.black_since = None
@@ -348,7 +354,7 @@ class LandscapeGuard:
         pid = _game_pid()
         state = window_state(pid) if pid is not None else None
         acted = ok = False
-        if state is not None:
+        if pid is not None and state is not None:
             # 接管的横向窗口：第一次还原时定下目标，没确认到位的重试接着用它，不按已改过的窗口重算
             if self.saved_frame is None:
                 self.saved_frame = rotated_frame(state[0], _visible_area())

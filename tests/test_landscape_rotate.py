@@ -173,7 +173,7 @@ def test_restore_failure_keeps_saved_frame(env):
 
 def test_restore_unconfirmed_still_skips_stale_frame(env, monkeypatch):
     """改了窗口但尺寸没等到位：仍返回 True（调用方重截），待还原状态保留。"""
-    now, win, _ = env
+    now, _win, _ = env
     monkeypatch.setattr(landscape.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
     g = landscape.LandscapeGuard()
     feed(g, now, BLACK, 6)

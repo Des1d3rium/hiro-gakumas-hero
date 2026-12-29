@@ -1152,7 +1152,8 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
         started.add(kind)
         return on_write(kind, number) if on_write is not None else None
 
-    for attempt in range(FORCED_TITLE_MAX + 1):
+    attempt = 0
+    while True:
         try:
             _run_once(menu, dev, plan, mode, what, out, make_picker=make_picker, read_formation=read_formation,
                       read_list=read_list, dry_run=dry_run, blank_only=tuple(k for k in blank_only if k not in started),
@@ -1163,6 +1164,7 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
                 raise
             if attempt >= FORCED_TITLE_MAX or not menu.recover_forced_title():
                 raise
+            attempt += 1
             logger.warning(
                 "编成菜单：写到一半游戏弹了日付変更 / データ更新，已回首页，重新进菜单接着写（已写完 %s）", list(out)
             )
