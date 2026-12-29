@@ -60,3 +60,45 @@ def test_split_pair_keeps_synthetic_icon(key):
 def test_split_pair_ignores_other_pairs():
     top = [(0.9, "examreview"), (0.89, "examcardplayaggressive")]
     assert status._split_pair(np.zeros((56, 56, 3), np.uint8), top) is top
+
+
+def test_icon_index_excludes_non_bar_effects_synthetic(tmp_path, monkeypatch):
+    """当场结算（体力回復）和纯牌面提示（うわの空）绝不会常驻状态栏，不进匹配模板池（离线不依赖素材包）。"""
+    import json
+
+    index = {
+        "examreview": {"type": "ProduceExamEffectType_ExamReview", "name": "好印象"},
+        "examstaminarecoverfix": {"type": "ProduceExamEffectType_ExamStaminaRecoverFix", "name": "体力回復"},
+        "examlessonchangespecifymorethan": {
+            "type": "ProduceExamEffectType_ExamLessonChangeSpecifyMoreThan",
+            "name": "うわの空",
+        },
+    }
+    (tmp_path / "index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    for i, key in enumerate(index):
+        rgba = np.zeros((48, 48, 4), np.uint8)
+        rgba[10 + i : 30 + i, 10:30, 3] = 255
+        cv2.imwrite(str(tmp_path / f"{status.ICON_PREFIX}{key}.png"), rgba)
+
+    monkeypatch.setattr(status.assets, "icon_dir", lambda _: tmp_path)
+    status._icon_index.cache_clear()
+    try:
+        meta, templates = status._icon_index()
+        assert "examreview" in templates
+        assert "examstaminarecoverfix" not in templates
+        assert "examlessonchangespecifymorethan" not in templates
+        assert "examstaminarecoverfix" in meta
+    finally:
+        status._icon_index.cache_clear()
+
+
+def test_icon_index_excludes_non_bar_effects_in_pack():
+    """本地有状态图标素材包时：确认全部 NON_BAR_EFFECT_TYPES 都不在匹配模板池里，真实常驻状态照常保留。"""
+    meta, templates = status._icon_index()
+    if not templates:
+        pytest.skip("没有考试效果图标")
+    loaded_types = {meta[k]["type"] for k in templates if isinstance(meta.get(k), dict) and meta[k].get("type")}
+    assert not (loaded_types & status.NON_BAR_EFFECT_TYPES)
+    assert "examstaminarecoverfix" not in templates
+    assert "examlessonchangespecifymorethan" not in templates
+    assert "examreview" in templates and "examantidebuff" in templates
