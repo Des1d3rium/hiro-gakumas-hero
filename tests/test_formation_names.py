@@ -247,3 +247,64 @@ def test_rename_ignores_pencil_merged_into_text_box(game):
     assert g.name == "Mao HIF Vo"
     assert fn.typed_matches("MaoHIFVo CI", "Mao HIF Vo") and not fn.typed_matches("MaoHIF", "Mao HIF Vo")
     assert not fn.typed_matches("Mao HIF Vo XYZW", "Mao HIF Vo")
+
+
+def test_rename_dismisses_android_ime_with_finish_text_input(game):
+    """安卓点击输入框后会弹出底部输入法条盖住「キャンセル / 決定」，
+    调用 finish_text_input() 收起输入法条后才能正常核对并点「決定」。"""
+    g, dev = game
+    ime_up = [False]
+    plain_click, plain_ocr = dev.click, dev.ocr
+
+    def click(x, y):
+        plain_click(x, y)
+        if g.where == "dialog" and 900 <= y <= 1020:
+            ime_up[0] = True
+
+    def finish():
+        ime_up[0] = False
+
+    def ocr(img):
+        rows = plain_ocr(img)
+        if img["where"] == "dialog" and ime_up[0]:
+            rows = [r for r in rows if r[0] not in ("キャンセル", "決定")]
+            rows.append(("确定", 1.0, (590, 1185, 690, 1245)))
+        return rows
+
+    dev2 = dataclasses.replace(dev, click=click, ocr=ocr, finish_text_input=finish)
+    assert fm.rename(dev2, "Jsna NIA Vi") == "renamed"
+    assert g.name == "Jsna NIA Vi" and g.where == "menu" and not ime_up[0]
+
+
+def test_rename_closes_dialog_when_android_ime_bar_blocks_cancel(game):
+    """输入法忽略回车、文字也没打进去时：_close_rename_dialog 点右下角输入法「确定」收起条后，再点「キャンセル」回到编成页。"""
+    g, dev = game
+    ime_up = [False]
+    plain_click, plain_ocr = dev.click, dev.ocr
+
+    def click(x, y):
+        if g.where == "dialog" and ime_up[0] and x >= 480 and y >= 1140:
+            ime_up[0] = False
+            return
+        plain_click(x, y)
+        if g.where == "dialog" and 900 <= y <= 1020:
+            ime_up[0] = True
+
+    def ocr(img):
+        rows = plain_ocr(img)
+        if img["where"] == "dialog" and ime_up[0]:
+            rows = [r for r in rows if r[0] not in ("キャンセル", "決定")]
+            rows.append(("确定", 1.0, (590, 1185, 690, 1245)))
+        return rows
+
+    # 模拟安卓 IME 未把文本写回 Unity：type_text / backspace 不改画面文字，finish_text_input 也无效
+    dev2 = dataclasses.replace(
+        dev,
+        click=click,
+        ocr=ocr,
+        type_text=lambda s: None,
+        backspace=lambda n=1: None,
+        finish_text_input=lambda: None,
+    )
+    msg = fm.rename(dev2, "Jsna NIA Vi")
+    assert msg != "renamed" and g.where == "menu" and not ime_up[0]

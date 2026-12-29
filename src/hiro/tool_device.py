@@ -47,7 +47,7 @@ class ToolDevice(GuardedDevice):
 
     def __getattr__(self, name):
         method = super().__getattr__(name)
-        if self._flow is None or name not in ("swipe", "type_text", "backspace"):
+        if self._flow is None or name not in ("swipe", "type_text", "backspace", "finish_text_input"):
             return method
 
         def checked(*args, **kwargs):
