@@ -319,10 +319,44 @@ def rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
         return f"改名出错（{e}），编成名没改"
 
 
+IME_DONE_WORDS = ("確定", "确定")  # 安卓输入法底部条右侧提交键（不同于游戏改名框的「決定」）
+
+
+def _ime_done_button(texts):
+    """安卓 IME 底部条盖住改名框「キャンセル / 決定」时，找右下角的「確定 / 确定」键。"""
+    for t, b in texts:
+        if t in IME_DONE_WORDS and _center(b)[0] >= 480 and _center(b)[1] >= 1140:
+            return b
+    return None
+
+
+def _dismiss_ime(dev: Device, img, texts):
+    """改名框开着但底部「キャンセル」被安卓输入法条挡住时：先发 finish_text_input（回车），还挡着就点输入法条右侧「確定 / 确定」。"""
+    if _find(texts, "名変更") is None or _find(texts, "キャンセル", y_min=1000) is not None:
+        return img, texts
+    if dev.finish_text_input is not None:
+        with contextlib.suppress(Exception):
+            dev.finish_text_input()
+        dev.sleep(0.5)
+        img = dev.shoot()
+        texts = _texts(img, dev.ocr)
+        if _find(texts, "キャンセル", y_min=1000) is not None:
+            return img, texts
+    if (ime_btn := _ime_done_button(texts)) is not None:
+        dev.click(*_center(ime_btn))
+        dev.sleep(0.6)
+        img = dev.shoot()
+        texts = _texts(img, dev.ocr)
+    return img, texts
+
+
 def _close_rename_dialog(dev: Device) -> None:
     """改名框还开着就点キャンセル（只点キャンセル，不点決定），等回到编成页。
-    认改名框只要标题「名変更」和「キャンセル」：「決定」没读到也要能关（CodeRabbit #213）。"""
-    texts = _texts(dev.shoot(), dev.ocr)
+    认改名框只要标题「名変更」和「キャンセル」：「決定」没读到也要能关（CodeRabbit #213）；
+    安卓输入法条盖住底部时先收起输入法条再点キャンセル。"""
+    img = dev.shoot()
+    texts = _texts(img, dev.ocr)
+    img, texts = _dismiss_ime(dev, img, texts)
     if _find(texts, "名変更") is not None and (cancel := _find(texts, "キャンセル", y_min=1000)) is not None:
         dev.click(*_center(cancel))
         with contextlib.suppress(FormationWriteError):
@@ -365,9 +399,14 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     dev.backspace(NAME_MAX + 4)  # 原名点了会全选，保险起见删干净
     dev.sleep(0.3)
     dev.type_text(name)
+    if dev.finish_text_input is not None:
+        dev.sleep(0.2)
+        with contextlib.suppress(Exception):
+            dev.finish_text_input()
     dev.sleep(0.8)
     img = dev.shoot()
     texts = _texts(img, dev.ocr)
+    img, texts = _dismiss_ime(dev, img, texts)
     c = _counter(texts)
     fy = int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER if c else NAME_FIELD[1]
     typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
@@ -1255,4 +1294,5 @@ def tool_device(d) -> Device:
 
     return WriterDevice(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None, hold=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3, hold=hold or 0.0),
                         ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=sleep,
-                        calib=_calib_writer(), type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None))  # fmt: skip
+                        calib=_calib_writer(), type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None),
+                        finish_text_input=getattr(d, "finish_text_input", None))  # fmt: skip

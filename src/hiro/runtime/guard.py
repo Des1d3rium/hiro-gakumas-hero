@@ -98,8 +98,20 @@ class GuardedDevice:
     其余只转发白名单里的（截图、滑动、连接、状态）；别的方法一律不给，免得新加的点击方法绕过检查。
     AdbDevice.shell 不转发（能 input tap）：拉起游戏这类窄用途直接用 Runtime.raw_device。"""
 
-    # type_text / backspace：往已经点开的输入框打字（编成改名），不是点击，不经危险词拦截（11-28 原来不转发，改名一直被跳过）
-    PASS = frozenset({"screenshot", "swipe", "alive", "orientation", "close", "connect", "type_text", "backspace"})
+    # type_text / backspace / finish_text_input：往已经点开的输入框打字与收起输入法（编成改名），不是点击，不经危险词拦截
+    PASS = frozenset(
+        {
+            "screenshot",
+            "swipe",
+            "alive",
+            "orientation",
+            "close",
+            "connect",
+            "type_text",
+            "backspace",
+            "finish_text_input",
+        }
+    )
 
     ACTS = frozenset({"swipe", "type_text", "backspace"})
 
