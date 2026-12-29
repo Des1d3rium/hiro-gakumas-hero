@@ -12,6 +12,7 @@ from hiro.vision.offline import load
 from hiro.vision.scene import classify_current
 
 import cv2
+import numpy as np
 import pytest
 
 FIX = Path(__file__).with_name("fixtures")
@@ -332,6 +333,24 @@ def test_comm_error_forced_title(monkeypatch):
     monkeypatch.setattr(O, "ocr_boxes", lambda img, *a, **k: fake)
     c = read_comm_error(_comm_error_img(), 973)
     assert c["forced_title"] is True and c["retry"] is None and c["title"] is None and c["close"] == [360, 1178]
+
+
+def test_finals_ranking_three_npcs_title_high(monkeypatch):
+    """十王星南本战每轮 3 个 NPC（主数据 p_npc_group-jsna-produce_008-0x，别的偶像多是 2 个）：开考前名次页多一行，
+    「現在順位」被顶到 y≈67，原来 (100, 300) 认不出，3 分钟后停机（2026-12-26 Mac 实局）。OCR 结果取自那一帧。"""
+    import hiro.vision.ocr as O
+    from hiro.vision.pages import _classify_page
+
+    fake = [("現在順位", 0.9, (21, 42, 202, 92)), ("1st", 0.9, (35, 172, 425, 323)),
+            ("401,483Pt", 0.9, (491, 289, 691, 332)), ("2nd", 0.9, (17, 386, 283, 542)),
+            ("304,033Pt", 0.9, (493, 523, 689, 565)), ("3rd", 0.9, (8, 589, 404, 796)),
+            ("288,382Pt", 0.9, (493, 758, 688, 797)), ("NEXT", 0.9, (20, 837, 163, 886)),
+            ("タップして次へ", 0.9, (274, 1172, 444, 1201))]  # fmt: skip
+    monkeypatch.setattr(O, "ocr_boxes", lambda img, *a, **k: fake)
+    page, f = _classify_page(np.zeros((1280, 720, 3), np.uint8))
+    assert page == "HIF_FINALS_RANKING"
+    assert [e["score"] for e in f["entries"]] == [401483, 304033, 288382]
+    assert f["next"] is True and f["finals_round"] == 1 and f["rank"] is None
 
 
 @pytest.mark.parametrize(

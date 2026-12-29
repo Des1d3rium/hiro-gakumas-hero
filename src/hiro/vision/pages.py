@@ -470,7 +470,8 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
             return "ACQUIRE", acquired
     if _has(boxes, "開始確認", (0, 90)) and _has(boxes, "選抜試験メモリー") and _has(boxes, "本戦へ"):
         return "HIF_FINALS_START", read_finals_start(boxes, img)  # 本战开始确认：当前选中的选拔回忆
-    if _has(boxes, "現在順位", (100, 300)):
+    # 名次页内容竖直居中，标题高低随 NPC 人数变（主数据：十王星南 3 个 → y≈67；多数偶像 2 个；藤田ことね 1 个）
+    if _has(boxes, "現在順位", (40, 400)):
         return "HIF_FINALS_RANKING", read_finals_ranking_page(img, boxes)  # 本战开考前 / 各轮之后的名次页（识别-05）
     # Vision 会把大标题拆成两框、前半读歪（「不冬」「-性獲得」，A16 11-26 star_gain-00178）：后半「性獲得」在标题带里也算
     if _has(boxes, "スター性獲得", (280, 520)) or _has(boxes, "性獲得", (280, 520)):
