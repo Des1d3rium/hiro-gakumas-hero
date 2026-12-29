@@ -60,7 +60,7 @@ func (a *App) TogglePanel() {
 		}
 	}
 	if a.ui.panelPlugin != "" {
-		a.OpenPanel(a.ui.panelPlugin, a.ui.panelRoute)
+		a.showPanel(a.ui.panelPlugin, a.ui.panelRoute) // 只是收起再打开：不通知插件，停在原来那一栏
 	}
 }
 

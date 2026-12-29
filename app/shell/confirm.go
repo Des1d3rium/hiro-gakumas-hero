@@ -20,12 +20,6 @@ func pendingOf(card plugin.Card) (hiroapi.Pending, bool) {
 	return hiroapi.PendingFromMap(m)
 }
 
-type examCheck struct {
-	blocked bool
-	text    string
-	warn    bool
-}
-
 // waiting 是这张卡是不是还在等确认（没点过、没过期）。
 func (a *App) waiting(card plugin.Card) bool {
 	if t, _ := card["type"].(string); t != "confirm" {
@@ -66,7 +60,7 @@ func (a *App) resolve(m *Message, card plugin.Card, action string) bool {
 	if !ok || !a.waiting(card) {
 		return false
 	}
-	if check, _ := card["examCheck"].(examCheck); action == "confirm" && check.blocked {
+	if action == "confirm" && a.preparing(card) {
 		return false
 	}
 	if fix, _ := card["analysisFix"].(bool); fix && action == "confirm" && a.live != "" {
@@ -239,11 +233,7 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 				a.batchItems(c, card, items)
 			}
 			if check.text != "" {
-				if check.warn {
-					kit.Callout(c, "exam-check-"+p.ID, kit.CalloutWarn, "", check.text, false)
-				} else {
-					kit.Note(c, check.text)
-				}
+				kit.Callout(c, "exam-check-"+p.ID, kit.CalloutWarn, "", check.text, false)
 			}
 			if note := a.confirmNote(); note != "" { // 提醒，不挡（确认流程不变）
 				kit.Callout(c, "confirm-note-"+p.ID, kit.CalloutWarn, "", note, false)
@@ -274,8 +264,7 @@ func (a *App) confirmCard(c *ui.Context, m *Message, card plugin.Card) {
 					if busy && a.ui.resolvingAct[p.ID] == "confirm" { // 点了确认以后写在干什么（11-30 critique P1-4）；点的是取消就不写（#277 审查）
 						label = "正在开始…"
 					}
-					disabled := busy || check.blocked
-					if kit.PrimaryOff(c, label, disabled).Key("confirm-"+p.ID).Label(start).Clicked() && !disabled {
+					if kit.PrimaryOff(c, label, busy).Key("confirm-"+p.ID).Label(start).Clicked() && !busy {
 						a.resolve(m, card, "confirm")
 					}
 					if !a.ui.inModal {

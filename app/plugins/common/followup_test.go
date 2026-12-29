@@ -25,18 +25,18 @@ func TestTextsRetriesAfterFailure(t *testing.T) {
 	}
 }
 
-// #121 review：读取偶像卡失败时显示原因和「重新读取偶像卡」，不误报「还没扫描过」；点了重新读取会再查。
+// #121 review：读取偶像卡失败时显示原因和「重试」，不误报「还没扫描过」；点了重新读取会再查。
 func TestIdolPickerShowsLoadFailure(t *testing.T) {
 	h := plugintest.New(nil) // info idols 失败
 	p := &common.IdolPicker{}
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Draw(c, h, "t") }), 600, 800)
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Board(c, h, 300) }), 600, 800)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("尚未扫描偶像卡") || !tt.HasText("读取偶像卡失败") {
 		t.Fatal("读取失败被当成了没扫描过")
 	}
 	h.Resp["info idols"] = hiroapi.Result{OK: true, Data: []byte(`{"items":[]}`)}
-	if err := tt.Click("重新读取偶像卡"); err != nil {
+	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

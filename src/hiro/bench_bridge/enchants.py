@@ -30,6 +30,8 @@ class Enchants:
 
     def __init__(self, catalog=None):
         if catalog is None:
+            import hiro.sim  # noqa: F401  引擎路径
+
             from gakumas_exam.catalog import Catalog
 
             catalog = Catalog()

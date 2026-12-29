@@ -41,6 +41,8 @@ var (
 	BrandInk = WarnInk           // 橙系字：运行中、算法、选中项、链接
 	GoodInk  = ui.Hex("#1F6E3F") // 完成、已连接（11-30 #264 审查再加深：原 #237845 叠在侧栏底上的绿标签里 4.29:1）
 	BadInk   = ui.Hex("#B42323") // 出错、失败
+	BlueDeep = ui.Hex("#24405F") // 蓝底提示块里的字
+	RedDeep  = ui.Hex("#7A2318") // 红底提示块里的字（出错的提示块仍用 Ink）
 	BlueInk  = ui.Hex("#0F58CC") // LLM（同上，原 #1161DF 4.32:1）
 )
 

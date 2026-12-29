@@ -278,6 +278,10 @@ func (a *App) pageBody(c *ui.Context) {
 						ui.Icon(c, icon).FontSize(kit.IconM).TextColor(kit.Ink2)
 					}
 					ui.Text(c, title).FontSize(kit.FHead).FontWeight(700).TextColor(kit.Ink)
+					if p != nil && p.Header != nil {
+						ui.Spacer(c)
+						p.Header(c, a, a.ui.pageRoute)
+					}
 				})
 				switch {
 				case p == nil:
@@ -295,6 +299,7 @@ func (a *App) pageBody(c *ui.Context) {
 	} else {
 		ui.Scroll(c).Grow(1).Children(body)
 	}
+	a.prepBar(c)
 	if p != nil && p.ActionBar != nil {
 		ui.Column(c).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(kit.S3, kit.S7).Background(kit.Bg).
 			BorderColor(kit.Line).BorderWidth(kit.Hair, 0, 0, 0).Children(func() {
@@ -345,7 +350,7 @@ func (a *App) pageHome(c *ui.Context) {
 			ui.Column(c).Gap(kit.S3).Padding(kit.S4, kit.S5).Radius(kit.R16).Background(kit.WarnT).Border(kit.Hair, kit.LineStr).Children(func() {
 				ui.Text(c, t).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap()
 				if kit.Secondary(c, "去设置更新").Key("home-notice-go").Clicked() { // 首页每屏只一个橙色主按钮
-					a.ui.pagePlugin, a.ui.pageRoute = "settings", "env"
+					a.OpenPanel("settings", "env")
 				}
 			})
 		}
@@ -362,7 +367,7 @@ func (a *App) pageWaiting() (*Message, plugin.Card) {
 		m := a.pages.Messages[i]
 		for j := len(m.Cards) - 1; j >= 0; j-- {
 			card := m.Cards[j]
-			if !a.waiting(card) {
+			if !a.waiting(card) || a.preparing(card) {
 				continue
 			}
 			if auto, _ := card["auto"].(string); auto != "" {

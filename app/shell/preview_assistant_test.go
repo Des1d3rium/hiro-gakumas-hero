@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 设了 HIRO_PREVIEW_OUT 才画：输入框左下角「通用助手」快速开关，开 / 关两张（界面验收用，PNG 不进仓库）
+// 设了 HIRO_PREVIEW_OUT 才画：输入框左下角「AI 助手」快速开关，开 / 关两张（界面验收用，PNG 不进仓库）
 func TestPreviewAssistantToggle(t *testing.T) {
 	out := os.Getenv("HIRO_PREVIEW_OUT")
 	if out == "" {
@@ -33,7 +33,7 @@ func TestPreviewAssistantToggle(t *testing.T) {
 		_ = png.Encode(w, tt.Image())
 	}
 	save("composer-assistant-on")
-	_ = tt.Click("通用助手：开")
+	_ = tt.Click("AI 助手：开")
 	tt.Frame()
 	tt.Frame()
 	save("composer-assistant-off")

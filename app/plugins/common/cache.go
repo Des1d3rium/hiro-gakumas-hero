@@ -3,6 +3,8 @@ package common
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -186,7 +188,24 @@ func (c *Catalog) Texts(h plugin.Host, ja []string) []string {
 	return out
 }
 
-// Sprite 是一张小图的本机路径；没有就在后台取一次（catalog sprite），这次返回 ""。
+// spriteSlots 限制同时起几个 catalog sprite 进程：开局页一屏有几十张卡面，每张一个 Python 进程会把内存占满。
+var spriteSlots = make(chan struct{}, 3)
+
+// cachedSprite 是已经下载好的小图（<数据目录>/catalog/sprites，扩展名同 hiro.cli.catalog.SPRITE_EXTS）。
+func cachedSprite(home, asset string) string {
+	if home == "" || asset != filepath.Base(asset) {
+		return ""
+	}
+	for _, ext := range []string{".png", ".webp"} {
+		p := filepath.Join(home, "catalog", "sprites", asset+ext)
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// Sprite 是一张小图的本机路径；没下载过就在后台取一次（catalog sprite），这次返回 ""。
 func (c *Catalog) Sprite(h plugin.Host, asset string) string {
 	if asset == "" {
 		return ""
@@ -201,12 +220,19 @@ func (c *Catalog) Sprite(h plugin.Host, asset string) string {
 		c.mu.Unlock()
 		return ""
 	}
+	if p := cachedSprite(h.Home(), asset); p != "" {
+		c.sprites[asset] = p
+		c.mu.Unlock()
+		return p
+	}
 	c.inflight["sp:"+asset] = true
 	c.mu.Unlock()
 	h.Go(func() func() {
 		var d struct {
 			Path string `json:"path"`
 		}
+		spriteSlots <- struct{}{}
+		defer func() { <-spriteSlots }()
 		_ = h.Call(context.Background(), []string{"catalog", "sprite", asset}).Decode(&d)
 		return func() {
 			c.mu.Lock()

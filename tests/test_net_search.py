@@ -263,12 +263,12 @@ def test_fired_at_start_lists_only_opening_enchants():
 
 @pytest.fixture()
 def hif_model_ok(monkeypatch):
-    from hiro.bench_bridge import hif_model
+    from hiro.bench_bridge.mode_model import HIF
 
-    monkeypatch.setattr(hif_model, "wanted", lambda: True)
+    monkeypatch.setattr(HIF, "wanted", lambda: True)
     monkeypatch.delenv(N.ENV, raising=False)
     monkeypatch.delenv("HIRO_EXAM_SEARCH_ALGO", raising=False)
-    return hif_model
+    return HIF
 
 
 def test_off_by_default_and_needs_the_model(hif_model_ok, monkeypatch):
@@ -333,7 +333,7 @@ def _advisor(monkeypatch, out, on=True):
 def test_batch_logits_pads_like_single():
     """长短不一的局面拼一批：各自的内容不变，补的地方掩码是 0、a_tok 是 −2。"""
     np = pytest.importorskip("numpy")
-    from hiro.bench_bridge.hif_model import batch_logits
+    from hiro.bench_bridge.mode_model import batch_logits
 
     fed = {}
 

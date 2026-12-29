@@ -61,7 +61,7 @@ type state struct {
 	pendingQ  string   // 搜索中又提交的词：这次搜完接着搜它
 	sum       *summary // 概况：账号数值和三类库存（s.lists["_summary"] 是「读过了」的标记，任务结束删掉就重读）
 
-	// grid 是设置「卡片显示：网格」时三类卡的搜索、筛选、页码（grid.go）
+	// grid 是设置「卡片布局：网格」时三类卡的搜索、筛选、页码（grid.go）
 	grid gridState
 
 	greet        string
@@ -670,7 +670,7 @@ var scans = [][3]string{
 	{"scan-supports", "扫描支援卡", "读取支援卡等级与突破"},
 	{"scan-memories", "扫描回忆", "读取技能卡、属性与能力（开启增量扫描时仅补扫新增；「全读回忆」12 组全部重读）"},
 	{"scan-idols", "扫描偶像卡", "读取已持有偶像卡"},
-	{"scan-account", "读取首页数值", "读取 PLv、AP 与钻石"},
+	{"scan-account", "读取首页数值", "读取 PLv、AP 与ジュエル"},
 	{"check-settings", "检查游戏设置", "检查快进与跳过演出等开关"},
 }
 

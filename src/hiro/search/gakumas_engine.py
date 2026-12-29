@@ -1,12 +1,12 @@
 """独立考试出牌插件：通过常驻子进程接入 `huochai67/gakumas-engine`（MIT）原生 Rust 引擎 + 算法。
 
 **默认关闭，是可选的实验功能**（用户 12-03 定）：缺省的考试出牌仍是内置 `SearchAdvisor`。打开方式二选一：
-设置页「考试出牌」里勾选「使用独立考试引擎」（settings.json 的 `exam_engine_gakumas`，任务启动时由 `hiro.cli.play_prefs`
+设置页「考试出牌高级设置」里打开「使用独立考试引擎（种子反推）」（settings.json 的 `exam_engine_gakumas`，任务启动时由 `hiro.cli.play_prefs`
 变成 `HIRO_GAKUMAS_ENGINE=1`），或直接设环境变量 `HIRO_GAKUMAS_ENGINE=1`。
 
 打开后缺省**不看种子**：
 - 常规考试（H.I.F 选拔/本战、初 中間/最終、N.I.A 试镜）一律 `public-tree`（只用画面上看得到的信息的盲打高效搜索）。
-- 种子还原（`seedlock-fast` / `hybrid`：反推随机种子、提前知道抽牌顺序）是另一个显式开关：设置页「使用种子还原」
+- 种子还原（`seedlock-fast` / `hybrid`：反推随机种子、提前知道抽牌顺序）和引擎在设置页是同一个开关，打开时一并启用
   （`exam_engine_seedlock`，变成 `HIRO_GAKUMAS_ENGINE_MODE=auto`）或直接设 `HIRO_GAKUMAS_ENGINE_MODE=auto|seedlock-fast|hybrid`。
   `auto` = 第 1 回合拿到完整审查日程（`exam.turn_types`，要同时开「考试首回合读取审查日程」）且有培育牌组时用 `seedlock-fast`
   （实机 `online_hosted=True`，T1–T2 锁种后走明牌级 GNRPA；任何错锁/矛盾/耗尽时引擎内部自动退守 `public-tree`），否则 `public-tree`。

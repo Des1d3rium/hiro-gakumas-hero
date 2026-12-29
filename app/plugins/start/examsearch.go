@@ -1,41 +1,24 @@
 package start
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
-	"github.com/matto49/hiro-gakumas-hero/app/kit"
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/common"
 )
 
-// 开局页「考试出牌」（11-27 用户）：按场次选快速（UINet，每步不到 1 秒）还是搜索（GNRPA，每步约 5 秒，H.I.F 本战约 15 秒）。
-// 发起时总是带 --exam-search（选了搜索的场次，逗号分隔；都快速写 none），工具层按家族变成 HIRO_EXAM_SEARCH_*。
-// 每种模式上次怎么选的记在 HIRO_HOME/start-prefs.json，下次打开照旧。
-
-type examRound struct {
-	key, name string
-	def       bool // 工具层不传参数时的缺省（初全搜、N.I.A 不搜、H.I.F 选拔不搜、本战都搜）
-}
-
-var examRounds = map[string][]examRound{
-	"hajime": {{"mid1", "中间考试", true}, {"final", "最终考试", true}, {"lesson", "练习课", true}},
-	"nia":    {{"mid1", "第 1 场试镜", false}, {"mid2", "第 2 场试镜", false}, {"final", "最终试镜", false}},
-	"hif-q":  {{"q1", "选拔第 1 场", false}, {"q2", "选拔第 2 场", false}, {"q3", "选拔第 3 场", false}},
-	"hif-m":  {{"r1", "本战 R1", true}, {"r2", "本战 R2", true}},
-}
+// 开局页「本局设置」（12-27 用户：默认值在设置页「开局默认」里，开局页改的只在这一局生效）：
+// 双倍券、活动模式、继续本战、难度，和每场考试用哪种算法。发起时总是带 --exam-search（用搜索的场次，逗号分隔；都不用写 none），
+// 工具层按家族变成 HIRO_EXAM_SEARCH_*。
 
 // examGroups 是这个模式（H.I.F 再按选拔 / 本战）对应的场次组；没有考试选择的模式返回空。
-// H.I.F「接着打」不知道进行中的是选拔还是本战（页签可能停在另一个），两组都带上（只带一组时，另一组会被工具层写成全快速）。
-func examGroups(mode string, hifMain int, resume bool) []string {
+// H.I.F「继续培育」不知道进行中的是选拔还是本战（页签可能停在另一个），两组都带上（只带一组时，另一组会被工具层写成全不搜索）。
+func examGroups(mode string, hifMain int, both bool) []string {
 	switch mode {
 	case "hajime", "nia":
 		return []string{mode}
 	case "hif":
-		if resume {
+		if both {
 			return []string{"hif-q", "hif-m"}
 		}
 		return []string{[]string{"hif-q", "hif-m"}[min(max(hifMain, 0), 1)]}
@@ -43,72 +26,64 @@ func examGroups(mode string, hifMain int, resume bool) []string {
 	return nil
 }
 
-type startPrefs struct {
-	ExamSearch map[string]map[string]bool `json:"exam_search,omitempty"`
-	Boost      *bool                      `json:"boost,omitempty"`     // 使用双倍券（boost.go）；没存过 = 缺省用
-	Event      *bool                      `json:"event,omitempty"`     // H.I.F 活动模式（event.go）；没存过 = 普通模式
-	ThenMain   *bool                      `json:"then_main,omitempty"` // H.I.F 打完选拔接着打本战（thenmain.go）；没存过 = 不接
-}
-
-// searchState 是「考试出牌」的选择（按组、按场次）和存盘位置。
+// searchState 是这一局的设置：默认值，加上只在这一局改的。
 type searchState struct {
-	loaded   bool
-	path     string
-	picks    map[string]map[string]bool
-	boost    *bool // 开局「使用双倍券」（boost.go）
-	event    *bool // H.I.F 开局「活动模式」（event.go）
-	thenMain *bool // H.I.F 选拔「打完接着打本战」（thenmain.go）
+	prefs common.StartPrefs // 默认值（设置页写，这里不写回）
+	cur   common.StartPrefs // 这一局改过、和默认不同的
 }
 
-func (ss *searchState) load(h plugin.Host) {
-	if ss.loaded {
-		return
+func (ss *searchState) load(h plugin.Host) { ss.prefs = common.LoadStartPrefs(h.Home()) }
+
+// defaults 是只按默认值的一份（首页「再打一把」：不受开局页这一局改动的影响）。
+func (ss *searchState) defaults() *searchState { return &searchState{prefs: ss.prefs} }
+
+// flag 是一个开关现在的值：这一局改过用改的，没改用默认。
+func flag(cur, def *bool) bool {
+	if cur != nil {
+		return *cur
 	}
-	ss.loaded = true
-	ss.picks = map[string]map[string]bool{}
-	if h == nil || h.Home() == "" {
-		return
-	}
-	ss.path = filepath.Join(h.Home(), "start-prefs.json")
-	var p startPrefs
-	if b, err := os.ReadFile(ss.path); err == nil && json.Unmarshal(b, &p) == nil {
-		if p.ExamSearch != nil {
-			ss.picks = p.ExamSearch
-		}
-		ss.boost = p.Boost
-		ss.event = p.Event
-		ss.thenMain = p.ThenMain
+	return common.On(def)
+}
+
+// setFlag 改这一局的开关；改回和默认一样就算没改。
+func setFlag(cur **bool, def *bool, v bool) {
+	*cur = nil
+	if v != flag(nil, def) {
+		*cur = &v
 	}
 }
 
-func (ss *searchState) save() {
-	if ss.path == "" {
-		return
+// changed 是这一局改过、而且现在和默认不同（默认值后来在设置页改成一样的不算）。
+func changed(cur, def *bool) bool { return cur != nil && *cur != flag(nil, def) }
+
+// on 是这一场用不用搜索。
+func (ss *searchState) on(group string, r common.ExamRound) bool {
+	if v, ok := ss.cur.ExamSearch[group][r.Key]; ok {
+		return v
 	}
-	b, err := json.MarshalIndent(startPrefs{ExamSearch: ss.picks, Boost: ss.boost, Event: ss.event, ThenMain: ss.thenMain}, "", "  ")
-	if err == nil {
-		_ = os.WriteFile(ss.path, b, 0o644)
-	}
+	return ss.prefs.Search(group, r)
 }
 
-// on 是这一场选没选搜索（没选过按缺省）。
-func (ss *searchState) on(group string, r examRound) bool {
-	if g, ok := ss.picks[group]; ok {
-		if v, ok := g[r.key]; ok {
-			return v
-		}
+func (ss *searchState) set(group, key string, v bool) { ss.cur = ss.cur.WithSearch(group, key, v) }
+
+// difficulty 是初 / N.I.A 的难度（别的模式为空）。
+func (ss *searchState) difficulty(kind string) string {
+	switch kind {
+	case "hajime":
+		return or(ss.cur.HajimeDiff, or(ss.prefs.HajimeDiff, defaultDiff(kind)))
+	case "nia":
+		return or(ss.cur.NiaDiff, or(ss.prefs.NiaDiff, defaultDiff(kind)))
 	}
-	return r.def
+	return ""
 }
 
-func (ss *searchState) set(group, key string, v bool) {
-	if ss.picks == nil {
-		ss.picks = map[string]map[string]bool{}
+func (ss *searchState) setDifficulty(kind, v string) {
+	switch kind {
+	case "hajime":
+		ss.cur.HajimeDiff = v
+	case "nia":
+		ss.cur.NiaDiff = v
 	}
-	if ss.picks[group] == nil {
-		ss.picks[group] = map[string]bool{}
-	}
-	ss.picks[group][key] = v
 }
 
 // args 是 --exam-search 参数（这个模式没有考试选择时为空）。
@@ -118,9 +93,9 @@ func (ss *searchState) args(groups []string) []string {
 	}
 	var on []string
 	for _, group := range groups {
-		for _, r := range examRounds[group] {
+		for _, r := range common.ExamRounds[group] {
 			if ss.on(group, r) {
-				on = append(on, r.key)
+				on = append(on, r.Key)
 			}
 		}
 	}
@@ -130,83 +105,61 @@ func (ss *searchState) args(groups []string) []string {
 	return []string{"--exam-search", strings.Join(on, ",")}
 }
 
-// draw 画「考试出牌」：每场一行「快速 / 搜索」。
-func (ss *searchState) draw(c *ui.Context, h plugin.Host, groups []string) {
-	if len(groups) == 0 {
-		return
-	}
-	ss.load(h)
-	kit.Section(c, "考试出牌")
+// examText 是考试出牌的一句话，写实际用的算法：都一样时只写算法名，不一样时写「薯ki，最终考试使用 大薯ki」；
+// 独立考试引擎接管时写引擎，练习课另写。
+func examText(kind string, groups []string, on func(group string, r common.ExamRound) bool) string {
+	cfg := common.Exam()
+	fast, search := cfg.Algos(kind)
+	engine := false
+	var searched, all []string
 	for _, group := range groups {
-		ss.drawGroup(c, group)
-	}
-	note := "快速：<1s/步；搜索：更准但约 5s/步，异常自动回退快速。"
-	for _, group := range groups {
-		if group == "hif-m" {
-			note = "快速：<1s/步；搜索：本战约 15s/步（多占约 600MB 内存），异常自动回退快速。"
+		for _, r := range common.ExamRounds[group] {
+			if cfg.Takes(r.Key) {
+				engine = true
+				continue
+			}
+			all = append(all, r.Name)
+			if on(group, r) {
+				searched = append(searched, r.Name)
+			}
 		}
-		if group == "nia" {
-			note += " N.I.A 搜索仍在验证中，默认快速。"
-		}
 	}
-	kit.Note(c, note)
+	text := ""
+	switch {
+	case len(all) == 0:
+	case len(searched) == 0:
+		text = fast
+	case len(searched) == len(all):
+		text = search
+	default:
+		text = fast + "，" + strings.Join(searched, "、") + "使用 " + search
+	}
+	switch {
+	case engine && text != "":
+		return common.EngineName + "；" + strings.Join(all, "、") + "：" + text
+	case engine:
+		return common.EngineName
+	}
+	return text
 }
 
-func (ss *searchState) drawGroup(c *ui.Context, group string) {
-	for _, r := range examRounds[group] {
-		i := 0
-		if ss.on(group, r) {
-			i = 1
-		}
-		ui.Row(c).Key("exam-search-" + group + "-" + r.key).Gap(kit.S3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, r.name).FontSize(kit.FSmall).TextColor(kit.Ink2).Width(96)
-			ui.Segmented(c, &i, "快速", "搜索")
-		})
-		if (i == 1) != ss.on(group, r) {
-			ss.set(group, r.key, i == 1)
-			ss.save()
-		}
-	}
-}
-
-// examSearchRow 是确认卡上「考试出牌」那一行：哪几场搜索、哪几场快速。没带 --exam-search 时 ok=false。
+// examSearchRow 是确认卡上「考试出牌」那一行。没带 --exam-search 时 ok=false。
 func examSearchRow(kind string, flags map[string]string) ([2]string, bool) {
 	v, has := flags["exam-search"]
 	if !has {
 		return [2]string{}, false
 	}
-	var rounds []examRound
-	switch {
-	case kind == "hif" && (flags["command"] == "resume" || flags["then-main"] == "true"):
-		rounds = append(append(rounds, examRounds["hif-q"]...), examRounds["hif-m"]...)
-	case kind == "hif" && flags["mode"] == "main":
-		rounds = examRounds["hif-m"]
-	case kind == "hif":
-		rounds = examRounds["hif-q"]
-	default:
-		rounds = examRounds[kind]
+	hifMain := 0
+	if flags["mode"] == "main" {
+		hifMain = 1
 	}
-	if len(rounds) == 0 {
+	groups := examGroups(kind, hifMain, flags["command"] == "resume" || flags["then-main"] == "true")
+	if len(groups) == 0 {
 		return [2]string{}, false
 	}
 	on := map[string]bool{}
 	for _, k := range strings.Split(v, ",") {
 		on[strings.TrimSpace(k)] = true
 	}
-	var search, fast []string
-	for _, r := range rounds {
-		if on[r.key] {
-			search = append(search, r.name)
-		} else {
-			fast = append(fast, r.name)
-		}
-	}
-	var parts []string
-	if len(search) > 0 {
-		parts = append(parts, "搜索："+strings.Join(search, "、"))
-	}
-	if len(fast) > 0 {
-		parts = append(parts, "快速："+strings.Join(fast, "、"))
-	}
-	return [2]string{"考试出牌", strings.Join(parts, "；")}, true
+	return [2]string{"考试出牌", examText(kind, groups, func(_ string, r common.ExamRound) bool { return on[r.Key] })}, true
 }

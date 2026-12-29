@@ -57,12 +57,26 @@ def norm_idol(idol_card: str | None) -> str | None:
     return idol_card.replace("i_card-skin-", "i_card-") if idol_card else None
 
 
-@cache
+_TRAITS_WARNED: set[str] = set()  # 查不到的偶像卡只提示一次（同流派合并时会反复查）
+
+
 def idol_traits(idol_card: str | None) -> tuple[str | None, str | None]:
-    """偶像卡 → (plan, style)。先查 KAA 主数据，没有这张卡（新偶像）再查模拟器主数据；都查不到 (None, None)。"""
+    """偶像卡 → (plan, style)。先查 KAA 主数据，没有这张卡（新偶像）再查模拟器主数据；都查不到 (None, None)，不缓存，下次再查。"""
     cid = norm_idol(idol_card)
     if not cid:
         return None, None
+    try:
+        return _traits(cid)
+    except Exception as e:  # noqa: BLE001
+        if cid not in _TRAITS_WARNED:
+            _TRAITS_WARNED.add(cid)
+            logger.warning("偶像卡 %s 的计划 / 流派查不到：%s: %s", cid, type(e).__name__, e)
+        return None, None
+
+
+@cache
+def _traits(cid: str) -> tuple[str | None, str | None]:
+    """查不到时抛异常（异常不进缓存）。"""
     row = None
     try:
         from hiro.state.context import catalog
@@ -71,18 +85,17 @@ def idol_traits(idol_card: str | None) -> tuple[str | None, str | None]:
     except Exception:  # noqa: BLE001
         row = None
     if not row:
-        try:
-            from gakumas_exam.catalog import Catalog
+        import hiro.sim  # noqa: F401  引擎路径
 
-            cat = Catalog()
-            try:
-                row = cat.one("IdolCard", cid)
-            finally:
-                cat.db.close()
-        except Exception:  # noqa: BLE001
-            row = None
+        from gakumas_exam.catalog import Catalog  # type: ignore[import-not-found]
+
+        cat = Catalog()
+        try:
+            row = cat.one("IdolCard", cid)
+        finally:
+            cat.db.close()
     if not row:
-        return None, None
+        raise LookupError("主数据里没有这张偶像卡")
     return PLAN_OF.get(row.get("planType")), STYLE_OF_EFFECT.get(row.get("examEffectType"))
 
 

@@ -8,7 +8,7 @@
   （hiro.sim.screen_source 挂在 state.sim_game 上），画面能看到的再用画面覆盖（_overlay_screen）。
 - 依赖（可选，setup 默认装）：gkbench、gkms-uinet、onnxruntime；UINet 模型按固定提交下载并校验 sha256，
   主数据从引擎的 catalog（我们下载的 gakumasu-diff 快照）导出 9 张表。缺任何一样：开局日志写明原因，整场用规则。
-- H.I.F 选拔 / 本战用专用权重（hiro.bench_bridge.hif_model），拿不到时用 UINet 2.1。
+- H.I.F 用薯ki，N.I.A / 初 用 UINet 2.2（hiro.bench_bridge.mode_model），拿不到时用 UINet 2.1；其余场次用 UINet 2.1。
 - 退回规则时不调 LLM（RuleLLMAdvisor 去掉 LLM）。
 """
 
@@ -36,8 +36,8 @@ from hiro.bench_bridge import (
     algo_spec,
     cache_dir,
     enabled,
-    hif_model,
     hif_permil,
+    mode_model,
     permits_uinet,
 )
 from hiro.contracts import Action, Candidate, Decision, Preview
@@ -183,7 +183,8 @@ def _download_model(download: bool) -> Path:
 
 def _engine_on_path() -> None:
     """把考试引擎（vendor/gakumas-player 里的 gakumas_exam）放进 sys.path：hiro.sim 导入时做这件事。
-    实机开局时它早就导入了；`python -m hiro.bench_bridge setup / check` 单独跑时没有，gkbench 导入 gakumas_exam 就失败
+    实机新开局时它早就导入了；续跑停在考试画面、又用常驻 UINet（不走 load_algo）时还没有；
+    `python -m hiro.bench_bridge setup / check` 单独跑时也没有，gkbench 导入 gakumas_exam 就失败
     （Windows 上 setup 报 No module named 'gakumas_exam'，模型和主数据都没准备）。"""
     import hiro.sim  # noqa: F401
 
@@ -221,8 +222,8 @@ def ensure_master() -> Path:
 
 # 偶像之路（tower-* 场次）的出牌算法：用户 2026-11-14 定「偶像之塔这里我们用 gnrpa 去搜索吧，这一块就不要强制性使用 uinet」。
 # HIRO_TOWER_ALGO 写法同 HIRO_BENCH_ALGO（包.模块:类名[:参数]，bench Algorithm 接口：begin(ctx) / decide(ctx) → Decision）；
-# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用 H.I.F
-# 那个算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
+# 缺省 TOWER_DEFAULT_ALGO = Rust GNRPA（hiro.search.tower_algo）。加载失败（Rust 后端没装 / 没有 search、plan_many）时用
+# 这一场的画面算法（uinet）兜底，每步决策的理由里写明「兜底」和原因。
 TOWER_DEFAULT_ALGO = "hiro.search.tower_algo:TowerGnrpa"
 
 
@@ -371,6 +372,7 @@ def _plan_number(idol: str | None) -> int | None:
     if not idol:
         return None
     try:
+        _engine_on_path()
         from hiro.search.exam_env import PLAN_TYPES
 
         from gakumas_exam.catalog import Catalog
@@ -381,7 +383,8 @@ def _plan_number(idol: str | None) -> int | None:
         finally:
             cat.db.close()
         return PLAN_TYPES.get((row or {}).get("planType") or "")
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001  没有主数据 / 主数据里没有这张偶像卡
+        logger.warning("偶像 %s 的计划查不到：%s: %s", idol, type(e).__name__, e)
         return None
 
 
@@ -406,6 +409,7 @@ def deck_entries(deck, session) -> list[str]:
 
 def _customize_ids():
     """(card_id, 强化次数) → 主数据的可定制列表（超过最高等级取最高）。"""
+    _engine_on_path()
     from gakumas_exam.catalog import Catalog
 
     cat = Catalog()
@@ -536,7 +540,7 @@ def announce_start_failure(label: str, algo: str, why: str) -> None:
 
 
 class _Waiting(Exception):
-    """实机拼编成还在等（倍率没读到）：这一步用 H.I.F 的算法，不算搜索开局失败。"""
+    """实机拼编成还在等（倍率没读到）：这一步用画面算法，不算搜索开局失败。"""
 
 
 def _tag_number(label: str | None, key: str) -> int | None:
@@ -646,12 +650,11 @@ class BenchAdvisor:
         else:
             self.rules = RuleLLMAdvisor(profile, llm)  # 关掉 bench：就是原来的默认出招（规则 + LLM）
         self.profile = profile
-        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F 场次换成专用模型（_use_model）：
+        # 这一场的画面算法（HIRO_BENCH_ALGO，缺省 uinet）；也是各家搜索的兜底。H.I.F、N.I.A / 初 换成专用模型（_use_model）：
         # 换的是 self.algo 本身，round_algo 照样等于它，本战才会照旧先搜索（SearchAdvisor 看 round_algo is algo）
         self.algo = None
-        self._base_algo = None  # H.I.F 以外的场次用的（UINet 2.1）
-        self._hif_algo = None  # H.I.F 专用模型（hif_model.HifAlgo），第一次用到时加载
-        self._hif_tried = False
+        self._base_algo = None  # 没有专用模型的场次用的，也是专用模型的退路（UINet 2.1）
+        self._mode_algos: dict[str, Any] = {}  # ModeModel.key → mode_model.ModeAlgo，第一次用到时加载
         self.round_algo = None  # 这一场用的算法（偶像之路场次可能是 HIRO_TOWER_ALGO）
         self.round_name = ""  # 这一场算法的名字（写进决策理由）
         self.round_note = ""  # 兜底说明：偶像之路没用上指定算法时写原因
@@ -696,26 +699,24 @@ class BenchAdvisor:
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
                 outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
 
-    def prepare_hif(self) -> None:
-        """准备 H.I.F 专用模型（没有就下载）：H.I.F 开局时调，免得考试中途才下载。一局只试一次。"""
-        if self._hif_tried or not hif_model.wanted():
-            return
-        self._hif_tried = True
-        self._hif_algo = hif_model.build(self._base_algo)
+    def prepare_model(self, model: mode_model.ModeModel) -> None:
+        """准备某个模式的专用模型（没有就下载）：这个模式开局时调，免得考试中途才下载。一局只试一次。"""
+        if model.key not in self._mode_algos and model.wanted():
+            self._mode_algos[model.key] = model.build(self._base_algo)
 
     def _use_model(self) -> None:
-        """按场次选画面算法：H.I.F 用专用模型，其余用原来的。"""
+        """按场次选画面算法：H.I.F、N.I.A / 初 各用自己的专用模型，其余用原来的。"""
         algo = self._base_algo
-        if hif_model.is_hif(self.label):
-            self.prepare_hif()
-            if self._hif_algo is not None:
-                algo = self._hif_algo
+        if (model := mode_model.for_label(self.label)) is not None:
+            self.prepare_model(model)
+            if (got := self._mode_algos.get(model.key)) is not None:
+                algo = got
                 algo.label = str(self.label)
         self.algo = algo
 
     def _algo_name(self) -> str:
-        """画面算法的名字（写进决策理由）；H.I.F 写明用的是哪个模型。"""
-        return self.algo.title if isinstance(self.algo, hif_model.HifAlgo) else algo_spec().split(":")[0]
+        """画面算法的名字（写进决策理由）；有专用模型的场次写明用的是哪个模型。"""
+        return self.algo.title if isinstance(self.algo, mode_model.ModeAlgo) else algo_spec().split(":")[0]
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -842,7 +843,7 @@ class BenchAdvisor:
                 logger.info("持续效果记账不可用：%s: %s", type(e).__name__, e)
         self.tracker = ScreenTracker(self.deck, trend, enchants=ench, items=items)
         self.began = False
-        self._hif_began = False  # 搜索算法某步搜不了时临时用 H.I.F 的算法：它这一场 begin 过没有
+        self._hif_began = False  # 搜索算法某步搜不了时临时用画面算法（self.algo）：它这一场 begin 过没有
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
         self.played_by, self._last_by = Counter(), None
@@ -852,7 +853,7 @@ class BenchAdvisor:
             )
 
     def _pick_algo(self) -> None:
-        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""
+        """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用画面算法兜底，写明原因），初 / N.I.A / H.I.F 选拔开了搜索的用搜索，其余用画面算法。"""
         self.round_algo, self.round_name, self.round_note = self.algo, self._algo_name(), ""
         label = str(self.label or "").lower()
         if not enabled():
@@ -1046,6 +1047,8 @@ class BenchAdvisor:
             return
         old = self.label
         self.label = f"{fam}-{got}" + (f"#{rest}" if rest else "")
+        if isinstance(self.algo, mode_model.ModeAlgo):
+            self.algo.label = self.label  # 降级记录的出处跟着改
         keep = {k: self.exam.get(k) for k in ("idol", "produce", "plan")}
         self.exam = {
             **self.exam,
@@ -1470,7 +1473,7 @@ class BenchAdvisor:
             except Exception as e:
                 if algo is self.algo or self.algo is None:
                     raise
-                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用 H.I.F 的算法（uinet），理由里写明原因。
+                # 指定的搜索算法（偶像之路 / 初 / N.I.A）这一步搜不了：这一步用画面算法（uinet），理由里写明原因。
                 # 开局就失败（拼不出编成等）的，这一场剩下的步都用 uinet，不每步重试。
                 why = f"{type(e).__name__}: {e}"
                 hif_name = self._algo_name()
@@ -1545,7 +1548,7 @@ class BenchAdvisor:
             except Exception:  # noqa: BLE001
                 continue
         q = meta.get("score_quantiles")
-        # 用的是画面算法时按这一步实际用上的模型写（H.I.F 专用模型出错的那步是 2.1）
+        # 用的是画面算法时按这一步实际用上的模型写（专用模型出错的那步是 2.1）
         name = self._algo_name() if self.round_algo is self.algo else self.round_name or self._algo_name()
         reason = f"{name}（{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
         if self.round_note or step_note:

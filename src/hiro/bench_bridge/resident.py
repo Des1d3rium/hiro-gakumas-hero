@@ -15,12 +15,12 @@ from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
-from hiro.bench_bridge import algo_spec, hif_model, preflight
+from hiro.bench_bridge import algo_spec, mode_model, preflight
 from hiro.cli import client, play_prefs
 
 logger = logging.getLogger(__name__)
 _algo = None
-_hif_algo = None  # H.I.F 专用模型：第一次用到时才加载
+_mode_algos: dict = {}  # 各模式的专用模型（ModeModel.key → 算法）：第一次用到时才加载
 
 
 def _warm() -> dict | None:
@@ -31,18 +31,21 @@ def _warm() -> dict | None:
     return preflight.runtime_key()
 
 
-def _decide(obs: dict, hif: bool = False) -> dict:
-    global _hif_algo
+def _decide(obs: dict, model: str | None = None) -> dict:
+    """model：专用模型的 key，没给就用 UINet 2.1。"""
     assert _algo is not None
-    if not hif:
+    if model is None:
         result = _algo.decide(SimpleNamespace(obs=obs))
         return {"action": result.action, "meta": result.meta}
-    if _hif_algo is None:
-        _hif_algo = hif_model.load(download=False, pinned=True)  # 不看后台服务自己的 HIRO_HIF_MODEL
+    m = mode_model.MODELS.get(model)
+    if m is None:
+        return {}  # 任务比后台服务新：不认识的模型让任务自己加载
+    if model not in _mode_algos:
+        _mode_algos[model] = m.load(download=False, pinned=True)  # 不看后台服务自己的环境变量
     if not obs:
-        return {"model": hif_model.MODEL_SHA256}  # 预热：只加载
-    result = _hif_algo.decide(SimpleNamespace(obs=obs))
-    return {"action": result.action, "meta": result.meta, "model": hif_model.MODEL_SHA256}
+        return {"model": m.sha256}  # 预热：只加载
+    result = _mode_algos[model].decide(SimpleNamespace(obs=obs))
+    return {"action": result.action, "meta": result.meta, "model": m.sha256}
 
 
 class ResidentUINet:
@@ -97,12 +100,12 @@ class ResidentUINet:
                 return {"generation": generation, "spec": key["spec"]}
         return {}
 
-    def decide(self, generation: int, obs: dict, hif: bool = False) -> dict:
+    def decide(self, generation: int, obs: dict, model: str | None = None) -> dict:
         with self.lock:
             if self.pool is None or generation != self.generation:
                 return {}
             try:
-                call = self.pool.submit(_decide, obs, hif)
+                call = self.pool.submit(_decide, obs, model)
             except BrokenProcessPool:
                 self._stop()
                 return {}
@@ -142,48 +145,49 @@ class RemoteUINet:
     name = "uinet"
     needs_gkms = True
 
-    def __init__(self, generation: int, hif: bool = False):
+    def __init__(self, generation: int, model: mode_model.ModeModel | None = None):
         self.generation = generation
-        self.hif = hif
+        self.model = model  # None = UINet 2.1
         self.local = None
 
     def begin(self, ctx) -> None:
         pass
 
     def warm(self) -> bool:
-        """让常驻进程先加载 H.I.F 模型，不拖到考试第一步。旧版服务、加载失败、超时都回 False。"""
+        """让常驻进程先加载专用模型，不拖到考试第一步。旧版服务、加载失败、超时都回 False。"""
+        assert self.model is not None
         result = client.post_if_running(
-            "exam/uinet/decide", {"generation": self.generation, "obs": {}, "hif": True}, timeout=32
+            "exam/uinet/decide", {"generation": self.generation, "obs": {}, "model": self.model.key}, timeout=32
         )
-        return result.get("model") == hif_model.MODEL_SHA256
+        return result.get("model") == self.model.sha256
 
     def decide(self, ctx):
         if self.local is None:
             result = client.post_if_running(
                 "exam/uinet/decide",
-                {"generation": self.generation, "obs": ctx.obs, **({"hif": True} if self.hif else {})},
+                {"generation": self.generation, "obs": ctx.obs, **({"model": self.model.key} if self.model else {})},
                 timeout=32,
             )
             if "error" in result:
                 raise RuntimeError(result["error"])
-            # 更新前就开着的后台服务不认识 hif，会用 2.1 回答；版本不同也不算数：改在当前任务里加载
-            if result and (not self.hif or result.get("model") == hif_model.MODEL_SHA256):
+            # 更新前就开着的后台服务不认识 model，会用 2.1 回答；版本不同也不算数：改在当前任务里加载
+            if result and (self.model is None or result.get("model") == self.model.sha256):
                 from gkbench.algos.base import Decision  # type: ignore[import-not-found]
 
                 return Decision(tuple(result["action"]), result["meta"])
             from hiro import outcome
             from hiro.bench_bridge.advisor import load_algo
 
-            why = "后台服务是别的版本，没有这个 H.I.F 模型" if result else "已不可用"
+            why = f"后台服务是别的版本，没有 {self.model.title}" if result and self.model else "已不可用"
             logger.info("常驻 UINet %s，回退到当前任务加载", why)
             outcome.degraded("常驻 UINet", why, fallback="当前任务加载")
-            self.local = hif_model.load() if self.hif else load_algo()
+            self.local = self.model.load() if self.model else load_algo()
         return self.local.decide(ctx)
 
 
-def connect(hif: bool = False) -> RemoteUINet | None:
-    if hif and hif_model.custom():
+def connect(model: mode_model.ModeModel | None = None) -> RemoteUINet | None:
+    if model is not None and model.custom():
         return None  # 自己指定的模型文件：后台服务不知道，在当前任务里加载
     if os.environ.get("HIRO_UINET_RESIDENT") == "1" and (generation := ready(wait=True)) is not None:
-        return RemoteUINet(generation, hif)
+        return RemoteUINet(generation, model)
     return None

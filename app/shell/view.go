@@ -57,6 +57,7 @@ func (a *App) View(c *ui.Context) {
 			ui.Column(c).Fill().Children(func() {
 				a.header(c)
 				a.pinned(c)
+				a.prepBar(c)
 				if a.welcomeMode() {
 					a.welcome(c)
 					return

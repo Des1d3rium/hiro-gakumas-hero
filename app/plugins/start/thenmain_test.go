@@ -7,21 +7,22 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
+	"github.com/matto49/hiro-gakumas-hero/app/plugins/common"
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
-// 开局页「打完选拔接着打本战」（12-16）：只在 H.I.F 选拔新开一局时出现；勾上发 --then-main，考试出牌带上本战两场，记下来下次照旧。
+// 开局页「选拔通过后继续本战」（12-16）：只在 H.I.F 选拔新开一局时出现；勾上发 --then-main，考试出牌带上本战两场，只管这一局。
 func TestThenMainCheckboxForHifQualify(t *testing.T) {
 	h, p := host(), New()
 	h.HomeDir = t.TempDir()
-	tt := ui.NewTester(plugintest.PageView(p, h, ""), 560, 900)
+	tt := ui.NewTester(plugintest.PageView(p, h, ""), 1000, 900)
 	if err := tt.Click("H.I.F"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText(thenMainLabel) {
 		t.Fatalf("H.I.F 选拔要有「%s」：%q", thenMainLabel, tt.Texts())
 	}
-	if err := tt.Click("篠澤広"); err != nil {
+	if err := plugintest.ClickButton(tt, "篠澤広"); err != nil {
 		t.Fatalf("偶像列表：%v %q", err, tt.Texts())
 	}
 	if err := tt.Click("开始"); err != nil {
@@ -42,8 +43,8 @@ func TestThenMainCheckboxForHifQualify(t *testing.T) {
 	}
 	ss := searchState{}
 	ss.load(h)
-	if !ss.useThenMain() {
-		t.Fatal("选择要记下来")
+	if ss.useThenMain() {
+		t.Fatal("只改这一局，不能写回默认值")
 	}
 	if err := tt.Click("本战"); err != nil {
 		t.Fatal(err)
@@ -69,16 +70,16 @@ func TestThenMainRow(t *testing.T) {
 // 再打一把：then_main 按现在的勾选（不照抄上次任务）；本战任务的内部参数 chained 不带（run start 不认）。
 func TestThenMainReplay(t *testing.T) {
 	on, off := true, false
-	ss := searchState{loaded: true, thenMain: &on}
+	ss := searchState{prefs: common.StartPrefs{ThenMain: &on}}
 	got := ss.withThenMain(map[string]any{"mode": "qualify", "then_main": false})
 	if got["then_main"] != true {
 		t.Fatalf("勾着要带上：%v", got)
 	}
-	ss.thenMain = &off
+	ss.prefs.ThenMain = &off
 	if got := ss.withThenMain(map[string]any{"mode": "qualify", "then_main": true}); got["then_main"] != nil {
 		t.Fatalf("没勾不带：%v", got)
 	}
-	ss.thenMain = &on
+	ss.prefs.ThenMain = &on
 	if got := ss.withThenMain(map[string]any{"mode": "main"}); got["then_main"] != nil {
 		t.Fatalf("本战不带：%v", got)
 	}
@@ -93,7 +94,7 @@ func TestThenMainReplay(t *testing.T) {
 	}
 }
 
-// 用过「打完选拔接着打本战」：最近一条 hif 是接着开的本战（chained）。再打一把要落到选拔那条上，不单开本战（审查 12-17）。
+// 用过「选拔通过后继续本战」：最近一条 hif 是接着开的本战（chained）。再打一把要落到选拔那条上，不单开本战（审查 12-17）。
 func TestReplaySkipsChainedMain(t *testing.T) {
 	h := plugintest.New(map[string]string{
 		"catalog lookup": `{"items":{"i_card-skin-ttmr-3-0012":{"kind":"idols","name":"【Luna say maybe】月村手毬","rarity":"SSR","attr":"Vo"}}}`,

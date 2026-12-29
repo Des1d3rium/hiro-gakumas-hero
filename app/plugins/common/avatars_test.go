@@ -24,26 +24,19 @@ func TestCharacterKey(t *testing.T) {
 	}
 }
 
-// 设置成网格时，偶像卡选择器是角色头像筛选 + 卡面网格；文字搜索和角色筛选叠加；点卡面照样选中
+// 偶像卡选择器是角色头像筛选 + 卡面网格；文字搜索和角色筛选叠加；点卡面照样选中
 func TestIdolPickerGrid(t *testing.T) {
-	old := GridView
-	GridView = func() bool { return true }
-	t.Cleanup(func() { GridView = old })
 	h := plugintest.New(map[string]string{"info idols": `{"items":[` +
 		`{"id":"i_card-shro-3-902","name":"【测试冠军】篠澤広","idol":"篠澤広","rarity":"SSR"},` +
 		`{"id":"i_card-hski-3-902","name":"【测试唱歌】花海咲季","idol":"花海咲季","rarity":"SSR"},` +
 		`{"id":"i_card-hski-1-902","name":"【测试制服】花海咲季","idol":"花海咲季","rarity":"R"}]}`})
 	var p IdolPicker
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Draw(c, h, "start") }), 900, 900)
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Board(c, h, 400) }), 900, 900)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "【测试冠军】篠澤広"); !ok {
 		t.Fatalf("网格里没有卡：%q", tt.Texts())
 	}
-	if err := tt.Click("按角色筛选"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := plugintest.ClickButton(tt, "花海咲季"); err != nil {
+	if err := plugintest.ClickButton(tt, "筛选：花海咲季"); err != nil {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
@@ -54,7 +47,7 @@ func TestIdolPickerGrid(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if p.Chosen.ID != "i_card-hski-3-902" || p.Chosen.Idol != "花海咲季" || !tt.HasText("已选：【测试唱歌】花海咲季") {
+	if p.Chosen.ID != "i_card-hski-3-902" || p.Chosen.Idol != "花海咲季" {
 		t.Fatalf("没选中：%+v %q", p.Chosen, tt.Texts())
 	}
 	p.Query = "制服"

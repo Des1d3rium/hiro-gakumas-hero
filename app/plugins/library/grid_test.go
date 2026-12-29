@@ -10,7 +10,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugins/plugintest"
 )
 
-// gridOn 把设置「卡片显示」换成网格（on）或列表，测试结束换回没接设置的样子。
+// gridOn 把设置「卡片布局」换成网格（on）或列表，测试结束换回没接设置的样子。
 func gridOn(t *testing.T, on bool) {
 	t.Helper()
 	old := common.GridView

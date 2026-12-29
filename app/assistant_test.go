@@ -143,11 +143,11 @@ func TestAssistantOffSkipsModel(t *testing.T) {
 	_ = a.Save(Settings{Provider: "deepseek", AssistantOff: true}, "sk-abc")
 	_, err := a.Ask(context.Background(), nil, "hi")
 	var ue *plugin.UserError
-	if !errors.As(err, &ue) || !strings.Contains(ue.Message, "通用助手已关闭") || !strings.Contains(ue.Hint, "设置 → AI 模型") {
+	if !errors.As(err, &ue) || !strings.Contains(ue.Message, "AI 助手已关闭") || !strings.Contains(ue.Hint, "设置 → AI 模型") {
 		t.Fatalf("关掉通用助手后应直接说明：%v", err)
 	}
 	_ = a.Save(Settings{Provider: "claude", AssistantOff: true}, "")
-	if _, err := a.Ask(context.Background(), nil, "hi"); err == nil || !strings.Contains(err.Error(), "通用助手已关闭") {
+	if _, err := a.Ask(context.Background(), nil, "hi"); err == nil || !strings.Contains(err.Error(), "AI 助手已关闭") {
 		t.Fatalf("命令行类也一样：%v", err)
 	}
 }

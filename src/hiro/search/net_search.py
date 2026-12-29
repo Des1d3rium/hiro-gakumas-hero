@@ -55,11 +55,11 @@ def selected() -> bool:
 
 def wanted() -> bool:
     """H.I.F 的搜索要不要用大薯ki：选了，并且薯ki能用（没关 UINet、没换别的模型）。"""
-    from hiro.bench_bridge import hif_model
+    from hiro.bench_bridge.mode_model import HIF
 
     if not selected():
         return False
-    if not hif_model.wanted():
+    if not HIF.wanted():
         logger.warning("%s=net 要用薯ki，但设置里关了 UINet 或换了别的模型：照旧用 GNRPA 搜索", ENV)
         return False
     return True
@@ -290,7 +290,7 @@ def _ping() -> str:
 
 def _logits(boards: list[_Board]) -> list[list[float]]:
     """一批局面一起算，返回每个局面各合法动作的 logit。"""
-    from hiro.bench_bridge.hif_model import batch_logits
+    from hiro.bench_bridge.mode_model import batch_logits
 
     return batch_logits(_W.policy, [b.obs() for b in boards])
 
@@ -353,8 +353,8 @@ class NetSearch:
             raise NetSearchError(f"搜索进程加载失败：{self.failed}")
         if self.pool is not None:
             return
-        from hiro.bench_bridge import hif_model
         from hiro.bench_bridge.advisor import ensure_master
+        from hiro.bench_bridge.mode_model import HIF
         from hiro.sim.engine import master_commit
 
         from gakumas_exam.master import shared  # type: ignore[import-not-found]
@@ -362,7 +362,7 @@ class NetSearch:
 
         self.master = master_path(shared(master_commit()))
         if not self.model:  # 核对 sha256 要约 0.3 秒，一个进程里只做一次
-            self.model = str(hif_model.ensure_model(download=False))
+            self.model = str(HIF.ensure_model(download=False))
         mp = multiprocessing.get_context("spawn")
         self._cancel = mp.Value("q", 0)
         self.token = 0
