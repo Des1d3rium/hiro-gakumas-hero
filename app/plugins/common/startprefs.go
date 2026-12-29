@@ -36,12 +36,20 @@ var Difficulties = map[string][]string{
 	"nia":    {"pro", "master"},
 }
 
+type FormationSet struct {
+	On      bool `json:"on"`
+	Support int  `json:"support,omitempty"`
+	Memory  int  `json:"memory,omitempty"`
+}
+
 // StartPrefs 是 start-prefs.json。指针 / 空串 = 没存过，按缺省。
 type StartPrefs struct {
-	ExamSearch map[string]map[string]bool `json:"exam_search,omitempty"` // 组 → 场次 → 用不用搜索
-	Boost      *bool                      `json:"boost,omitempty"`       // 使用双倍券；缺省不用
-	Event      *bool                      `json:"event,omitempty"`       // 活动模式；缺省普通模式
-	ThenMain   *bool                      `json:"then_main,omitempty"`   // H.I.F 选拔通过后继续本战；缺省不接
+	FormationSets map[string]FormationSet    `json:"formation_sets,omitempty"`
+	Times         map[string]int             `json:"times,omitempty"`
+	ExamSearch    map[string]map[string]bool `json:"exam_search,omitempty"` // 组 → 场次 → 用不用搜索
+	Boost         *bool                      `json:"boost,omitempty"`       // 使用双倍券；缺省不用
+	Event         *bool                      `json:"event,omitempty"`       // 活动模式；缺省普通模式
+	ThenMain      *bool                      `json:"then_main,omitempty"`   // H.I.F 选拔通过后继续本战；缺省不接
 	// 下面三项 12-27 加：打开开局页时先选哪个模式、初 / N.I.A 的难度
 	Mode       string `json:"mode,omitempty"`
 	HajimeDiff string `json:"hajime_difficulty,omitempty"`

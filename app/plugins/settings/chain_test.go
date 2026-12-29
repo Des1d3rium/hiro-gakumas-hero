@@ -26,3 +26,24 @@ func TestChainsToMain(t *testing.T) {
 		t.Error("只有 hif")
 	}
 }
+
+// 连跑还没到第 N 局：这一局结束不触发「跑完关游戏 / 关助手」（服务马上开下一局）。
+func TestRepeatsNext(t *testing.T) {
+	cases := []struct {
+		params map[string]any
+		want   bool
+	}{
+		{map[string]any{"times": 3.0}, true},
+		{map[string]any{"times": 3.0, "round": 2.0}, true},
+		{map[string]any{"times": 3.0, "round": 3.0}, false},
+		{map[string]any{"times": 1.0}, false},
+		{map[string]any{}, false},
+		{map[string]any{"mode": "main", "again": map[string]any{"times": 2.0}}, true},
+		{map[string]any{"mode": "main", "again": map[string]any{"times": 2.0, "round": 2.0}}, false},
+	}
+	for _, c := range cases {
+		if got := repeatsNext(&plugin.Job{Kind: "hif", Params: c.params}); got != c.want {
+			t.Errorf("%v：%v", c.params, got)
+		}
+	}
+}

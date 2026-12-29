@@ -28,11 +28,24 @@ func examGroups(mode string, hifMain int, both bool) []string {
 
 // searchState 是这一局的设置：默认值，加上只在这一局改的。
 type searchState struct {
-	prefs common.StartPrefs // 默认值（设置页写，这里不写回）
-	cur   common.StartPrefs // 这一局改过、和默认不同的
+	home     string
+	formSets map[string]formSet
+	times    map[string]int
+	prefs    common.StartPrefs // 默认值（设置页写，这里不写回）
+	cur      common.StartPrefs // 这一局改过、和默认不同的
 }
 
-func (ss *searchState) load(h plugin.Host) { ss.prefs = common.LoadStartPrefs(h.Home()) }
+func (ss *searchState) load(h plugin.Host) {
+	ss.home = h.Home()
+	ss.prefs = common.LoadStartPrefs(ss.home)
+	ss.formSets, ss.times = ss.prefs.FormationSets, ss.prefs.Times
+}
+
+func (ss *searchState) save() {
+	p := common.LoadStartPrefs(ss.home)
+	p.FormationSets, p.Times = ss.formSets, ss.times
+	_ = common.SaveStartPrefs(ss.home, p)
+}
 
 // defaults 是只按默认值的一份（首页「再打一把」：不受开局页这一局改动的影响）。
 func (ss *searchState) defaults() *searchState { return &searchState{prefs: ss.prefs} }

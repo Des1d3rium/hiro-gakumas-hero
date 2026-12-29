@@ -22,7 +22,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hiro.cli.home import ensure_home
-from hiro.cli.jobs import KINDS, LIVE, RESUME_CHAIN, Job, chain_main_params, game_members, game_of, jobs_dir
+from hiro.cli.jobs import (
+    KINDS,
+    LIVE,
+    RESUME_CHAIN,
+    Job,
+    chain_main_params,
+    game_members,
+    game_of,
+    jobs_dir,
+    repeat_params,
+)
 from hiro.devices.base import DeviceError
 
 logger = logging.getLogger(__name__)
@@ -195,6 +205,9 @@ class Manager:
         if (nxt := chain_main_params(job.kind.name, job.params, job.exit_code, job.state)) is not None:
             job.emit("log", "选拔打完了：接着开本战任务（回忆用这局打出的）")
             threading.Thread(target=self._chain_main, args=(job, nxt), daemon=True).start()
+        elif (nxt := repeat_params(job.kind.name, job.params, job.exit_code, job.state)) is not None:
+            job.emit("log", f"这一局打完了：接着开第 {nxt['round']} 局（共 {nxt['times']} 局）")
+            threading.Thread(target=self._chain_next, args=(job, nxt), daemon=True).start()
         # 设置「存储空间」：不保存截图时正常结束的删光，再按保留天数 / 自动清理上限清理（用户 11-28）。
         # 放到后台线程：清理要遍历整个 HIRO_HOME、可能删几个 GB，同步跑会卡住结束事件和状态，这期间开不了下一个任务（#215 review）
         ok = job.exit_code == 0 and job.state != "stopping"  # 状态这时还没改
@@ -216,14 +229,29 @@ class Manager:
             if job.state not in LIVE + ("stopping",):
                 break
             time.sleep(0.1)
-        if job.state != "done":  # 收尾那几秒里点了停止（stopped）/ 等不到结束：不开
-            job.emit("log", f"选拔任务没有正常结束（{job.state}），不接着开本战")
+        if job.state != "done" or job.stop_requested:  # 点了停止（含进程已退出、还在收尾时）/ 等不到结束：不开
+            job.emit("log", f"选拔任务没有正常结束（{job.state}）或点了停止，不接着开本战")
             return
         res = self.start("hif", params, llm_env=job._llm_env)
         if not res.get("ok"):
             why = (res.get("error") or {}).get("message") or str(res)
             logger.warning("选拔后接着开本战没开成：%s", why)
             job.emit("log", f"接着开本战没开成：{why}（游戏停在本战开始页，可以手动开本战）")
+
+    def _chain_next(self, job: Job, params: dict) -> None:
+        """连跑：这一局的任务写完结束状态后开下一局（同 _chain_main）。开不了只记日志，不重试。"""
+        for _ in range(CHAIN_WAIT_S * 10):
+            if job.state not in LIVE + ("stopping",):
+                break
+            time.sleep(0.1)
+        if job.state != "done" or job.stop_requested:
+            job.emit("log", f"这一局没有正常结束（{job.state}）或点了停止，连跑停在这里")
+            return
+        res = self.start(job.kind.name, params, llm_env=job._llm_env)
+        if not res.get("ok"):
+            why = (res.get("error") or {}).get("message") or str(res)
+            logger.warning("连跑第 %s 局没开成：%s", params["round"], why)
+            job.emit("log", f"连跑第 {params['round']} 局没开成：{why}")
 
     def _exited_report(self, job: Job) -> None:
         if job.kind.name in PRODUCE_KINDS:  # 对局结束：成绩摘要 + 本局模型用量（在结束事件之前）

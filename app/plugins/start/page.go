@@ -142,7 +142,7 @@ func (s *state) modeRow(c *ui.Context) {
 // entryRow 是模式下面那一行：新开还是继续、阶段 / 难度 / 层数，和一句要注意的事。
 func (s *state) entryRow(c *ui.Context, h plugin.Host) {
 	m := modes[s.mode]
-	ui.Row(c).Key("start-entry-"+m.id).Gap(kit.S3).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row(c).Key("start-entry-" + m.id).Gap(kit.S3).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
 		note := ""
 		switch m.id {
 		case "tops":
@@ -330,6 +330,16 @@ func (s *state) runPanel(c *ui.Context, h plugin.Host) {
 		scope = "以上设置仅对本次继续生效，不沿用开局时的更改"
 	}
 	ui.Column(c).Padding(kit.S3, kit.S4, kit.S4, kit.S4).Children(func() { kit.Note(c, scope) })
+	if s.timesShown() {
+		group(c, "编成与连跑", nil)
+		ui.Column(c).Gap(kit.S2).Padding(kit.S2, kit.S4, kit.S4, kit.S4).Children(func() {
+			if s.formSetShown() {
+				s.drawFormSet(c, h)
+			}
+			s.drawTimes(c, h)
+			kit.Note(c, "编成按偶像卡和模式保存，局数按模式保存。")
+		})
+	}
 }
 
 // examRows 是「考试出牌」：每场直接写实际用的算法名。独立考试引擎接管的场次灰掉，练习课照样能选。
@@ -445,6 +455,9 @@ func (s *state) headline() (string, string) {
 			sub = append(sub, "刷回忆（BAD、B 评价）")
 		}
 		if !s.resume {
+			if a, _ := s.timesArgs(); len(a) > 0 {
+				title = "连跑 " + a[1] + " 局 · " + title
+			}
 			sub = append(sub, ss.boostLabel())
 			if ss.useEvent() {
 				sub = append(sub, eventLabel)

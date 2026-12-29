@@ -65,7 +65,7 @@ type state struct {
 	// 刷回忆（只有「初」，HIRO_FARM=bad，实验）：BAD 育成、目标评价 B；farmTarget 是转写目标技能卡 id（可空）
 	farm       bool
 	farmTarget string
-	hifMain    int // 0 选拔 1 本战
+	hifMain    int               // 0 选拔 1 本战
 	pick       common.IdolPicker // 偶像卡（和编成方案页共用的选择器）
 	search     searchState       // 本局设置：默认值 + 这一局的改动（examsearch.go）
 
@@ -97,6 +97,15 @@ type state struct {
 	// 再补读一次（CodeRabbit #248）
 	recentGen  int
 	recentFail bool // 最近一次读失败
+
+	// 「用游戏里现成的编成」下拉框上的编成名（formset.go），按模式：support / memory → 号 → 名字
+	setNames        map[string]map[string]map[int]string
+	setNamesLoading map[string]bool
+	setNamesGen     int // 任务结束一次加一：在这之前发出的编成名读取，结果回来不用
+	setTitleErr     map[string]string
+	// 「连跑」输入框（times.go）：timesFor 是输入框现在对应的模式键
+	timesText string
+	timesFor  string
 }
 
 type planBrief struct {
@@ -290,6 +299,8 @@ func New() *plugin.Plugin {
 			if v != nil && v.Job != nil {
 				s.settle(v.Job.Kind)
 			}
+			s.setNamesGen++ // 编成名也重读（写编成、读编成位后会变），还在读的那次结果作废
+			clear(s.setNames)
 		},
 		Explain: func(h plugin.Host, p hiroapi.Pending) (plugin.Explained, bool) {
 			return s.explain(h, cat, p)
@@ -548,6 +559,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 		e.Rows = append(e.Rows, row)
 	}
 	if row, ok := thenMainRow(r.Kind, r.Flags); ok {
+		e.Rows = append(e.Rows, row)
+	}
+	if row, ok := timesRow(r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
 	if row, ok := boostRow(r.Kind, r.Flags); ok {
@@ -846,6 +860,11 @@ func (s *state) args() ([]string, string) {
 		return a, "继续 " + m.name + "（" + s.pick.Chosen.Name + "）"
 	}
 	a = append(a, s.search.boostArgs()...)
+	sets, ok := s.formSetArgs()
+	if !ok {
+		return nil, "选好游戏里的支援卡、回忆编成号"
+	}
+	a = append(a, sets...)
 	a = append(a, s.search.eventArgsFor(m.id)...)
 	if m.id == "hif" && s.hifMain == 0 {
 		a = append(a, s.search.thenMainArgs()...)
@@ -853,7 +872,16 @@ func (s *state) args() ([]string, string) {
 	if hasDiffs(m.id) {
 		a = append(a, "--difficulty", s.search.difficulty(m.id))
 	}
-	return a, "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
+	times, why := s.timesArgs()
+	if why != "" {
+		return nil, why
+	}
+	label := "开局 · " + m.name + "（" + s.pick.Chosen.Name + "）"
+	if len(times) > 0 {
+		a = append(a, times...)
+		label += " · 连跑 " + times[1] + " 局"
+	}
+	return a, label
 }
 
 // ---- 上下文 ----

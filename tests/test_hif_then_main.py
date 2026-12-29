@@ -104,7 +104,7 @@ def test_service_starts_main_after_qualify_job_has_ended(monkeypatch):
     svc.home = Path("nowhere")
     svc.start = lambda kind, params, llm_env=None: started.append((kind, params, llm_env)) or {"ok": True}
     job = NS(kind=NS(name="hif"), params=QUAL, exit_code=0, state="running", _llm_env={"HIRO_LLM": "off"}, id="j1",
-             emit=lambda *a, **k: None)  # fmt: skip
+             stop_requested=False, emit=lambda *a, **k: None)  # fmt: skip
     svc._exited(job)
     chain = [t for t in threads if t[0] == svc._chain_main]
     assert len(chain) == 1 and started == []
@@ -129,7 +129,7 @@ def test_service_does_not_start_main_when_qualify_was_stopped_while_finishing(mo
     started, logs = [], []
     svc = object.__new__(service.Manager)
     svc.start = lambda *a, **k: started.append(a) or {"ok": True}
-    job = NS(state="stopped", _llm_env={}, emit=lambda typ, text="", **k: logs.append(text))
+    job = NS(state="stopped", _llm_env={}, stop_requested=False, emit=lambda typ, text="", **k: logs.append(text))
     monkeypatch.setattr(service.time, "sleep", lambda s: None)
     svc._chain_main(job, {"mode": "main"})
     assert started == [] and "不接着开本战" in logs[-1]
