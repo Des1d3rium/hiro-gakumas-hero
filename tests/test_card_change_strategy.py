@@ -1,4 +1,4 @@
-"""HifCore.on_skill_card_change：按决策的 card_id 换出；决策取消时传 cancel；阶段 1 候选未识别时换入第 0 张。"""
+"""HifCore.on_skill_card_change：按决策的 card_id 换出；决策取消时传 cancel；阶段 1 重读后仍没有候选时换入第 0 张。"""
 
 from hiro.brain.deciders import ProduceDeciders
 from hiro.brain.state import CAMPUS_HIRO
@@ -234,6 +234,7 @@ def test_forced_change_is_recorded_as_change_for_ledger(monkeypatch):
     events_from_step 不出 CARD_CHANGE。强制换出做成后，记录的动作改成实际执行的换卡（换出卡的强化次数取执行侧实际点到的那张）。"""
     from hiro.produce import card_ops
 
+    monkeypatch.setattr(card_ops, "LAST_CHANGED", None)  # 测完还原，不影响后面的测试
     st = _strategy({})
     st.s = StubSession(
         {"SKILL_CARD_CHANGE_2": {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}], "deck_complete": True}}
@@ -256,6 +257,37 @@ def test_forced_change_is_recorded_as_change_for_ledger(monkeypatch):
     d = st.s.records[-1][1]["decision"]
     assert d.action.kind is ActionKind.CHANGE_CARD and not d.action.args.get("cancel")
     assert d.action.args["remove_card_id"] == BASIC and d.action.args["remove_upgrade"] == 1
+
+
+@pytest.mark.parametrize("asked, done, left", [(0, 1, [1, 0]), (0, 0, [1, 1]), (1, None, [1, 0])])
+def test_ledger_drops_the_copy_actually_changed(monkeypatch, asked, done, left):
+    """取消几次后执行侧会放宽、改换强化最低的那张：决策要换 +0、实际换走 +1 时，账本去掉的是 +1。"""
+    from hiro.contracts import Decision
+    from hiro.loop.events import apply_event, events_from_step
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(card_ops, "LAST_CHANGED", None)
+    st = _strategy({})
+    st.s = StubSession(
+        {"SKILL_CARD_CHANGE_2": {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}], "deck_complete": True}}
+    )
+    st.CHANGE_OBSERVE_TRIES = 1
+    act = Action(ActionKind.CHANGE_CARD, {"stage": 2, "remove_card_id": BASIC, "remove_upgrade": asked})
+    st.deciders.decide = lambda page, state, **kw: Decision(act, "换", "rule", 0.7)
+    ctx = StubCtx(stage=2)
+    real = ctx.commit_stage2
+
+    def commit(index, **kw):
+        card_ops.LAST_CHANGED = {"card_id": BASIC, "upgrade": done}
+        return real(index, **kw)
+
+    ctx.commit_stage2 = commit
+    st.on_skill_card_change(ctx)
+    did = st.s.records[-1][1]["decision"].action.to_dict()
+    state = GameState(produce={"deck": [{"card_id": BASIC, "upgrade": u} for u in (1, 1, 0)]})
+    for ev in events_from_step("SKILL_CARD_CHANGE_2", did, True, {}, state.produce, seq=1):
+        state = apply_event(state, ev)[0]
+    assert [c["upgrade"] for c in state.produce["deck"]] == left
 
 
 def test_cancel_stays_cancel_in_record():
@@ -436,3 +468,176 @@ def test_missing_cleared_after_change_and_on_new_day(monkeypatch):
     st.s.recover, st.s.records = old.recover, old.records
     st.on_skill_card_change(ctx)  # 新的一天：不按旧名单停机，照决策试 ghost，找不到再记
     assert ctx.calls[-1] == ("s2", ghost, False) and st._change_missing == {ghost: 1}
+
+
+def test_new_change_event_forgets_stage2_memory():
+    """换到另一次换卡（日期变了）：执行侧的取消次数、看清过的强化次数都清掉；同一次里绕回来不清。"""
+    from hiro.produce import card_ops
+
+    ghost = "p_card-00-men-1_005"
+    st, ctx = _missing_rig([{"index": 0, "card_id": BASIC, "upgrade": 0}], ghost)
+    st.on_skill_card_change(ctx)
+    card_ops._STAGE2_CANCELS[(ghost, 1)] = 2
+    st.on_skill_card_change(ctx)
+    assert card_ops._STAGE2_CANCELS
+    st._change_missing_key = "另一天"
+    st.on_skill_card_change(ctx)
+    assert not card_ops._STAGE2_CANCELS
+
+
+class LateSession(StubSession):
+    """换卡第 2 步读不到卡格（确认框挡着）；事件真的并进牌组。"""
+
+    def __init__(self, deck, left=True):
+        super().__init__({})
+        self.state, self.left, self.booked = GameState(produce={"deck": deck}), left, []
+        self.trace = type("T", (), {"next_seq": staticmethod(lambda: 9)})()
+
+    def observe(self, scene, **_):
+        return type("O", (), {"seq": 9})()
+
+    def verify(self, action, *, page_before, **_):
+        return ExecutionResult(action=action, ok=self.left, page_before=page_before)
+
+    def recover(self, *a):
+        pass
+
+    def emit(self, event):
+        from hiro.loop.events import apply_event
+
+        self.booked.append(event.kind)
+        self.state = apply_event(self.state, event)[0]
+
+
+def _late(monkeypatch, unconfirmed, left=True):
+    from hiro.loop import events
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(card_ops, "UNCONFIRMED", unconfirmed)
+    monkeypatch.setattr(card_ops, "confirm_change_dialog", lambda img, run=None: True)
+    monkeypatch.setattr("hiro.produce.hif.device", type("D", (), {"screenshot": staticmethod(lambda: "img")}))
+    monkeypatch.setitem(events._CHANGE_IN, "card", (HIGH, 0))  # 第 1 步选中的换入卡
+    st = _strategy({})
+    st.CHANGE_OBSERVE_TRIES = 1
+    st.s = LateSession([{"card_id": BASIC, "upgrade": 1}, {"card_id": BASIC, "upgrade": 0}], left)
+    return st
+
+
+def _deck(st):
+    return [(c["card_id"], c["upgrade"]) for c in st.s.state.produce["deck"]]
+
+
+def test_late_confirm_is_booked_once(monkeypatch):
+    """确认框晚弹出、点了「決定」：换出的是上一次选好的那张，换入的是第 1 步选的；框又出现一次也不重复记。"""
+    st = _late(monkeypatch, {"card_id": BASIC, "upgrade": 0})
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.state.pending_review == []
+    assert st.s.records[-1][1]["execution"].ok
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert st.s.booked == ["CARD_CHANGE", "UNMODELED_CHANGE"]
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.state.pending_review == ["produce.deck"]
+
+
+@pytest.mark.parametrize("unconfirmed", [None, {"card_id": BASIC, "upgrade": None}])
+def test_late_confirm_of_unknown_card_asks_for_a_deck_review(monkeypatch, unconfirmed):
+    """说不准换走的是哪张（中途重启过、强化没读准）：不猜，标成待核对。"""
+    st = _late(monkeypatch, unconfirmed)
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == ["produce.deck"]
+
+
+def test_late_confirm_that_did_not_leave_the_page_is_not_booked_yet(monkeypatch):
+    """点了「決定」画面没走：可能没点上，先只标待核对；下次再点、走了才记，只记一次。"""
+    st = _late(monkeypatch, {"card_id": BASIC, "upgrade": 0}, left=False)
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == ["produce.deck"]
+    st.s.left = True
+    st.on_skill_card_change(StubCtx(stage=2))
+    assert _deck(st) == [(BASIC, 1), (HIGH, 0)] and st.s.booked.count("CARD_CHANGE") == 1
+
+
+@pytest.mark.parametrize("unconfirmed, page_after, review", [
+    ({"card_id": BASIC, "upgrade": 0}, "ACTION_SELECT", True),
+    ({"card_id": BASIC, "upgrade": 0}, "SKILL_CARD_CHANGE_1", False),  # 回到第 1 步：没换成
+    ({"card_id": BASIC, "upgrade": 0}, "SKILL_CARD_CHANGE_2", False),  # 还在换卡页：确认框会走晚弹出那条路
+    (None, "ACTION_SELECT", False),  # 根本没点到「チェンジ」
+])  # fmt: skip
+def test_change_that_finished_after_the_timeout_asks_for_a_deck_review(monkeypatch, unconfirmed, page_after, review):
+    """快到时限才点上「決定」：执行侧报没换成，画面随后自己离开换卡页。多半换成了，标成待核对。"""
+    from hiro.contracts import Decision
+
+    st = _late(monkeypatch, None)
+    from hiro.produce import card_ops
+
+    monkeypatch.setattr(st.s, "observe", lambda scene, **_: setattr(st.s.state, "page_fields", {"cards": [{"index": 0, "card_id": BASIC, "upgrade": 0}]}) or type("O", (), {"seq": 9})())  # fmt: skip
+    monkeypatch.setattr(
+        st.s,
+        "verify",
+        lambda action, *, page_before, **_: ExecutionResult(
+            action=action, ok=page_after != page_before, page_before=page_before, page_after=page_after
+        ),
+    )
+    act = Action(ActionKind.CHANGE_CARD, {"stage": 2, "remove_card_id": BASIC, "remove_upgrade": 0})
+    st.deciders.decide = lambda page, state, **kw: Decision(act, "换", "rule", 0.7)
+    ctx = StubCtx(stage=2)
+    ctx.commit_stage2 = lambda index, **kw: setattr(card_ops, "UNCONFIRMED", unconfirmed) or False
+    st.on_skill_card_change(ctx)
+    assert not st.s.records[-1][1]["execution"].ok
+    assert _deck(st) == [(BASIC, 1), (BASIC, 0)] and st.s.state.pending_review == (["produce.deck"] if review else [])
+
+
+@pytest.mark.parametrize("rerolls, exclude_ok, failures", [(0, False, 0), (3, False, 0), (0, False, 2), (0, True, 0)])
+def test_failed_exclusion_records_what_was_actually_done(monkeypatch, tmp_path, rerolls, exclude_ok, failures):
+    """20261118-194831 seq 166 等：除去没成、改为拿卡，记录的决策还是 ExcludeCard，账上多一条假的除去、少记拿到的卡。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.card_exclude as ce
+    import hiro.produce.hif as hif
+    import hiro.vision.card_select as cs
+    import hiro.vision.extract as ex
+    from hiro.contracts import Candidate, Decision, TraceWriter
+    from hiro.loop.ledger import picked_cards, steps_of
+    from hiro.loop.session import Session
+
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    monkeypatch.setattr(hif, "device", NS(screenshot=lambda: img, click=lambda *a: None))
+    monkeypatch.setattr(hif, "sleep", lambda s: None)
+    monkeypatch.setattr(hif, "_acquire_overlay", lambda frame: None)
+    monkeypatch.setattr(hif, "screen_texts", lambda im: [])
+    cards = [{"slot": i, "card_id": c, "upgrade": 0} for i, c in enumerate((HIGH, BASIC, DAYDREAM))]
+    opts = [NS(card=NS(_id=c["card_id"], name="x", upgrade_count=0, effect_display_text=""), rect=NS(center=NS(x=222, y=937))) for c in cards]  # fmt: skip
+    monkeypatch.setattr(cs, "select_card_options", lambda im: opts)
+    monkeypatch.setattr(cs, "recommended_index", lambda im, options: None)
+    raw = {"options": cards, "rerolls_left": rerolls, "excludes_left": 1}
+    monkeypatch.setattr(ex, "extract", lambda page, im: (dict(raw), None))
+    monkeypatch.setattr(ce, "exclude_card", lambda k, candidates: ExecutionResult(action=Action.exclude_card(k), ok=exclude_ok, error=None if exclude_ok else "没成"))  # fmt: skip
+    monkeypatch.setattr(hif.HifCore, "exclude_failures", failures)
+    monkeypatch.setattr(hif.ops, "fast_acquire", lambda center: True)
+
+    st = hif.HifCore.__new__(hif.HifCore)
+    take = Candidate(Action.activate_effect(1), 0.5)
+    want = Decision(Action.exclude_card(2), "都不要", "rule", 0.9, candidates=[take])
+    st.deciders = NS(decide=lambda page, state, **kw: want, picked_musts=set(), farm_picked=None)
+    st.rec = NS(log=lambda *a, **k: None)
+    st.s = Session(TraceWriter(tmp_path), shoot=lambda: img, classify=lambda: ("SELECT_CARD", "produce"), extract=lambda *a: ({}, 0))  # fmt: skip
+    st.s.state.produce = {"deck": []}
+    monkeypatch.setattr(st, "_note_fallback", lambda *a: None, raising=False)
+    monkeypatch.setattr(st, "_reroll_confirm", lambda d: True, raising=False)
+    monkeypatch.setattr(st, "_act", lambda fn, action, **k: (fn(), ExecutionResult(action=action, ok=True))[1], raising=False)  # fmt: skip
+    st.on_select_card()
+
+    steps = list(steps_of([st.s.trace.dir]))
+    did = [(s["decision"]["action"]["kind"], s["execution"]["ok"]) for s in steps]
+    events = [e["kind"] for s in steps for e in s["events"]]
+    tried = [] if failures else [("ExcludeCard", exclude_ok)]
+    if exclude_ok:
+        assert did == tried and events == ["CARD_EXCLUDE"]
+    elif rerolls:
+        assert did == [*tried, ("Reroll", True)] and events == ["CARD_REROLL"]
+    else:
+        assert did == [*tried, ("ActivateEffect", True)] and events == ["CARD_ACQUIRE"]
+        assert steps[-1]["decision"]["action"]["args"]["pick_indexes"] == [1]
+        assert picked_cards(steps) == {BASIC: 1} and [c["card_id"] for c in st.s.state.produce["deck"]] == [BASIC]
+    assert want.action.kind is ActionKind.EXCLUDE_CARD  # 决策器给的那份没被改掉

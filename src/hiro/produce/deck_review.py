@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 
 from hiro import imgio
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import sleep as _sleep
 
 CLOSE_TEXTS = ("閉じる",)
@@ -87,7 +88,7 @@ def _still(shoot, sleep, clock):
 
 
 def review_deck(*, shoot: Callable, click: Callable[[int, int], None], swipe: Callable[[int, int, int, int, float], None],
-                ocr_texts: Callable, sleep: Callable[[float], None] = _sleep, clock: Callable[[], float] = time.monotonic) -> dict:  # fmt: skip
+                ocr_texts: Callable, sleep: Callable[[float], None] = _sleep, clock: Callable[[], float] = _clock) -> dict:  # fmt: skip
     """返回 {deck, deck_size, problems, opened, closed}。deck 为 ProduceState.deck 格式或 None。"""
     from hiro.vision.deck import find_deck_button, is_deck_list, merge_deck_pages, read_deck_list
 

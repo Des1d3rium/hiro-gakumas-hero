@@ -27,7 +27,7 @@ from hiro.devices.active import Loop, device, sleep
 from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import HandBack, ResumeBlocked
-from hiro.loop.session import Session
+from hiro.loop.session import SETTLE_GAP, SETTLE_TRIES, Session, settle_key
 from hiro.produce import ops
 from hiro.produce.ops import button_text
 from hiro.recorder import Recorder
@@ -163,6 +163,17 @@ REWARD_SKIP_CANCEL = (218, 1160)  # 「報酬スキップ」左下「キャン�
 REWARD_SKIP_CONFIRM_AREA = (360, 1000, 360, 280)  # 「決定」在右下（x, y, w, h），和「キャンセル」左右对称
 
 
+def card_of_decision(cards: list[dict], args: dict) -> dict:
+    """决策的 card_id / index / upgrade 指的是 cards 里哪一张（同名卡可能有几张）；没给 index 时不挑定制过的。找不到给 {}。"""
+    cid, at, up = args.get("card_id"), args.get("index"), args.get("upgrade")
+    same = [c for c in cards if cid and c.get("card_id") == cid]
+    return (
+        next((c for c in same if at is not None and c.get("index") == at), None)
+        or next((c for c in same if up in (None, c.get("upgrade")) and not c.get("customized")), None)
+        or next(iter(same), {})
+    )
+
+
 class UnhandledPage(ResumeBlocked):
     """我们没有接管的页面 / 钩子，或读不出、决策不合法：停下、存帧、报警（不重试，不交给 KAA 默认）。"""
 
@@ -264,6 +275,10 @@ def handoff_screen(img, outcome: bool = False, texts=None) -> str:
         return "other"
     passed = read_hif_result(img).get("passed") if outcome and is_hif_result(img) else None
     return "result" if passed is None else ("passed" if passed else "failed")
+
+
+class _DrinkFull(Exception):
+    """选饮料：点了一瓶才看到「所持上限」，没拿到（只在 on_select_drink 里用）。"""
 
 
 class HifCore:
@@ -414,6 +429,14 @@ class HifCore:
             have.add((o["option"], o.get("attr")))
         return [*buttons, *extra]
 
+    def _action_page_gone(self):
+        """选行动页读全过、等停稳时选项又没了（弹窗盖上来 / 页面换掉）：不拿残缺的去决策（会停机），交回主循环重新判页。"""
+        from hiro.runtime.loop import STAY
+
+        assert self.s is not None
+        self.s.recover("page_misjudged", "选行动页等画面停稳时内容没了，交回主循环重新判页")
+        return STAY
+
     def on_action_select(self, ctx=None):
         """选行动：识别可点的行动按钮（hiro.vision.action_buttons，替换 KAA fetch_available_actions）→ 决策 → 提交
         （hiro.produce.action_select.action_commit）。决策和全部候选都对不上按钮时：KAA 主循环仍交给 KAA，新主循环停机。"""
@@ -422,9 +445,18 @@ class HifCore:
 
         t0 = time.monotonic()
         self._maybe_probe_schedule()
-        obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED)
+        obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+        if getattr(self.s, "settle_lost", False):
+            return self._action_page_gone()
         # 先等选行动页读完整（淡入结束、能点了）再开牌组一览（第二十局开局：页面刚出来就点，一览很晚才弹）
-        self._maybe_review_deck()
+        if self._maybe_review_deck():
+            # 牌组一览是另一个页面：换页时这一页读到的字段（options 等）全清掉了，不重读决策器就拿不到当天的选项
+            # （12 月 H.I.F 实机：翻过牌组的 256 次里 254 次没有选项）
+            assert self.s is not None
+            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+            if getattr(self.s, "settle_lost", False):
+                return self._action_page_gone()
+        self._carry_from_qualify()
         buttons = self._with_page_buttons(available_actions(device.screenshot()))
         d = self.deciders.decide("ACTION_SELECT", self.s.state)
         for _ in range(self.ACTION_WAIT_RETRIES):
@@ -434,7 +466,9 @@ class HifCore:
                 break
             sleep(self.SELECT_RETRY_WAIT)
             device.screenshot()
-            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED)
+            obs = self.s.observe_complete("ACTION_SELECT", ACTION_REQUIRED, settled=True)
+            if getattr(self.s, "settle_lost", False):
+                return self._action_page_gone()
             buttons = self._with_page_buttons(available_actions(device.screenshot()))
             d = self.deciders.decide("ACTION_SELECT", self.s.state)
         if d.action.kind is ActionKind.WAIT:
@@ -523,35 +557,354 @@ class HifCore:
         except Exception as e:  # noqa: BLE001  采样失败不影响这一局
             logger.warning("日程列表探针出错：%s", e)
 
-    MAX_CUSTOMIZE_STEPS = 4
+    MAX_CUSTOMIZE_STEPS = 6  # 2 张卡，每张没做完可以再试一次，加上结束
+    _guidance_twins: frozenset = frozenset()  # 这次特別指導里有两张以上的同名卡（中途重进也要记得）
+    _guidance_scan_ok = True  # 上一次往下滑读全卡，有没有读全
+    _guidance_pending: dict | None = None  # 没看到结果就弹走的那一级：{cz, p, args}，回到选卡页再核对
+    GUIDANCE_SWIPES = 8  # 特別指導卡格最多往下滑几次（一次约 1 行；到底或出现压暗的卡就提前停）
 
     def on_special_guidance(self, ctx=None):
         """新主循环看到 特別指導 定制选卡页（已经在里面：定制中途的获得演出点过回来、或续跑）：接着按决策定制 / 结束。"""
         self._special_guidance(None, entered=True)
 
+    def _guidance_card_limit(self) -> int | None:
+        """这个模式一次特別指導能定制几张（主数据 customizeProduceCardCount：PRO 1、MASTER 和 H.I.F 2）；查不到 None。"""
+        from hiro import master
+
+        assert self.s is not None
+        mode = (getattr(self.s.state, "produce", None) or {}).get("mode")
+        try:
+            rows = master.rows(
+                "SELECT s.customizeProduceCardCount AS n FROM Produce p JOIN ProduceSetting s ON s.id = p.produceSettingId "
+                "WHERE p.id = ?",
+                mode,
+            )
+        except Exception as e:  # noqa: BLE001  主数据没有 / 表不对：只靠画面读数
+            logger.warning("特別指導：查不到一次能定制几张：%s", e)
+            return None
+        return int(rows[0]["n"]) if rows else None
+
+    def _guidance_scroll(self, down: bool, px: int | None = None) -> list[dict]:
+        """特別指導卡格滑一次（缺省约 1 行）再观测，返回这一屏的卡。"""
+        from hiro.produce.card_ops import _dialog_swipe
+        from hiro.vision.customize import SCROLL_REGION
+
+        assert self.s is not None
+        _dialog_swipe(SCROLL_REGION, down, lambda x1, y1, x2, y2: device.swipe(x1, y1, x2, y2, duration=1.0), px)
+        sleep(0.8)
+        o = self.s.observe(scene="SPECIAL_GUIDANCE")
+        return (o.fields if o is not None else {}).get("cards") or []
+
+    def _guidance_to_top(self) -> bool:
+        """特別指導卡格滑回最上面。"""
+        assert self.s is not None
+        for _ in range(self.GUIDANCE_SWIPES + 1):
+            if self.s.state.page_fields.get("at_top"):
+                return True
+            self._guidance_scroll(False)
+        return bool(self.s.state.page_fields.get("at_top"))
+
+    def _guidance_unseen(self, cards: list[dict]) -> bool:
+        """这一屏下面还可能有能定制的卡：列表能滑、这一屏没有压暗的（能定制的排在前面），记账的牌组里也有这一屏没出现的可定制卡。"""
+        from hiro.vision.customize import master_offers
+
+        assert self.s is not None
+        pf = self.s.state.page_fields
+        if not pf.get("scrollable") or not pf.get("at_top") or any(c.get("available") is False for c in cards):
+            return False
+        deck = (getattr(self.s.state, "produce", None) or {}).get("deck")
+        if not deck:
+            return True
+        seen = [c.get("card_id") for c in cards]
+        for c in deck:
+            if c.get("card_id") in seen:  # 同名卡按张数算：记账有两张、这一屏只有一张，另一张在下面
+                seen.remove(c.get("card_id"))
+            elif master_offers(c.get("card_id"), int(c.get("upgrade") or 0)):
+                return True
+        return False
+
+    def _guidance_next_screen(self, screens: list[list[dict]]) -> tuple[list[dict], dict, int]:
+        """往下滑一屏、和前面几屏拼起来 → (这一屏的卡, 拼接结果, 往回滑了几次)。"""
+        from hiro.produce.card_ops import CARD_OP_BACK_PX
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
+
+        more = fill_grid_gaps(self._guidance_scroll(True))
+        got, back = merge_dialog_screens([*screens, more]), 0
+        while not got["overlap"] and back < 2:
+            # 滑动带惯性，滑过了头（12-24：滑 160 走了 200 多，第 2 屏只剩第 3 行）：往回滑半行再读
+            back += 1
+            more = fill_grid_gaps(self._guidance_scroll(False, CARD_OP_BACK_PX // back))
+            got = merge_dialog_screens([*screens, more])
+        return more, got, back
+
+    def _guidance_all_cards(self, cards: list[dict]) -> list[dict]:
+        """往下滑着把能定制的卡读全，再滑回最上面 → 只在下面几屏出现的卡（index 从 100 起，点之前要滑过去找）。读不顺就只用这一屏。"""
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
+
+        self._guidance_scan_ok = True
+        if not self._guidance_unseen(cards):
+            return []
+        screens, merged = [], {"cards": []}
+        for attempt in range(2):
+            screens = [fill_grid_gaps(cards)]
+            merged, why, still = merge_dialog_screens(screens), None, 0
+            for _ in range(self.GUIDANCE_SWIPES):
+                more, got, back = self._guidance_next_screen(screens)
+                if not more or not got["complete"]:
+                    why = got["problems"][:2] or ["一格都没读到"]  # 接不上：前面接好的几屏照用
+                    break
+                screens.append(more)
+                merged = got
+                still = 0 if got["new_rows"][-1] or back else still + 1
+                if still >= 2 or any(c.get("available") is False for c in more):  # 只看一次的话，滑动丢了也会当成到底
+                    break
+            if not self._guidance_to_top():
+                logger.warning("特別指導：卡格没滑回最上面")
+            self._guidance_scan_ok = why is None
+            if why is None:
+                break
+            logger.warning("特別指導：第 %d 屏的卡没拼上，%s：%s", len(screens) + 1,
+                           "用前面拼好的" if len(screens) > 1 else "只用第一屏" if attempt else "从头再读一次", why)  # fmt: skip
+            if len(screens) > 1:
+                break
+            assert self.s is not None
+            cards = self.s.state.page_fields.get("cards") or cards  # 第一屏可能漏了一格：用刚重新读的
+        out = []
+        for c in merged["cards"]:
+            src = next((x for x in screens[c["screen"]] if c["card_id"] and x.get("card_id") == c["card_id"] and x.get("col") == c["col"]
+                        and x.get("upgrade") == c["upgrade"] and x.get("customized") == c["customized"]), None)  # fmt: skip
+            if c["row"] >= len({x["row"] for x in cards}) and src is not None and src.get("available"):
+                out.append({**src, "index": 100 + c["deck_index"], "center": None, "grid_pos": [c["row"], c["col"]]})
+        if out:
+            logger.info("特別指導：往下滑又读到 %d 张能定制的卡：%s", len(out), [c.get("name") for c in out])
+        return out
+
+    def _guidance_drop_repeats(self, cards: list[dict], below: list[dict]) -> list[dict]:
+        """下面几屏和前面同名的卡：记账的牌组里有那么多张才当成另一张；没有（或没有牌组）就分不清是不是同一张读了两次，去掉。"""
+        assert self.s is not None
+        key = lambda c: (c.get("card_id"), int(c.get("upgrade") or 0))  # noqa: E731
+        deck = [key(c) for c in (getattr(self.s.state, "produce", None) or {}).get("deck") or []]
+        out, seen = [], [key(c) for c in cards]
+        for c in below:
+            cid = c.get("card_id")
+            # 只按卡 ID 数会放过强化读错的（同一张先读成 +0 再读成 +1），所以同强化的张数也要对得上
+            if any(x[0] == cid for x in seen) and seen.count(key(c)) >= deck.count(key(c)):
+                logger.info("特別指導：下面又读到一张 %s，记账的牌组里没有这么多张，当成同一张", c.get("name") or cid)
+                continue
+            seen.append(key(c))
+            out.append(c)
+        return out
+
+    def _guidance_p(self, o) -> int | None:
+        """连着两帧读到一样的 P（漏读一位会按错的 P 定方案、核对）；一直不一致 / 没读到给 None。"""
+        assert self.s is not None
+        p = (o.fields if o is not None else {}).get("produce_point")
+        for _ in range(3):
+            sleep(0.4)
+            o = self.s.observe(scene="SPECIAL_GUIDANCE")
+            q = (o.fields if o is not None else {}).get("produce_point")
+            if q is not None and q == p:
+                return q
+            p = q
+        return None
+
+    @staticmethod
+    def _uncertain_took(cz: dict, p_before: int | None, after: int | None) -> bool | None:
+        """点过「実行する」但没看到结果的那一级有没有生效：P 正好少了它的价 = 有；一点没少 = 没有；对不上 / 没读到 = 不知道（None）。"""
+        item, price = cz["uncertain"]
+        if p_before is None or after is None or price is None or cz.get("spent") is None:
+            return None
+        extra = p_before - cz["spent"] - after
+        took = True if extra == price else False if extra == 0 else None
+        logger.info("特別指導：第 %d 项没看到结果，P %s → %s：%s", item, p_before, after,
+                    "已生效" if took else "没生效" if took is False else "对不上，不重做")  # fmt: skip
+        return took
+
+    def _settle_uncertain(self, cz: dict, p_before: int | None) -> None:
+        """回到选卡页后核对没看到结果的那一级：做成了就补记，没做成就可以重做，不知道就留着（不重做）。"""
+        if not cz.get("on_grid"):
+            return
+        took = self._uncertain_took(cz, p_before, self._guidance_p(None))
+        if took:
+            item = cz["uncertain"][0]
+            got = dict(cz.get("done_items") or [])
+            got[item] = got.get(item, 0) + 1
+            cz.update(done=cz["done"] + 1, done_items=[list(x) for x in got.items()])
+        if took is not None:
+            cz["uncertain"] = None
+
+    def _settle_after_popup(self, p: int | None) -> None:
+        """上一张最后一级没看到结果、画面又弹走了：回到选卡页后按 P 核对，做成了就补一条记账（剩下的不重做）。"""
+        from hiro.loop.events import events_from_step
+
+        pend = self._guidance_pending
+        if pend is None or p is None:  # P 还没读稳（数字在滚）：留到下一轮，做下一张之前还没读到才放弃
+            return
+        self._guidance_pending = None
+        if not self._uncertain_took(pend["cz"], pend["p"], p):
+            return
+        assert self.s is not None
+        args = pend["args"]
+        item = pend["cz"]["uncertain"][0]
+        it = next((x for x in args.get("items") or [args] if x.get("item_index") == item), args)
+        one = {k: args[k] for k in ("card_id", "deck_index") if k in args}
+        one.update(customize_id=it.get("customize_id"), levels=1)
+        for ev in events_from_step("SPECIAL_GUIDANCE", {"kind": "CustomizeCard", "args": one}, True, {}, None, seq=self.s.last.seq if self.s.last else 0):  # fmt: skip
+            self.s.emit(ev)
+
+    def _guidance_locate(self, card_id: str | None, customized: bool | None = None) -> int | None:
+        """这一屏没有的卡：从最上面往下滑着找，返回它在当前屏的格子序号；找不到 None。customized：给了就只认徽章一致的（同名卡）。
+        一步滑过了头会跳过一整行：到底还没找到，就半行半行往回找。"""
+        from hiro.produce.card_ops import CARD_OP_BACK_PX
+
+        assert self.s is not None
+
+        def find(cards: list[dict]) -> int | None:
+            return next(
+                (
+                    int(c["index"])
+                    for c in cards
+                    if c.get("card_id") == card_id
+                    and c.get("available") is not False
+                    and int(c["index"]) < 100
+                    and (customized is None or c.get("customized") is None or bool(c["customized"]) == customized)
+                ),
+                None,
+            )
+
+        self._guidance_to_top()
+        at = find(self.s.state.page_fields.get("cards") or [])
+        for _ in range(self.GUIDANCE_SWIPES):
+            if at is not None:
+                return at
+            at = find(self._guidance_scroll(True))
+        for _ in range(self.GUIDANCE_SWIPES * 2):
+            if at is not None or self.s.state.page_fields.get("at_top"):
+                break
+            at = find(self._guidance_scroll(False, CARD_OP_BACK_PX))
+        return at
+
+    def _guidance_locate_at(self, want: dict) -> int | None:
+        """有同名卡时按位置找：从最上面往下滑、照样一屏屏拼，滑到 want（读全卡时记的 grid_pos）那一格 → 当前屏的格子序号。
+        那一格的卡、强化、徽章要都对得上；拼不上或对不上给 None（不按卡名猜，会点到另一张）。"""
+        from hiro.vision.deck import fill_grid_gaps, merge_dialog_screens
+
+        assert self.s is not None
+        if not self._guidance_to_top():
+            return None
+
+        def here() -> list[dict]:
+            """当前屏真正读到的卡：page_fields 里可能还混着补给决策的、下面几屏的卡（序号 ≥ 100）。"""
+            assert self.s is not None
+            return [c for c in self.s.state.page_fields.get("cards") or [] if int(c["index"]) < 100]
+
+        row, col = want["grid_pos"]
+        more = fill_grid_gaps(here())
+        screens, got = [more], merge_dialog_screens([more])
+        for _ in range(self.GUIDANCE_SWIPES + 1):
+            if not more or not got["complete"]:
+                return None
+            local = sorted({c["row"] for c in more})
+            top = got["cards"][-1]["row"] + 1 - len(local)  # 这一屏第一行是整个列表的第几行（最后一行总是拼好的末行）
+            cell = next((c for c in more if top + local.index(c["row"]) == row and c["col"] == col), None)
+            if cell is not None:
+                same = all(cell.get(k) == want.get(k) for k in ("card_id", "upgrade", "customized"))
+                if not same or cell.get("available") is False:
+                    return None
+                # 补过漏格的序号会变，点的时候要用原来的
+                return next((int(c["index"]) for c in here() if c.get("center") == cell.get("center")), None)
+            more, got, _back = self._guidance_next_screen(screens)
+            screens.append(more)
+        return None
+
     def _special_guidance(self, obs, *, entered: bool = False) -> bool:
         """进入特別指導 → 每步观测定制页 → 决策 special_guidance（CustomizeCard / CustomizeEnd）→ 执行 → 离开。返回是否进去过。"""
         from hiro.produce import special_guidance as sg
 
+        if not entered:  # 中途重进（entered）还是同一次特別指導，做过的卡不能忘
+            self.deciders.begin_special_guidance()
+            self._guidance_pending, self._guidance_twins = None, frozenset()
         res = sg.enter(dict(self.s.state.page_fields)) if not entered else None
         if res is not None and not res.ok:
             self.s.recover("tap_no_effect", f"特別指導 没进去：{res.error}")
             logger.warning("特別指導 没进去：%s", res.error)
             return False
+        # 还能定制几张：left 是读到 / 算出来的，limit 是这个模式的上限（只在一直没读到时用）；中途重进不知道做过几张
+        left, limit = None, None if entered else self._guidance_card_limit()
+        full: list[dict] | None = None  # 第一次读到的能定制的卡（含下面几屏），滑动后不在这一屏的从这里补给决策
+        missing: set = set()  # 滑着没找到的：不再给决策
         for _ in range(self.MAX_CUSTOMIZE_STEPS):
             t0 = time.monotonic()
             # 进入后有「移動中」转场（q11：转场帧上读卡，判「可定制的卡未识别」直接结束，之后退不出来空转 3 分钟）：等到卡格读出来再决策
-            o = None
+            o, before = None, None
+            reads: list[int | None] = []  # 等停稳时每一帧读到的「あと N枚」：最后一帧没读到时，前面读到的不能丢
             for _w in range(12):
                 o = self.s.observe(scene="SPECIAL_GUIDANCE")
-                if self.s.state.page_fields.get("cards"):
-                    break
+                reads.append(o.fields.get("cards_left"))
+                if grid := self.s.state.page_fields.get("cards"):
+                    if settle_key(grid) == before:  # 连着两帧卡格一样才算停稳（淡入时能不能定制、「+」会读错）
+                        break
+                    before = settle_key(grid)
+                    sleep(0.3)
+                    continue
                 # 续跑 / 定制后停在菜单页或提示上（q12-r1：菜单页读不到卡格，决策判「卡未识别」直接结束，少做一次定制）：先退回一览
-                if not sg._to_grid(sg._runner(None, None, None, time.monotonic, sleep, None, True), tries=3):
+                if not sg._to_grid(sg._runner(None, None, None, active_clock, sleep, None, True), tries=3):
                     sleep(1.0)
             if o is not None and (gone := self.s.left_page("SPECIAL_GUIDANCE", o, ("cards",))) is not None:
                 logger.warning("特別指導：画面已经是 %s，退出定制循环", gone)
                 return True
+            ses = self.s
+            assert ses is not None
+            # 「あと N枚」只认这几帧读到的：state.page_fields 里没读到的字段会留着上一帧的旧值
+            expect, last = limit if left is None else left, None
+            for _w in range(len(reads) + 2):
+                if _w >= len(reads):
+                    sleep(0.5)
+                    o = ses.observe(scene="SPECIAL_GUIDANCE")
+                read = reads[_w] if _w < len(reads) else (o.fields if o is not None else {}).get("cards_left")
+                if read is not None and (expect is None or read >= expect or read == last):
+                    left = read if left is None else min(left, read)  # 刚做完可能还显示旧数字：不往回加
+                    break
+                last = read  # 没读到，或比算出来的少（可能读错，读成 0 会直接结束）：再看一帧，连着两帧一样才认
+            left = expect if left is None else left
+            seen = ses.state.page_fields.get("cards") or []
+            pf = ses.state.page_fields
+            twins = self._guidance_twins
+            if twins and left != 0:
+                # 有同名卡：做满的会消失、后面的往前移，按卡名分不清剩下的是哪张，每次从头读一遍
+                full = None
+            if full is None and pf.get("scrollable") and pf.get("at_top") is False:
+                self._guidance_to_top()  # 中途重进时可能停在下面：从头读全，不然上面的卡会当成找不到
+                seen = ses.state.page_fields.get("cards") or seen
+            # 这一轮真正读到、两帧一致的 P；page_fields 里没读到时会留着上一张之前的旧值，不能拿来核对
+            p_now = self._guidance_p(o) if o is not None and "produce_point" in o.fields else None
+            seen = ses.state.page_fields.get("cards") or seen
+            self._settle_after_popup(p_now)
+            fresh, scan_ok = full is None, True
+            n_seen = 0
+            if full is None:
+                below = self._guidance_all_cards(seen)
+                scan_ok = self._guidance_scan_ok
+                seen = ses.state.page_fields.get("cards") or seen
+                n_seen = len(seen)
+                full = [*seen, *self._guidance_drop_repeats(seen, below)]
+                ids = [c.get("card_id") for c in full if c.get("card_id") and c.get("available") is not False]
+                lost = set() if scan_ok else twins  # 重读没读全：分不清剩下的是哪张，同名卡这次都不给决策
+                twins = self._guidance_twins = twins | {i for i in ids if ids.count(i) > 1}
+                full = [c for c in full if c.get("card_id") not in lost]
+                seen = [c for c in seen if c.get("card_id") not in lost]
+                n_seen = len(seen)
+            if p_now is not None:  # 滑动时又观测过几帧：P 还用两帧一致的那个
+                ses.state.page_fields["produce_point"] = p_now
+            here = {c.get("card_id") for c in seen}
+            hidden = [
+                {**c, "index": 100 + k, "center": None}
+                for k, c in enumerate(full)
+                if ((fresh and k >= n_seen) or c.get("card_id") not in here) and c.get("card_id") not in missing
+            ]
+            # 滑到下面以后，上面做满消失的卡也会算进来：决策按「这次做过哪些」去掉
+            ses.state.page_fields["cards"] = [*seen, *hidden] if ses.state.page_fields.get("scrollable") else seen
+            ses.state.page_fields["cards_left"] = left
             d = self.deciders.decide("SPECIAL_GUIDANCE", self.s.state)
             logger.info("特別指導 %s ← %s：%s", d.action, d.source, d.reason)
             if d.action.kind is not ActionKind.CUSTOMIZE_CARD:
@@ -561,17 +914,51 @@ class HifCore:
             card_index = a.get("card_index", a.get("index"))
             item_index = a.get("item_index", 0)
             # 一张卡一次特別指導只能实行一次（之后回不来升级），多级目标在菜单里一次做完（第十五局 えいえいおー 只做了 1 级）
+            # 同一张卡做几项时带 items，在同一个菜单里换着做
+            many = {"items": a["items"]} if a.get("items") else {}
+            card_index = int(card_index)
+            decided = ses.state  # 之后滑动、核对 P 还会观测（观测会清掉 _decision_state）：记录时用决策那一刻的局面
+            if card_index >= 100:  # 不在这一屏：滑过去再点
+                want = next((c for c in ses.state.page_fields["cards"] if c["index"] == card_index), {})
+                if fresh and want.get("card_id") in twins:
+                    at = self._guidance_locate_at(want)
+                else:
+                    at = self._guidance_locate(a.get("card_id"), True if a.get("resume") else want.get("customized"))
+                if at is None:
+                    logger.warning("特別指導：滑着没找到 %s，跳过这张", a.get("card_id"))
+                    ses.note(f"特別指導：滑着没找到 {a.get('card_id')}，跳过这张")
+                    missing.add(a.get("card_id"))
+                    if not a.get("resume"):
+                        self.deciders.guidance_card_missing()
+                    continue
+                card_index = at
+            self._guidance_pending = None  # 再花 P 就对不清上一张的了
             r = sg.customize(
-                int(card_index),
+                card_index,
                 int(item_index),
                 levels=int(a.get("levels") or 1),
                 cards=self.s.state.page_fields.get("cards"),
+                **many,
             )
+            if (r.action.args.get("customize") or {}).get("uncertain"):
+                cz = r.action.args["customize"]
+                self._settle_uncertain(cz, p_now)
+                if cz.get("uncertain"):
+                    self._guidance_pending = {"cz": dict(cz), "p": p_now, "args": a}
+            ses._decision_state = decided
             self.s.record(o, decision=d, execution=r, timings_ms={"total": (time.monotonic() - t0) * 1000})
+            result = r.action.args.get("customize") or {}
+            if left is not None and result.get("done") and not a.get("resume"):  # 接着做的那张已经算过名额
+                left = max(0, left - 1)
             if not r.ok:
                 self.s.recover("tap_no_effect", f"特別指導 定制失败：{r.error}")
                 if r.page_after != "SPECIAL_GUIDANCE":
                     return True  # 执行器已退出
+                if result.get("on_grid") or result.get("done") or result.get("uncertain"):
+                    # 没做完的部分再试一次（多半是点击丢了，或者中途弹了获得演出），别把名额让给更差的卡；
+                    # 做成过 / 点过「実行する」、但不在选卡页：回到开头重新观测，已经换页就交回主循环
+                    self.deciders.retry_customize(a.get("card_id"), result)
+                    continue
                 break
         out = sg.leave()
         if not out.ok:
@@ -652,6 +1039,14 @@ class HifCore:
             d.warnings.append(f"{d.action} 暂不支持执行，改拿决策候选里的第 {alt} 项")
         return alt if 0 <= alt < n else fallback
 
+    @staticmethod
+    def _as_taken(d: Decision, i: int) -> Decision:
+        """决策不是「拿第 i 张」、执行却改成了拿（除去 / 刷新没做成）：记录的决策改成实际做的。不改的话账上多一条假的
+        CARD_EXCLUDE，拿到的这张反而没记（20261118-194831 seq 166）。原来想做什么在 warnings 里。"""
+        if d.action.kind is ActionKind.ACTIVATE_EFFECT and (d.action.args.get("pick_indexes") or [None])[0] == i:
+            return d
+        return replace(d, action=Action.activate_effect(i))
+
     MAX_REROLLS_PER_PAGE = (
         5  # 只防死循环（决策层另有「刷新后候选没变就停」）；确定强化页决策会把整局的刷新用光（实机 4 次），不能比它小
     )
@@ -664,8 +1059,8 @@ class HifCore:
         点「再抽選する」。按钮左边的「→」会和字连在一起读成「→ 再抽選する」，比对前去掉符号和空格（Mac 原来认不出，协调 11-14）。
         框上有ジュエル等消耗字样就点キャンセル，返回 False（不算刷新）。没弹框返回 True。
         判断和中断层 hiro.runtime.interrupts.reroll_confirm 共用 ops.reroll_confirm_action。"""
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
+        end = active_clock() + timeout
+        while active_clock() < end:
             sleep(0.8)
             act = ops.reroll_confirm_action(screen_texts(device.screenshot()))
             if act is None:
@@ -728,24 +1123,86 @@ class HifCore:
     PDRINK_CONFIRM_WAIT_TRIES = 6  # 点过「残す」后重入：等「報酬スキップ」确认几拍
     PDRINK_DECIDE_RETRIES = 2  # 饮料溢出页决策没给出 DiscardDrink（异常兜底成 Wait）时重新观测再决策几次
 
+    SAME_PAGE = {"EVENT_CHOICE": ("INITIAL_CHOICE",)}  # noqa: RUF012  观测用的页面名和判页给的不一样的
+    VAGUE_PAGES = ("IDLE", "unknown")  # 说不清是什么页
+    GONE_MAX = 3  # 连着这么多次「等停稳后说不清是什么页」还被交过来，就不再信这里的判页
+
+    def _page_now(self) -> str | None:
+        """现在画面是哪一页，页名同主循环（判法少一道快速判页；Session.classify 会把一些页名换成旧名，事件选项页变成 IDLE）。替身会话不判。"""
+        if not hasattr(self.s, "classify"):
+            return None
+        from hiro.vision.classify import classify_scene
+
+        return classify_scene(device.screenshot()).name
+
+    def _observe_settled(self, scene: str, required: str, tries: int = SETTLE_TRIES):
+        """观测到连着两帧读得一样（required 不空、文字读全）再返回 (观测, 页面走了没有)；tries 次还不行就用最后一帧。
+        弹窗还在淡入 / 弹跳时也读得出东西，只是会认错、漏读（12-25 连拍）。这一帧的字段和决策实际读的 state.page_fields 一起比：
+        页面切换还在防抖时 obs 有候选但字段没进 state（第十八局本战 22:02），这一帧没读到的字段 state 里会留着旧值。
+        等的时候内容没了（残留画面淡出、弹窗盖上来）：页面算走了，调用方交回主循环，不拿空的去决策。"""
+        s = self.s
+        assert s is not None
+
+        def look():
+            obs = s.observe(scene=scene)
+            pf = s.state.page_fields or {}
+            now = getattr(obs, "fields", None)
+            now = now if isinstance(now, dict) else pf
+            seen = bool(now.get(required))
+            ready = seen and bool(pf.get(required)) and not _pending_only(s.state, scene)
+            if now.get("complete") is False or (
+                now.get("selected") is not None and "effect" in now and not now["effect"]
+            ):
+                ready = False  # 选项文字没读全 / 选中项的效果说明还没出来
+            return obs, seen, settle_key([now, pf]) if ready else None
+
+        obs, seen, before = look()
+        had = seen
+        for _ in range(tries):
+            sleep(SETTLE_GAP)
+            obs, seen, key = look()
+            had = had or seen
+            if key is not None and key == before:
+                break
+            before = key
+        # 换了页 required 也不一定是空的：饮料固定三格、什么画面都会认成某一瓶，授業固定三行。所以决策前总要重新判一次页
+        now_page = self._page_now() or scene
+        gone = now_page not in (scene, *self.SAME_PAGE.get(scene, ()))
+        last, n = getattr(self, "_gone_streak", (None, 0))
+        self._gone_streak = ((scene, now_page), n + 1 if last == (scene, now_page) else 1) if gone else (None, 0)
+        if gone and now_page in self.VAGUE_PAGES and self._gone_streak[1] > self.GONE_MAX:
+            # 主循环一直交过来、这里却总说不清是什么页：照样往下做，别来回空转。明确判成别的页时不放行（会点到那一页上）
+            gone, self._gone_streak = False, (None, 0)
+        if gone or (had and not seen):
+            s.recover("page_misjudged", f"{scene} 等画面停稳后判成 {now_page}（{required} {'还在' if seen else '没了'}），交回主循环重新判页")  # fmt: skip
+            return obs, True
+        return obs, False
+
     def on_select_card(self, ctx=None):
         """三选一选卡：候选位置 / 卡 / おすすめ 用 hiro.vision.card_select（替换 KAA CardSelectContext），提交用 card_ops.card_select_commit。"""
         from hiro.produce.card_ops import card_select_commit
+        from hiro.runtime.loop import STAY
         from hiro.vision.card_select import recommended_index, select_card_options
         from hiro.vision.extract import extract
 
         t0 = time.monotonic()
         img = device.screenshot()
-        acquired = _acquire_overlay(img)
-        if acquired is not None:
-            # 拿完卡的获得演出（放大的卡 + 名称栏）盖住三张候选、底下「受け取る」还在，被判成又一次选卡：候选认不出，
-            # 决策只能 Wait → 停机（11-25 初レギュラー 楽観的）。点空白等演出过去，交回主循环
+
+        def overlaid(frame) -> bool:
+            """拿完卡的获得演出（放大的卡 + 名称栏）盖住三张候选、底下「受け取る」还在，被判成又一次选卡：候选认不出，
+            决策只能 Wait → 停机（11-25 初レギュラー 楽観的）。点空白等演出过去，交回主循环"""
+            acquired = _acquire_overlay(frame)
+            if acquired is None:
+                return False
             if self.s is not None:
                 self.s.recover(
                     "page_misjudged", f"选卡页上叠着获得演出（{acquired.get('name')}），点空白等它过去，不再选"
                 )
             device.click(*self.RESIDUAL_TAP)
             sleep(1.0)
+            return True
+
+        if overlaid(img):
             return
         options = select_card_options(img)
         for _ in range(3):  # 弹窗入场动画中可能一张都找不到（IDLE 补判进来时尤其常见）
@@ -758,26 +1215,52 @@ class HifCore:
             self.s.recover("missing_fields", "三选一页没找到候选卡，回主循环重新观测")
             logger.warning("三选一页没找到候选卡，跳过本次，等下一轮")
             return
-        rec_index = recommended_index(img, options)
-        recommend = options[rec_index] if rec_index is not None else None
         raw, _ = extract("SELECT_CARD", img)
 
         def known(r) -> int:  # extract 给的是 options（candidates 是换算后的观测字段，以前查错了键，每次都白等 4 轮）
             opts = (r or {}).get("options") or []
             return sum(1 for o in opts if o.get("card_id")) if opts else -1
 
-        best = (known(raw), raw, img)
+        def look(frame, r, opts) -> tuple:
+            """(认出几张, 读数, 截图, 位置, おすすめ, 用来比两帧的内容)"""
+            r = r or {}
+            rec = recommended_index(frame, opts) if opts else None
+            cards = [(o.get("card_id"), o.get("upgrade")) for o in r.get("options") or []]
+            return known(r), r, frame, opts, rec, (cards, rec, r.get("rerolls_left"), r.get("excludes_left"))
+
+        def size(x) -> tuple[int, int]:
+            return len(x[1].get("options") or []), x[0]
+
+        def fewer(x, than) -> bool:
+            """比见过的少了几张、剩下的都是那几张里的（闪光盖住一张）；出现了没见过的卡就是换了一页，不算。"""
+            ids = {o.get("card_id") for o in x[1].get("options") or []} - {None}
+            return size(x)[0] < size(than)[0] and ids <= {o.get("card_id") for o in than[1].get("options") or []}
+
+        cur = best = look(img, raw, options)
+        same = 0  # 最后这一帧和前面连着几帧一样
         for _ in range(self.SELECT_RETRIES):
-            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读，取认出最多的那次
-            if best[0] >= len(best[1].get("options") or []) > 0:
+            # 淡入帧候选为空，或有候选没认出（DMM 选拔第 7 天三张都没认出，跟了游戏推荐）：等一下重读。
+            # 都认出了也要再看一帧、两帧一样才算：淡入时会漏读「+」、少一张、おすすめ 晚出来（12-25 连拍；没有おすすめ 时多看一帧）
+            full = cur[0] >= size(cur)[0] > 0 and not fewer(cur, best)
+            if full and same >= (1 if cur[4] is not None else 2):
                 break
-            sleep(self.SELECT_RETRY_WAIT)
+            sleep(SETTLE_GAP if full else self.SELECT_RETRY_WAIT)
             frame = device.screenshot()
-            options = select_card_options(frame) or options
-            again, _ = extract("SELECT_CARD", frame)
-            if known(again) > best[0]:
-                best = (known(again), again, frame)
-        _, raw, img = best
+            prev, cur = cur, look(frame, extract("SELECT_CARD", frame)[0], select_card_options(frame))
+            same = same + 1 if cur[5] == prev[5] else 0
+            if size(cur) >= size(best):
+                best = cur
+        if best[0] >= 0 and cur[0] < 0:
+            if self.s is not None:
+                self.s.recover("page_misjudged", "选卡页等画面停稳时候选没了，交回主循环重新判页")
+            return STAY
+        if size(cur)[0] < size(best)[0] and overlaid(cur[2]):
+            return
+        _, raw, img, options, rec_index, _ = (
+            cur if same and not fewer(cur, best) else best
+        )  # 停稳了用停稳的，一直在变才用认出最多的那次
+        options = options or best[3] or select_card_options(img)
+        recommend = options[rec_index] if rec_index is not None else None
         raw = dict(raw or {})
         ids = tuple(o.get("card_id") for o in raw.get("options") or [])
         last = getattr(self, "_last_pick", None)
@@ -868,6 +1351,7 @@ class HifCore:
             self._stop("SELECT_CARD", f"决策没给出可拿的候选（{d.action}，来源 {d.source}）", obs=obs, decision=d)
         self._short_reads = 0
         self._rerolls_this_page = 0
+        d = self._as_taken(d, i)
         choice = options[i]
         self.rec.log("select_card", image=img, options=[_card_summary(o.card) for o in options], recommended=_card_summary(recommend.card) if recommend else None,
                      choice=_card_summary(choice.card), source=d.source, reason=d.reason)  # fmt: skip
@@ -909,20 +1393,19 @@ class HifCore:
         """初 LEGEND 中間後的「SELECT 獲得」：几张卡（11-28 实机 5 张 SSR「完全無欠」「天下無双」…）里选一张拿。
         卡格和选中核对同相談删卡弹窗（hiro.vision.deck.read_card_dialog）；选哪张交给选卡决策器（同三选一，只能拿、不能刷新 / 禁用）。
         候选没认全重读；决策没给出能拿的、点了以后选中的不是那张、「獲得」没找到：都停下交给人，不选第一个（用户规则 3c）。"""
-        from hiro.vision.deck import read_card_dialog
+        from hiro.produce.card_ops import read_loaded
+        from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
         from hiro.vision.ocr import screen_texts
 
         s = self.s
         assert s is not None
         t0 = time.monotonic()
-        img = device.screenshot()
-        dlg = read_card_dialog(img)
+        img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         for _ in range(self.LEGEND_PICK_READS):
             if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
                 break
             sleep(1.0)
-            img = device.screenshot()
-            dlg = read_card_dialog(img)
+            img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         cards = dlg["cards"]
         if not cards:
             s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
@@ -944,6 +1427,7 @@ class HifCore:
                 obs=obs,
                 decision=d,
             )
+        d = self._as_taken(d, i)
         want = cards[i]
         x, y, w, h = want["rect"]
         logger.info("「SELECT 獲得」选 %s ← %s：%s（候选 %s）", want.get("name"), d.source, d.reason,
@@ -969,8 +1453,8 @@ class HifCore:
             self._stop("LEGEND_CARD_PICK", "「SELECT 獲得」底部没找到「獲得」按钮", obs=obs, decision=d)
         bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
         device.click(bx, by)
-        end, left = time.monotonic() + self.LEGEND_PICK_WAIT, False
-        while time.monotonic() < end:  # 等页面换掉（获得演出等交给主循环）
+        end, left = active_clock() + self.LEGEND_PICK_WAIT, False
+        while active_clock() < end:  # 等页面换掉（获得演出等交给主循环）
             sleep(0.5)
             after = device.screenshot()
             # 选中卡读不到不一定是离开了（详情栏和卡格对不上也是 None）：还要底部「獲得」按钮也不在了才算领到（CodeRabbit #211）
@@ -1009,20 +1493,20 @@ class HifCore:
         卡格 / 选中核对同删卡弹窗（read_card_dialog，删卡版式）；「重複不可」的卡复制不了，先排除；剩下的交给选卡决策器（同三选一，
         复制 = 再拿一张这张卡）。点「コピー」后直接 toast「○○を1枚コピーしました」，没有确认框。
         没有能复制的卡、决策没给出、选中的不是那张、「コピー」键没找到：停下交给人，不乱点。"""
-        from hiro.vision.deck import read_card_dialog
+        from hiro.produce.card_ops import read_loaded
+        from hiro.vision.deck import REMOVAL_GRID, read_card_dialog
         from hiro.vision.ocr import screen_texts
+        from hiro.vision.pages import is_copy_label
 
         s = self.s
         assert s is not None
         t0 = time.monotonic()
-        img = device.screenshot()
-        dlg = read_card_dialog(img)
+        img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         for _ in range(self.LEGEND_PICK_READS):
             if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
                 break
             sleep(1.0)
-            img = device.screenshot()
-            dlg = read_card_dialog(img)
+            img, dlg = read_loaded(device.screenshot, REMOVAL_GRID, sleep, gaps=True)
         cards = [c for c in dlg["cards"] if c.get("card_id") and not self._no_dup(str(c["card_id"]))]
         if not cards:
             self._stop(
@@ -1062,17 +1546,17 @@ class HifCore:
                 obs=obs,
                 decision=d,
             )
-        btn = next((t for t in screen_texts(img) if t.text.strip().endswith("コピー") and t.rect.center.y > 1100), None)
+        btn = next((t for t in screen_texts(img) if is_copy_label(t.text) and t.rect.center.y > 1100), None)
         if btn is None:
             self._stop("SKILL_CARD_COPY", "「コピー」页底部没找到「コピー」键", obs=obs, decision=d)
         bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
         device.click(bx, by)
-        end, left = time.monotonic() + self.COPY_WAIT, False
-        while time.monotonic() < end:  # 等页面换掉（复制演出 / toast 交给主循环）
+        end, left = active_clock() + self.COPY_WAIT, False
+        while active_clock() < end:  # 等页面换掉（复制演出 / toast 交给主循环）
             sleep(0.5)
             after = device.screenshot()
             if read_card_dialog(after).get("selected_card") is None and not any(
-                t.text.strip().endswith("コピー") and t.rect.center.y > 1100 for t in screen_texts(after)
+                is_copy_label(t.text) and t.rect.center.y > 1100 for t in screen_texts(after)
             ):
                 left = True
                 break
@@ -1121,12 +1605,12 @@ class HifCore:
         会被认成三个「ロボ」（DMM 11-14 own2 seq 170，决策只好兜底）。等不到就用最后一帧，交给识别给 None、决策给 Wait。"""
         from hiro.vision.pitem_custom import candidates_present
 
-        deadline = time.monotonic() + self.PITEM_CUSTOM_WAIT
+        deadline = active_clock() + self.PITEM_CUSTOM_WAIT
         while True:
             img = device.screenshot()
             texts = [t.text for t in screen_texts(img)]
             custom = force_custom or any(self._is_custom_pitem_title(t) for t in texts)
-            if not custom or all(candidates_present(img)) or time.monotonic() >= deadline:
+            if not custom or all(candidates_present(img)) or active_clock() >= deadline:
                 return img, texts, custom
             sleep(0.5)
 
@@ -1181,13 +1665,19 @@ class HifCore:
     DRINK_FULL_SOURCES = ("rule", "sim")
     DRINK_SKIP_TRIES = 2  # 勾「受け取らない」→ 点按钮后画面没变，再来几次
 
-    def _drink_full_skip(self) -> bool:
-        """饮料已满（「Pドリンク所持上限」，「受け取る」不可点）：勾「受け取らない」再按按钮。返回是否走了这条路。"""
+    def _drink_full_skip(self):
+        """饮料已满（「Pドリンク所持上限」，「受け取る」不可点）：勾「受け取らない」再按按钮。返回是否走了这条路；
+        页面中途走掉时返回 STAY。"""
+        from hiro.runtime.loop import STAY
+
         boxes = screen_texts(device.screenshot())
         if not any("所持上限" in t.text for t in boxes):
             return False
         t0 = time.monotonic()
-        obs = self.s.observe(scene="SELECT_DRINK")
+        obs, gone = self._observe_settled("SELECT_DRINK", "candidates")
+        if gone:
+            return STAY  # 页面已经走了：不再当选饮料页处理，交回主循环
+        boxes = screen_texts(device.screenshot()) or boxes  # 弹窗停稳后的位置，下面按它点「受け取らない」
         # 用户规则（2026-11-01）：饮料满不能默认放弃新饮料，要走换饮料决策。新饮料不比持有的强 → 决策不收（勾受け取らない）；
         # 新饮料更好 → 需要先在底栏丢一瓶再领取，这一步还没有执行器 → 停下；持有 / 新饮料认不出 → 停下
         from dataclasses import replace as dc_replace
@@ -1479,6 +1969,34 @@ class HifCore:
         self.s.state.sources["produce.items"] = Source("infer", 0)
         logger.info("P 道具账本：放入偶像固有道具 %s", item)
 
+    _qualify_checked = False
+
+    def _carry_from_qualify(self) -> None:
+        """本战第一次知道牌组时，从对应的那局选拔带来定制 P 道具和卡的定制明细（hiro.produce.qualify_carry）。只试一次。"""
+        assert self.s is not None
+        prod = self.s.state.produce or {}
+        from hiro.contracts import Source
+        from hiro.produce import qualify_carry
+
+        if self._qualify_checked or prod.get("mode") != qualify_carry.MAIN or not prod.get("deck"):
+            return
+        self._qualify_checked = True
+
+        try:
+            fields, note = qualify_carry.carry(Path(self.s.trace.dir), prod)
+        except Exception as e:  # noqa: BLE001  旧 trace 读不了：照没有带的打，不停机
+            logger.warning("本战账本：从选拔带定制信息出错（%s: %s），按没有算", type(e).__name__, e)
+            return
+        if note:
+            logger.info(note)
+            self.s.note(note)
+        if not fields:
+            return
+        self.s.state.produce = {**prod, **fields}
+        for k in ("items", "pitem_triggers"):  # 牌组的来源不动：卡还是画面读的，只补了明细
+            if k in fields:
+                self.s.state.sources[f"produce.{k}"] = Source("infer", self.s.state.seq)
+
     def _seed_produce_from_trace(self) -> None:
         """续跑：画面还没读到 P / 体力 / 模式（续跑停在相談等不读头部的页面）时，用之前 trace 段最后一个有 produce 的状态打底
         （D43：第三十三局本战续跑进相談，state.produce 全空，决策只能不买）。来源记 infer（优先级最低），画面一读到就覆盖。"""
@@ -1679,28 +2197,28 @@ class HifCore:
     def on_select_drink(self, ctx=None):
         """选饮料三选一（差し入れ / 活動支給 等）：识别 → 决策 → 选第 i 瓶或不拿（card_ops.drink_select_*，替换 KAA DrinkSelectContext）。"""
         from hiro.produce.card_ops import DRINK_SELECT_BOXES, drink_select_can_skip, drink_select_commit
+        from hiro.vision.items import drink_full_badge
 
-        if self._drink_full_skip():
-            return
+        if full := self._drink_full_skip():
+            return None if full is True else full
         if getattr(self, "_skip_incoming_drink", False) and _confirm_on_top(device.screenshot()):
             # N192（12-03 Mac 十王星南 初 MASTER）：刚决定不拿、点过「受け取らない」，「報酬スキップ」确认框盖上来，背景又判成选饮料页：
             # 交给确认处理，不重新决策（原来重新提交找不到「受け取らない」抛异常）。同 on_pdrink_max 的处理
             logger.info("选饮料：刚决定不拿，「報酬スキップ」确认已经盖在上面，交给确认处理")
             return self.on_pdrink_max_confirm(ctx)
         t0 = time.monotonic()
+        # 弹窗淡入时读的帧候选为空（第十八局选拔第 1 天差し入れ：读到空 → 决策 Wait → 停机；同一画面稍后三瓶都认得出），
+        # 或认错一瓶（12-25 连拍：センブリソーダ → ほうじ茶）：等两帧一样再决策
+        obs, gone = self._observe_settled("SELECT_DRINK", "candidates", tries=self.SELECT_RETRIES + SETTLE_TRIES)
+        if gone:
+            from hiro.runtime.loop import STAY
+
+            return STAY
         can_skip = drink_select_can_skip(device.screenshot())
-        obs = self.s.observe(scene="SELECT_DRINK")
-        for _ in range(self.SELECT_RETRIES):
-            # 弹窗淡入时读的帧候选为空（第十八局选拔第 1 天差し入れ：读到空 → 决策 Wait → 停机；同一画面稍后三瓶都认得出）：等一下重读。
-            # 判断用决策实际读的 state.page_fields，不用 obs.fields：页面切换还在防抖时 obs 有候选但字段没进 state（第十八局本战 22:02）
-            if self.s.state.page_fields.get("candidates"):
-                break
-            sleep(self.SELECT_RETRY_WAIT)
-            can_skip = drink_select_can_skip(device.screenshot())
-            obs = self.s.observe(scene="SELECT_DRINK")
         if not self.s.state.page_fields.get("candidates"):
             self.s.recover(
-                "missing_fields", f"SELECT_DRINK 重读 {self.SELECT_RETRIES} 次候选仍为空（或页面防抖未结束）"
+                "missing_fields",
+                f"SELECT_DRINK 重读 {self.SELECT_RETRIES + SETTLE_TRIES} 次候选仍为空（或页面防抖未结束）",
             )
         n = len(DRINK_SELECT_BOXES)
         overflow_before = getattr(self.deciders, "overflow_skip", None)
@@ -1723,9 +2241,13 @@ class HifCore:
             if drink is not None:
                 # 快速提交（点饮料 → 等「受け取る」亮 → 点 → 等消失），亮不起来才退回慢提交（同 KAA：固定 sleep 0.5 + 2s 再循环）
                 x1, y1, x2, y2 = DRINK_SELECT_BOXES[drink]
-                if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2)):
+                if ops.fast_acquire(((x1 + x2) // 2, (y1 + y2) // 2), blocked=drink_full_badge):
                     self._confirm_acquire()  # 万一按钮还在（没关掉）再补点
                     return
+                if drink_full_badge(device.screenshot()):
+                    # 红标要选中一瓶才出现，进页面时看不到（12-27 N.I.A 持有 3 瓶）：「受け取る」点不动。不补点（10 秒），
+                    # 也不等页面离开（_act 的核对要等满 8 秒）
+                    raise _DrinkFull
             done = drink_select_commit(drink)
             if drink is None and done is False:
                 skip_missed[0] = True
@@ -1733,7 +2255,12 @@ class HifCore:
             if drink is not None:
                 self._confirm_acquire()
 
-        result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        try:
+            result = self._act(commit, act, page_before="SELECT_DRINK", taps=[])
+        except _DrinkFull:
+            logger.info("选饮料：点了才显示「所持上限」，饮料栏满了，下一拍按换饮料处理")
+            result = ExecutionResult(action=act, ok=False, page_before="SELECT_DRINK", page_after="SELECT_DRINK",
+                                     error="饮料栏满（点了才显示「所持上限」），没拿到；交回主循环换饮料")  # fmt: skip
         if skip_missed[0]:
             # 没点到：记成没生效（trust_commit 会把「页面没变」当成已生效），交回主循环按画面重新判；不在这里重点勾选框。
             # 这次没提交「不拿」，不给之后的確認框放行：恢复成决策前的值（CodeRabbit #338）
@@ -1746,7 +2273,11 @@ class HifCore:
     # ---------------------------------------------------------------- 授業 / 外出 / 相談 / 轮间
     def _event_page(self, page: str, commit_index, n_options: int | None = None, page_kind: str | None = None):
         t0 = time.monotonic()
-        obs = self.s.observe(scene=page)
+        obs, gone = self._observe_settled(page, "choices")
+        if gone:
+            from hiro.runtime.loop import STAY
+
+            return STAY
         # 决策层据此决定没 LLM 时的兜底（N222 只管 INITIAL_CHOICE）
         if page_kind is not None and self.s is not None and self.s.state.page_fields is not None:
             self.s.state.page_fields["page_kind"] = page_kind
@@ -1993,8 +2524,8 @@ class HifCore:
         崩到续跑；这里先等一会儿再读，还没有就给空（_event_page 再按识别层 choices 或停机）。"""
         from hiro.vision.classify import option_regions
 
-        end = time.monotonic() + self.OPTION_WAIT_S
-        while not (buttons := option_regions(device.screenshot())) and time.monotonic() < end:
+        end = active_clock() + self.OPTION_WAIT_S
+        while not (buttons := option_regions(device.screenshot())) and active_clock() < end:
             sleep(0.4)
         return buttons
 
@@ -2010,8 +2541,8 @@ class HifCore:
 
     def _outing_ap_check(self) -> None:
         """外出选完后盯 3 秒「AP 已满」确认框，出了点确定。"""
-        end = time.monotonic() + 3.0
-        while time.monotonic() < end:
+        end = active_clock() + 3.0
+        while active_clock() < end:
             img = device.screenshot()
             if tpl("InProduce.OutingApMaxOutDialog.Title").exists(img):
                 logger.info("外出：AP 已满确认框，点确定")
@@ -2019,16 +2550,16 @@ class HifCore:
             sleep(0.1)
 
     def on_study(self, ctx=None):
-        self._event_page("STUDY", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
+        return self._event_page("STUDY", lambda i: self._event_commit(i, outing=False), len(self._event_options()))
 
     def on_outing(self, ctx=None):
-        self._event_page("OUTING", lambda i: self._event_commit(i, outing=True), len(self._event_options()))
+        return self._event_page("OUTING", lambda i: self._event_commit(i, outing=True), len(self._event_options()))
 
     def on_event_choice(self, ctx=None):
         """新主循环：事件选项页（判页 INITIAL_CHOICE：「審査基準」+ 两个以上选项按钮、没有授業 / 外出等标题，随机事件、开局二选一等）。
         按 EVENT_CHOICE 决策（hiro.brain.event_choice：按整局培育选，算法 → LLM → 兜底，选不出就停）；点法同授業（选中再确认）。
         KAA 判到就双击第一项；原来新主循环没处理器，撞上就 3 分钟停机。"""
-        self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
+        return self._event_page("EVENT_CHOICE", lambda i: self._event_commit(i, outing=False), len(self._event_options()),
                          page_kind="INITIAL_CHOICE")  # fmt: skip
 
     def on_outing_stamina_max(self, ctx=None):
@@ -2049,9 +2580,10 @@ class HifCore:
     EMPTY_REVIEW_TRIES = 3
     _empty_review_fails: tuple[int, int] | None = None  # (考试段, 失败次数)
 
-    def _maybe_review_deck(self) -> None:
+    def _maybe_review_deck(self) -> bool:
         """pending_review 含牌组、每场考试之间第一次到选行动页、或调试模式（同一考试段只看一次）时，打开牌组一览读全量，
-        作为 DECK_REVIEW 事件写入。读不全只记 pending，不下结论；没关掉一览就停下。"""
+        作为 DECK_REVIEW 事件写入。读不全只记 pending，不下结论；没关掉一览就停下。
+        返回有没有打开过一览（打开过的话，选行动页要重新读）。"""
         import os
 
         # 牌组为空（本战开局：本战牌组来自选拔，开局时 produce.deck 是空的；第十九局保护卡 / 必拿因此按空牌组算）：一定读一次。
@@ -2066,7 +2598,7 @@ class HifCore:
         pending = pending and getattr(self, "_pending_reviewed_at", None) != (self.exam_count, prod.get("step"))
         if not ((empty and due) or pending):  # noqa: SIM102
             if flag != "1" or not due:
-                return
+                return False
         if pending:
             self._pending_reviewed_at = (self.exam_count, prod.get("step"))
         from hiro.contracts import Event
@@ -2134,6 +2666,7 @@ class HifCore:
             logger.warning("主动查看牌组没读全：%s", "；".join(r["problems"]))
         if r["opened"] and not r["closed"]:
             self._stop("DECK_LIST", "主动查看牌组后一览没关掉")
+        return bool(r["opened"])
 
     # ---------------------------------------------------------------- 兜底总开关（用户规则 3f）
     def _stop(
@@ -2309,7 +2842,9 @@ class HifCore:
         execute = getattr(card_ops, executor_name, None)
         if execute is None:
             self._stop(page, f"执行器 {executor_name} 还没有（游戏执行-06）", obs=obs, decision=d)
-        done = execute(ctx, card_id)
+        assert self.s is not None
+        pick = card_of_decision(self.s.state.page_fields.get("cards") or [], {**d.action.args, "card_id": card_id})
+        done = execute(ctx, card_id, pick=pick)
         result = self.s.verify(d.action, page_before=page, taps=[], retries=0)
         result = replace(result, ok=bool(done), error=None if done else f"{executor_name} 未完成")
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
@@ -2400,7 +2935,10 @@ class HifCore:
             logger.warning("%s 整副扫描出错：%r", page, e)
             return False
         if scan["screens"] <= 1:
-            self.s.state.page_fields = {**pf, "deck_complete": True, "deck_screens": 1}
+            # 扫描等画面停稳、补过漏格，比进页时那一帧可靠：认出的不比它少就用扫描的（执行侧也这么读，格子号对得上）
+            known = lambda cs: sum(bool(c.get("card_id")) for c in cs)  # noqa: E731
+            cards = scan["cards"] if known(scan["cards"]) >= known(pf["cards"]) else pf["cards"]
+            self.s.state.page_fields = {**pf, "cards": cards, "deck_complete": True, "deck_screens": 1}
             return False
         if scan["complete"]:
             self.s.state.page_fields = {
@@ -2417,15 +2955,56 @@ class HifCore:
         )
         return False
 
-    CHANGE1_DECIDE_RETRIES = 3  # 换卡阶段 1 拿不到换卡决策时再读几帧（等页面提交进状态），之后才退回第 0 张
+    CHANGE1_DECIDE_RETRIES = 9  # 换卡阶段 1 一张候选都读不到时再读几帧（入场动画、等页面提交进状态），之后才退回第 0 张
+    CHANGE1_PARTIAL_RETRIES = 3  # 读到了候选但有的没认出：再读几帧，还认不出就只在认出的里选
     CHANGE1_DECIDE_WAIT = 0.4
     CHANGE1_STABLE_TRIES = 3  # 换卡阶段 1 候选两帧读数不一致时最多再读几帧
 
     def _change1_key(self) -> tuple:
         return tuple((c.get("card_id"), c.get("upgrade")) for c in self.s.state.page_fields.get("candidates") or [])
 
+    def _change1_cands(self, restore: list | None = None) -> list | None:
+        """状态里的换卡候选；给了 restore 就换成它。"""
+        state: Any = getattr(self.s, "state")  # noqa: B009
+        if restore is not None:
+            state.page_fields = {**state.page_fields, "candidates": restore}
+        return state.page_fields.get("candidates")
+
+    @staticmethod
+    def _change1_worse(new: tuple, old: tuple) -> bool:
+        """新一帧读得比旧的差：没读全（见 _change1_full），认出的还更少。读全的新一帧不算差（读数不同时照旧信新的）。"""
+        known = lambda key: sum(card_id is not None for card_id, _ in key)  # noqa: E731
+        return not HifCore._change1_full(new) and known(new) < known(old)
+
+    @staticmethod
+    def _change1_full(key: tuple) -> bool:
+        """候选读全了：至少 3 张（实机见过 3 / 4 张，少了是漏读），都认出来了。"""
+        return len(key) >= 3 and all(card_id is not None for card_id, _ in key)
+
+    def _book_late_change(self, seq: int, *, left: bool) -> None:
+        """换卡确认框晚弹出、刚点了「決定」：按上一次选好的那张补记换卡。只记一次；画面没离开换卡页（可能没点上，下次还会来）、
+        或说不准换走的是哪张（中途重启过、强化没读准）时不猜，标成牌组待核对，下次到选行动页读一次。"""
+        from hiro.contracts import Event
+        from hiro.loop.events import events_from_step
+        from hiro.produce import card_ops
+
+        out = card_ops.UNCONFIRMED or {}
+        if left:
+            card_ops.UNCONFIRMED = None
+        if left and out.get("card_id") and out.get("upgrade") is not None:
+            args = {"stage": 2, "remove_card_id": out["card_id"], "remove_upgrade": out["upgrade"]}
+            act = Action(ActionKind.CHANGE_CARD, args).to_dict()
+            events = events_from_step("SKILL_CARD_CHANGE_2", act, True, {}, None, seq=seq)  # 换入的接第 1 步选的
+        else:
+            why = "换卡确认晚了一步，说不准换成了没有、换走的是哪张"
+            events = [Event(seq=seq, kind="UNMODELED_CHANGE", origin="inferred", args={"field": "produce.deck", "why": why},
+                            basis="observe_only")]  # fmt: skip
+        assert self.s is not None
+        for ev in events:
+            self.s.emit(ev)
+
     def on_skill_card_change(self, ctx=None, *, stage: int | None = None):
-        """换卡：阶段 1 按决策选换入候选（候选未识别时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
+        """换卡：阶段 1 按决策选换入候选（重读后仍没有候选时选第 0 张），阶段 2 按决策的 card_id 换出；决策取消时点キャンセル。
         执行在 card_ops.change_stage1 / change_stage2（核心卡保护、认不出就取消）。KAA 原版固定换第 0 张，第 4 局因此丢了 デイドリーミング。"""
         from hiro.produce.card_ops import change_stage1, change_stage2  # KAA 的 ctx.commit_stage1 / 2 也被补丁换成它们
 
@@ -2437,36 +3016,64 @@ class HifCore:
             t0 = time.monotonic()
             # 换卡页刚出现的第一帧：识别已经认出候选，但页面要连续两帧才提交进状态，状态里还是上一页（获得饮料 / 饮料已满）的字段，
             # 决策器读不到候选只能回 Wait，下面就会盲换第 0 张（Windows 第二局两次、Mac A5b 一次，2026-11-06）。再读几帧等状态提交。
+            best = None  # 读得最好的一次：(决策, 换入目标, 候选)。后面的帧读得更差时不冲掉它
+            best_key: tuple = ()  # 那一次的候选读数
+            partial_from = 0  # 第一次读到候选是第几帧：没读全的从那一帧起再读几帧
             for attempt in range(1 + self.CHANGE1_DECIDE_RETRIES):
                 obs = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 d = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
-                if d.action.kind is ActionKind.CHANGE_CARD:
+                key = self._change1_key()
+                if best is None:
+                    partial_from = attempt
+                if d.action.kind is ActionKind.CHANGE_CARD and (best is None or not self._change1_worse(key, best_key)):
+                    best, best_key = (d, self.deciders.change_target, self._change1_cands()), key
+                if best is not None and (
+                    not best_key
+                    or self._change1_full(best_key)
+                    or attempt >= partial_from + self.CHANGE1_PARTIAL_RETRIES
+                    or attempt == self.CHANGE1_DECIDE_RETRIES
+                ):
+                    d = best[0]  # obs 仍是最近一帧：记录按帧的先后写，不能倒回去
                     break
                 if attempt < self.CHANGE1_DECIDE_RETRIES:
                     self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
                     sleep(self.CHANGE1_DECIDE_WAIT)
             # 候选要连续两帧读得一样才决策（mainz3 r3 04:21：第一帧把 気まぐれハート 读成 全身全霊，存下的帧重读是对的、
             # 执行时按卡面重读的名字也是 気まぐれハート；决策按错的读数选了第 0 张）。读数变了就按新读数重新决策
-            key = self._change1_key()
-            for _ in range(self.CHANGE1_STABLE_TRIES if d.action.kind is ActionKind.CHANGE_CARD and key else 0):
+            # 新一帧读得更差的不算，再读
+            for _ in range(self.CHANGE1_STABLE_TRIES if d.action.kind is ActionKind.CHANGE_CARD and best_key else 0):
                 sleep(self.CHANGE1_DECIDE_WAIT)
                 obs2 = self.s.observe(scene="SKILL_CARD_CHANGE_1")
                 key2 = self._change1_key()
-                if key2 == key:
+                if key2 == best_key:
+                    obs = obs2
                     break
+                if self._change1_worse(key2, best_key):
+                    obs = obs2
+                    continue
                 d2 = self.deciders.decide("SKILL_CARD_CHANGE_1", self.s.state)
                 if d2.action.kind is not ActionKind.CHANGE_CARD:
+                    obs = obs2
                     break  # 新一帧读不出候选：按上一帧的决策（没有更好的读数）
                 d.warnings.append(
-                    f"换卡候选两帧读得不一样（{[c for c, _ in key]} → {[c for c, _ in key2]}），按新读数重新决策"
+                    f"换卡候选两帧读得不一样（{[c for c, _ in best_key]} → {[c for c, _ in key2]}），按新读数重新决策"
                 )
                 self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
-                obs, d, key = obs2, d2, key2
+                obs, d = obs2, d2
+                best, best_key = (d2, self.deciders.change_target, self._change1_cands()), key2
+            if best is not None:
+                # 状态里留的是最后一帧：换回用的那一次，点击位置（_stage1_x）、记账（loop.events / ledger）、阶段 2 比价值才对得上
+                self.deciders.change_target = best[1]
+                self._change1_cands(best[2])
             args = d.action.args if d.action.kind is ActionKind.CHANGE_CARD else {}
             cancel = bool(args.get("cancel"))
             pick = int(args.get("pick_index") or 0)
             if d.action.kind is not ActionKind.CHANGE_CARD:
-                d.warnings.append("候选未识别，换入第 0 张（阶段 2 仍按决策换出 / 取消）")
+                # 阶段 1 只有「カード除去 / 次へ / 再抽選」，没有取消键：不选就卡在这页。选哪张只影响换入，换出在阶段 2 按牌组决定、
+                # 保护卡不换，所以不停机
+                d.warnings.append(
+                    f"候选一直没读出（读了 {1 + self.CHANGE1_DECIDE_RETRIES} 帧），换入第 0 张（阶段 2 仍按决策换出，保护卡不换）"
+                )
             ok = change_stage1(None, pick, x=self._stage1_x(pick))  # 自带轮询到阶段 2；不走 _act 的重复点击
             result = self.s.verify(d.action, page_before="SKILL_CARD_CHANGE_1", taps=[], retries=0)
             if ok is False:
@@ -2503,6 +3110,7 @@ class HifCore:
                 self.s.recover("dialog", "换卡确认框晚弹出：点「決定」完成上一次的换卡")
                 result = self.s.verify(Action(ActionKind.CHANGE_CARD, {"stage": 2, "confirm_late": True}), page_before="SKILL_CARD_CHANGE_2",
                                        taps=[], retries=0)  # fmt: skip
+                self._book_late_change(obs.seq, left=result.ok)
                 self.s.record(
                     obs, execution=replace(result, ok=True), timings_ms={"total": (time.monotonic() - t0) * 1000}
                 )
@@ -2560,6 +3168,9 @@ class HifCore:
         step = (self.s.state.produce or {}).get("step") if self.s is not None else None
         if getattr(self, "_change_missing_key", object()) != step:
             self._change_missing_key, self._change_missing = step, {}
+            from hiro.produce.card_ops import forget_stage2
+
+            forget_stage2()  # 「取消几次后放宽」也只在同一次换卡里算
         missing = getattr(self, "_change_missing", None) or {}
         if card_id and card_id in missing:
             # 12-08 Windows DMM H.I.F 94c3…8f17：账本把第二张 落ち着きの基本+ 读成了 気合十分！（卡面几乎一样），决策每次都换出它，
@@ -2595,13 +3206,13 @@ class HifCore:
             self._change_missing = {}
         if changed and not cancel:
             # 记账按记录的动作出 CARD_CHANGE：强制换出时决策还是「取消」（mainz3 r3 04:16 换成了、账本没记），改成实际执行的换卡；
-            # 换出卡的强化次数取执行侧实际点到的那张（决策 / 账本给不出时）
+            # 换出卡的强化次数以执行侧实际点到的那张为准：取消几次后会放宽，改换强化最低的，和决策要的不一样
             from hiro.produce import card_ops
 
             done = card_ops.LAST_CHANGED or {}
-            up = args.get("remove_upgrade")
-            if up is None and done.get("card_id") == card_id:
-                up = done.get("upgrade")
+            up = done.get("upgrade") if done.get("card_id") == card_id else None
+            if up is None:
+                up = args.get("remove_upgrade")
             act_args = {k: v for k, v in args.items() if k != "cancel"} | {
                 "stage": 2,
                 "remove_card_id": card_id,
@@ -2610,6 +3221,12 @@ class HifCore:
             if d.action.kind is not ActionKind.CHANGE_CARD or d.action.args != act_args:
                 d = replace(d, action=Action(ActionKind.CHANGE_CARD, act_args))
         result = self.s.verify(d.action, page_before="SKILL_CARD_CHANGE_2", taps=[], retries=0)
+        if not changed and not cancel and result.ok and result.page_after != "SKILL_CARD_CHANGE_1":
+            from hiro.produce import card_ops
+
+            # 点了「チェンジ」、等确认框超时，画面却自己离开了换卡页：多半换成了，不猜，标待核对
+            if card_ops.UNCONFIRMED:
+                self._book_late_change(obs.seq, left=False)
         result = replace(
             result,
             ok=bool(changed) or cancel,
@@ -2656,7 +3273,7 @@ class HifCore:
         streak = 0
         for step in range(self.MAX_SHOP_STEPS):
             t0 = time.monotonic()
-            obs = self.s.observe_complete("CONSULT", ("shelf",), tries=4, interval=0.8)
+            obs = self.s.observe_complete("CONSULT", ("shelf",), tries=4, interval=0.8, settled=True)
             if (gone := self.s.left_page("CONSULT", obs, ("shelf",))) is not None:
                 logger.warning("相談：画面已经是 %s，退出相談循环（不按沿用的旧货架继续点）", gone)
                 return True
@@ -2803,15 +3420,16 @@ class HifCore:
     op_failed: dict = {}  # noqa: RUF012
     last_dialog_pick: tuple | None = None
 
-    def _choose_dialog_card(self, kind: str, cards: list) -> str | None:
-        """相談 / 轮间的強化 / 削除对话框：把整副卡格交给决策 enhance_card / remove_card，返回要点的 card_id（None = 不选，执行器点キャンセル）。"""
+    def _choose_dialog_card(self, kind: str, cards: list) -> dict | None:
+        """相談 / 轮间的強化 / 削除对话框：把整副卡格交给决策 enhance_card / remove_card，返回要点的那张（None = 不选，执行器点キャンセル）。
+        返回整张卡而不只是 card_id：同名卡有几张时，执行器要知道是强化 / 定制过的还是没有的那张。"""
         page = "SKILL_CARD_ENHANCE" if kind == "enhance" else "SKILL_CARD_REMOVAL"
         failed = type(self).op_failed.setdefault(kind, set())
         cards = [c for c in cards if c.get("card_id") not in failed]
         state = replace(self.s.state, page_fields={**self.s.state.page_fields, "cards": cards})
         d = self.deciders.decide(page, state)
         cid = d.action.args.get("card_id")
-        card = next((c for c in cards if c.get("card_id") == cid), {})
+        card = card_of_decision(cards, d.action.args)
         type(self).last_dialog_pick = (kind, cid, card.get("upgrade"), card.get("name"))
         logger.info(
             "相談%s选卡 %s ← %s：%s",
@@ -2820,7 +3438,7 @@ class HifCore:
             d.source,
             d.reason,
         )
-        return None if d.action.args.get("cancel") else d.action.args.get("card_id")
+        return None if d.action.args.get("cancel") or not cid else (card or {"card_id": cid})
 
     MAX_INTERVAL_STEPS = 12
 
@@ -2835,7 +3453,9 @@ class HifCore:
 
         def observe() -> dict:
             t = time.monotonic()
-            cur["obs"] = self.s.observe_complete("HIF_ROUND_INTERVAL", ("interval",), tries=4, interval=0.8)
+            cur["obs"] = self.s.observe_complete(
+                "HIF_ROUND_INTERVAL", ("interval",), tries=4, interval=0.8, settled=True
+            )
             if (gone := self.s.left_page("HIF_ROUND_INTERVAL", cur["obs"], ("interval",))) is not None:
                 raise PageLeft(gone)
             cur["t0"] = time.monotonic()
@@ -3004,7 +3624,7 @@ class HifCore:
         type(self).exams_done = self.exam_count
         return label
 
-    def _settle_exam_scene(self, scene: str, *, clock=time.monotonic, sleep=sleep) -> str:
+    def _settle_exam_scene(self, scene: str, *, clock=active_clock, sleep=sleep) -> str:
         """考试刚开始的过场里 classify_current 认不出：本战流程再连看几秒，认出 HIF_EXAM 就用它（截图快的后端更容易撞上）。"""
         from hiro.vision.scene import classify_current
 
@@ -3024,17 +3644,17 @@ class HifCore:
         返回是否已发起再挑戦。"""
         from hiro.vision.hif import is_hif_result, read_hif_result
 
-        deadline = time.monotonic() + timeout
+        deadline = active_clock() + timeout
         img = device.screenshot()
         while not is_hif_result(img):
-            if time.monotonic() >= deadline:
+            if active_clock() >= deadline:
                 return False
             sleep(0.5)
             img = device.screenshot()
         # 结算名单有入场动画：玩家行的「突破 / 敗退」和分数要过一两秒才出来。读到 passed 为止（最多再等 8s）
         res = read_hif_result(img)
-        settle = time.monotonic() + 8.0
-        while res.get("passed") is None and time.monotonic() < settle:
+        settle = active_clock() + 8.0
+        while res.get("passed") is None and active_clock() < settle:
             sleep(1.0)
             img = device.screenshot()
             res = read_hif_result(img)
@@ -3168,9 +3788,9 @@ class HifCore:
         主循环的中断层回首页续跑，回到结果页再按画面判断）；别的弹窗盖着 → 这一帧不算「消失」。"""
         self._retry_interrupted = False
         span = self.RETRY_EFFECT_WAIT if wait is None else wait
-        deadline = time.monotonic() + span
+        deadline = active_clock() + span
         gone, covered, texts = 0, False, []
-        while time.monotonic() < deadline:
+        while active_clock() < deadline:
             sleep(1.0)
             img = device.screenshot()
             texts = screen_texts(img)
@@ -3401,11 +4021,11 @@ class HifCore:
             return None
         device.click(*btn.rect.center)
         # 确认框可能晚弹（第二十局 04:06 日期切换后：6 秒窗口过了才弹，没点「決定」就当成已再挑戦，主循环 UNKNOWN 60 秒）
-        end = time.monotonic() + self.RETRY_CONFIRM_WAIT
+        end = active_clock() + self.RETRY_CONFIRM_WAIT
         kind = "free" if free_hint else None
         dialog_kind = None  # 确认框上读到的花费（require_cost 只认它；结果页的「無料」不算，CodeRabbit #351）
         clicks, last, tickets = 0, -1e9, None
-        while time.monotonic() < end:
+        while active_clock() < end:
             sleep(0.8)
             boxes = screen_texts(device.screenshot())
             words = " ".join(t.text for t in boxes)
@@ -3451,10 +4071,10 @@ class HifCore:
             if require_cost and dialog_kind is None:
                 continue  # 还没读出花什么：不点确认，接着读（到时限还读不出就取消）
             # 第二十五局 R2：确认框淡入时点了「決定」没响应，以前点一下就当完成，确认框挂 46s。还在就隔一会儿再点（最多 3 次）
-            if clicks >= self.RETRY_CONFIRM_TAPS or time.monotonic() - last < 1.5:
+            if clicks >= self.RETRY_CONFIRM_TAPS or active_clock() - last < 1.5:
                 continue
             device.click(*hit.rect.center)
-            clicks, last = clicks + 1, time.monotonic()
+            clicks, last = clicks + 1, active_clock()
             if clicks > 1:
                 logger.info("%s 再挑戦确认框点了「%s」还在，再点一次（第 %d 次）", label, hit.text.strip(), clicks)
         if require_cost and not clicks:
@@ -3714,10 +4334,10 @@ class HifCore:
             return
 
         recorded_ranking = set()
-        deadline = time.monotonic() + EXAM_END_LOOP_TIMEOUT
+        deadline = active_clock() + EXAM_END_LOOP_TIMEOUT
         for _ in Loop():
             if (
-                time.monotonic() > deadline
+                active_clock() > deadline
             ):  # kotonebot Loop 不检查 timeout：main13 R1 后在日期切换弹窗下点「次へ」空转 5 分钟
                 logger.warning("%s 考试收尾 %.0fs 还没走完，交回主循环重新判断", label, EXAM_END_LOOP_TIMEOUT)
                 break

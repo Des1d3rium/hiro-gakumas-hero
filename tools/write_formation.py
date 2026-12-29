@@ -84,7 +84,8 @@ def main() -> int:
         calib_dir.mkdir(parents=True, exist_ok=True)
         n[0] += 1
         # 目录名带中文（「编成菜单」）：cv2.imwrite 在 Windows 上会静默不写（11-25 两次停下都没留下截图）
-        imwrite(calib_dir / f"{n[0]:02d}-{tag}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        ext = "png" if tag.endswith("-raw") else "jpg"  # -raw：查读数用，要无损
+        imwrite(calib_dir / f"{n[0]:02d}-{tag}.{ext}", img, [cv2.IMWRITE_JPEG_QUALITY, 90] if ext == "jpg" else [])
 
     dev = Device(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None, hold=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3, hold=hold or 0.0),
                  ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=time.sleep,
@@ -111,16 +112,31 @@ def main() -> int:
         （本来就记着的号不撤，返回 None）。别的偶像方案对这个号的 written 也在这时作废（#227：写了一半停下也不会留着）。"""
         from hiro.brain.formation_plan import claim_slot
 
+        started.add(kind)
         return claim_slot(home, args.mode, (plan.get("idol") or {}).get("idol_card_id"), kind, number)
 
-    try:
-        out = formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
+    started: set[str] = set()  # 已经动手写过的：重来时编成位不是全空的，是自己写的，不按 blank_only 拒绝
+
+    def write():
+        return formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
                                  read_list=read_support_list, dry_run=args.dry_run,
-                                 blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
+                                 blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip() and w.strip() not in started),
                                  on_write=on_write, name=name,
                                  ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
+
+    try:
+        for left in range(formation_menu.RESUME_TRIES, -1, -1):
+            try:
+                out = write()
+                break
+            except TakeoverInterrupted:
+                if getattr(d, "manual", True) or not left:
+                    raise
+                # 只点了暂停、画面变了（列表读完了等）：从当前画面重新进编成菜单（Menu.open 会先退出选择列表），已写好的不会再改
+                logging.getLogger("write_formation").info("暂停期间画面变了：重新进编成菜单接着写")
+                d.resume()
     except TakeoverInterrupted:
-        outcome.stop("手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
+        outcome.stop("暂停或手动接管后编成页面可能已变，请确认游戏画面后重新写编成")
         return 3
     except FormationWriteError as e:
         outcome.stop(f"{e}{shot_note()}")

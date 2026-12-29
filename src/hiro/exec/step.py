@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hiro import imgio, shots
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import sleep as _sleep
 from hiro.produce import ops
 
@@ -94,7 +95,7 @@ def press(
     still_there: Callable[[np.ndarray], bool] | None = None,
     shoot: Callable[[], np.ndarray] | None = None,
     click: Callable[[int, int], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
     log: Callable[..., object] | None = None,
 ) -> StepResult:

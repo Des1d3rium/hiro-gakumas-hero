@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import logging
-import time
 
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device, sleep
 from hiro.loop.errors import HandBack
 from hiro.vision.ui_templates import tpl
@@ -16,7 +16,7 @@ TIMEOUT = 30.0
 BLANK_TAP = (12, 12)  # 都没认出：点左上空白推进（同 KAA skip()）
 
 
-def end_interval(*, timeout: float = TIMEOUT, clock=time.monotonic) -> bool:
+def end_interval(*, timeout: float = TIMEOUT, clock=_clock) -> bool:
     """点到轮间标题消失为止，返回 True；timeout 秒还在轮间返回 False（调用方停机）。"""
     t0 = clock()
     while clock() - t0 < timeout:

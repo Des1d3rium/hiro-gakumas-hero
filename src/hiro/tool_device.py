@@ -28,17 +28,26 @@ class ToolDevice(GuardedDevice):
     def __init__(self, device, screen: Screen, *, flow=None):
         super().__init__(device, screen)
         self._flow = flow
-        self._interrupted = False
+        self._interrupted = self._stale = False
+        self.manual = False  # 打断的原因是接管（不只是画面变了）
 
-    def _checkpoint(self) -> None:
-        if self._interrupted or (self._flow is not None and self._flow.wait()):
+    def resume(self) -> None:
+        """接住 TakeoverInterrupted、要从头重新看画面接着做时调（tools/write_formation.py）。"""
+        self._interrupted = self._stale = self.manual = False
+
+    def _checkpoint(self, *, act: bool = True) -> None:
+        """同 Runtime 的暂停关口：被接管过马上抛；只是画面变了，等下一次要点 / 滑时再抛。"""
+        why = "" if self._interrupted or self._flow is None else self._flow.hold(self._device, time.sleep)
+        self.manual = self.manual or why == "manual"
+        self._stale = self._stale or bool(why)
+        if self._interrupted or self.manual or (act and self._stale):
             from hiro.runtime.loop import TakeoverInterrupted
 
-            self._interrupted = True  # 旧步骤的清理代码也可能点击，不能在接管后的页面继续执行。
+            self._interrupted = True  # 旧步骤的清理代码也可能点击，不能在接管后 / 变了的页面继续执行。
             raise TakeoverInterrupted()
 
     def screenshot(self):
-        self._checkpoint()
+        self._checkpoint(act=False)
         return self._screen.shot().img
 
     def tap(self, x: int, y: int) -> None:

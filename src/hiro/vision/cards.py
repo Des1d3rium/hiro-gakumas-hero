@@ -2,12 +2,13 @@
 """技能卡身份补全。
 
 KAA 用卡面插图比对出卡牌 id，但插图与强化次数无关，返回的总是未强化版本。
-强化卡的图标右上角有红色「+」，按红色像素数判断是否强化，再按 (id, upgradeCount) 查数据库得到正确的名称和效果。
+强化卡的图标右侧有红黄「+」，按样子认出它判断是否强化，再按 (id, upgradeCount) 查数据库得到正确的名称和效果。
 """
 
 import json
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from hiro import master
 from hiro.vision.ocr import Box as Rect  # 框：x1 y1 x2 y2 / w / h（OCR 文字框、模板命中、字母框同一种）
@@ -16,11 +17,15 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 
-UPGRADE_RED_MIN = 20  # 实测：强化 55–62，未强化 0–1
-# 红色占满检测框的比例上限：「+」只占一小块（选卡框 52–97 / 3300 px）；卡面本身偏红（DMM dmm1m 本战 ノートの端の決意 的肤色手，
-# 921 px、28%）时红色是插图不是「+」，改看高饱和红（「+」S≥150 有 40–54 px，肤色 0），至少 UPGRADE_RED_MIN 个才算强化
-UPGRADE_RED_MAX_FRAC = 0.25
-UPGRADE_PLUS_SAT = 150
+# 选卡弹窗里的「+」（红黄十字带白边）小图，透明处不比（那里是卡面，什么颜色都有）；和它左上角相对类别字母框（中心 x、上边 y）的位置，
+# 单位 720x1280 的像素
+PLUS_TEMPLATE = Path(__file__).with_name("templates") / "card_plus.png"
+PLUS_AT = (32, -61)
+PLUS_ROWS = 20  # 只比上面这些行：下面那一截有时被效果图标盖住
+PLUS_SLACK = 5  # 图标弹跳 / 字母框差几个像素：四周多找这么多
+# 相似度下限（归一化，整体压暗 / 发白不影响）。本机选卡截图和连拍实测：真「+」145 张最低 0.87（缩到 547 宽再放大 0.86、JPEG 50 0.74），
+# 贴到全部 2286 张卡面上最低 0.89；没有「+」的 219 张和全部卡面最高 0.46
+PLUS_MIN_SCORE = 0.6
 
 
 def red_mask(img: MatLike) -> np.ndarray:
@@ -31,27 +36,32 @@ def red_mask(img: MatLike) -> np.ndarray:
 
 
 def dialog_card_upgraded(img: MatLike, letter: Rect) -> tuple[bool, int]:
-    """选卡弹窗中的卡：letter 为卡图标底部的类型字母框（KAA fetch_cards 返回的 rect）。"""
+    """选卡弹窗中的卡：letter 为卡图标底部的类型字母框（KAA fetch_cards 返回的 rect）。返回 (是否强化, 检测框里的红色像素数)。
+
+    按「+」的样子认，红色像素数只留着看日志：数红色时，粉色 / 红色的卡面会误判成强化（全部卡面约三分之一，
+    12-25 选拔 始まりの笑顔 的粉色嘴 307 px）。"""
     cx, top = letter.x1 + letter.w // 2, letter.y1
-    return _upgraded(img, (slice(top - 110, top - 50), slice(cx + 2, cx + 57)))
+    red = int(np.count_nonzero(red_mask(img[top - 110 : top - 50, cx + 2 : cx + 57]))) if top >= 110 else 0
+    tpl, mask = _plus_template()
+    h, w = tpl.shape[:2]
+    x, y = cx + PLUS_AT[0] - PLUS_SLACK, top + PLUS_AT[1] - PLUS_SLACK
+    around = img[max(0, y) : max(0, y + h + 2 * PLUS_SLACK), max(0, x) : max(0, x + w + 2 * PLUS_SLACK)]
+    if around.shape[0] < h or around.shape[1] < w:
+        return False, red  # 字母框认在画面边上：不是卡
+    score = cv2.matchTemplate(around.astype(np.float32), tpl, cv2.TM_CCOEFF_NORMED, mask=mask)
+    # 一片纯色时归一化的分母是 0，会给出 inf / 超过 1 的数
+    score = np.where(np.isfinite(score) & (np.abs(score) <= 1.01), score, 0)
+    return bool(score.max() >= PLUS_MIN_SCORE), red
 
 
-def hand_card_upgraded(img: MatLike, letter: Rect) -> tuple[bool, int]:
-    """出牌画面手牌：红色「+」位于费用心形上方，相对卡名首字母框 x+65..95、y-55..-28（720x1280）。"""
-    cx, top = letter.x1 + letter.w // 2, letter.y1
-    return _upgraded(img, (slice(top - 55, top - 28), slice(cx + 65, cx + 95)))
-
-
-def _upgraded(img: MatLike, box: tuple[slice, slice]) -> tuple[bool, int]:
-    """检测框里的红色「+」：红色像素够数、又没把框占满（占满 = 卡面插图偏红，改数高饱和红）。返回 (是否强化, 红色像素数)。"""
-    roi = red_mask(img[box])
-    pixels = int(np.count_nonzero(roi))
-    if pixels < UPGRADE_RED_MIN:
-        return False, pixels
-    if pixels <= UPGRADE_RED_MAX_FRAC * roi.size:
-        return True, pixels
-    sat = cv2.cvtColor(img[box], cv2.COLOR_BGR2HSV)[..., 1]
-    return int(np.count_nonzero((roi > 0) & (sat >= UPGRADE_PLUS_SAT))) >= UPGRADE_RED_MIN, pixels
+@lru_cache(maxsize=1)
+def _plus_template() -> tuple[np.ndarray, np.ndarray]:
+    """(「+」小图, 要比的像素)，都是 float32 三通道。"""
+    img = cv2.imdecode(np.fromfile(str(PLUS_TEMPLATE), np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError(f"「+」模板读不出来：{PLUS_TEMPLATE}")
+    img = img[:PLUS_ROWS].astype(np.float32)
+    return img[..., :3].copy(), np.repeat((img[..., 3:] > 0).astype(np.float32), 3, axis=2)
 
 
 @lru_cache(maxsize=512)

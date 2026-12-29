@@ -23,7 +23,7 @@ CARDS = [
 NO_DUP = {"p_card-00-men-3_005"}
 
 
-def _core(monkeypatch, pick: int, select_reads, stuck: bool = False, cards=CARDS):
+def _core(monkeypatch, pick: int, select_reads, stuck: bool = False, cards=CARDS, button="コピー"):
     import hiro.produce.hif as hif
     import hiro.vision.deck as deck
     import hiro.vision.ocr as ocr
@@ -41,10 +41,15 @@ def _core(monkeypatch, pick: int, select_reads, stuck: bool = False, cards=CARDS
             state["done"] = not stuck
 
     monkeypatch.setattr(
-        deck, "read_card_dialog", lambda img, *a, **k: {"cards": cards, "selected_card": state["selected"]}
+        deck,
+        "read_card_dialog",
+        lambda img, *a, **k: {
+            "cards": [{**c, "row": k // 4, "col": k % 4} for k, c in enumerate(cards)],
+            "selected_card": state["selected"],
+        },
     )
-    button = [NS(text="コピー", rect=NS(center=NS(x=360, y=1160)))]
-    monkeypatch.setattr(ocr, "screen_texts", lambda img: [] if state["done"] else button)
+    buttons = [NS(text=button, rect=NS(center=NS(x=360, y=1160)))]
+    monkeypatch.setattr(ocr, "screen_texts", lambda img: [] if state["done"] else buttons)
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None, click=click))
     monkeypatch.setattr(hif, "sleep", lambda s: None)
     monkeypatch.setattr(hif.HifCore, "_no_dup", staticmethod(lambda cid: cid in NO_DUP))
@@ -146,3 +151,40 @@ def test_copy_done_toast_tapped_by_nia_bubble():
     rt = NS(device=NS(tap=lambda x, y: taps.append((x, y))))
     assert ns._nia_bubble(rt, Frame(_fixture("card-copy-done-toast-win-20261203.jpg"), 0.0))
     assert taps == [ns.BUBBLE_TAP]
+
+
+@pytest.mark.parametrize("title", ["コピー", "コピ", "コピ一", "コピ－"])
+@pytest.mark.parametrize("button", ["コピー", "コピ", "ロコピー"])
+def test_copy_page_recognized_when_long_vowel_misread(monkeypatch, title, button):
+    """12-28 N.I.A MASTER（job 0b05）：左上标题「コピー」读成「コピ」，整页判 unknown，15 秒停机。漏读 / 错读长音也认。"""
+    from hiro.vision import pages
+
+    import numpy as np
+
+    boxes = [
+        (title, (58, 35, 127, 72)),
+        ("スキルカードが選択されていません", (171, 226, 549, 254)),
+        (button, (339, 1144, 424, 1174)),
+    ]
+    monkeypatch.setattr(pages, "read_dialog", lambda img: None)
+    monkeypatch.setattr(pages, "_texts", lambda img: boxes)
+    assert pages._classify_page(np.zeros((1280, 720, 3), np.uint8)) == ("SKILL_CARD_COPY", {})
+
+
+@pytest.mark.parametrize("title", ["コピーしました", "コピック", "コ", "ロコピー"])
+def test_other_titles_not_copy_page(monkeypatch, title):
+    from hiro.vision import pages
+
+    import numpy as np
+
+    boxes = [(title, (58, 35, 127, 72)), ("コピー", (339, 1144, 424, 1174))]
+    monkeypatch.setattr(pages, "read_dialog", lambda img: None)
+    monkeypatch.setattr(pages, "_texts", lambda img: boxes)
+    hit = pages._classify_page(np.zeros((1280, 720, 3), np.uint8))
+    assert hit is None or hit[0] != "SKILL_CARD_COPY"
+
+
+def test_copies_when_button_long_vowel_missing(monkeypatch):
+    core, clicks, recorded, stops, _, _ = _core(monkeypatch, 1, [CARDS[2]], button="コピ")
+    core.on_skill_card_copy()
+    assert not stops and clicks[-1] == (360, 1160) and recorded[0]["execution"].ok

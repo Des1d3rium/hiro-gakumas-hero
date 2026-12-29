@@ -60,10 +60,10 @@ def test_remove_failure_does_not_carry_to_next_event(monkeypatch):
     k = ActionKind.REMOVE_CARD
     h = _core(monkeypatch, [_pick(k, "x"), _cancel(k), _pick(k, "x")], seen)
     done = []
-    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: done.append(cid) and False)
+    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid, **kw: done.append(cid) and False)
     h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")  # x 删不成 → 同一事件重新决策（x 已滤掉）→ 取消
     assert seen == [["x", "y"], ["y"]]
-    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: done.append(cid) or True)
+    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid, **kw: done.append(cid) or True)
     h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")
     assert seen[2] == ["x", "y"] and done == ["x", "x"]  # 改前：第二个事件 cards 里没有 x
 
@@ -73,9 +73,9 @@ def test_remove_failure_visible_to_later_consult_dialog(monkeypatch):
     seen = []
     k = ActionKind.REMOVE_CARD
     h = _core(monkeypatch, [_pick(k, "x"), _cancel(k), _pick(k, "x")], seen)
-    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: False)
+    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid, **kw: False)
     h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")
-    assert h._choose_dialog_card("remove", [{"card_id": "x"}, {"card_id": "y"}]) == "x"
+    assert h._choose_dialog_card("remove", [{"card_id": "x"}, {"card_id": "y"}]) == {"card_id": "x"}
     assert seen[-1] == ["x", "y"]
 
 
@@ -84,9 +84,15 @@ def test_enhance_failure_still_kept_for_the_whole_run(monkeypatch):
     seen = []
     k = ActionKind.ENHANCE_CARD
     h = _core(monkeypatch, [_pick(k, "x"), _cancel(k), _cancel(k), _cancel(k)], seen)
-    monkeypatch.setattr("hiro.produce.card_ops.enhance_card", lambda ctx, cid: False)
+    monkeypatch.setattr("hiro.produce.card_ops.enhance_card", lambda ctx, cid, **kw: False)
     h._card_event("SKILL_CARD_ENHANCE", None, "enhance_card")
     h._card_event("SKILL_CARD_ENHANCE", None, "enhance_card")
+    from hiro.produce.hif import card_of_decision
+
+    twins = [{"card_id": "x", "index": 0, "customized": True}, {"card_id": "x", "index": 1, "customized": False}]
+    assert card_of_decision(twins, {"card_id": "x", "index": 1}) is twins[1]
+    assert card_of_decision(twins, {"card_id": "x"}) is twins[1]  # 没给 index：不挑定制过的
+    assert card_of_decision(twins, {"card_id": "z"}) == {}
     h._choose_dialog_card("enhance", [{"card_id": "x"}, {"card_id": "y"}])
     assert seen == [["x", "y"], ["y"], ["y"], ["y"]]
 
@@ -157,6 +163,6 @@ def test_card_event_does_not_inherit_consult_failure(monkeypatch):
     from hiro.produce import hif
 
     hif.HifCore.op_failed["remove"] = {"x"}
-    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid: True)
+    monkeypatch.setattr("hiro.produce.card_ops.remove_card", lambda ctx, cid, **kw: True)
     h._card_event("SKILL_CARD_REMOVAL", None, "remove_card")
     assert seen == [["x", "y"]]

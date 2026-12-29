@@ -372,6 +372,13 @@ class DmmWin32Device:
         except Exception:  # noqa: BLE001
             return False
 
+    def hung(self) -> bool:
+        """游戏窗口现在是不是无响应（只看一眼，不等）。"""
+        if self._stuck is not None and self._stuck.is_alive():
+            return True
+        check = getattr(self.api(), "is_hung", None)
+        return bool(check is not None and check(self._window()))
+
     def _wait_responsive(self, hwnd: int) -> None:
         """游戏窗口无响应时先等它恢复（最多 HUNG_WAIT_S 秒），等不到抛 DeviceUnavailable。接口没有 is_hung（测试替身）就不查。
         放在截图 / 输入的重试循环外面调：无响应不是重找窗口能好的，不再白等第二轮。"""

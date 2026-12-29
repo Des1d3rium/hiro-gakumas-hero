@@ -24,6 +24,7 @@ import random
 import re
 import time
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -48,6 +49,7 @@ uiobs_log = logging.getLogger("hiro.bench_bridge.uiobs")  # 每步一行 JSON，
 UINET_MODEL_URL = f"https://raw.githubusercontent.com/yuzeis/GKMSUINet/{UINET_COMMIT}/model/gkms_uinet.onnx"
 UINET_MODEL_SHA256 = "5895807a112ca6eec82bbe2dd252a27b140add528e1f33db841eef7c92057824"
 DECIDE_BUDGET_S = float(os.environ.get("HIRO_BENCH_BUDGET_S", "5"))
+RULES_NAME = "规则"
 # 给算法的局面从哪来：screen（缺省，画面读数 + 本场跟踪）/ engine（模拟器跟踪的引擎局面，画面能看到的再用画面覆盖）。
 # 2026-11-12 dmmt1 R1 21.6 万后离线重放 dmmw1：跟踪大多步按画面重建，重建丢了打出的卡挂上的附魔；合成开局还带着
 # 模板那局的回忆 / P 道具附魔、山札里有模拟器自己随机的强化。引擎局面反而不如画面跟踪，先默认用画面。
@@ -383,6 +385,25 @@ def _plan_number(idol: str | None) -> int | None:
         return None
 
 
+def deck_entries(deck, session) -> list[str]:
+    """这一场的牌组 [(卡, 强化)] → 编成的写法「卡ID+强化/定制ID*次数」。定制取培育记账（produce.deck 里特別指導记下的 customize），
+    按 (卡, 强化) 对；同名的几张只有定制过的那几张带。回忆带来的定制只知道「做过」、不知道哪一项，不写。
+    12-25 选拔 3：漏了「巻き返し」3 级定制（全卡 +5），引擎每次加分低算 3–16%。"""
+    produce = getattr(getattr(session, "state", None), "produce", None)
+    rows = (produce.get("deck") if isinstance(produce, dict) else None) or []
+    made: dict[tuple[str, int], list[dict]] = {}
+    for c in rows:
+        if isinstance(c, dict) and c.get("card_id") and c.get("customize"):
+            made.setdefault((c["card_id"], int(c.get("upgrade") or 0)), []).append(c["customize"])
+    out = []
+    for cid, up in deck:
+        left = made.get((cid, int(up or 0)))
+        custom = left.pop(0) if left else {}
+        tail = "".join(f"/{k}*{int(n)}" for k, n in custom.items() if n)
+        out.append((f"{cid}+{up}" if up else cid) + tail)
+    return out
+
+
 def _customize_ids():
     """(card_id, 强化次数) → 主数据的可定制列表（超过最高等级取最高）。"""
     from gakumas_exam.catalog import Catalog
@@ -656,6 +677,8 @@ class BenchAdvisor:
         self._hif_began = False
         self.rng = random.Random(0)
         self.stats = {"bench": 0, "rules": 0}
+        self.played_by: Counter[str] = Counter()  # 这一场实际由谁出了几步（执行层说生效了才算，executed）
+        self._last_by: str | None = None  # 最近一个决策是谁给的，还没确认生效
         self.deck: list = []
         self._cz = None
         if not enabled():
@@ -822,6 +845,7 @@ class BenchAdvisor:
         self._hif_began = False  # 搜索算法某步搜不了时临时用 H.I.F 的算法：它这一场 begin 过没有
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
+        self.played_by, self._last_by = Counter(), None
         if self.round_algo is None:
             logger.info(  # 不算降级：加载失败在 __init__、这场没开成在 _pick_algo 已记过；其余是设置里关了
                 "[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error
@@ -886,7 +910,7 @@ class BenchAdvisor:
             return None
         num = obs.get("num") or {}
         lo = {"produce_id": produce, "round": rnd, "idol_card_id": idol,
-              "produce_cards": [f"{c}+{u}" if u else c for c, u in self.deck],
+              "produce_cards": deck_entries(self.deck, self._session),
               "starting_stamina": int(num.get("stamina") or 0) or None, "max_stamina": int(num.get("max_stamina") or 0) or None,
               "drink_ids": list(obs.get("drinks") or [])}  # fmt: skip
         if rnd.startswith("lesson"):
@@ -1287,8 +1311,28 @@ class BenchAdvisor:
             lo["lesson"] = {**lo["lesson"], "perfect_score": int(perfect)}
             logger.info("[%s] 课程满分线画面读到：%s", self.label, perfect)
 
+    def executed(self, action) -> None:
+        """执行层说上一个决策生效了：记到给出它的算法头上（on_round_end 写「这场由谁出牌」用）。"""
+        if self._last_by is not None:
+            self.played_by[self._last_by] += 1
+            self._last_by = None
+
+    def _who_played(self, result: dict[str, Any] | None) -> str | None:
+        """「这场由 X 出牌（n 步）」，混用时写各几步；一步都没出（整场由外面的插件打）返回 None。"""
+        n = self.played_by
+        if not n:
+            return None
+        if len(n) == 1:
+            ((name, steps),) = n.items()
+            who = f"这场由 {name} 出牌（{steps} 步）"
+        else:
+            who = f"这场由 {'、'.join(f'{k} {v} 步' for k, v in n.items())} 出牌"
+        turn = (result or {}).get("resumed_turn")  # 考试中途续跑：之前的步数不在这份计数里
+        return who + (f"（从第 {turn} 回合续跑起算）" if turn else "")
+
     def not_executed(self, action, why: str) -> None:
         """执行层说上一个决策没生效（hiro.exec.exam._not_executed）：这一步的历史记录作废，搜索类算法把引擎退回出牌前（undo_last）。"""
+        self._last_by = None
         if getattr(self, "_appended", False) and getattr(self, "_history", None):
             self._history.pop()
             self._appended = False
@@ -1359,6 +1403,7 @@ class BenchAdvisor:
     def _fallback(self, state, memory, previews, legal, why: str) -> Decision:
         self.stats["rules"] += 1
         out = self.rules.decide(state, memory, previews, legal)
+        self._last_by = RULES_NAME
         out.warnings.append(f"bench 算法这一步没用上，改用规则：{why}")
         outcome.degraded("bench 出牌算法", why, fallback="规则", where=self.label)
         return out
@@ -1368,6 +1413,7 @@ class BenchAdvisor:
         algo = self.round_algo if self.round_algo is not None else self.algo
         if algo is None:
             self.stats["rules"] += 1
+            self._last_by = RULES_NAME
             return self.rules.decide(state, memory, previews, legal)
         t0 = time.monotonic()
         try:
@@ -1507,6 +1553,7 @@ class BenchAdvisor:
             if step_note:
                 name = self._algo_name()
             reason = f"{name}（兜底：{note}；{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
+        self._last_by = name
         if meta.get("note") and not (self.round_note or step_note):
             reason += f"；{meta['note']}"
         if q:

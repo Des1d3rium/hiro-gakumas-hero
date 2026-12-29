@@ -92,7 +92,12 @@ def test_unrecognized_skips_when_switch_on(monkeypatch):
     texts = [Text("Pドリンク所持上限", Box(350, 1170, 370, 1190)), Text("受け取らない", Box(290, 990, 430, 1022)),
              Text("受け取らない", Box(300, 1080, 420, 1114))]  # fmt: skip
     confirm = [Text("報酬スキップ", Box(300, 500, 420, 530)), Text("確認", Box(300, 900, 420, 930))]
-    seq = iter([texts, texts, confirm])  # 进来时、找按钮时都是选饮料页；点完按钮出「報酬スキップ」确认
+    rising = [
+        texts[0],
+        Text("受け取らない", Box(290, 1090, 430, 1122)),
+        texts[2],
+    ]  # 进来时弹窗还在往上弹：勾选框位置偏下
+    seq = iter([rising, texts, texts, confirm])  # 停稳后重读位置、找按钮时都是选饮料页；点完按钮出「報酬スキップ」确认
     monkeypatch.setattr(hif, "screen_texts", lambda *a, **k: next(seq))
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None, click=lambda x, y: clicks.append((x, y))))
     monkeypatch.setattr(hif, "sleep", lambda s: None)

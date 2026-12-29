@@ -19,7 +19,8 @@ from pathlib import Path
 
 from hiro import imgio
 from hiro.contracts import Action, ExecutionResult
-from hiro.devices.active import device
+from hiro.devices.active import clock as _clock
+from hiro.devices.active import device, fresh_look
 from hiro.devices.active import sleep as _sleep
 
 import cv2
@@ -111,7 +112,7 @@ def wait_change(
     threshold: float = ROI_DIFF_THRESHOLD,
     use_signature: bool = True,
     shoot: Callable[[], np.ndarray] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
 ) -> Waited:
     """动作下发后轮询，直到出现反馈（见模块说明）或超时。第一帧立即截，不先睡。"""
@@ -140,7 +141,7 @@ def wait_stable(
     interval: float = POLL_INTERVAL,
     threshold: float = STABLE_THRESHOLD,
     shoot: Callable[[], np.ndarray] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
 ) -> Waited:
     """等相邻两帧在 roi 内几乎不变（转场 / 弹窗动画结束）。超时返回最后一帧，changed=False。"""
@@ -168,7 +169,7 @@ def tap(
     retries: int = TAP_RETRIES,
     shoot: Callable[[], np.ndarray] | None = None,
     click: Callable[[int, int], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
 ) -> ExecutionResult:
     """点 target（Rect / (x, y, w, h) / (x, y)），等反馈；没反馈就重点，最多 retries 次。
@@ -320,14 +321,17 @@ class Run:
         while True:
             img = self.shoot()
             checks += 1
-            if check(img):
+            with fresh_look():
+                ok = check(img)
+            if ok:
                 self.waited += self.clock() - t0
                 return True, img
             if self.clock() - t0 >= timeout and checks >= min_checks:
                 self.waited += self.clock() - t0
                 return False, img
             if tick is not None:
-                tick(img)
+                with fresh_look():
+                    tick(img)
             self.sleep(POLL_INTERVAL)
 
     def until_text(self, needles, timeout: float, *, region=None, exact: bool = False):
@@ -384,10 +388,11 @@ def confirm_acquire(tries: int = 3, *, timeout: float = 3.0) -> int:
     return clicks
 
 
-def fast_acquire(card_center, *, shoot=None, click=None, sleep=_sleep, clock=time.monotonic, lit_timeout: float = 1.5,
-                 close_timeout: float = 3.0) -> bool:  # fmt: skip
+def fast_acquire(card_center, *, shoot=None, click=None, sleep=_sleep, clock=_clock, lit_timeout: float = 1.5,
+                 close_timeout: float = 3.0, blocked: Callable | None = None) -> bool:  # fmt: skip
     """三选一（卡 / 饮料）：点选项 → 等「受け取る」亮起 → 点 → 等它消失。替代 KAA commit 的固定等待（点后 sleep 0.5 + 2s 再循环一轮，
-    第二十一局选拔选卡执行中位 8.5s）。亮不起来（再点一次选项也不行）返回 False，调用方先看是不是弹了设置框，再退回逐步提交。"""
+    第二十一局选拔选卡执行中位 8.5s）。亮不起来（再点一次选项也不行）返回 False，调用方先看是不是弹了设置框，再退回逐步提交。
+    blocked(img)：点一次没亮时看是不是本来就拿不了（饮料满的红标），是就不再点、直接返回 False。"""
     shoot = shoot or device.screenshot
     click = click or (lambda x, y: device.click(x, y))
     base = shoot()
@@ -409,6 +414,8 @@ def fast_acquire(card_center, *, shoot=None, click=None, sleep=_sleep, clock=tim
                 break
         if ok:
             break
+        if blocked is not None and blocked(shoot()):
+            return False
     else:
         logger.info("三选一：点了选项「受け取る」没亮，退回逐步提交")  # 不算降级：换回慢一点的点法
         return False

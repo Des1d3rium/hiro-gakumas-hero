@@ -445,13 +445,13 @@ def hajime_core(scenario_mode: str):
             from hiro.produce.ops import button_text
             from hiro.vision.ocr import screen_texts
 
-            deadline = time.monotonic() + timeout
+            deadline = active.clock() + timeout
             res = None
             while res is None:
                 img = active.device.screenshot()
                 res = hv.exam_rank(img)
                 if res is None:
-                    if time.monotonic() >= deadline:
+                    if active.clock() >= deadline:
                         logger.warning("%s 打完 %.0fs 没等到结算名次页，交回主循环", label, timeout)
                         return False
                     active.sleep(0.5)

@@ -17,8 +17,9 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from pathlib import Path
+
+from hiro.devices.active import clock as _clock
 
 import cv2
 import numpy as np
@@ -78,7 +79,7 @@ def _at_action_select(img) -> bool:
         return False
 
 
-def probe(out_dir: Path, *, shoot, click, swipe, sleep=None, clock=time.monotonic, note=None, read=None) -> dict:
+def probe(out_dir: Path, *, shoot, click, swipe, sleep=None, clock=_clock, note=None, read=None) -> dict:
     """点开日程列表、读整局、关掉。返回 {opened, schedule, closed, frames}。关不回选行动页抛 ResumeBlocked。"""
     from hiro.loop.errors import ResumeBlocked
 

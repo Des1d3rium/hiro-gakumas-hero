@@ -12,10 +12,10 @@
 """
 
 import logging
-import time
 from collections.abc import Callable
 
 from hiro.contracts import Action, ActionKind, ExecutionResult
+from hiro.devices.active import clock as _clock
 from hiro.devices.active import device
 from hiro.devices.active import sleep as _sleep
 from hiro.produce.ops import Run, button_sv, find_text, orange_lit, roi_diff
@@ -160,6 +160,29 @@ def dialog_mismatch(item: dict, dialog: dict | None) -> str | None:
     return None
 
 
+def settled_mismatch(r, item: dict, reader, img) -> str | None:
+    """同 dialog_mismatch，但第一帧没正面读到要买的商品时再看几次：弹窗还在弹出来时会认错、读不出。
+    正面读到就是要买的（dialog_unverified）才马上放行；两次读成别的、或读成别的以后一直读不出，算不一致。
+    从头到尾都读不出（没见过别的商品）照旧放行：认不出名字的商品不能永远买不到。"""
+    dialog = reader(img)
+    if dialog_unverified(item, dialog) is None:
+        return None
+    why = dialog_mismatch(item, dialog)
+    for _ in range(CONFIRM_REREADS):
+        r.sleep(CONFIRM_REREAD_S)
+        dialog = reader(r.shoot())
+        if dialog_unverified(item, dialog) is None:
+            return None
+        again = dialog_mismatch(item, dialog)
+        if again and why:
+            return again
+        why = why or again
+    return why
+
+
+CONFIRM_REREADS, CONFIRM_REREAD_S = 3, 0.5
+
+
 def _read_dialog(img):
     from hiro.vision.deck import read_confirm_dialog
 
@@ -243,7 +266,7 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     if not ok:
         return r.result(False, f"点「交換する」后 {DIALOG_TIMEOUT:.0f}s 内没出现「交換確認」弹窗")
     if confirm_reader is not None and (item.get("card_id") or item.get("drink_id")):  # noqa: SIM102
-        if why := dialog_mismatch(item, confirm_reader(img)):
+        if why := settled_mismatch(r, item, confirm_reader, img):
             closed = cancel_exchange_dialog(r, own=True)
             tail = "没读到「キャンセル」，没点" if closed is None else "已取消" if closed else "没关掉"
             return r.result(False, f"货架第 {index} 格：{why}，{tail}")
@@ -653,12 +676,12 @@ def execute_shop(
     *,
     shoot: Callable[[], np.ndarray] | None = None,
     click: Callable[[int, int], None] | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = _clock,
     sleep: Callable[[float], None] = _sleep,
     purchased: Callable[[np.ndarray, list], bool] = ocr_purchased,
     ocr=None,
     calib: bool = True,
-    choose_card: Callable[[str, list], str | None] | None = None,
+    choose_card: Callable[[str, list], dict | str | None] | None = None,
     deck_size: int | None = None,
 ) -> ExecutionResult:
     """执行一个相談动作。deck_size：状态机记账的牌组张数（选卡对话框多屏拼接核对用，拼出张数差太多就取消、不交决策；None = 不核对）。page_fields 是识别给的 CONSULT 字段（shelf / services）。ok=True 表示观察到生效。

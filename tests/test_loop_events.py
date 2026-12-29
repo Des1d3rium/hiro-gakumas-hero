@@ -140,3 +140,80 @@ def test_card_change_carries_stage1_pick():
         "SKILL_CARD_CHANGE_2", {"kind": "ChangeCard", "args": {"remove_card_id": "b"}}, True, {}, None, seq=11
     )
     assert "card_id" not in ev2[0].args
+
+
+def _session(tmp_path, deck):
+    s = Session(
+        TraceWriter(tmp_path),
+        shoot=lambda: None,
+        classify=lambda: ("SELECT_CARD", "produce"),
+        extract=lambda *a: ({}, 0),
+    )
+    s.state.produce = {"deck": [dict(c) for c in deck], "excludes_left": 3}
+    return s
+
+
+def _bubble(seq, card_id, upgrade=1):
+    """「〜を除去しました / 削除しました」气泡认出的事件（和识别实际产出的一样）。"""
+    from hiro.vision.events import observed_events
+
+    obs = Observation(
+        seq=seq,
+        t=0.0,
+        page=PageObs("DELETE_RESULT", "produce", 1.0, 2),
+        fields={"cards": [{"card_id": card_id, "upgrade": upgrade, "name": "x"}], "text": ""},
+        source="screen",
+    )
+    return observed_events(obs)[0]
+
+
+def _exclude(seq, card_id):
+    return Event(seq=seq, kind="CARD_EXCLUDE", origin="action", args={"card_id": card_id})
+
+
+def test_excluding_a_candidate_keeps_the_deck(tmp_path):
+    """20261208-155738-ea2d-r1 seq 489 / 490：三选一除去候选 えいえいおー+，气泡被当成从牌组删卡，两张只剩一张。"""
+    from hiro.state.invariants import deck_delta
+
+    twins = [{"card_id": "x", "upgrade": 1}, {"card_id": "x", "upgrade": 1}]
+    s = _session(tmp_path, twins)
+    s.emit(_exclude(489, "x"))
+    s.emit(_bubble(490, "x"))
+    assert s.state.produce["deck"] == twins and s.state.pending_review == []
+    assert all(e.confirmed for e in s._events)
+    # 记录里也不能留下「删了一张牌组的卡」：按事件算张数的互验（deck_delta）会少算一张
+    assert [e.kind for e in s._events] == ["CARD_EXCLUDE", "CARD_EXCLUDE"]
+    assert deck_delta([e.to_dict() if hasattr(e, "to_dict") else vars(e) for e in s._events]) == 0
+
+
+def test_excluding_a_card_not_in_deck_asks_no_review(tmp_path):
+    """除去的候选牌组里本来就没有：以前会白标待核对，多读一次牌组。"""
+    s = _session(tmp_path, [{"card_id": "a", "upgrade": 0}])
+    for seq, cid in ((156, "x"), (161, "y")):  # 一页连着除去两张（20261223-220147-4227）
+        s.emit(_exclude(seq, cid))
+        s.emit(_bubble(seq + 1, cid))
+    assert s.state.produce["deck"] == [{"card_id": "a", "upgrade": 0}] and s.state.pending_review == []
+
+
+def test_real_deletion_is_still_booked_after_an_exclusion(tmp_path):
+    """N.I.A 営業奖励真删卡的气泡同样是「〜を除去しました」：没有对应的除去动作、隔得远、或已经对上过一次的，照旧从牌组删。"""
+    deck = [{"card_id": "x", "upgrade": 1}, {"card_id": "x", "upgrade": 1}, {"card_id": "y", "upgrade": 0}]
+    s = _session(tmp_path, deck)
+    s.emit(_bubble(5, "y", 0))
+    assert s.state.produce["deck"] == deck[:2]
+    s.emit(_exclude(10, "x"))
+    s.emit(_bubble(11, "x"))
+    s.emit(_bubble(13, "x"))  # 又一次：不是那次除去
+    assert s.state.produce["deck"] == deck[:1]
+    s.emit(_exclude(20, "x"))
+    s.emit(_bubble(26, "x"))  # 隔了好几步：除去的气泡总是紧跟着
+    assert s.state.produce["deck"] == []
+
+
+def test_delete_action_still_pairs_with_its_bubble(tmp_path):
+    """相談删卡：动作和气泡是同一件事，只删一张；前面刚除去过同一张候选也不配错。"""
+    s = _session(tmp_path, [{"card_id": "x", "upgrade": 1}, {"card_id": "x", "upgrade": 1}])
+    s.emit(_exclude(10, "x"))
+    s.emit(Event(seq=12, kind="CARD_DELETE", origin="action", args={"card_id": "x", "upgrade": 1, "source": "event"}))
+    s.emit(_bubble(13, "x"))
+    assert len(s.state.produce["deck"]) == 1

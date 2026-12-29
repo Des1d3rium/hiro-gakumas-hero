@@ -119,6 +119,7 @@ class Rig:
         }
         self.screens, self.delete_at, self.t, self.calls, self.notes = list(screens), delete_at, 0.0, [], []
         us._allow_until[0] = 0.0
+        us._over[:] = [float("-inf"), None]
 
     def sleep(self, s):
         self.t += s
@@ -514,3 +515,117 @@ def test_lesson_intro_check_error_still_pauses(tmp_path):
         us.handle(cancel=lambda: None, confirm=lambda: None, texts=r.texts, sleep=r.sleep, clock=lambda: r.t,
                   close=lambda what, why: None, notifier=lambda t, b: None, env=r.env,
                   intro=boom(DeviceError("gone")), advance=lambda: None)  # fmt: skip
+
+
+# ---------------------------------------------------------------- 看完剧情后紧接着又是带剧情底栏的提示（12-28 N.I.A，job a913）
+STORY_TAB = ["小悪魔になっちゃえ♪", "こすぷれ?"]
+
+
+def _tabbed(items, tab, portrait=True):
+    s = us.Screen(items)
+    s.portrait, s.tab = portrait, tab
+    return s
+
+
+def _bar(text):
+    return [(text, 1000), ("SKIP", 1200), ("ログ", 1200), ("AUTO", 1200), ("早送り", 1200)]
+
+
+STORY = _bar("さあ、ハロウィンイベント用の仮装を探していくわよ!")
+SALES_INTRO = _bar("よし、今回いける営業先は......")
+CARD_GET = [("2次まで", 30), ("望むところよ!", 1130)]
+
+
+def test_prompt_after_story_ends_resumes_instead_of_closing_game(tmp_path):
+    """看完支援卡剧情、拿了卡，紧接着是営業开头的提示（同样的底栏，左上没有剧情标题），没人点：原来当成剧情没推进，
+    180 秒后关了游戏。现在交回主循环（点 SKIP；真是未读剧情会再弹确认框、再停下）。"""
+    w = Rig(
+        tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, ["2次まで"])] + [_tabbed(SALES_INTRO, [])] * 60
+    )
+    assert w.run() == "left" and w.calls == ["cancel"] and w.t < 40
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        [_tabbed(STORY, STORY_TAB)] * 60,  # 剧情没完、人走开了
+        [_tabbed(STORY, ["小恩魔になっちゃえ", "こすぶれ?"])] * 60,  # 标题错读一两个字
+        [_tabbed(CARD_GET, [])] + [_tabbed(STORY, STORY_TAB)] * 60,  # 中间插了过场，回来还是同一段剧情
+        # 过场后回到同一段剧情，再连着漏读标题约 12 秒：按 30 秒那档算，不能按 9 秒
+        [_tabbed(CARD_GET, []), _tabbed(STORY, STORY_TAB)]
+        + [_tabbed(STORY, [])] * 5
+        + [_tabbed(STORY, STORY_TAB)] * 60,
+        # 过场后漏读两次标题，读到又漏读：重新计时，不累加
+        [_tabbed(CARD_GET, [])] + ([_tabbed(STORY, [])] * 3 + [_tabbed(STORY, STORY_TAB)]) * 20,
+    ],
+)
+def test_story_not_over_still_times_out(tmp_path, after):
+    w = Rig(tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + after)
+    with pytest.raises(us.UnreadStoryTimeout):
+        w.run()
+
+
+@pytest.mark.parametrize(
+    "screens",
+    [
+        [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(SALES_INTRO, [])] * 60,  # 拿卡页点得快，一帧都没抓到
+        [_tabbed(STORY, STORY_TAB)] * 2 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, [])] * 60,  # 立刻手动跳过
+    ],
+)
+def test_prompt_resumes_even_when_transition_was_missed(tmp_path, screens):
+    w = Rig(tmp_path, screens)
+    assert w.run() == "left" and 27 <= w.t < 60 and w.calls == ["cancel"]
+
+
+def test_next_story_with_other_title_is_not_rushed(tmp_path):
+    """紧接着的另一段剧情（标题不同）：人在一句上看 20 秒不打断；停到时限的一半才交回。"""
+    screens = [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + [_tabbed(SALES_INTRO, ["親愛度第28話"])] * 90
+    w = Rig(tmp_path, screens, timeout="180")
+    assert w.run() == "left" and w.t >= 90
+
+
+def test_next_story_title_misread_once_is_not_rushed(tmp_path):
+    """下一段剧情停在一句上，其中一帧标题没读到：不能马上当成剧情完了（12-28 复审）。"""
+    other = _tabbed(SALES_INTRO, ["親愛度第28話"])
+    screens = (
+        [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + ([other] * 6 + [_tabbed(SALES_INTRO, [])] * 4) * 20
+    )
+    w = Rig(tmp_path, screens, timeout="180")
+    with pytest.raises(us.UnreadStoryTimeout):
+        w.run()
+
+
+def test_short_timeout_still_resumes_before_closing(tmp_path):
+    w = Rig(tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(SALES_INTRO, [])] * 60, timeout="15")
+    assert w.run() == "left"
+
+
+def test_untitled_unread_story_is_handed_back_only_once(tmp_path):
+    """没标题的未读剧情：交回后 SKIP 又弹确认框、停在同一句 → 不再交回，照常计时关游戏（不能反复点 SKIP、永远等不到超时）。"""
+    w = Rig(tmp_path, [_tabbed(STORY, [])] * 200)
+    assert w.run() == "left"
+    w.t += 5
+    with pytest.raises(us.UnreadStoryTimeout):
+        w.run()
+    w.t += 300  # 过了很久又碰到同样的一句（営業开头每次都一样）：照常交回
+    assert w.run() == "left"
+
+
+def test_reader_still_tapping_is_not_interrupted(tmp_path):
+    """标题没了、但台词还在推进（有人在看）：不提前交回。"""
+    lines = [_tabbed(_bar(t * 12), []) for t in "あいうえおかきくけこ"]
+    w = Rig(
+        tmp_path, [_tabbed(STORY, STORY_TAB)] * 5 + [_tabbed(CARD_GET, [])] + lines + [_tabbed(STORY, STORY_TAB)] * 60
+    )
+    with pytest.raises(us.UnreadStoryTimeout):
+        w.run()
+
+
+def test_read_screen_records_top_left_title(monkeypatch):
+    import numpy as np
+
+    monkeypatch.setattr(
+        "hiro.vision.ocr.screen_texts",
+        lambda img: [_box("こすぷれ?", 190, 80), _box("P", 302, 60), _box("右上", 600, 60), _box("台词", 200, 1000)],
+    )
+    assert us.read_screen(np.zeros((1280, 720, 3), np.uint8)).tab == ["こすぷれ?"]

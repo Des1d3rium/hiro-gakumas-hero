@@ -54,11 +54,14 @@ WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
 FORCED_TITLE_MAX = 2  # N311：一次 open() 最多为日付変更 / データ更新 回标题几次
 TO_TITLE_WORD, TO_TITLE_Y_MIN = "タイトルへ", 900  # 强制回标题框的按钮在下半屏
+RESUME_TRIES = 3  # 读 / 写到一半点暂停、画面变了：最多重新进编成菜单几次
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
 SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
 
 # ---------------------------------------------------------------- 读页面
+
+
 def _texts(img, ocr) -> list[tuple[str, tuple]]:
     return [(t.replace(" ", ""), tuple(b)) for t, _c, b in ocr(img)]
 
@@ -1026,6 +1029,21 @@ def support_diff(plan: dict, page: dict) -> list[tuple[int, str]]:
     return fix_plan([s.get("support_card_id") for s in page["slots"]], want)
 
 
+def _note_unread_support(dev: Device) -> None:
+    """支援卡页认不出时留证据：再截一帧，记下 read_support_formation 用的那路 OCR 读到的字，存无损帧。
+    12-28 DMM：画面就停在支援卡编成页，存下来的 JPEG 离线读又认得出，查不出当时读成了什么。"""
+    from hiro.vision import support_screens
+
+    try:
+        img = dev.shoot()
+        dev.snap(img, "support-page-unread-raw")
+        logger.warning("支援卡编成页认不出，读到：%s", support_screens._texts(img, None))
+    except TakeoverInterrupted:
+        raise
+    except Exception as e:  # noqa: BLE001  留证据失败不影响报错
+        logger.warning("支援卡编成页认不出，留证据时出错：%r", e)
+
+
 def write_support(
     dev: Device,
     plan: dict,
@@ -1042,6 +1060,7 @@ def write_support(
 
     page = _settled_step2(dev, read_formation, view="formation")
     if page is None:
+        _note_unread_support(dev)
         raise FormationWriteError("不在支援卡编成页")
     moves = support_diff(plan, page)
     logger.info("支援卡页现状 %s；要改 %s", [s.get("support_card_id") for s in page["slots"]], moves)
@@ -1061,6 +1080,8 @@ def write_support(
             )
             raise
     page = _settled_step2(dev, read_formation, view="formation")
+    if page is None:
+        _note_unread_support(dev)
     left = support_diff(plan, page) if page is not None else ["读不到"]
     if left:
         raise FormationWriteError(f"支援卡写完回读还差 {left}")
@@ -1220,7 +1241,8 @@ def _calib_writer():
         n[0] += 1
         folder.mkdir(parents=True, exist_ok=True)
         # 用 imgio.imwrite：目录名带中文，cv2.imwrite 在 Windows 上会静默不写（同 tools/write_formation.py）
-        imwrite(folder / f"{n[0]:02d}-{tag}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        ext = "png" if tag.endswith("-raw") else "jpg"  # -raw：查读数用，要无损
+        imwrite(folder / f"{n[0]:02d}-{tag}.{ext}", img, [cv2.IMWRITE_JPEG_QUALITY, 90] if ext == "jpg" else [])
 
     return calib
 
