@@ -90,7 +90,8 @@ gate_jobs  # 打包时旧界面还开着、可能又开了任务：关之前再�
 
 # 3. 关掉正在开着的这个初星助手（只关 --app 这一份，按可执行文件路径认；别的初星助手不动），后台服务一起停
 EXE="$APP/Contents/MacOS/"
-pids_of_app() { ps -axo pid=,command= | "$PY" -c 'import sys; exe=sys.argv[1]
+# ps 在没设 LANG 时把中文路径转义成 M-e…，认不出「初星助手.app」：强制 UTF-8
+pids_of_app() { LC_ALL=en_US.UTF-8 ps -axo pid=,command= | "$PY" -c 'import sys; exe=sys.argv[1]
 for line in sys.stdin:
     pid, _, cmd = line.strip().partition(" ")
     if cmd.strip().startswith(exe): print(pid)' "$EXE"; }
